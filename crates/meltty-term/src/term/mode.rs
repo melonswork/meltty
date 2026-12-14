@@ -212,6 +212,9 @@ impl Terminal {
                 self.save_cursor();
             }
             self.alt_active = true;
+            // The alternate screen starts with an empty kitty keyboard
+            // stack; the primary's is kept for the return.
+            self.kitty_alt = Default::default();
             if clear {
                 let blank = self.cursor.pen.blank();
                 let rows = self.rows();
@@ -224,6 +227,7 @@ impl Terminal {
                 self.restore_cursor();
             }
         }
+        self.sync_kitty_flags();
         self.cursor.pending_wrap = false;
         self.damage_epoch += 1;
         self.push_event(TermEvent::AlternateScreen(on));

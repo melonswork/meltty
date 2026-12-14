@@ -10,12 +10,14 @@
 //! - `sgr`: graphic rendition (colours and attributes of new text).
 //! - `mode`: SM/RM, DECSET/DECRST, DECRQM and the alternate screen.
 //! - `report`: queries answered with replies (DA, DSR, XTVERSION, XTWINOPS).
+//! - `keyboard`: kitty keyboard flag stacks and XTMODKEYS.
 //! - `osc`, `dcs`, `apc`: string sequences (extension points).
 
 mod apc;
 mod control;
 mod csi;
 mod dcs;
+mod keyboard;
 mod mode;
 mod osc;
 mod print;
@@ -38,6 +40,7 @@ use crate::event::TermEvent;
 use crate::grid::{Grid, Scroll};
 use crate::modes::{ColorScheme, TermModes};
 use crate::tabs::TabStops;
+use keyboard::KittyFlagStack;
 
 /// Terminal dimensions: cells, and the pixel size of one cell (needed for
 /// pixel-based size reports and graphics; 0 if unknown).
@@ -188,6 +191,9 @@ pub struct Terminal {
     saved_alt: Option<SavedCursor>,
     modes: TermModes,
     keyboard: KeyboardModes,
+    /// kitty keyboard flag stacks of the primary and alternate screens.
+    kitty_primary: KittyFlagStack,
+    kitty_alt: KittyFlagStack,
     mouse: MouseModes,
     cursor_style: CursorStyle,
     /// Scroll region, inclusive screen rows.
@@ -233,6 +239,8 @@ impl Terminal {
             saved_alt: None,
             modes: TermModes::empty(),
             keyboard: KeyboardModes::default(),
+            kitty_primary: KittyFlagStack::default(),
+            kitty_alt: KittyFlagStack::default(),
             mouse: MouseModes::default(),
             cursor_style: config.cursor_style,
             scroll_top: 0,
@@ -273,6 +281,8 @@ impl Terminal {
             self.config.grapheme_clustering,
         );
         self.keyboard = KeyboardModes::default();
+        self.kitty_primary = KittyFlagStack::default();
+        self.kitty_alt = KittyFlagStack::default();
         self.mouse = MouseModes {
             alternate_scroll: self.config.alternate_scroll,
             ..MouseModes::default()

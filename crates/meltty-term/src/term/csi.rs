@@ -81,6 +81,9 @@ impl Terminal {
             ([b'$'], b'p') => self.report_ansi_mode(params),
             ([b'?', b'$'], b'p') => self.report_dec_mode(params),
             ([], b'm') => self.sgr(params),
+            ([b'>'], b'm') => self.set_modify_keys(params),
+            ([b'?'], b'm') => self.query_modify_keys(params),
+            ([b'>'], b'n') => self.reset_modify_keys(params),
             ([], b'n') => self.device_status_report(params),
             ([b'?'], b'n') => self.dec_device_status_report(params),
             ([b'!'], b'p') => self.soft_reset(),
@@ -98,6 +101,10 @@ impl Terminal {
             ([], b't') => self.window_ops(params),
             // SCORC (kitty keyboard sequences carry a private marker).
             ([], b'u') if params.is_empty() => self.restore_cursor(),
+            ([b'>'], b'u') => self.kitty_keyboard_push(params),
+            ([b'<'], b'u') => self.kitty_keyboard_pop(params),
+            ([b'='], b'u') => self.kitty_keyboard_set(params),
+            ([b'?'], b'u') => self.kitty_keyboard_query(),
             // DECST8C: tab stops every 8 columns.
             ([b'?'], b'W') if params.value(0) == Some(5) => self.tabs.reset(),
             _ => log::trace!(
