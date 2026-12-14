@@ -23,7 +23,8 @@ use crate::pane::PaneId;
 pub type Mux = meltty_mux::Window<PaneId>;
 
 /// The mux layout parameters of a window `size` physical pixels big at
-/// display `scale`: the window minus its padding, dividers of the
+/// display `scale`: the window minus its padding (and `titlebar` logical
+/// points at the top, under a transparent title bar), dividers of the
 /// configured width, panes at least 2×1 cells, splits snapped to the cell
 /// grid.
 pub fn layout_params(
@@ -31,16 +32,18 @@ pub fn layout_params(
     metrics: &CellMetrics,
     size: (u32, u32),
     scale: f32,
+    titlebar: f32,
 ) -> LayoutParams {
     let (width, height) = size;
     let pad_x = px(config.window.padding.x, scale);
     let pad_y = px(config.window.padding.y, scale);
+    let top = pad_y + px(titlebar, scale);
     LayoutParams {
         area: meltty_mux::Rect::new(
             pad_x as i32,
-            pad_y as i32,
+            top as i32,
             width.saturating_sub(2 * pad_x),
-            height.saturating_sub(2 * pad_y),
+            height.saturating_sub(top + pad_y),
         ),
         divider: px(config.panes.divider_width, scale),
         min_pane: Size::new(metrics.cell_width * 2, metrics.cell_height),
@@ -258,6 +261,32 @@ mod tests {
             cell: Some(Size::new(10, 20)),
             ..LayoutParams::new(meltty_mux::Rect::new(0, 0, 1000, 1000))
         }
+    }
+
+    #[test]
+    fn padding_and_title_bar_inset_the_panes() {
+        let metrics = CellMetrics {
+            cell_width: 10,
+            cell_height: 20,
+            baseline: 15,
+            underline_position: 17,
+            underline_thickness: 1,
+            strikeout_position: 10,
+            strikeout_thickness: 1,
+            box_thickness: 1,
+            font_size: 16.0,
+            ascent: 14.0,
+            descent: 4.0,
+            advance: 10.0,
+        };
+        let mut config = Config::default();
+        config.window.padding.x = 5.0;
+        config.window.padding.y = 4.0;
+        let p = layout_params(&config, &metrics, (1000, 800), 2.0, 0.0);
+        assert_eq!(p.area, meltty_mux::Rect::new(10, 8, 980, 784));
+        let p = layout_params(&config, &metrics, (1000, 800), 2.0, 28.0);
+        assert_eq!(p.area, meltty_mux::Rect::new(10, 64, 980, 728));
+        assert_eq!(p.cell, Some(Size::new(10, 20)));
     }
 
     fn spawned(outcome: Outcome) -> PaneId {

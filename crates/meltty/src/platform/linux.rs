@@ -20,6 +20,11 @@ pub fn window_attributes(attributes: WindowAttributes, _config: &Config) -> Wind
     WindowAttributesExtX11::with_name(attributes, APP_ID, APP_ID)
 }
 
+/// Linux title bars are never over the content.
+pub fn titlebar_inset(_config: &Config) -> f32 {
+    0.0
+}
+
 /// Apply settings that can change while the window is open.
 pub fn configure_window(_window: &Window, _config: &Config) {}
 

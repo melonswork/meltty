@@ -145,6 +145,11 @@ pub struct TermWindow {
     sync_deadline: Option<Instant>,
     /// The terminals must be resized to the layout before drawing.
     layout_dirty: bool,
+    /// The transparent title bar over the content, logical points (0 for
+    /// other decorations).
+    titlebar: f32,
+    /// The window is fullscreen (where title bars hide).
+    fullscreen: bool,
     title: String,
     ime_area: Option<(i32, i32)>,
     /// Scratch buffer for encoded input.
@@ -180,10 +185,12 @@ impl TermWindow {
             .font_index
             .get_or_insert_with(|| fonts.index().clone());
         let transparent = config.window.opacity < 1.0;
+        let titlebar = platform::titlebar_inset(config);
         let mut attributes = Window::default_attributes()
             .with_title(DEFAULT_TITLE)
-            .with_inner_size(initial_size(config, &fonts))
+            .with_inner_size(initial_size(config, &fonts, titlebar))
             .with_transparent(transparent)
+            .with_blur(config.window.blur && transparent)
             .with_decorations(config.window.decorations != Decorations::None);
         attributes = match config.window.startup_mode {
             StartupMode::Windowed => attributes,
@@ -200,7 +207,7 @@ impl TermWindow {
         );
         // Placed on a display with another scale than the guess.
         if fonts.set_scale_factor(window.scale_factor() as f32) {
-            let _ = window.request_inner_size(initial_size(config, &fonts));
+            let _ = window.request_inner_size(initial_size(config, &fonts, titlebar));
         }
         let inner = window.inner_size();
         let surface_options = SurfaceOptions {
@@ -251,6 +258,8 @@ impl TermWindow {
             pointer: Pointer::default(),
             sync_deadline: None,
             layout_dirty: false,
+            titlebar,
+            fullscreen: false,
             title: DEFAULT_TITLE.to_owned(),
             ime_area: None,
             input: Vec::new(),
@@ -299,11 +308,13 @@ impl TermWindow {
     // --- layout ---
 
     fn layout_params(&self, config: &Config) -> LayoutParams {
+        let titlebar = if self.fullscreen { 0.0 } else { self.titlebar };
         layout::layout_params(
             config,
             self.fonts.metrics(),
             self.surface.size(),
             self.fonts.system().scale_factor(),
+            titlebar,
         )
     }
 
@@ -473,6 +484,8 @@ impl TermWindow {
             WindowEvent::CloseRequested => return Some(Request::CloseWindow),
             WindowEvent::Resized(size) => {
                 self.surface.resize(size.width, size.height);
+                // Entering and leaving fullscreen always resizes.
+                self.fullscreen = self.window.fullscreen().is_some();
                 self.relayout();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -850,15 +863,18 @@ impl TermWindow {
     }
 }
 
-/// The inner size for `window.columns × window.lines` cells plus padding.
-fn initial_size(config: &Config, fonts: &Fonts) -> PhysicalSize<u32> {
+/// The inner size for `window.columns × window.lines` cells plus padding
+/// and a transparent title bar.
+fn initial_size(config: &Config, fonts: &Fonts, titlebar: f32) -> PhysicalSize<u32> {
     let m = fonts.metrics();
     let scale = fonts.system().scale_factor();
     let cols = u32::from(config.window.columns.max(2));
     let rows = u32::from(config.window.lines.max(1));
     PhysicalSize::new(
         cols * m.cell_width + 2 * layout::px(config.window.padding.x, scale),
-        rows * m.cell_height + 2 * layout::px(config.window.padding.y, scale),
+        rows * m.cell_height
+            + 2 * layout::px(config.window.padding.y, scale)
+            + layout::px(titlebar, scale),
     )
 }
 

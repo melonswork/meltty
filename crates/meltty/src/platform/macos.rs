@@ -22,6 +22,19 @@ pub fn window_attributes(attributes: WindowAttributes, config: &Config) -> Windo
     }
 }
 
+/// Height of the title bar a transparent one leaves over the content, in
+/// logical points: the panes start below it, out of the window buttons'
+/// way. Zero for other decorations.
+pub fn titlebar_inset(config: &Config) -> f32 {
+    match config.window.decorations {
+        Decorations::Transparent => TITLEBAR_HEIGHT,
+        Decorations::Full | Decorations::None => 0.0,
+    }
+}
+
+/// The standard title bar height of macOS 11 and later.
+const TITLEBAR_HEIGHT: f32 = 28.0;
+
 /// Apply settings that can change while the window is open.
 pub fn configure_window(window: &Window, config: &Config) {
     window.set_option_as_alt(option_as_alt(config));

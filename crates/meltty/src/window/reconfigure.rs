@@ -54,8 +54,13 @@ impl TermWindow {
             });
         }
         if changes.decorations {
-            self.window
-                .set_decorations(config.window.decorations != Decorations::None);
+            let decorated = config.window.decorations != Decorations::None;
+            if decorated != (old.window.decorations != Decorations::None) {
+                // winit's switch leaves a plain title bar or none: the
+                // content is no longer under a transparent one.
+                self.window.set_decorations(decorated);
+                self.titlebar = 0.0;
+            }
             if (old.window.decorations == Decorations::Transparent)
                 != (config.window.decorations == Decorations::Transparent)
             {
