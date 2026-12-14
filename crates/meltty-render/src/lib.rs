@@ -7,7 +7,10 @@
 //! - [`Renderer`] is the GPU context shared by all windows: instance,
 //!   adapter, device, queue and pipelines. Create one per process.
 //! - [`Scene`] is plain data, rebuilt (and reused) every frame: a clear
-//!   colour and clipped [`Layer`]s of quads.
+//!   colour and clipped [`Layer`]s of quads and glyphs.
+//! - Glyph bitmaps are cached in a texture atlas under keys the caller
+//!   chooses ([`Renderer::glyph`]); the scene refers to them by the
+//!   returned [`AtlasGlyph`] handles.
 //!
 //! Colours are sRGB-encoded and blended in gamma space on a non-sRGB
 //! target, like native text rendering.
@@ -16,15 +19,18 @@
 
 #![warn(missing_docs)]
 
+mod atlas;
 mod color;
 mod error;
 mod frame;
 mod geom;
+mod hash;
 mod offscreen;
 mod pipelines;
 mod renderer;
 pub mod scene;
 
+pub use atlas::{AtlasGlyph, AtlasOptions, AtlasReset, AtlasStats, GlyphBitmap, GlyphFormat};
 pub use color::{Color, unpremultiply_rgba8};
 pub use error::RenderError;
 pub use geom::{ClipRect, Rect};

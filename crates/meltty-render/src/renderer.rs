@@ -4,6 +4,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::atlas::{AtlasGlyph, AtlasOptions, AtlasReset, AtlasStats, GlyphAtlas, GlyphBitmap};
 use crate::frame::{EncodeContext, FrameResources, TargetView, encode_frame};
 use crate::offscreen::OffscreenTarget;
 use crate::pipelines::{Globals, Pipelines, SharedLayouts};
@@ -31,6 +32,8 @@ pub struct RendererOptions {
     /// macOS, Vulkan on Linux) with a fallback to OpenGL ES if it finds no
     /// adapter. The `WGPU_BACKEND` environment variable overrides both.
     pub backends: Option<wgpu::Backends>,
+    /// Glyph atlas size limits.
+    pub atlas: AtlasOptions,
     display: Option<DisplayHook>,
 }
 
@@ -55,6 +58,7 @@ impl fmt::Debug for RendererOptions {
         f.debug_struct("RendererOptions")
             .field("gpu", &self.gpu)
             .field("backends", &self.backends)
+            .field("atlas", &self.atlas)
             .field("display", &self.display.is_some())
             .finish()
     }
@@ -66,6 +70,9 @@ impl fmt::Debug for RendererOptions {
 pub enum FrameStatus {
     /// The frame was drawn.
     Drawn,
+    /// The frame was drawn without its glyphs: the scene holds glyphs from
+    /// before a glyph atlas reset. Build the scene again and draw it.
+    StaleGlyphs,
 }
 
 /// Error and device-loss reports from wgpu callbacks.
@@ -90,6 +97,7 @@ pub struct Renderer {
     /// Pipelines per target format, created when a target of a new format
     /// is created.
     pipelines: Vec<(wgpu::TextureFormat, Pipelines)>,
+    atlas: GlyphAtlas,
     health: Arc<DeviceHealth>,
 }
 
@@ -155,7 +163,7 @@ impl Renderer {
                 }));
             match adapter {
                 Ok(adapter) => {
-                    let renderer = Renderer::with_adapter(adapter)?;
+                    let renderer = Renderer::with_adapter(adapter, options)?;
                     return Ok((renderer, surface));
                 }
                 Err(e) => {
@@ -170,7 +178,10 @@ impl Renderer {
         Err(RenderError::NoAdapter(failures.join("; ")))
     }
 
-    fn with_adapter(adapter: wgpu::Adapter) -> Result<Renderer, RenderError> {
+    fn with_adapter(
+        adapter: wgpu::Adapter,
+        options: &RendererOptions,
+    ) -> Result<Renderer, RenderError> {
         let info = adapter.get_info();
         log::info!(
             "GPU adapter: {} ({:?}, {:?})",
@@ -209,12 +220,19 @@ impl Renderer {
         }
 
         let layouts = SharedLayouts::new(&device);
+        let atlas = GlyphAtlas::new(
+            &device,
+            &layouts.atlas,
+            &layouts.linear_sampler,
+            &options.atlas,
+        );
         Ok(Renderer {
             adapter,
             device,
             queue,
             layouts,
             pipelines: Vec::new(),
+            atlas,
             health,
         })
     }
@@ -258,6 +276,39 @@ impl Renderer {
         self.health.lost.load(Ordering::Relaxed)
     }
 
+    /// The glyph cached under `key`, rasterized with `rasterize` and
+    /// uploaded to the glyph atlas the first time the key is seen.
+    ///
+    /// Keys are the caller's: anything that identifies a bitmap (font face,
+    /// glyph id, size, subpixel offset, style). The closure is called at most
+    /// once per key; `None` from it, an empty bitmap, or one that cannot be
+    /// stored (bigger than the atlas limit, too little data) is remembered
+    /// as "nothing to draw" and returned as `Ok(None)`.
+    ///
+    /// When the atlas is full at its size limit it is reset and this returns
+    /// [`AtlasReset`]: discard the scene being built and build it again.
+    /// The lookup costs one hash map probe; nothing is allocated unless the
+    /// glyph is new.
+    pub fn glyph<'a>(
+        &mut self,
+        key: u64,
+        rasterize: impl FnOnce() -> Option<GlyphBitmap<'a>>,
+    ) -> Result<Option<AtlasGlyph>, AtlasReset> {
+        self.atlas
+            .get_or_insert(&self.device, &self.queue, key, rasterize)
+    }
+
+    /// Forgets every cached glyph, for example after a font or font size
+    /// change. All [`AtlasGlyph`]s become invalid; the textures are kept.
+    pub fn clear_glyphs(&mut self) {
+        self.atlas.clear();
+    }
+
+    /// Sizes and occupancy of the glyph atlas.
+    pub fn atlas_stats(&self) -> AtlasStats {
+        self.atlas.stats()
+    }
+
     /// Creates the pipelines for `format` unless they exist.
     pub(crate) fn prepare_format(&mut self, format: wgpu::TextureFormat) {
         if !self.pipelines.iter().any(|(f, _)| *f == format) {
@@ -288,6 +339,7 @@ impl Renderer {
             .find(|(f, _)| *f == format)
             .map(|(_, p)| p)
             .expect("prepare_format just created the pipelines");
+        let glyphs_valid = scene.glyphs_valid_for(self.atlas.generation());
         let cx = EncodeContext {
             device: &self.device,
             queue: &self.queue,
@@ -297,10 +349,18 @@ impl Renderer {
                 text_gamma: 1.0,
                 text_contrast: 1.0,
             },
+            atlas: self.atlas.bind_group(),
+            glyphs_valid,
         };
         let commands = encode_frame(&cx, frame, target, scene);
         self.queue.submit([commands]);
-        Ok(FrameStatus::Drawn)
+        self.atlas.end_frame();
+        if glyphs_valid {
+            Ok(FrameStatus::Drawn)
+        } else {
+            log::debug!("scene holds glyphs from before an atlas reset, drawn without them");
+            Ok(FrameStatus::StaleGlyphs)
+        }
     }
 
     /// Draws `scene` into an offscreen target. Read the result with

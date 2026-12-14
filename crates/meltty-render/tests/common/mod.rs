@@ -2,7 +2,9 @@
 
 #![allow(dead_code)]
 
-use meltty_render::{OffscreenTarget, RenderError, Renderer, RendererOptions, RgbaImage, Scene};
+use meltty_render::{
+    FrameStatus, OffscreenTarget, RenderError, Renderer, RendererOptions, RgbaImage, Scene,
+};
 
 /// A headless renderer, or `None` (with a note on stderr) on machines
 /// without a GPU adapter, so tests skip instead of failing there.
@@ -34,8 +36,18 @@ pub fn render_into(
     target: &mut OffscreenTarget,
     scene: &Scene,
 ) -> RgbaImage {
+    let (status, image) = render_with_status(renderer, target, scene);
+    assert_eq!(status, FrameStatus::Drawn);
+    image
+}
+
+/// Renders `scene` into `target`, reads it back and returns the status too.
+pub fn render_with_status(
+    renderer: &mut Renderer,
+    target: &mut OffscreenTarget,
+    scene: &Scene,
+) -> (FrameStatus, RgbaImage) {
     let status = renderer.render_offscreen(target, scene).expect("render");
-    assert_eq!(status, meltty_render::FrameStatus::Drawn);
     let image = renderer.read_pixels(target).expect("readback");
     assert_eq!(
         renderer.error_count(),
@@ -43,7 +55,15 @@ pub fn render_into(
         "wgpu reported errors, last: {:?}",
         renderer.last_error()
     );
-    image
+    (status, image)
+}
+
+/// `fg` blended over `bg` with coverage `a` (0..=255), in gamma space, the
+/// way the renderer blends.
+pub fn blend(fg: [u8; 3], bg: [u8; 3], a: u8) -> [u8; 4] {
+    let a = f32::from(a) / 255.0;
+    let mix = |f: u8, b: u8| (f32::from(f) * a + f32::from(b) * (1.0 - a)).round() as u8;
+    [mix(fg[0], bg[0]), mix(fg[1], bg[1]), mix(fg[2], bg[2]), 255]
 }
 
 /// Asserts that a pixel matches within `tolerance` per channel.

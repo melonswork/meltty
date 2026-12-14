@@ -1,7 +1,7 @@
 //! Per-target GPU resources and frame encoding.
 
-use crate::pipelines::{Globals, Pipelines, RECT_SLOT, SharedLayouts};
-use crate::scene::{LayerRanges, RectInstance, Scene};
+use crate::pipelines::{GLYPH_SLOT, Globals, Pipelines, RECT_SLOT, SharedLayouts};
+use crate::scene::{GlyphInstance, LayerRanges, RectInstance, Scene};
 use crate::{ClipRect, Color};
 
 /// Smallest instance buffer, in bytes.
@@ -82,6 +82,7 @@ pub(crate) struct FrameResources {
     globals_bind_group: wgpu::BindGroup,
     last_globals: Option<Globals>,
     rects: InstanceBuffer,
+    glyphs: InstanceBuffer,
 }
 
 impl FrameResources {
@@ -105,6 +106,7 @@ impl FrameResources {
             globals_bind_group,
             last_globals: None,
             rects: InstanceBuffer::new(device, "meltty rects"),
+            glyphs: InstanceBuffer::new(device, "meltty glyphs"),
         }
     }
 }
@@ -125,6 +127,10 @@ pub(crate) struct EncodeContext<'a> {
     pub(crate) queue: &'a wgpu::Queue,
     pub(crate) pipelines: &'a Pipelines,
     pub(crate) globals: Globals,
+    pub(crate) atlas: &'a wgpu::BindGroup,
+    /// Whether the scene's glyphs are from the current atlas generation;
+    /// stale glyphs are not drawn.
+    pub(crate) glyphs_valid: bool,
 }
 
 /// The clear colour for a target: premultiplied when the target keeps
@@ -169,6 +175,15 @@ pub(crate) fn encode_frame(
     );
     let rect_count = (rect_bytes / size_of::<RectInstance>() as u64) as u32;
     let overlay_base = backgrounds.len() as u32;
+    let glyph_count = if cx.glyphs_valid && !scene.glyphs().is_empty() {
+        let bytes =
+            frame
+                .glyphs
+                .write(cx.device, cx.queue, &[bytemuck::cast_slice(scene.glyphs())]);
+        (bytes / size_of::<GlyphInstance>() as u64) as u32
+    } else {
+        0
+    };
 
     let mut encoder = cx
         .device
@@ -194,11 +209,14 @@ pub(crate) fn encode_frame(
         });
         pass.set_bind_group(0, &frame.globals_bind_group, &[]);
         pass.set_vertex_buffer(RECT_SLOT, frame.rects.buffer().slice(..));
+        pass.set_vertex_buffer(GLYPH_SLOT, frame.glyphs.buffer().slice(..));
         let mut draw = PassState {
             pass,
             pipelines: cx.pipelines,
+            atlas: cx.atlas,
             bound: Bound::Nothing,
             rect_count,
+            glyph_count,
         };
         for layer in scene.layer_ranges() {
             draw.layer(&layer, overlay_base, target);
@@ -212,14 +230,18 @@ pub(crate) fn encode_frame(
 enum Bound {
     Nothing,
     Rect,
+    Glyph,
 }
 
 struct PassState<'p> {
     pass: wgpu::RenderPass<'p>,
     pipelines: &'p Pipelines,
+    atlas: &'p wgpu::BindGroup,
     bound: Bound,
     /// Rect instances actually uploaded (may be fewer than in the scene).
     rect_count: u32,
+    /// Glyph instances uploaded: none if they are stale.
+    glyph_count: u32,
 }
 
 impl PassState<'_> {
@@ -235,7 +257,21 @@ impl PassState<'_> {
         self.pass
             .set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
         self.rects(layer.backgrounds.clone());
+        self.glyphs(layer.glyphs.clone());
         self.rects(overlay_base + layer.overlays.start..overlay_base + layer.overlays.end);
+    }
+
+    fn glyphs(&mut self, range: std::ops::Range<u32>) {
+        let range = range.start.min(self.glyph_count)..range.end.min(self.glyph_count);
+        if range.is_empty() {
+            return;
+        }
+        if self.bound != Bound::Glyph {
+            self.pass.set_pipeline(&self.pipelines.glyph);
+            self.pass.set_bind_group(1, self.atlas, &[]);
+            self.bound = Bound::Glyph;
+        }
+        self.pass.draw(0..4, range);
     }
 
     fn rects(&mut self, range: std::ops::Range<u32>) {
