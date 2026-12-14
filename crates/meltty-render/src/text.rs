@@ -1,23 +1,22 @@
 //! How glyph coverage masks are turned into opacity.
-//!
-//! The renderer blends in gamma space, like native text rendering: a pixel
-//! half covered by a glyph gets the average of the *encoded* text and
-//! background values. That makes dark text on a light background look like
-//! native macOS text, but light text on a dark background looks thinner
-//! than it should (linear-light blending would make it brighter), and
-//! rasterizers without stem darkening look lighter than Core Text overall.
-//!
-//! Two adjustments, both applied to the coverage `a` of mask glyphs and
-//! both keeping `a = 0` and `a = 1` unchanged, compensate (the same idea as
-//! kitty's `text_composition_strategy` and DirectWrite's enhanced contrast):
-//!
-//! - **gamma** brightens edges of light text: `a' = mix(a, a^(1/gamma), L)`
-//!   where `L` is the luminance of the text colour, so white text gets the
-//!   full correction and black text none;
-//! - **contrast** thickens all text: `a' = a·(1 + k) / (1 + a·k)`.
 
-/// Text weight adjustments for coverage masks. See the [module
-/// docs](self).
+/// Text weight adjustments for coverage masks.
+///
+/// The renderer blends in gamma space, like native text rendering: a pixel
+/// half covered by a glyph gets the average of the *encoded* text and
+/// background values. That makes dark text on a light background look like
+/// native macOS text, but light text on a dark background looks thinner
+/// than it should (linear-light blending would make it brighter), and
+/// rasterizers without stem darkening look lighter than Core Text overall.
+///
+/// Two adjustments, both applied to the coverage `a` of mask glyphs and
+/// both keeping `a = 0` and `a = 1` unchanged, compensate (the same idea as
+/// kitty's `text_composition_strategy` and DirectWrite's enhanced contrast):
+///
+/// - **gamma** brightens edges of light text: `a' = mix(a, a^(1/gamma), L)`
+///   where `L` is the luminance of the text colour, so white text gets the
+///   full correction and black text none;
+/// - **contrast** thickens all text: `a' = a·(1 + k) / (1 + a·k)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextRendering {
     /// Edge brightening for light text. `1.0` turns it off; `2.2`
