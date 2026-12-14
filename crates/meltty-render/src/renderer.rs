@@ -415,11 +415,16 @@ impl Renderer {
         self.text
     }
 
-    /// Creates the pipelines for `format` unless they exist.
-    pub(crate) fn prepare_format(&mut self, format: wgpu::TextureFormat) {
-        if !self.pipelines.iter().any(|(f, _)| *f == format) {
-            let pipelines = self.layouts.create_pipelines(&self.device, format);
-            self.pipelines.push((format, pipelines));
+    /// Creates the pipelines for `format` unless they exist. Returns their
+    /// index in `self.pipelines`.
+    pub(crate) fn prepare_format(&mut self, format: wgpu::TextureFormat) -> usize {
+        match self.pipelines.iter().position(|(f, _)| *f == format) {
+            Some(index) => index,
+            None => {
+                let pipelines = self.layouts.create_pipelines(&self.device, format);
+                self.pipelines.push((format, pipelines));
+                self.pipelines.len() - 1
+            }
         }
     }
 
@@ -438,13 +443,8 @@ impl Renderer {
         if self.is_device_lost() {
             return Err(RenderError::DeviceLost);
         }
-        self.prepare_format(format);
-        let pipelines = self
-            .pipelines
-            .iter()
-            .find(|(f, _)| *f == format)
-            .map(|(_, p)| p)
-            .expect("prepare_format just created the pipelines");
+        let index = self.prepare_format(format);
+        let pipelines = &self.pipelines[index].1;
         let glyphs_valid = scene.glyphs_valid_for(self.atlas.generation());
         let cx = EncodeContext {
             device: &self.device,
