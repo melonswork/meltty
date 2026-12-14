@@ -6,9 +6,20 @@ use std::process::Command;
 use meltty_config::Config;
 use meltty_config::schema::{Decorations, OptionAsAlt as ConfigOptionAsAlt};
 use winit::event::Modifiers;
+use winit::event_loop::EventLoopBuilder;
 use winit::keyboard::ModifiersKeyState;
-use winit::platform::macos::{OptionAsAlt, WindowAttributesExtMacOS, WindowExtMacOS};
+use winit::platform::macos::{
+    EventLoopBuilderExtMacOS, OptionAsAlt, WindowAttributesExtMacOS, WindowExtMacOS,
+};
 use winit::window::{Window, WindowAttributes};
+
+/// Event loop settings. `background`: do not activate the app when it
+/// starts (scripted debug runs leave the keyboard focus where it is).
+pub fn event_loop<T>(builder: &mut EventLoopBuilder<T>, background: bool) {
+    if background {
+        builder.with_activate_ignoring_other_apps(false);
+    }
+}
 
 /// Window attributes for the configuration.
 pub fn window_attributes(attributes: WindowAttributes, config: &Config) -> WindowAttributes {

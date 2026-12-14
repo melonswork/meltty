@@ -80,6 +80,11 @@ impl Script {
         }
     }
 
+    /// Whether there are no steps (no script).
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
     /// When the next step is due, while running.
     pub fn deadline(&self) -> Option<Instant> {
         self.next

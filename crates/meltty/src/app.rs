@@ -99,6 +99,9 @@ pub struct Shared {
     pub clipboard: Clipboard,
     /// Where to write every drawn frame as PNG (`MELTTY_DEBUG_FRAME_PNG`).
     pub debug_frame: Option<PathBuf>,
+    /// Windows open without taking the keyboard focus (scripted runs, so
+    /// typing in other apps does not land in them).
+    pub background: bool,
     proxy: EventLoopProxy<UserEvent>,
 }
 
@@ -135,7 +138,11 @@ pub struct App {
 /// The configuration is loaded here, after the config watcher started, so
 /// an edit made during startup is not missed.
 pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
+    let script = debug_script();
+    let background = !script.is_empty();
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    platform::event_loop(&mut builder, background);
+    let event_loop = builder.build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let path = meltty_config::config_path(cli.config.as_deref());
     let watcher = path.as_ref().and_then(|path| {
@@ -171,11 +178,12 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             font_index: None,
             clipboard: Clipboard::new(),
             debug_frame,
+            background,
             proxy: event_loop.create_proxy(),
         },
         windows: HashMap::new(),
         active_window: None,
-        script: debug_script(),
+        script,
         first_launch: Some(launch),
         started,
         first_frame: false,

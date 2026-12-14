@@ -191,6 +191,7 @@ impl TermWindow {
             .with_inner_size(initial_size(config, &fonts, titlebar))
             .with_transparent(transparent)
             .with_blur(config.window.blur && transparent)
+            .with_active(!shared.background)
             .with_decorations(config.window.decorations != Decorations::None);
         attributes = match config.window.startup_mode {
             StartupMode::Windowed => attributes,

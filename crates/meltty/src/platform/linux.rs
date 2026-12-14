@@ -7,12 +7,16 @@ use std::process::Command;
 use arboard::{GetExtLinux, LinuxClipboardKind, SetExtLinux};
 use meltty_config::Config;
 use winit::event::Modifiers;
+use winit::event_loop::EventLoopBuilder;
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::platform::x11::WindowAttributesExtX11;
 use winit::window::{Window, WindowAttributes};
 
 /// The application id (Wayland) and WM_CLASS (X11).
 const APP_ID: &str = "meltty";
+
+/// Event loop settings (nothing to set on Linux).
+pub fn event_loop<T>(_builder: &mut EventLoopBuilder<T>, _background: bool) {}
 
 /// Window attributes for the configuration.
 pub fn window_attributes(attributes: WindowAttributes, _config: &Config) -> WindowAttributes {
