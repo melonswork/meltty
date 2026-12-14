@@ -6,6 +6,8 @@
 pub mod action;
 pub mod color;
 pub mod keybindings;
+mod keys;
+pub mod load;
 pub mod path;
 pub mod platform;
 pub mod schema;
@@ -15,6 +17,9 @@ mod util;
 pub use action::Action;
 pub use color::{ParseColorError, Rgb};
 pub use keybindings::{Binding, Keybindings, default_bindings, format_combo};
+pub use load::{
+    ConfigError, Diagnostic, LoadedConfig, Location, Severity, load, load_for, parse, parse_for,
+};
 pub use path::{config_path, default_config_path};
 pub use platform::Platform;
 pub use schema::{
