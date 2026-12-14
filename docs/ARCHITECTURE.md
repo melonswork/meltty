@@ -172,6 +172,11 @@ main thread ── winit event loop (App)
   one pane, Terminator's "toggle zoom"), equalize, broadcast input.
 - New panes/tabs start in the focused pane's working directory (OSC 7, else
   the foreground process's cwd).
+- Pane ids are always allocated by the caller (the binary). Closing the
+  active tab returns to the previously active tab (like kitty). Broadcast
+  input is per-tab state (`Tab::input_panes`).
+- `meltty-pty` talks to the OS through `libc` directly rather than
+  `portable-pty` (reasons in `crates/meltty-pty/src/lib.rs`).
 
 ## Protocol support matrix
 
