@@ -970,6 +970,8 @@ dependencies = [
  "log",
  "meltty-input",
  "meltty-vt",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

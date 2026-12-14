@@ -1,0 +1,285 @@
+//! Colours: what a cell refers to ([`Color`]) and the palette that turns
+//! references into RGB ([`Palette`]).
+
+use std::fmt;
+
+/// A 24-bit RGB colour.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Rgb {
+    /// Red.
+    pub r: u8,
+    /// Green.
+    pub g: u8,
+    /// Blue.
+    pub b: u8,
+}
+
+impl Rgb {
+    /// A colour from its components.
+    pub const fn new(r: u8, g: u8, b: u8) -> Rgb {
+        Rgb { r, g, b }
+    }
+
+    /// A colour from `0xRRGGBB`.
+    pub const fn from_hex(hex: u32) -> Rgb {
+        Rgb {
+            r: (hex >> 16) as u8,
+            g: (hex >> 8) as u8,
+            b: hex as u8,
+        }
+    }
+
+    /// Linear interpolation towards `other`: `t = 0` is `self`, `t = 1` is
+    /// `other`.
+    pub fn mix(self, other: Rgb, t: f32) -> Rgb {
+        let t = t.clamp(0.0, 1.0);
+        let lerp = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+        Rgb {
+            r: lerp(self.r, other.r),
+            g: lerp(self.g, other.g),
+            b: lerp(self.b, other.b),
+        }
+    }
+}
+
+impl fmt::Debug for Rgb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+    }
+}
+
+/// The 16 ANSI colours, as set by SGR 30–37, 40–47, 90–97 and 100–107.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+#[allow(missing_docs)]
+pub enum NamedColor {
+    Black = 0,
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+    White,
+    BrightBlack,
+    BrightRed,
+    BrightGreen,
+    BrightYellow,
+    BrightBlue,
+    BrightMagenta,
+    BrightCyan,
+    BrightWhite,
+}
+
+impl NamedColor {
+    const ALL: [NamedColor; 16] = [
+        NamedColor::Black,
+        NamedColor::Red,
+        NamedColor::Green,
+        NamedColor::Yellow,
+        NamedColor::Blue,
+        NamedColor::Magenta,
+        NamedColor::Cyan,
+        NamedColor::White,
+        NamedColor::BrightBlack,
+        NamedColor::BrightRed,
+        NamedColor::BrightGreen,
+        NamedColor::BrightYellow,
+        NamedColor::BrightBlue,
+        NamedColor::BrightMagenta,
+        NamedColor::BrightCyan,
+        NamedColor::BrightWhite,
+    ];
+
+    /// Palette index (0–15).
+    pub const fn index(self) -> u8 {
+        self as u8
+    }
+
+    /// The colour with palette index `index`, if it is below 16.
+    pub fn from_index(index: u8) -> Option<NamedColor> {
+        NamedColor::ALL.get(usize::from(index)).copied()
+    }
+}
+
+/// A cell's colour reference: resolved to RGB through a [`Palette`] at
+/// render time, so palette changes recolour existing text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Color {
+    /// The default foreground or background (SGR 39/49).
+    #[default]
+    Default,
+    /// One of the 16 ANSI colours.
+    Named(NamedColor),
+    /// A 256-colour palette index (`38;5;n`).
+    Indexed(u8),
+    /// Direct colour (`38;2;r;g;b`).
+    Rgb(Rgb),
+}
+
+/// The colours a terminal draws with: 256 indexed colours plus the
+/// default foreground, background and cursor colours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Palette {
+    /// Indexed colours. 0–15 are the ANSI colours; 16–255 are usually the
+    /// standard 6×6×6 cube and grey ramp ([`Palette::standard_color`]).
+    pub colors: [Rgb; 256],
+    /// Default foreground.
+    pub foreground: Rgb,
+    /// Default background.
+    pub background: Rgb,
+    /// Cursor colour; `None` draws the cursor in the foreground colour of
+    /// the cell under it.
+    pub cursor: Option<Rgb>,
+    /// Colour of the text under a block cursor; `None` uses the background
+    /// colour of the cell.
+    pub cursor_text: Option<Rgb>,
+}
+
+/// meltty's default 16 colours (dark theme).
+const DEFAULT_BASE16: [u32; 16] = [
+    0x181818, 0xac4242, 0x90a959, 0xf4bf75, 0x6a9fb5, 0xaa759f, 0x75b5aa, 0xd8d8d8, //
+    0x6b6b6b, 0xc55555, 0xaac474, 0xfeca88, 0x82b8c8, 0xc28cb8, 0x93d3c3, 0xf8f8f8,
+];
+const DEFAULT_FOREGROUND: Rgb = Rgb::from_hex(0xd8d8d8);
+const DEFAULT_BACKGROUND: Rgb = Rgb::from_hex(0x181818);
+
+impl Palette {
+    /// A palette from 16 base colours and default foreground/background;
+    /// indices 16–255 get the standard xterm values.
+    pub fn from_base16(base: [Rgb; 16], foreground: Rgb, background: Rgb) -> Palette {
+        let mut colors = [Rgb::default(); 256];
+        colors[..16].copy_from_slice(&base);
+        for (i, slot) in colors.iter_mut().enumerate().skip(16) {
+            *slot = Palette::standard_color(i as u8);
+        }
+        Palette {
+            colors,
+            foreground,
+            background,
+            cursor: None,
+            cursor_text: None,
+        }
+    }
+
+    /// The standard xterm value of indexed colour `index` for indices
+    /// 16–255: a 6×6×6 colour cube (levels 0, 95, 135, 175, 215, 255)
+    /// followed by a 24-step grey ramp (8, 18, …, 238). Indices below 16
+    /// return the xterm default ANSI colours.
+    pub fn standard_color(index: u8) -> Rgb {
+        const XTERM16: [u32; 16] = [
+            0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5,
+            0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
+        ];
+        match index {
+            0..=15 => Rgb::from_hex(XTERM16[usize::from(index)]),
+            16..=231 => {
+                let i = index - 16;
+                let level = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
+                Rgb::new(level(i / 36), level((i / 6) % 6), level(i % 6))
+            }
+            232..=255 => {
+                let v = 8 + (index - 232) * 10;
+                Rgb::new(v, v, v)
+            }
+        }
+    }
+
+    /// Indexed colour `index`.
+    pub fn color(&self, index: u8) -> Rgb {
+        self.colors[usize::from(index)]
+    }
+
+    /// Resolve `color` used as a foreground.
+    pub fn fg(&self, color: Color) -> Rgb {
+        self.resolve(color, self.foreground)
+    }
+
+    /// Resolve `color` used as a background.
+    pub fn bg(&self, color: Color) -> Rgb {
+        self.resolve(color, self.background)
+    }
+
+    /// Resolve `color`, with `default` for [`Color::Default`].
+    pub fn resolve(&self, color: Color, default: Rgb) -> Rgb {
+        match color {
+            Color::Default => default,
+            Color::Named(n) => self.colors[usize::from(n.index())],
+            Color::Indexed(i) => self.colors[usize::from(i)],
+            Color::Rgb(rgb) => rgb,
+        }
+    }
+}
+
+impl Default for Palette {
+    fn default() -> Palette {
+        Palette::from_base16(
+            DEFAULT_BASE16.map(Rgb::from_hex),
+            DEFAULT_FOREGROUND,
+            DEFAULT_BACKGROUND,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_is_four_bytes() {
+        assert_eq!(std::mem::size_of::<Color>(), 4);
+    }
+
+    #[test]
+    fn hex_roundtrip() {
+        assert_eq!(Rgb::from_hex(0x123456), Rgb::new(0x12, 0x34, 0x56));
+        assert_eq!(format!("{:?}", Rgb::new(1, 2, 255)), "#0102ff");
+    }
+
+    #[test]
+    fn standard_cube_and_greys() {
+        assert_eq!(Palette::standard_color(16), Rgb::new(0, 0, 0));
+        assert_eq!(Palette::standard_color(21), Rgb::new(0, 0, 255));
+        assert_eq!(Palette::standard_color(196), Rgb::new(255, 0, 0));
+        assert_eq!(Palette::standard_color(231), Rgb::new(255, 255, 255));
+        assert_eq!(Palette::standard_color(67), Rgb::new(95, 135, 175));
+        assert_eq!(Palette::standard_color(232), Rgb::new(8, 8, 8));
+        assert_eq!(Palette::standard_color(255), Rgb::new(238, 238, 238));
+    }
+
+    #[test]
+    fn from_base16_derives_the_rest() {
+        let base = [Rgb::new(1, 1, 1); 16];
+        let p = Palette::from_base16(base, Rgb::new(2, 2, 2), Rgb::new(3, 3, 3));
+        assert_eq!(p.color(15), Rgb::new(1, 1, 1));
+        assert_eq!(p.color(16), Palette::standard_color(16));
+        assert_eq!(p.color(255), Palette::standard_color(255));
+    }
+
+    #[test]
+    fn resolve() {
+        let p = Palette::default();
+        assert_eq!(p.fg(Color::Default), p.foreground);
+        assert_eq!(p.bg(Color::Default), p.background);
+        assert_eq!(p.fg(Color::Named(NamedColor::Red)), p.color(1));
+        assert_eq!(p.fg(Color::Indexed(200)), p.color(200));
+        assert_eq!(p.bg(Color::Rgb(Rgb::new(9, 8, 7))), Rgb::new(9, 8, 7));
+    }
+
+    #[test]
+    fn named_index_roundtrip() {
+        for i in 0..16 {
+            assert_eq!(NamedColor::from_index(i).map(NamedColor::index), Some(i));
+        }
+        assert_eq!(NamedColor::from_index(16), None);
+    }
+
+    #[test]
+    fn mix() {
+        let a = Rgb::new(0, 0, 0);
+        let b = Rgb::new(200, 100, 50);
+        assert_eq!(a.mix(b, 0.0), a);
+        assert_eq!(a.mix(b, 1.0), b);
+        assert_eq!(a.mix(b, 0.5), Rgb::new(100, 50, 25));
+    }
+}
