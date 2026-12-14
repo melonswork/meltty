@@ -12,6 +12,19 @@ use crate::scene::RectInstance;
 /// uses its own slot so all instance buffers can be bound once per pass.
 pub(crate) const RECT_SLOT: u32 = 0;
 
+/// A shader's source with the shared prelude (globals, helpers) in front.
+macro_rules! shader_source {
+    ($file:literal) => {
+        concat!(
+            include_str!("shaders/common.wgsl"),
+            "\n",
+            include_str!(concat!("shaders/", $file))
+        )
+    };
+}
+
+const RECT_WGSL: &str = shader_source!("rect.wgsl");
+
 /// The uniform block shared by all shaders (`Globals` in the WGSL).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -62,7 +75,7 @@ impl SharedLayouts {
         });
         let rect_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("meltty rect.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/rect.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(RECT_WGSL.into()),
         });
         SharedLayouts {
             globals,
@@ -147,6 +160,7 @@ fn create_quad_pipeline(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use wgpu::naga;
 
     /// Parses and validates a shader on the CPU, so shader errors show up
@@ -164,6 +178,6 @@ mod tests {
 
     #[test]
     fn shaders_are_valid_wgsl() {
-        validate("rect.wgsl", include_str!("shaders/rect.wgsl"));
+        validate("rect.wgsl", RECT_WGSL);
     }
 }

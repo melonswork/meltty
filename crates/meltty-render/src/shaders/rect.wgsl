@@ -1,18 +1,7 @@
 // Quads: filled rectangles with optional SDF rounded corners and borders.
 //
 // One instance per quad, drawn as a 4-vertex triangle strip. Colours arrive
-// sRGB-encoded with straight alpha and are blended premultiplied in gamma
-// space (the target is not an sRGB format).
-
-struct Globals {
-    // Target size in physical pixels.
-    viewport: vec2<f32>,
-    // Text rendering parameters, used by the glyph shader.
-    text_gamma: f32,
-    text_contrast: f32,
-};
-
-@group(0) @binding(0) var<uniform> globals: Globals;
+// sRGB-encoded with straight alpha. Needs common.wgsl.
 
 struct QuadInput {
     // x, y, width, height in physical pixels.
@@ -36,18 +25,9 @@ struct VertexOutput {
     @location(4) @interpolate(flat) params: vec2<f32>,
 };
 
-fn to_clip(p: vec2<f32>) -> vec4<f32> {
-    return vec4<f32>(
-        p.x / globals.viewport.x * 2.0 - 1.0,
-        1.0 - p.y / globals.viewport.y * 2.0,
-        0.0,
-        1.0,
-    );
-}
-
 @vertex
 fn vs_main(@builtin(vertex_index) vertex: u32, quad: QuadInput) -> VertexOutput {
-    let corner = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u));
+    let corner = quad_corner(vertex);
     let half_size = quad.rect.zw * 0.5;
     let radius = min(quad.params.x, min(half_size.x, half_size.y));
     // Anti-aliased edges need a pixel of room around the shape; plain quads
