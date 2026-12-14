@@ -34,6 +34,61 @@ pub(crate) fn default_families() -> &'static [&'static str] {
     imp::DEFAULT_FAMILIES
 }
 
+/// Families with colour emoji, tried first for emoji presentation.
+pub(crate) fn emoji_families() -> &'static [&'static str] {
+    imp::EMOJI_FAMILIES
+}
+
+/// Symbol, CJK and wide-coverage families tried, in order, after the
+/// configured fallbacks. The CJK order follows the locale.
+pub(crate) fn fallback_families() -> Vec<&'static str> {
+    imp::fallback_families(cjk_locale())
+}
+
+/// Faces that claim to cover everything with placeholder glyphs and must
+/// never be picked by coverage.
+pub(crate) fn is_placeholder_family(family: &str) -> bool {
+    let name = family.trim_start_matches('.');
+    name.eq_ignore_ascii_case("LastResort") || name.eq_ignore_ascii_case("Last Resort")
+}
+
+/// Which regional Han glyph forms the user most likely wants.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CjkLocale {
+    SimplifiedChinese,
+    TraditionalChinese,
+    HongKong,
+    Japanese,
+    Korean,
+}
+
+/// The CJK preference from `LC_ALL`, `LC_CTYPE` or `LANG` (first set
+/// wins), defaulting to Simplified Chinese.
+pub(crate) fn cjk_locale() -> CjkLocale {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
+    cjk_locale_from(&locale)
+}
+
+fn cjk_locale_from(locale: &str) -> CjkLocale {
+    let locale = locale.to_ascii_lowercase();
+    if locale.starts_with("ja") {
+        CjkLocale::Japanese
+    } else if locale.starts_with("ko") {
+        CjkLocale::Korean
+    } else if locale.starts_with("zh_hk") || locale.starts_with("zh-hk") {
+        CjkLocale::HongKong
+    } else if locale.starts_with("zh_tw") || locale.starts_with("zh-tw") || locale.contains("hant")
+    {
+        CjkLocale::TraditionalChinese
+    } else {
+        CjkLocale::SimplifiedChinese
+    }
+}
+
 /// System font directories, scanned recursively.
 pub(crate) fn font_roots() -> Vec<PathBuf> {
     imp::font_roots()
@@ -87,6 +142,34 @@ mod tests {
     #[test]
     fn default_families_are_listed() {
         assert!(default_families().contains(&"JetBrains Mono"));
+    }
+
+    #[test]
+    fn fallback_lists_are_not_empty() {
+        assert!(!emoji_families().is_empty());
+        assert!(fallback_families().len() > 3);
+    }
+
+    #[test]
+    fn cjk_locale_parsing() {
+        assert_eq!(cjk_locale_from("ja_JP.UTF-8"), CjkLocale::Japanese);
+        assert_eq!(cjk_locale_from("ko_KR"), CjkLocale::Korean);
+        assert_eq!(
+            cjk_locale_from("zh_TW.UTF-8"),
+            CjkLocale::TraditionalChinese
+        );
+        assert_eq!(cjk_locale_from("zh-Hant"), CjkLocale::TraditionalChinese);
+        assert_eq!(cjk_locale_from("zh_HK"), CjkLocale::HongKong);
+        assert_eq!(cjk_locale_from("zh_CN.UTF-8"), CjkLocale::SimplifiedChinese);
+        assert_eq!(cjk_locale_from("pl_PL.UTF-8"), CjkLocale::SimplifiedChinese);
+        assert_eq!(cjk_locale_from(""), CjkLocale::SimplifiedChinese);
+    }
+
+    #[test]
+    fn last_resort_is_a_placeholder() {
+        assert!(is_placeholder_family("LastResort"));
+        assert!(is_placeholder_family(".LastResort"));
+        assert!(!is_placeholder_family("Menlo"));
     }
 
     #[test]

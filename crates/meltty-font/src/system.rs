@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::discovery::{DiscoveryOptions, FaceDescriptor, FontIndex};
 use crate::face::{DataCache, Face, FaceId, Variant};
+use crate::fallback::Fallback;
 use crate::metrics::CellMetrics;
 use crate::platform;
 use crate::spec::{FontSpec, Style};
@@ -34,31 +35,32 @@ pub struct StyleFace {
     pub variable: bool,
 }
 
+/// A `HashMap` with a fast, non-cryptographic hasher for the caches.
+pub(crate) type FastMap<K, V> = HashMap<K, V, foldhash::fast::RandomState>;
+
 /// Fonts, metrics, glyph lookup and rasterization for one display scale.
 ///
 /// Built from a [`FontSpec`]; changing the size (font zoom) or the scale
 /// factor (moving to another monitor) is cheap and keeps all faces.
 pub struct FontSystem {
-    index: Arc<FontIndex>,
-    spec: FontSpec,
-    scale_factor: f32,
-    metrics: CellMetrics,
-    data: DataCache,
-    faces: Vec<Face>,
+    pub(crate) index: Arc<FontIndex>,
+    pub(crate) spec: FontSpec,
+    pub(crate) scale_factor: f32,
+    pub(crate) metrics: CellMetrics,
+    pub(crate) data: DataCache,
+    pub(crate) faces: Vec<Face>,
     face_ids: HashMap<(PathBuf, u32, Variant), FaceId>,
     /// The face for each [`Style`], by [`Style::index`].
-    primary: [FaceId; 4],
+    pub(crate) primary: [FaceId; 4],
     /// Advance of the primary face used for the cell width, font units.
     primary_advance: f32,
+    pub(crate) fallback: Fallback,
 }
 
 impl std::fmt::Debug for FontSystem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FontSystem")
-            .field(
-                "family",
-                &self.faces[self.primary[0].0 as usize].desc.family,
-            )
+            .field("family", &self.face(self.primary[0]).desc.family)
             .field("size", &self.spec.size)
             .field("scale_factor", &self.scale_factor)
             .field("metrics", &self.metrics)
@@ -96,6 +98,7 @@ impl FontSystem {
             face_ids: HashMap::new(),
             primary: [FaceId(0); 4],
             primary_advance: 0.0,
+            fallback: Fallback::default(),
         };
         system.load_primary()?;
         Ok(system)
@@ -103,15 +106,21 @@ impl FontSystem {
 
     /// Applies a changed configuration (e.g. after a config reload),
     /// keeping already loaded faces. On error the previous fonts stay.
+    ///
+    /// Glyph positions and bitmaps may change: renderers should drop their
+    /// glyph caches afterwards.
     pub fn reconfigure(&mut self, spec: &FontSpec) -> Result<(), FontError> {
         let old_spec = std::mem::replace(&mut self.spec, spec.sanitized());
         let old_primary = self.primary;
+        let old_advance = self.primary_advance;
         if let Err(e) = self.load_primary() {
             self.spec = old_spec;
             self.primary = old_primary;
+            self.primary_advance = old_advance;
             self.update_metrics();
             return Err(e);
         }
+        self.fallback.reset();
         Ok(())
     }
 
@@ -185,12 +194,28 @@ impl FontSystem {
         }
     }
 
+    /// The file and names of a loaded face, e.g. for logging which fallback
+    /// font a glyph came from.
+    pub fn face_descriptor(&self, face: FaceId) -> Option<&FaceDescriptor> {
+        self.faces.get(face.index()).map(|f| &f.desc)
+    }
+
+    /// Whether a loaded face has colour glyphs (an emoji font).
+    pub fn is_color_face(&self, face: FaceId) -> bool {
+        self.faces.get(face.index()).is_some_and(Face::is_emoji)
+    }
+
     pub(crate) fn face(&self, id: FaceId) -> &Face {
-        &self.faces[id.0 as usize]
+        &self.faces[id.index()]
+    }
+
+    /// Scale from font units of `face` to pixels at the current size.
+    pub(crate) fn units_to_px(&self, face: FaceId) -> f32 {
+        self.pixel_size() / self.face(face).metrics.units_per_em.max(1.0)
     }
 
     fn update_metrics(&mut self) {
-        let face = &self.faces[self.primary[0].0 as usize];
+        let face = &self.faces[self.primary[0].index()];
         self.metrics = CellMetrics::compute(
             &face.metrics,
             self.primary_advance,
@@ -198,6 +223,7 @@ impl FontSystem {
             self.spec.line_height,
             self.spec.cell_width,
         );
+        self.fallback.size_changed();
     }
 
     /// Picks the regular face and derives the bold, italic and bold italic
@@ -245,7 +271,12 @@ impl FontSystem {
         // families; then anything at all.
         let score = |f: &fontdb::FaceInfo| {
             let hidden = f.families.first().is_none_or(|n| n.0.starts_with('.'));
+            let placeholder = f
+                .families
+                .first()
+                .is_some_and(|n| platform::is_placeholder_family(&n.0));
             (
+                placeholder,
                 !f.monospaced,
                 hidden,
                 f.style != fontdb::Style::Normal,
@@ -260,34 +291,39 @@ impl FontSystem {
     /// the regular family, with whatever bold/italic the face lacks
     /// produced by a variable axis or synthesized.
     fn load_style(&mut self, style: Style, regular_family: &str, regular: FaceId) -> FaceId {
-        let weight = if style.is_bold() { BOLD_WEIGHT } else { 400 };
-        let mut found = None;
-        if let Some(family) = self.spec.family_for(style) {
-            found = self.index.query(family, weight, style.is_italic()).cloned();
-            if found.is_none() && self.spec.family.as_deref() != Some(family) {
+        if let Some(family) = self.spec.family_for(style).map(str::to_owned) {
+            if let Some(id) = self.load_family(&family, style) {
+                return id;
+            }
+            if self.spec.family.as_deref() != Some(family.as_str()) {
                 log::warn!("font: {style} family {family:?} is not installed");
             }
         }
-        let info = found.or_else(|| {
-            self.index
-                .query(regular_family, weight, style.is_italic())
-                .cloned()
-        });
-        let Some(desc) = info.as_ref().and_then(FaceDescriptor::new) else {
-            return self.synthesize(regular, style);
-        };
-        let real_bold = desc.weight >= MIN_BOLD_WEIGHT;
-        let real_italic = desc.italic;
+        self.load_family(regular_family, style)
+            .unwrap_or_else(|| self.synthesize(regular, style))
+    }
+
+    /// The best face of `family` for `style`, with missing bold/italic
+    /// produced by variation axes or synthesis. `None` if the family is not
+    /// installed or its file is unusable.
+    pub(crate) fn load_family(&mut self, family: &str, style: Style) -> Option<FaceId> {
+        let weight = if style.is_bold() { BOLD_WEIGHT } else { 400 };
+        let info = self.index.query(family, weight, style.is_italic())?;
+        let desc = FaceDescriptor::new(info)?;
+        self.load_styled(desc, style)
+    }
+
+    /// Loads a face for `style`, synthesizing what the face lacks.
+    pub(crate) fn load_styled(&mut self, desc: FaceDescriptor, style: Style) -> Option<FaceId> {
         let mut variant = Variant {
             coords: Vec::new(),
-            synthetic_bold: style.is_bold() && !real_bold,
-            synthetic_italic: style.is_italic() && !real_italic,
+            synthetic_bold: style.is_bold() && desc.weight < MIN_BOLD_WEIGHT,
+            synthetic_italic: style.is_italic() && !desc.italic,
         };
         if variant.synthetic_bold || variant.synthetic_italic {
             self.apply_axes(&desc, &mut variant);
         }
         self.load_face(desc, variant)
-            .unwrap_or_else(|| self.synthesize(regular, style))
     }
 
     /// Replaces synthetic bold/italic by variation axes when the face is a
@@ -383,7 +419,7 @@ fn cell_advance(face: &Face) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::OnceLock;
 
@@ -401,6 +437,8 @@ mod tests {
             .clone()
     }
 
+    /// A font system over the system fonts, or `None` (test skipped) when
+    /// the machine has no fonts at all.
     pub(crate) fn system(spec: &FontSpec, scale: f32) -> Option<FontSystem> {
         let index = system_index();
         if index.is_empty() {
@@ -408,6 +446,12 @@ mod tests {
             return None;
         }
         Some(FontSystem::with_index(index, spec, scale).expect("fonts are installed"))
+    }
+
+    #[test]
+    fn font_system_is_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<FontSystem>();
     }
 
     #[test]

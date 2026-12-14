@@ -6,13 +6,23 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use swash::proxy::{CharmapProxy, MetricsProxy};
 use swash::{CacheKey, FontRef, tag_from_bytes};
 
 use crate::discovery::FaceDescriptor;
 
-/// Index of a face in a [`FontSystem`](crate::FontSystem)'s face table.
+/// A face loaded by a [`FontSystem`](crate::FontSystem): a font file face
+/// plus its synthetic bold/italic variant. Ids are never reused while the
+/// font system lives, also across [`reconfigure`](crate::FontSystem::reconfigure).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct FaceId(pub u16);
+pub struct FaceId(pub(crate) u16);
+
+impl FaceId {
+    /// The id as a dense index (0, 1, 2, …), e.g. for packing cache keys.
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
 
 /// The bytes of a font file, memory mapped: font files can be huge (Apple
 /// Color Emoji is 180 MB) and only a few pages of them are ever touched.
@@ -75,6 +85,8 @@ pub(crate) struct Face {
     data: Arc<FontData>,
     offset: u32,
     key: CacheKey,
+    charmap: CharmapProxy,
+    glyph_metrics: MetricsProxy,
     /// File, index and names of the face.
     pub desc: FaceDescriptor,
     /// Normalized variation coordinates (e.g. `wght` for bold from a
@@ -111,10 +123,14 @@ impl Face {
             || font.table(SBIX).is_some()
             || font.table(CBDT).is_some();
         let metrics = read_metrics(&font, &variant.coords)?;
+        let charmap = CharmapProxy::from_font(&font);
+        let glyph_metrics = MetricsProxy::from_font(&font);
         Some(Face {
             data,
             offset,
             key,
+            charmap,
+            glyph_metrics,
             desc,
             coords: variant.coords,
             synthetic_bold: variant.synthetic_bold,
@@ -135,14 +151,24 @@ impl Face {
 
     /// The glyph for a character, 0 if the face lacks it.
     pub fn glyph_id(&self, ch: char) -> u16 {
-        self.font().charmap().map(ch)
+        self.charmap().map(ch)
+    }
+
+    /// The character map, for repeated lookups.
+    pub fn charmap(&self) -> swash::Charmap<'_> {
+        self.charmap.materialize(&self.font())
     }
 
     /// Advance width of a glyph in font units.
     pub fn advance(&self, glyph_id: u16) -> f32 {
-        self.font()
-            .glyph_metrics(&self.coords)
+        self.glyph_metrics
+            .materialize_glyph_metrics(&self.font(), &self.coords)
             .advance_width(glyph_id)
+    }
+
+    /// Whether the face can be used for emoji presentation.
+    pub fn is_emoji(&self) -> bool {
+        self.color
     }
 
     /// Normalized coordinates that move a variable font to `value` on the

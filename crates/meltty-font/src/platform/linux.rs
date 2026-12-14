@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::CjkLocale;
+
 pub(super) const DEFAULT_SIZE_PT: f32 = 11.0;
 
 /// Linux follows the 96 DPI convention: one point is 96/72 pixels at scale 1.
@@ -21,6 +23,79 @@ pub(super) const DEFAULT_FAMILIES: &[&str] = &[
     "Fira Mono",
     "Inconsolata",
 ];
+
+pub(super) const EMOJI_FAMILIES: &[&str] = &[
+    "Noto Color Emoji",
+    "Twemoji",
+    "Twitter Color Emoji",
+    "JoyPixels",
+    "EmojiOne",
+    "Apple Color Emoji",
+];
+
+/// Monospace symbols first (Nerd Font icons, DejaVu's wide coverage), then
+/// general symbols, then CJK in locale order, then last-ditch coverage.
+pub(super) fn fallback_families(cjk: CjkLocale) -> Vec<&'static str> {
+    let mut families = vec![
+        "Symbols Nerd Font Mono",
+        "Symbols Nerd Font",
+        "DejaVu Sans Mono",
+        "Noto Sans Mono",
+        "Liberation Mono",
+        "DejaVu Sans",
+        "Noto Sans Symbols",
+        "Noto Sans Symbols 2",
+        "Noto Sans Math",
+    ];
+    let han: &[&str] = match cjk {
+        CjkLocale::SimplifiedChinese => &[
+            "Noto Sans Mono CJK SC",
+            "Noto Sans CJK SC",
+            "Source Han Sans SC",
+        ],
+        CjkLocale::TraditionalChinese => &[
+            "Noto Sans Mono CJK TC",
+            "Noto Sans CJK TC",
+            "Source Han Sans TC",
+        ],
+        CjkLocale::HongKong => &[
+            "Noto Sans Mono CJK HK",
+            "Noto Sans CJK HK",
+            "Source Han Sans HC",
+        ],
+        CjkLocale::Japanese => &[
+            "Noto Sans Mono CJK JP",
+            "Noto Sans CJK JP",
+            "Source Han Sans",
+        ],
+        CjkLocale::Korean => &[
+            "Noto Sans Mono CJK KR",
+            "Noto Sans CJK KR",
+            "Source Han Sans K",
+        ],
+    };
+    families.extend_from_slice(han);
+    families.extend_from_slice(&[
+        "Noto Sans CJK SC",
+        "Noto Sans CJK JP",
+        "WenQuanYi Zen Hei Mono",
+        "WenQuanYi Micro Hei Mono",
+        "WenQuanYi Zen Hei",
+        "WenQuanYi Micro Hei",
+        "Droid Sans Fallback",
+        "Noto Sans",
+        "FreeMono",
+        "FreeSerif",
+        "Unifont",
+    ]);
+    let mut seen = Vec::with_capacity(families.len());
+    families.retain(|f| {
+        let new = !seen.contains(f);
+        seen.push(*f);
+        new
+    });
+    families
+}
 
 /// The XDG font directories. fontconfig usually lists exactly these; any
 /// extra `<dir>` entries come from [`system_font_config`].

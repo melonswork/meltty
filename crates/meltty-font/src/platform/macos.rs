@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use super::CjkLocale;
+
 pub(super) const DEFAULT_SIZE_PT: f32 = 13.0;
 
 /// One point is one logical pixel on macOS.
@@ -16,11 +18,59 @@ pub(super) const DEFAULT_FAMILIES: &[&str] = &[
     "Monaco",
 ];
 
+pub(super) const EMOJI_FAMILIES: &[&str] = &["Apple Color Emoji"];
+
+/// Monospace symbols first (Nerd Font icons, Menlo's wide Unicode
+/// coverage), then general symbols, then CJK in locale order, then the
+/// wide-coverage system fonts.
+pub(super) fn fallback_families(cjk: CjkLocale) -> Vec<&'static str> {
+    let mut families = vec![
+        "Symbols Nerd Font Mono",
+        "Symbols Nerd Font",
+        "Menlo",
+        "SF Mono",
+        "Apple Symbols",
+        "STIX Two Math",
+    ];
+    let han: &[&str] = match cjk {
+        CjkLocale::SimplifiedChinese => &["PingFang SC", "Hiragino Sans GB", "Hiragino Sans"],
+        CjkLocale::TraditionalChinese => &["PingFang TC", "PingFang HK", "Hiragino Sans"],
+        CjkLocale::HongKong => &["PingFang HK", "PingFang TC", "Hiragino Sans"],
+        CjkLocale::Japanese => &["Hiragino Sans", "Hiragino Kaku Gothic ProN", "PingFang SC"],
+        CjkLocale::Korean => &["Apple SD Gothic Neo", "PingFang SC", "Hiragino Sans"],
+    };
+    families.extend_from_slice(han);
+    families.extend_from_slice(&[
+        "PingFang SC",
+        "Hiragino Sans",
+        "Apple SD Gothic Neo",
+        "Arial Unicode MS",
+        "Geneva",
+        "Lucida Grande",
+    ]);
+    dedup(families)
+}
+
+fn dedup(mut families: Vec<&'static str>) -> Vec<&'static str> {
+    let mut seen = Vec::with_capacity(families.len());
+    families.retain(|f| {
+        let new = !seen.contains(f);
+        seen.push(*f);
+        new
+    });
+    families
+}
+
+/// The PingFang CJK fonts live outside the public font directories.
+const RESERVED_FONTS: &str =
+    "/System/Library/PrivateFrameworks/FontServices.framework/Versions/A/Resources/Reserved";
+
 pub(super) fn font_roots() -> Vec<PathBuf> {
     let mut roots = vec![
         PathBuf::from("/System/Library/Fonts"),
         PathBuf::from("/Library/Fonts"),
         PathBuf::from("/Network/Library/Fonts"),
+        PathBuf::from(RESERVED_FONTS),
     ];
     if let Some(home) = super::home_dir() {
         roots.push(home.join("Library/Fonts"));
