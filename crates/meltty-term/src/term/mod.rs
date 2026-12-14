@@ -36,7 +36,7 @@ use crate::charset::Charsets;
 use crate::color::{Color, Palette};
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
-use crate::event::{TermEvent, WorkingDirectory};
+use crate::event::{Progress, TermEvent, WorkingDirectory};
 use crate::grid::{Grid, GridCursor, Scroll};
 use crate::hyperlink::HyperlinkTable;
 use crate::modes::{ColorScheme, TermModes};
@@ -256,6 +256,8 @@ pub struct Terminal {
     cwd: Option<WorkingDirectory>,
     /// OSC 8 hyperlinks referred to by cells.
     hyperlinks: HyperlinkTable,
+    /// Progress reported with OSC 9;4.
+    progress: Option<Progress>,
 }
 
 impl Terminal {
@@ -297,6 +299,7 @@ impl Terminal {
             icon_stack: Vec::new(),
             cwd: None,
             hyperlinks: HyperlinkTable::default(),
+            progress: None,
             size,
             config,
         };
@@ -370,6 +373,7 @@ impl Terminal {
         let mouse = self.mouse;
         let style = self.cursor_style;
         self.reset_state();
+        self.set_progress(None);
         if was_alt {
             self.push_event(TermEvent::AlternateScreen(false));
         }
@@ -544,6 +548,12 @@ impl Terminal {
     /// keeps it for the title stack and the owner's use.
     pub fn icon_name(&self) -> Option<&str> {
         self.icon_name.as_deref()
+    }
+
+    /// The progress an application reports (OSC 9;4), if any. A reset
+    /// removes it.
+    pub fn progress(&self) -> Option<Progress> {
+        self.progress
     }
 
     /// The working directory the shell last reported (OSC 7), if any.

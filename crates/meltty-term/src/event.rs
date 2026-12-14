@@ -53,6 +53,9 @@ pub enum TermEvent {
     /// owner allows it, it writes [`ClipboardRequest::response`] to the
     /// PTY.
     ClipboardLoad(ClipboardRequest),
+    /// The progress an application reports (OSC 9;4) changed; `None`
+    /// removes the progress indicator.
+    ProgressChanged(Option<Progress>),
 }
 
 impl TermEvent {
@@ -68,6 +71,7 @@ impl TermEvent {
                 | TermEvent::CursorStyleChanged(_)
                 | TermEvent::ColorsChanged
                 | TermEvent::CwdChanged(_)
+                | TermEvent::ProgressChanged(_)
         )
     }
 }
@@ -155,4 +159,28 @@ impl Terminator {
             Terminator::St => "\x1b\\",
         }
     }
+}
+
+/// The state of a progress indicator (OSC 9;4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ProgressState {
+    /// Running normally (`9;4;1`).
+    Normal,
+    /// Failed (`9;4;2`).
+    Error,
+    /// Running, with no known percentage (`9;4;3`).
+    Indeterminate,
+    /// Paused or warning (`9;4;4`).
+    Paused,
+}
+
+/// Progress reported by an application with `OSC 9 ; 4 ; state ; percent
+/// ST` (ConEmu, Windows Terminal, iTerm2, ghostty, kitty).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Progress {
+    /// What the indicator shows.
+    pub state: ProgressState,
+    /// Completion from 0 to 100; `None` when unknown (indeterminate, or
+    /// an error or pause without a percentage).
+    pub percent: Option<u8>,
 }

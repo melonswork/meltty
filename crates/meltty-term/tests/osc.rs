@@ -6,8 +6,8 @@ mod common;
 
 use common::*;
 use meltty_term::{
-    ClipboardKind, Hyperlink, NamedColor, Palette, Rgb, TermConfig, TermEvent, Terminal,
-    Terminator, WorkingDirectory,
+    ClipboardKind, Hyperlink, NamedColor, Palette, Progress, ProgressState, Rgb, TermConfig,
+    TermEvent, Terminal, Terminator, WorkingDirectory,
 };
 
 /// The events of `input` other than replies.
@@ -646,4 +646,114 @@ fn base64_of(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+// ----- progress (OSC 9;4) -----------------------------------------------------------------
+
+fn progress(state: ProgressState, percent: Option<u8>) -> Option<Progress> {
+    Some(Progress { state, percent })
+}
+
+#[test]
+fn osc_9_4_normal_progress() {
+    let (t, events) = feed(20, 4, b"\x1b]9;4;1;42\x07");
+    assert_eq!(t.progress(), progress(ProgressState::Normal, Some(42)));
+    assert_eq!(
+        events,
+        [TermEvent::ProgressChanged(progress(
+            ProgressState::Normal,
+            Some(42)
+        ))]
+    );
+}
+
+#[test]
+fn osc_9_4_states() {
+    let cases: [(&[u8], Option<Progress>); 7] = [
+        (b"\x1b]9;4;1\x07", progress(ProgressState::Normal, Some(0))),
+        (
+            b"\x1b]9;4;1;250\x07",
+            progress(ProgressState::Normal, Some(100)),
+        ),
+        (
+            b"\x1b]9;4;2;10\x07",
+            progress(ProgressState::Error, Some(10)),
+        ),
+        (b"\x1b]9;4;2\x07", progress(ProgressState::Error, None)),
+        (
+            b"\x1b]9;4;3;50\x07",
+            progress(ProgressState::Indeterminate, None),
+        ),
+        (
+            b"\x1b]9;4;4;70\x1b\\",
+            progress(ProgressState::Paused, Some(70)),
+        ),
+        (b"\x1b]9;4;1;5\x07\x1b]9;4;0\x07", None),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(term(20, 4, input).progress(), expected, "{input:?}");
+    }
+}
+
+#[test]
+fn osc_9_4_error_and_pause_keep_the_percentage() {
+    let t = term(20, 4, b"\x1b]9;4;1;30\x07\x1b]9;4;2\x07");
+    assert_eq!(t.progress(), progress(ProgressState::Error, Some(30)));
+    let t = term(20, 4, b"\x1b]9;4;1;30\x07\x1b]9;4;4;\x07");
+    assert_eq!(t.progress(), progress(ProgressState::Paused, Some(30)));
+}
+
+#[test]
+fn osc_9_4_remove_forms() {
+    for input in [&b"\x1b]9;4;0;0\x07"[..], b"\x1b]9;4\x07", b"\x1b]9;4;\x07"] {
+        let mut t = term(20, 4, b"\x1b]9;4;1;1\x07");
+        t.drain_events().for_each(drop);
+        t.advance(input);
+        assert_eq!(t.progress(), None, "{input:?}");
+        let events: Vec<_> = t.drain_events().collect();
+        assert_eq!(events, [TermEvent::ProgressChanged(None)]);
+    }
+}
+
+#[test]
+fn osc_9_4_ignores_unknown_states_and_repeats() {
+    let t = term(20, 4, b"\x1b]9;4;1;9\x07\x1b]9;4;5;1\x07\x1b]9;4;x\x07");
+    assert_eq!(t.progress(), progress(ProgressState::Normal, Some(9)));
+    let mut t = term(20, 4, b"\x1b]9;4;1;9\x07");
+    t.drain_events().for_each(drop);
+    t.advance(b"\x1b]9;4;1;9\x07");
+    assert!(!t.has_events(), "unchanged");
+}
+
+#[test]
+fn reset_removes_progress() {
+    let mut t = term(20, 4, b"\x1b]9;4;3\x07");
+    t.drain_events().for_each(drop);
+    t.advance(b"\x1bc");
+    assert_eq!(t.progress(), None);
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(events, [TermEvent::ProgressChanged(None)]);
+}
+
+#[test]
+fn osc_9_9_reports_the_working_directory() {
+    let t = term(20, 4, b"\x1b]9;9;\"/home/me\"\x07");
+    assert_eq!(t.working_directory(), Some(&cwd(None, "/home/me")));
+    let t = term(20, 4, b"\x1b]9;9;/tmp\x07");
+    assert_eq!(t.working_directory(), Some(&cwd(None, "/tmp")));
+    let t = term(20, 4, b"\x1b]9;9;C:\\Users\x07");
+    assert_eq!(t.working_directory(), None);
+}
+
+#[test]
+fn other_conemu_commands_are_ignored() {
+    for input in [
+        &b"\x1b]9;1;100\x07"[..],
+        b"\x1b]9;2;hi\x07",
+        b"\x1b]9;12\x07",
+    ] {
+        let (t, events) = feed(20, 4, input);
+        assert!(events.is_empty(), "{input:?}");
+        assert_eq!(t.progress(), None);
+    }
 }

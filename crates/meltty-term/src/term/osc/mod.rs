@@ -15,6 +15,7 @@ mod clipboard;
 mod color;
 mod cwd;
 mod hyperlink;
+mod notify;
 
 use super::Terminal;
 use crate::event::Terminator;
@@ -50,6 +51,7 @@ impl Terminal {
             Some(4) => self.osc_palette(rest, terminator),
             Some(7) => self.osc_cwd(rest),
             Some(8) => self.osc_hyperlink(rest),
+            Some(9) => self.osc_9(rest),
             Some(52) => self.osc_clipboard(rest, terminator),
             Some(104) => self.osc_reset_palette(rest),
             Some(code @ 10..=19) => self.osc_dynamic_colors(code, rest, terminator),
