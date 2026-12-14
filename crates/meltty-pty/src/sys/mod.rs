@@ -160,6 +160,29 @@ fn enable_iutf8(fd: &OwnedFd) -> io::Result<()> {
     check(unsafe { libc::tcsetattr(fd.as_raw_fd(), libc::TCSANOW, &termios) }).map(drop)
 }
 
+/// Sets the window size (`TIOCSWINSZ`); the kernel sends `SIGWINCH` to the
+/// foreground process group if the size changed.
+pub(crate) fn set_winsize(fd: &OwnedFd, size: PtySize) -> io::Result<()> {
+    let winsize = to_winsize(size);
+    // SAFETY: TIOCSWINSZ reads a `winsize` from the valid pointer.
+    check(unsafe { libc::ioctl(fd.as_raw_fd(), libc::TIOCSWINSZ as _, &winsize) }).map(drop)
+}
+
+/// Reads the window size back from the kernel (`TIOCGWINSZ`).
+pub(crate) fn get_winsize(fd: &OwnedFd) -> io::Result<PtySize> {
+    let mut winsize = MaybeUninit::<libc::winsize>::zeroed();
+    // SAFETY: TIOCGWINSZ writes a `winsize` to the valid pointer.
+    check(unsafe { libc::ioctl(fd.as_raw_fd(), libc::TIOCGWINSZ as _, winsize.as_mut_ptr()) })?;
+    // SAFETY: the ioctl succeeded and filled the struct.
+    let winsize = unsafe { winsize.assume_init() };
+    Ok(PtySize {
+        cols: winsize.ws_col,
+        rows: winsize.ws_row,
+        pixel_width: winsize.ws_xpixel,
+        pixel_height: winsize.ws_ypixel,
+    })
+}
+
 /// Sends `signal` to process group `pgrp`, ignoring errors (the group may
 /// be gone already).
 pub(crate) fn signal_group(pgrp: libc::pid_t, signal: c_int) {

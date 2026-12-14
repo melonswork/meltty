@@ -13,7 +13,7 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::reader::PtyReader;
 use crate::writer::{self, PtyWriter};
-use crate::{ExitStatus, SpawnOptions, sys};
+use crate::{ExitStatus, PtySize, SpawnOptions, sys};
 
 /// How long the exit notification waits for the reader to deliver the
 /// child's last output, so that "process exited" is reported after it. Only
@@ -249,6 +249,21 @@ impl Pty {
     /// session and process group.
     pub fn child_pid(&self) -> u32 {
         u32::try_from(self.shared.pid).expect("pids are positive")
+    }
+
+    /// Changes the terminal size. The kernel sends `SIGWINCH` to the
+    /// foreground process group when the size actually changed.
+    ///
+    /// Build the size with [`PtySize::from_cells`] so `ws_xpixel` and
+    /// `ws_ypixel` describe exactly the cell grid: image tools (kitty
+    /// graphics, sixel, iTerm2 images) derive the cell size from them.
+    pub fn resize(&self, size: PtySize) -> io::Result<()> {
+        sys::set_winsize(&self.shared.master, size)
+    }
+
+    /// The terminal size as the kernel has it.
+    pub fn size(&self) -> io::Result<PtySize> {
+        sys::get_winsize(&self.shared.master)
     }
 
     /// The child's exit status, once it has exited and was reaped.
