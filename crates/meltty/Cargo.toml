@@ -1,0 +1,22 @@
+[package]
+name = "meltty"
+description = "A fast, GPU-accelerated terminal emulator with splits and graphics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+meltty-vt.workspace = true
+meltty-term.workspace = true
+meltty-input.workspace = true
+meltty-font.workspace = true
+meltty-render.workspace = true
+meltty-config.workspace = true
+meltty-pty.workspace = true
+meltty-mux.workspace = true
+log.workspace = true
+anyhow.workspace = true
