@@ -118,6 +118,22 @@ fn main() -> Result<(), String> {
         println!("{what:<33} {elapsed:>9.1?}  (U+{:04X} → {face})", ch as u32);
     }
 
+    let mut prepared =
+        FontSystem::with_index(index.clone(), &spec, 2.0).map_err(|e| e.to_string())?;
+    let start = Instant::now();
+    prepared.prepare_fallback_scan();
+    let spawn = start.elapsed();
+    // Give the background thread time, as the first frames would, and
+    // build the fallback chain as the first fallback character does.
+    std::thread::sleep(Duration::from_millis(300));
+    prepared.resolve_char('中', Style::Regular);
+    let start = Instant::now();
+    let glyph = prepared.resolve_char('\u{0378}', Style::Regular);
+    println!(
+        "coverage scan prepared in background: {:>9.1?}  (U+0378 → {glyph:?}; starting it took {spawn:.1?})",
+        start.elapsed()
+    );
+
     let line = "fn main() { println!(\"hello, world\"); } // 中文 😀 -> => !=";
     let (_, first) = best_of(1, || fs.shape_run(line, Style::Regular));
     let (_, cached) = best_of(5, || fs.shape_run(line, Style::Regular));

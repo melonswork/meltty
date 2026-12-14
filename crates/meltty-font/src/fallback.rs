@@ -9,14 +9,15 @@
 //! each character costs at most one scan per configuration.
 
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use swash::proxy::CharmapProxy;
 use swash::{CacheKey, FontRef};
 
 use crate::builtin;
-use crate::discovery::FaceDescriptor;
+use crate::discovery::{FaceDescriptor, FontIndex};
 use crate::emoji;
-use crate::face::{self, FaceId, FontData};
+use crate::face::{self, DataCache, FaceId, FontData};
 use crate::glyph::{GlyphRef, ShapedGlyph};
 use crate::platform;
 use crate::spec::Style;
@@ -35,14 +36,18 @@ pub(crate) struct Fallback {
     ascii: Option<Box<[[Option<ShapedGlyph>; 128]; 4]>>,
     /// Coverage scanner over every installed face, built on first miss.
     scanner: Option<Scanner>,
+    /// A scanner being prepared on a background thread.
+    pending: Option<JoinHandle<Scanner>>,
 }
 
 impl Fallback {
     /// Forgets everything that depends on the configuration.
     pub fn reset(&mut self) {
         let scanner = self.scanner.take();
+        let pending = self.pending.take();
         *self = Fallback {
             scanner,
+            pending,
             ..Fallback::default()
         };
     }
@@ -187,14 +192,52 @@ impl FontSystem {
         faces
     }
 
+    /// Prepares the coverage scan of all installed faces on a background
+    /// thread, so the first character no fallback family has does not
+    /// stall the caller (opening and indexing every font file takes tens
+    /// of milliseconds; a prepared scan takes well under one).
+    ///
+    /// Call it once the first frame is on screen. Does nothing if the scan
+    /// is ready or being prepared; if the thread cannot be started, the
+    /// scan is prepared on first use as before.
+    pub fn prepare_fallback_scan(&mut self) {
+        if self.fallback.scanner.is_some() || self.fallback.pending.is_some() {
+            return;
+        }
+        let index = self.index.clone();
+        let spawned = std::thread::Builder::new()
+            .name("meltty-font-scan".into())
+            .spawn(move || {
+                let mut scanner = Scanner::new(&index);
+                scanner.map_all(&mut DataCache::default());
+                scanner
+            });
+        match spawned {
+            Ok(handle) => self.fallback.pending = Some(handle),
+            Err(e) => log::warn!("font: cannot start the fallback scan thread: {e}"),
+        }
+    }
+
+    /// The coverage scanner: the prepared one, the one being prepared
+    /// (waiting for it) or a new one.
+    fn take_scanner(&mut self) -> Scanner {
+        if let Some(scanner) = self.fallback.scanner.take() {
+            return scanner;
+        }
+        if let Some(handle) = self.fallback.pending.take() {
+            match handle.join() {
+                Ok(scanner) => return scanner,
+                Err(_) => log::warn!("font: the fallback scan thread failed"),
+            }
+        }
+        Scanner::new(&self.index)
+    }
+
     /// Scans every installed face for one that has `ch` and returns it
     /// loaded for `style`.
     pub(crate) fn scan(&mut self, ch: char, style: Style) -> Option<FaceId> {
-        let mut scanner = match self.fallback.scanner.take() {
-            Some(scanner) => scanner,
-            None => Scanner::new(self),
-        };
-        let found = scanner.find(self, ch);
+        let mut scanner = self.take_scanner();
+        let found = scanner.find(&mut self.data, ch);
         self.fallback.scanner = Some(scanner);
         let desc = found?;
         log::debug!(
@@ -233,10 +276,9 @@ struct MappedFace {
 }
 
 impl Scanner {
-    fn new(fs: &FontSystem) -> Scanner {
+    fn new(index: &FontIndex) -> Scanner {
         let start = std::time::Instant::now();
-        let mut candidates: Vec<Candidate> = fs
-            .index
+        let mut candidates: Vec<Candidate> = index
             .faces()
             .filter_map(FaceDescriptor::new)
             .filter(|d| !platform::is_placeholder_family(&d.family))
@@ -264,25 +306,23 @@ impl Scanner {
         Scanner { candidates }
     }
 
-    fn find(&mut self, fs: &mut FontSystem, ch: char) -> Option<FaceDescriptor> {
+    /// Maps and indexes every candidate now instead of on first use.
+    fn map_all(&mut self, data: &mut DataCache) {
         let start = std::time::Instant::now();
         for candidate in &mut self.candidates {
-            let font = candidate.font.get_or_insert_with(|| {
-                let data = fs.data.get(&candidate.desc.path)?;
-                let font = FontRef::from_index(&data, candidate.desc.index as usize)?;
-                if !face::is_drawable(&font) {
-                    return None;
-                }
-                let (offset, key) = (font.offset, font.key);
-                let charmap = CharmapProxy::from_font(&font);
-                Some(MappedFace {
-                    data,
-                    offset,
-                    key,
-                    charmap,
-                })
-            });
-            let Some(font) = font else {
+            candidate.map(data);
+        }
+        log::debug!(
+            "font: {} faces mapped for the coverage scan in {:.1?}",
+            self.candidates.len(),
+            start.elapsed()
+        );
+    }
+
+    fn find(&mut self, data: &mut DataCache, ch: char) -> Option<FaceDescriptor> {
+        let start = std::time::Instant::now();
+        for candidate in &mut self.candidates {
+            let Some(font) = candidate.map(data) else {
                 continue;
             };
             let font_ref = FontRef {
@@ -297,6 +337,29 @@ impl Scanner {
         }
         log::trace!("font: coverage scan took {:.1?}", start.elapsed());
         None
+    }
+}
+
+impl Candidate {
+    /// The mapped face, mapping it on first use; `None` if unusable.
+    fn map(&mut self, data: &mut DataCache) -> Option<&MappedFace> {
+        self.font
+            .get_or_insert_with(|| {
+                let data = data.get(&self.desc.path)?;
+                let font = FontRef::from_index(&data, self.desc.index as usize)?;
+                if !face::is_drawable(&font) {
+                    return None;
+                }
+                let (offset, key) = (font.offset, font.key);
+                let charmap = CharmapProxy::from_font(&font);
+                Some(MappedFace {
+                    data,
+                    offset,
+                    key,
+                    charmap,
+                })
+            })
+            .as_ref()
     }
 }
 
@@ -481,6 +544,39 @@ mod tests {
         } else {
             assert_eq!(g, GlyphRef::Tofu);
         }
+    }
+
+    #[test]
+    fn background_scan_gives_the_same_answers() {
+        let Some(mut lazy) = system(&FontSpec::default(), 1.0) else {
+            return;
+        };
+        let mut prepared = system(&FontSpec::default(), 1.0).unwrap();
+        prepared.prepare_fallback_scan();
+        prepared.prepare_fallback_scan();
+        assert!(prepared.fallback.pending.is_some());
+        let describe = |fs: &FontSystem, g: GlyphRef| match g {
+            GlyphRef::Font { face, id } => Some((
+                fs.face_descriptor(face).unwrap().postscript_name.clone(),
+                id,
+            )),
+            _ => None,
+        };
+        for ch in ['\u{10000}', '\u{0378}', '\u{16A0}', '\u{E01F0}'] {
+            let (a, b) = (
+                lazy.resolve_char(ch, Style::Regular),
+                prepared.resolve_char(ch, Style::Regular),
+            );
+            assert_eq!(describe(&lazy, a), describe(&prepared, b), "{ch:?}");
+        }
+        // The unassigned code point needed the scan, which is now ready.
+        assert!(prepared.fallback.pending.is_none());
+        assert!(prepared.fallback.scanner.is_some());
+        prepared.prepare_fallback_scan();
+        assert!(prepared.fallback.pending.is_none());
+        // A reconfiguration keeps the scanner.
+        prepared.reconfigure(&FontSpec::default()).unwrap();
+        assert!(prepared.fallback.scanner.is_some());
     }
 
     #[test]
