@@ -6,12 +6,13 @@ use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 
 use crate::reader::PtyReader;
+use crate::writer::{self, PtyWriter};
 use crate::{ExitStatus, SpawnOptions, sys};
 
 /// How long the exit notification waits for the reader to deliver the
@@ -104,15 +105,18 @@ impl Shared {
 /// A child process running in a pseudo-terminal.
 ///
 /// Created by [`Pty::spawn`], which also returns the [`PtyReader`] for the
-/// child's output. Behind the handle runs the child waiter thread, which
-/// reaps the child and reports its exit.
+/// child's output. Behind the handle run two helper threads: the writer
+/// (see [`Pty::writer`]) and the child waiter, which reaps the child and
+/// reports its exit.
 ///
 /// Dropping the handle (or [`Pty::close`]) hangs up the terminal like
 /// closing a terminal window does: `SIGHUP` goes to the child's process
-/// group, the reader stops, and the master side is closed once it is gone.
-/// Dropping never blocks on the child.
+/// group, the reader and writer stop, and the master side is closed once
+/// they are gone. Dropping never blocks on the child.
 pub struct Pty {
     shared: Arc<Shared>,
+    writer: PtyWriter,
+    writer_thread: Option<JoinHandle<()>>,
 }
 
 impl fmt::Debug for Pty {
@@ -134,7 +138,9 @@ impl Pty {
     /// 100 ms until the reader has delivered the last output, so a
     /// "process exited" message comes after the child's final words. It is
     /// called even if the [`Pty`] was dropped in the meantime (the child is
-    /// then usually killed by `SIGHUP`).
+    /// then usually killed by `SIGHUP`). When a login shell is started
+    /// through `login(1)` on macOS, the status is `login`'s: it exits 0 after
+    /// the shell, whatever the shell's status was.
     ///
     /// The returned [`PtyReader`] must be run (on a thread of the caller's
     /// choice) to receive the child's output; until it is, the child blocks
@@ -203,8 +209,39 @@ impl Pty {
             return Err(SpawnError::Thread(err));
         }
 
+        let (writer, input) = writer::channel();
+        let writer_thread = {
+            let shared = Arc::clone(&shared);
+            thread::Builder::new()
+                .name("meltty-pty-write".into())
+                .spawn(move || writer::write_loop(&shared, &input))
+        };
+        let writer_thread = match writer_thread {
+            Ok(thread) => thread,
+            Err(err) => {
+                // The waiter reaps the child once the hangup killed it.
+                shared.shut_down();
+                return Err(SpawnError::Thread(err));
+            }
+        };
+
         let reader = PtyReader::new(Arc::clone(&shared));
-        Ok((Pty { shared }, reader))
+        let pty = Pty {
+            shared,
+            writer,
+            writer_thread: Some(writer_thread),
+        };
+        Ok((pty, reader))
+    }
+
+    /// A handle for writing to the child's input, see [`PtyWriter`].
+    pub fn writer(&self) -> PtyWriter {
+        self.writer.clone()
+    }
+
+    /// Queues `bytes` for the child's input, see [`PtyWriter::write`].
+    pub fn write(&self, bytes: impl Into<Vec<u8>>) -> bool {
+        self.writer.write(bytes)
     }
 
     /// The pid of the spawned process (on macOS `login`, see
@@ -247,6 +284,12 @@ impl Pty {
 impl Drop for Pty {
     fn drop(&mut self) {
         self.shared.shut_down();
+        self.writer.wake();
+        // Quick: the writer is either waiting for the queue (just woken) or
+        // polling the shutdown pipe (just closed).
+        if let Some(thread) = self.writer_thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 

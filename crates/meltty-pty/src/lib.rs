@@ -10,12 +10,16 @@
 //! let (pty, reader) = Pty::spawn(&SpawnOptions::default(), |status| {
 //!     println!("shell {status}");
 //! })?;
+//! // Replies to terminal queries are written from the reader thread.
+//! let replies = pty.writer();
 //! let reader = std::thread::spawn(move || {
 //!     reader.run(|bytes| {
-//!         // Feed `bytes` to the terminal.
+//!         // Feed `bytes` to the terminal, write its replies back.
 //!         let _ = bytes;
+//!         replies.write(b"\x1b[?62c".as_slice());
 //!     })
 //! });
+//! pty.write("echo hello\n"); // never blocks
 //! drop(pty); // hangs up the shell
 //! reader.join().unwrap()?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
@@ -54,6 +58,7 @@ mod pty;
 mod reader;
 mod size;
 mod sys;
+mod writer;
 
 pub use env::{SCRUBBED_PREFIXES, SCRUBBED_VARS};
 pub use exit::ExitStatus;
@@ -62,3 +67,4 @@ pub use process::{parent_pid, process_cwd, process_name};
 pub use pty::{Pty, SpawnError};
 pub use reader::{PtyReader, READ_BUFFER_SIZE, ReadEnd};
 pub use size::PtySize;
+pub use writer::PtyWriter;

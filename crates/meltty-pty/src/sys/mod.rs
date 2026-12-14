@@ -202,6 +202,13 @@ pub(crate) fn read(fd: &OwnedFd, buf: &mut [u8]) -> io::Result<usize> {
     usize::try_from(n).map_err(|_| io::Error::last_os_error())
 }
 
+/// `write(2)` from `buf`.
+pub(crate) fn write(fd: &OwnedFd, buf: &[u8]) -> io::Result<usize> {
+    // SAFETY: `buf` is valid for reads of `buf.len()` bytes.
+    let n = unsafe { libc::write(fd.as_raw_fd(), buf.as_ptr().cast(), buf.len()) };
+    usize::try_from(n).map_err(|_| io::Error::last_os_error())
+}
+
 /// Blocks until child `pid` has exited *without reaping it*
 /// (`waitid(WEXITED | WNOWAIT)`): the pid stays reserved as a zombie, so it
 /// can still be signalled safely until [`reap`] is called.
