@@ -114,9 +114,10 @@ main thread ── winit event loop (App)
 - Pipelines, all instanced quads: solid rects (backgrounds, selection,
   cursor, underlines, borders, progress bars, tab bar), glyphs (mask atlas
   tinted by colour + colour atlas for emoji), images (one texture per image).
-- Draw order per pane, each pane scissored to its rect: background →
-  images with z < 0 → text → images with z ≥ 0 → cursor/selection overlays.
-  Then window-level UI (split borders, tab bar, progress, search box).
+- Draw order per pane, each pane scissored to its rect: images below the
+  background (z < i32::MIN/2, kitty's range) → background → images with
+  z < 0 → text → images with z ≥ 0 → cursor/selection overlays. Then an
+  unclipped window-level UI layer (split borders, tab bar, progress, search).
 - Glyph atlas keyed by an opaque `u64` chosen by the painter; the atlas packs,
   grows and evicts. Images keyed by an opaque `u64`.
 - Headless: the renderer can draw a `Scene` into an offscreen texture and read
