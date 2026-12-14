@@ -15,5 +15,6 @@ pub mod layout;
 pub mod paint;
 pub mod pane;
 pub mod platform;
+pub mod script;
 pub mod snapshot_mode;
 pub mod window;

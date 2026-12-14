@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use meltty_config::Config;
 use meltty_config::schema::{Bell, Decorations, StartupMode};
+use meltty_config::{Action, Config};
 use meltty_input::{KeyEvent, KeyState, encode_focus, encode_key, encode_paste, encode_text};
 use meltty_mux::{LayoutParams, Tab};
 use meltty_pty::ExitStatus;
@@ -459,7 +459,7 @@ impl TermWindow {
             let action = binding.action.clone();
             log::debug!("{:?} → {action}", binding.combo);
             self.swallowed.swallow(event.physical_key);
-            return actions::perform(&action, self, shared);
+            return self.perform(&action, shared);
         }
         self.send_key(&key);
         None
@@ -515,6 +515,11 @@ impl TermWindow {
     }
 
     // --- operations used by actions ---
+
+    /// Perform a keybinding action in this window.
+    pub fn perform(&mut self, action: &Action, shared: &mut Shared) -> Option<Request> {
+        actions::perform(action, self, shared)
+    }
 
     /// Send typed input to the focused pane (every pane of the tab while
     /// broadcasting), scrolled to the bottom.

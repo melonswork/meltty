@@ -31,6 +31,7 @@ use crate::config::Settings;
 use crate::io::Notify;
 use crate::pane::{PaneId, PaneLaunch};
 use crate::platform;
+use crate::script::{self, Script};
 use crate::window::TermWindow;
 
 /// Environment variable naming a PNG file that receives every frame
@@ -111,6 +112,10 @@ impl Shared {
 pub struct App {
     shared: Shared,
     windows: HashMap<WindowId, TermWindow>,
+    /// The window that had focus last (or was opened last).
+    active_window: Option<WindowId>,
+    /// `MELTTY_DEBUG_ACTIONS`.
+    script: Script,
     /// What the first window runs (`-e`, `--working-directory`).
     first_launch: Option<PaneLaunch>,
     started: Instant,
@@ -141,6 +146,8 @@ pub fn run(cli: &Cli, settings: Settings, started: Instant) -> anyhow::Result<()
             proxy: event_loop.create_proxy(),
         },
         windows: HashMap::new(),
+        active_window: None,
+        script: debug_script(),
         first_launch: Some(launch),
         started,
         first_frame: false,
@@ -160,6 +167,7 @@ impl App {
         launch: &PaneLaunch,
     ) -> anyhow::Result<()> {
         let window = TermWindow::open(event_loop, &mut self.shared, launch)?;
+        self.active_window = Some(window.id());
         self.windows.insert(window.id(), window);
         Ok(())
     }
@@ -225,6 +233,27 @@ impl App {
         }
     }
 
+    /// Run the `MELTTY_DEBUG_ACTIONS` steps that are due in the active
+    /// window.
+    fn run_script(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
+        while let Some(action) = self.script.due(now) {
+            let id = self
+                .active_window
+                .filter(|id| self.windows.contains_key(id))
+                .or_else(|| self.windows.keys().next().copied());
+            let Some(id) = id else {
+                return;
+            };
+            log::info!("{}: {action}", script::DEBUG_ACTIONS_ENV);
+            let Some(window) = self.windows.get_mut(&id) else {
+                return;
+            };
+            if let Some(request) = window.perform(&action, &mut self.shared) {
+                self.request(event_loop, id, request);
+            }
+        }
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
         let Some(window) = self.windows.get_mut(&id) else {
             return;
@@ -238,6 +267,7 @@ impl App {
                 );
                 // Fallback fonts are scanned in the background from now on.
                 window.fonts_mut().system_mut().prepare_fallback_scan();
+                self.script.start(Instant::now());
             }
             Ok(_) => {}
             Err(RenderError::DeviceLost) => {
@@ -249,13 +279,28 @@ impl App {
     }
 }
 
+/// The script in `MELTTY_DEBUG_ACTIONS`, if any.
+fn debug_script() -> Script {
+    let Some(text) = std::env::var_os(script::DEBUG_ACTIONS_ENV) else {
+        return Script::default();
+    };
+    match script::parse(&text.to_string_lossy()) {
+        Ok(steps) => Script::new(steps),
+        Err(e) => {
+            log::error!("{}: {e}", script::DEBUG_ACTIONS_ENV);
+            Script::default()
+        }
+    }
+}
+
 impl ApplicationHandler<UserEvent> for App {
-    fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         if let StartCause::ResumeTimeReached { .. } = cause {
             let now = Instant::now();
             for window in self.windows.values_mut() {
                 window.on_timer(now);
             }
+            self.run_script(event_loop, now);
         }
     }
 
@@ -304,6 +349,9 @@ impl ApplicationHandler<UserEvent> for App {
             self.redraw(event_loop, id);
             return;
         }
+        if let WindowEvent::Focused(true) = event {
+            self.active_window = Some(id);
+        }
         let Some(window) = self.windows.get_mut(&id) else {
             return;
         };
@@ -318,6 +366,7 @@ impl ApplicationHandler<UserEvent> for App {
             .windows
             .values_mut()
             .filter_map(|w| w.next_deadline(now))
+            .chain(self.script.deadline())
             .min();
         event_loop.set_control_flow(match next {
             Some(deadline) => ControlFlow::WaitUntil(deadline),
