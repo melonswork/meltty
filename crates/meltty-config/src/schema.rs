@@ -324,8 +324,11 @@ impl<'de> Deserialize<'de> for Padding {
                     let slot = match key.as_str() {
                         "x" => &mut x,
                         "y" => &mut y,
-                        other => {
-                            return Err(de::Error::unknown_field(other, &["x", "y"]));
+                        // Ignored like unknown keys anywhere else, so the
+                        // loader can warn about it.
+                        _ => {
+                            map.next_value::<de::IgnoredAny>()?;
+                            continue;
                         }
                     };
                     *slot = Some(padding_value(map.next_value::<f64>()?)?);
@@ -1263,7 +1266,10 @@ mod tests {
         );
         assert!(window("padding = -1").is_err());
         assert!(window("padding = { x = 1 }").is_err());
-        assert!(window("padding = { x = 1, y = 1, z = 1 }").is_err());
+        assert_eq!(
+            window("padding = { x = 1, y = 1, z = 1 }").unwrap().padding,
+            Padding { x: 1.0, y: 1.0 }
+        );
         assert!(window("decorations = \"fancy\"").is_err());
         assert_eq!(
             window("decorations = \"transparent\"").unwrap().decorations,
