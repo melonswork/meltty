@@ -39,6 +39,9 @@ use crate::platform;
 use crate::snapshot_mode::write_scene_png;
 
 mod panes;
+mod pointer;
+
+use pointer::Pointer;
 
 /// Title of windows whose program set none.
 const DEFAULT_TITLE: &str = "meltty";
@@ -132,6 +135,8 @@ pub struct TermWindow {
     blink: Blink,
     /// When to look up the foreground program for the title.
     title_check: TitleCheck,
+    /// The mouse.
+    pointer: Pointer,
     /// The window focus and focused pane last brought up to date by
     /// [`TermWindow::sync_focus`].
     synced_focus: (bool, PaneId),
@@ -242,6 +247,7 @@ impl TermWindow {
             blink: Blink::new(config),
             synced_focus: (false, pane),
             title_check: TitleCheck::default(),
+            pointer: Pointer::default(),
             sync_deadline: None,
             layout_dirty: false,
             title: DEFAULT_TITLE.to_owned(),
@@ -397,8 +403,16 @@ impl TermWindow {
                     self.blink.reset(Instant::now());
                     self.window.request_redraw();
                 }
-                // TODO(app): stage 2 uses mouse modes (pointer shape,
-                // reporting) and the alternate screen (scroll wheel).
+                TermEvent::MouseModesChanged(modes) => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.mouse_modes = modes;
+                    }
+                }
+                TermEvent::AlternateScreen(on) => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.alt_screen = on;
+                    }
+                }
                 _ => {}
             }
         }
@@ -479,6 +493,12 @@ impl TermWindow {
                 ..
             } => return self.keyboard_input(&event, shared),
             WindowEvent::Ime(ime) => self.ime(ime),
+            WindowEvent::CursorMoved { position, .. } => self.cursor_moved(position, shared),
+            WindowEvent::CursorLeft { .. } => self.cursor_left(),
+            WindowEvent::MouseInput { state, button, .. } => {
+                self.mouse_input(state, button, shared);
+            }
+            WindowEvent::MouseWheel { delta, phase, .. } => self.mouse_wheel(delta, phase, shared),
             _ => {}
         }
         None

@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use meltty_config::Config;
+use meltty_input::MouseModes;
 use meltty_pty::{ExitStatus, Program, Pty, PtySize, SpawnError, SpawnOptions};
 use meltty_term::{TermEvent, TermSize, Terminal};
 use parking_lot::FairMutex;
@@ -83,6 +84,11 @@ pub struct Pane {
     /// Name of the program in the foreground when last looked up (see
     /// [`Pane::foreground_name`]), the title when the program set none.
     pub process_name: Option<String>,
+    /// The program's mouse reporting modes, kept up to date from
+    /// [`TermEvent::MouseModesChanged`].
+    pub mouse_modes: MouseModes,
+    /// The alternate screen is active, from [`TermEvent::AlternateScreen`].
+    pub alt_screen: bool,
     /// Set once the child exited.
     pub exit_status: Option<ExitStatus>,
     /// The painter's copy of the visible rows and its caches.
@@ -111,10 +117,9 @@ impl Pane {
         size: TermSize,
         notify: Arc<dyn Notify>,
     ) -> Result<Pane, SpawnError> {
-        let term = Arc::new(FairMutex::new(Terminal::new(
-            size,
-            config::term_config(config),
-        )));
+        let term = Terminal::new(size, config::term_config(config));
+        let (mouse_modes, alt_screen) = (term.mouse_modes(), term.is_alt_screen());
+        let term = Arc::new(FairMutex::new(term));
         let (program, login_shell) = config::program(config, launch.command.as_deref());
         let options = spawn_options(config, program, login_shell, launch, size);
         let on_exit = {
@@ -147,6 +152,8 @@ impl Pane {
             size,
             title: None,
             process_name: None,
+            mouse_modes,
+            alt_screen,
             exit_status: None,
             render: PaneRender::default(),
             preedit: None,

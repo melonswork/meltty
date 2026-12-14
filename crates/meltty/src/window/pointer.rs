@@ -1,0 +1,304 @@
+//! The mouse in a window: wheel scrolling, mouse reports to programs,
+//! focusing panes by clicking (or hovering), and dragging dividers.
+//!
+//! The decisions are pure functions in [`crate::input::mouse`]; this file
+//! tracks the pointer and carries them out.
+
+use meltty_input::{
+    Modifiers, MouseAction, MouseButton, MouseEvent, MouseModes, encode_alternate_scroll,
+    encode_mouse,
+};
+use meltty_mux::{DividerDrag, Point, Size};
+use meltty_term::Scroll;
+use winit::dpi::PhysicalPosition;
+use winit::event::{ElementState, MouseScrollDelta, TouchPhase};
+
+use super::TermWindow;
+use crate::app::Shared;
+use crate::clipboard::Selection;
+use crate::input::keyboard;
+use crate::input::mouse::{
+    self, Buttons, CellPos, DIVIDER_GRAB, Hit, Wheel, WheelTarget, cell_in, hit_test, reports,
+    wheel_target,
+};
+use crate::pane::PaneId;
+
+/// Most wheel steps reported to a program for one event, so a flick on a
+/// trackpad does not flood it.
+const MAX_WHEEL_REPORTS: u32 = 64;
+
+/// What the window knows about the mouse.
+#[derive(Debug, Default)]
+pub(super) struct Pointer {
+    /// Where the pointer is, physical pixels; `None` outside the window.
+    pos: Option<Point>,
+    /// Buttons held.
+    held: Buttons,
+    /// The pane a button was pressed in, which gets the motion and the
+    /// release, and whether the press was reported to its program.
+    capture: Option<(PaneId, bool)>,
+    /// A divider being dragged.
+    drag: Option<DividerDrag>,
+    /// Wheel fractions.
+    wheel: Wheel,
+    /// The last motion reported: pane and cell (pixel for SGR-pixels).
+    last_motion: Option<(PaneId, u32, u32)>,
+}
+
+impl TermWindow {
+    fn cell_size(&self) -> Size {
+        let m = self.fonts.metrics();
+        Size::new(m.cell_width, m.cell_height)
+    }
+
+    fn mouse_mods(&self) -> Modifiers {
+        keyboard::convert_modifiers(self.modifiers.state())
+    }
+
+    /// The pointer moved.
+    pub(super) fn cursor_moved(&mut self, position: PhysicalPosition<f64>, shared: &Shared) {
+        let point = Point::new(position.x.floor() as i32, position.y.floor() as i32);
+        self.pointer.pos = Some(point);
+        let config = &shared.settings.config;
+        let params = self.layout_params(config);
+        if let Some(drag) = self.pointer.drag {
+            if self.mux.active_tab_mut().drag(&drag, point, &params) {
+                self.relayout();
+            }
+            return;
+        }
+        let layout = self.mux.active_tab().layout(&params);
+        let cell = self.cell_size();
+        let hit = hit_test(&layout, point, cell);
+        if let Hit::Pane(pane, _) = hit
+            && config.panes.focus_follows_mouse
+            && self.pointer.held.is_empty()
+            && pane != self.mux.focused_pane()
+        {
+            let _ = self.mux.focus_pane(pane);
+        }
+        let target = match (self.pointer.capture, hit) {
+            (Some((pane, _)), _) | (None, Hit::Pane(pane, _)) => pane,
+            _ => return,
+        };
+        if let Some(pos) = cell_in(&layout, target, point, cell) {
+            self.report_motion(target, pos);
+        }
+    }
+
+    /// The pointer left the window.
+    pub(super) fn cursor_left(&mut self) {
+        self.pointer.pos = None;
+        self.pointer.last_motion = None;
+    }
+
+    /// Report motion over `pane` at `pos` if its program asked for motion
+    /// and the cell (or pixel) changed.
+    fn report_motion(&mut self, pane: PaneId, pos: CellPos) {
+        let Some(modes) = self.panes.get(&pane).map(|p| p.mouse_modes) else {
+            return;
+        };
+        let mods = self.mouse_mods();
+        let reporting = match self.pointer.capture {
+            Some((captured, reported)) if captured == pane => reported,
+            _ => reports(&modes, mods.contains(Modifiers::SHIFT)),
+        };
+        if !reporting {
+            return;
+        }
+        let key = match modes.encoding {
+            meltty_input::MouseEncoding::SgrPixels => (pane, pos.x, pos.y),
+            _ => (pane, pos.col, pos.row),
+        };
+        if self.pointer.last_motion == Some(key) {
+            return;
+        }
+        self.pointer.last_motion = Some(key);
+        let event = mouse_event(self.pointer.held.lowest(), MouseAction::Motion, mods, pos);
+        self.send_mouse(pane, &event, &modes);
+    }
+
+    /// A mouse button was pressed or released.
+    pub(super) fn mouse_input(
+        &mut self,
+        state: ElementState,
+        button: winit::event::MouseButton,
+        shared: &mut Shared,
+    ) {
+        let (Some(button), Some(point)) = (mouse::button(button), self.pointer.pos) else {
+            return;
+        };
+        let pressed = state == ElementState::Pressed;
+        self.pointer.held.set(button, pressed);
+        let config = &shared.settings.config;
+        let params = self.layout_params(config);
+        let cell = self.cell_size();
+        if !pressed {
+            if button == MouseButton::Left && self.pointer.drag.take().is_some() {
+                return;
+            }
+            if let Some((pane, true)) = self.pointer.capture {
+                let layout = self.mux.active_tab().layout(&params);
+                if let (Some(pos), Some(modes)) = (
+                    cell_in(&layout, pane, point, cell),
+                    self.panes.get(&pane).map(|p| p.mouse_modes),
+                ) {
+                    let event =
+                        mouse_event(Some(button), MouseAction::Release, self.mouse_mods(), pos);
+                    self.send_mouse(pane, &event, &modes);
+                }
+            }
+            if self.pointer.held.is_empty() {
+                self.pointer.capture = None;
+            }
+            return;
+        }
+        if button == MouseButton::Left
+            && let Some(drag) = self
+                .mux
+                .active_tab()
+                .begin_drag(point, DIVIDER_GRAB, &params)
+        {
+            self.pointer.drag = Some(drag);
+            return;
+        }
+        let layout = self.mux.active_tab().layout(&params);
+        let Hit::Pane(pane, pos) = hit_test(&layout, point, cell) else {
+            return;
+        };
+        if pane != self.mux.focused_pane() {
+            let _ = self.mux.focus_pane(pane);
+        }
+        let Some(modes) = self.panes.get(&pane).map(|p| p.mouse_modes) else {
+            return;
+        };
+        let mods = self.mouse_mods();
+        let report = reports(&modes, mods.contains(Modifiers::SHIFT));
+        if self.pointer.capture.is_none() {
+            self.pointer.capture = Some((pane, report));
+            self.pointer.last_motion = None;
+        }
+        if report {
+            let event = mouse_event(Some(button), MouseAction::Press, mods, pos);
+            self.send_mouse(pane, &event, &modes);
+        } else if button == MouseButton::Middle {
+            // The clicked pane has the focus now.
+            self.paste(shared, Selection::Primary);
+        }
+        // TODO(term): a left press starts a selection (double and triple
+        // click select words and lines) once the terminal has one.
+    }
+
+    /// The wheel turned or the trackpad scrolled.
+    pub(super) fn mouse_wheel(
+        &mut self,
+        delta: MouseScrollDelta,
+        phase: TouchPhase,
+        shared: &Shared,
+    ) {
+        let config = &shared.settings.config;
+        let cell = self.cell_size();
+        // The pane under the pointer, else the focused one.
+        let (pane, pos) = self
+            .pointer
+            .pos
+            .and_then(|point| {
+                let layout = self.mux.active_tab().layout(&self.layout_params(config));
+                match hit_test(&layout, point, cell) {
+                    Hit::Pane(pane, pos) => Some((pane, pos)),
+                    _ => None,
+                }
+            })
+            .unwrap_or((self.mux.focused_pane(), CellPos::default()));
+        if phase == TouchPhase::Started {
+            self.pointer.wheel.reset();
+        }
+        let multiplier = f64::from(config.mouse.scroll_multiplier);
+        let (dx, dy) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => self
+                .pointer
+                .wheel
+                .add_lines(f64::from(x) * multiplier, f64::from(y) * multiplier),
+            MouseScrollDelta::PixelDelta(p) => {
+                self.pointer
+                    .wheel
+                    .add_pixels(p.x * multiplier, p.y * multiplier, cell)
+            }
+        };
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        let Some((modes, alt_screen)) =
+            self.panes.get(&pane).map(|p| (p.mouse_modes, p.alt_screen))
+        else {
+            return;
+        };
+        let mods = self.mouse_mods();
+        match wheel_target(&modes, alt_screen, mods.contains(Modifiers::SHIFT)) {
+            WheelTarget::Report => {
+                let steps = [
+                    (dy, MouseButton::WheelUp, MouseButton::WheelDown),
+                    (dx, MouseButton::WheelLeft, MouseButton::WheelRight),
+                ];
+                for (lines, positive, negative) in steps {
+                    let button = if lines > 0 { positive } else { negative };
+                    let event = mouse_event(Some(button), MouseAction::Press, mods, pos);
+                    for _ in 0..lines.unsigned_abs().min(MAX_WHEEL_REPORTS) {
+                        self.send_mouse(pane, &event, &modes);
+                    }
+                }
+            }
+            WheelTarget::AlternateScroll => {
+                let Some(p) = self.panes.get(&pane) else {
+                    return;
+                };
+                let button = if dy > 0 {
+                    MouseButton::WheelUp
+                } else {
+                    MouseButton::WheelDown
+                };
+                let keyboard = p.term().lock().keyboard_modes();
+                self.input.clear();
+                if encode_alternate_scroll(button, dy.unsigned_abs(), &keyboard, &mut self.input) {
+                    p.write(self.input.as_slice());
+                }
+            }
+            WheelTarget::Scrollback => {
+                if let Some(p) = self.panes.get(&pane)
+                    && p.term().lock().scroll_display(Scroll::Delta(dy as isize))
+                {
+                    self.window.request_redraw();
+                }
+            }
+        }
+    }
+
+    /// Encode `event` for `pane`'s program and send it there (mouse
+    /// reports never broadcast).
+    fn send_mouse(&mut self, pane: PaneId, event: &MouseEvent, modes: &MouseModes) {
+        let Some(p) = self.panes.get(&pane) else {
+            return;
+        };
+        self.input.clear();
+        if encode_mouse(event, modes, &mut self.input) {
+            p.write(self.input.as_slice());
+        }
+    }
+}
+
+fn mouse_event(
+    button: Option<MouseButton>,
+    action: MouseAction,
+    mods: Modifiers,
+    pos: CellPos,
+) -> MouseEvent {
+    MouseEvent {
+        button,
+        action,
+        mods,
+        col: pos.col,
+        row: pos.row,
+        x: pos.x,
+        y: pos.y,
+    }
+}
