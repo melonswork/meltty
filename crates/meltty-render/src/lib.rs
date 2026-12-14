@@ -13,7 +13,8 @@
 //!   returned [`AtlasGlyph`] handles.
 //!
 //! Colours are sRGB-encoded and blended in gamma space on a non-sRGB
-//! target, like native text rendering.
+//! target, like native text rendering; [`TextRendering`] adjusts glyph
+//! weight on top of that.
 //!
 //! See `docs/ARCHITECTURE.md` for this crate's responsibilities.
 
@@ -29,6 +30,7 @@ mod offscreen;
 mod pipelines;
 mod renderer;
 pub mod scene;
+mod text;
 
 pub use atlas::{AtlasGlyph, AtlasOptions, AtlasReset, AtlasStats, GlyphBitmap, GlyphFormat};
 pub use color::{Color, unpremultiply_rgba8};
@@ -37,6 +39,7 @@ pub use geom::{ClipRect, Rect};
 pub use offscreen::{OffscreenTarget, RgbaImage};
 pub use renderer::{FrameStatus, GpuPreference, Renderer, RendererOptions};
 pub use scene::{Layer, Quad, Scene};
+pub use text::TextRendering;
 
 /// The wgpu version the renderer is built on, for callers that need to name
 /// wgpu types (backends, adapter info, raw window handles).

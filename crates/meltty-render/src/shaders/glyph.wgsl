@@ -50,9 +50,16 @@ fn vs_main(@builtin(vertex_index) vertex: u32, glyph: GlyphInput) -> VertexOutpu
     return out;
 }
 
-// Adjusts mask coverage for perceived weight, see `TextRendering`.
+// Adjusts mask coverage for perceived weight; mirrors
+// `TextRendering::apply` (text.rs), see there.
 fn text_coverage(coverage: f32, color: vec3<f32>) -> f32 {
-    return coverage;
+    if coverage <= 0.0 {
+        return 0.0;
+    }
+    let luminance = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let corrected = mix(coverage, pow(coverage, 1.0 / globals.text_gamma), luminance);
+    let k = globals.text_contrast;
+    return clamp(corrected * (1.0 + k) / (1.0 + corrected * k), 0.0, 1.0);
 }
 
 @fragment

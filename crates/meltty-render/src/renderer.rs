@@ -8,7 +8,7 @@ use crate::atlas::{AtlasGlyph, AtlasOptions, AtlasReset, AtlasStats, GlyphAtlas,
 use crate::frame::{EncodeContext, FrameResources, TargetView, encode_frame};
 use crate::offscreen::OffscreenTarget;
 use crate::pipelines::{Globals, Pipelines, SharedLayouts};
-use crate::{RenderError, Scene};
+use crate::{RenderError, Scene, TextRendering};
 
 /// Which GPU to prefer on machines with more than one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -98,6 +98,7 @@ pub struct Renderer {
     /// is created.
     pipelines: Vec<(wgpu::TextureFormat, Pipelines)>,
     atlas: GlyphAtlas,
+    text: TextRendering,
     health: Arc<DeviceHealth>,
 }
 
@@ -233,6 +234,7 @@ impl Renderer {
             layouts,
             pipelines: Vec::new(),
             atlas,
+            text: TextRendering::default(),
             health,
         })
     }
@@ -309,6 +311,17 @@ impl Renderer {
         self.atlas.stats()
     }
 
+    /// Sets how glyph coverage is adjusted for weight (applies to the next
+    /// frame of every target). Out-of-range values are clamped.
+    pub fn set_text_rendering(&mut self, text: TextRendering) {
+        self.text = text.sanitized();
+    }
+
+    /// The current text weight adjustments.
+    pub fn text_rendering(&self) -> TextRendering {
+        self.text
+    }
+
     /// Creates the pipelines for `format` unless they exist.
     pub(crate) fn prepare_format(&mut self, format: wgpu::TextureFormat) {
         if !self.pipelines.iter().any(|(f, _)| *f == format) {
@@ -346,8 +359,8 @@ impl Renderer {
             pipelines,
             globals: Globals {
                 viewport: [0.0; 2],
-                text_gamma: 1.0,
-                text_contrast: 1.0,
+                text_gamma: self.text.gamma,
+                text_contrast: self.text.contrast,
             },
             atlas: self.atlas.bind_group(),
             glyphs_valid,

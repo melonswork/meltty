@@ -7,8 +7,19 @@ use std::cell::Cell;
 use common::{assert_pixel, assert_region, blend, gpu, gpu_with, render, render_with_status};
 use meltty_render::{
     AtlasGlyph, AtlasOptions, AtlasReset, ClipRect, Color, FrameStatus, GlyphBitmap, GlyphFormat,
-    OffscreenTarget, Rect, Renderer, RendererOptions, Scene,
+    OffscreenTarget, Rect, Renderer, RendererOptions, Scene, TextRendering,
 };
+
+/// A renderer without text weight adjustments, so coverage blends exactly.
+fn gpu_plain() -> Option<Renderer> {
+    gpu_plain_with(RendererOptions::default())
+}
+
+fn gpu_plain_with(options: RendererOptions) -> Option<Renderer> {
+    let mut gpu = gpu_with(options)?;
+    gpu.set_text_rendering(TextRendering::PLAIN);
+    Some(gpu)
+}
 
 fn bitmap(format: GlyphFormat, width: u32, height: u32, data: &[u8]) -> GlyphBitmap<'_> {
     GlyphBitmap {
@@ -43,7 +54,7 @@ const FG: [u8; 3] = [200, 100, 50];
 
 #[test]
 fn mask_glyph_is_tinted_and_blended_by_coverage() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     let coverage = [0u8, 64, 128, 255];
     let g = insert(&mut gpu, 1, mask(4, 1, &coverage));
     let mut s = scene(Color::rgb(BG[0], BG[1], BG[2]));
@@ -61,7 +72,7 @@ fn mask_glyph_is_tinted_and_blended_by_coverage() {
 
 #[test]
 fn mask_glyph_colour_alpha_fades_it() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     let g = insert(&mut gpu, 1, mask(1, 1, &[255]));
     let mut s = scene(Color::BLACK);
     s.layer(None)
@@ -72,7 +83,7 @@ fn mask_glyph_colour_alpha_fades_it() {
 
 #[test]
 fn glyph_offsets_place_the_bitmap_relative_to_the_rounded_origin() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     let data = [255u8; 4];
     let g = insert(
         &mut gpu,
@@ -97,7 +108,7 @@ fn glyph_offsets_place_the_bitmap_relative_to_the_rounded_origin() {
 
 #[test]
 fn colour_glyph_is_drawn_as_is() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     // Premultiplied: opaque red, half-transparent green, transparent, white.
     let data = [
         255, 0, 0, 255, /**/ 0, 128, 0, 128, //
@@ -118,7 +129,7 @@ fn colour_glyph_is_drawn_as_is() {
 
 #[test]
 fn colour_glyph_opacity_comes_from_the_colour_alpha() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     let g = insert(
         &mut gpu,
         1,
@@ -133,7 +144,7 @@ fn colour_glyph_opacity_comes_from_the_colour_alpha() {
 
 #[test]
 fn stretched_glyph_fills_its_rect_without_bleeding() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     // A neighbour in the atlas that must not bleed into the stretched glyph.
     insert(&mut gpu, 1, bitmap(GlyphFormat::Color, 2, 2, &[255; 16]));
     let g = insert(
@@ -152,7 +163,7 @@ fn stretched_glyph_fills_its_rect_without_bleeding() {
 
 #[test]
 fn stretched_glyph_is_filtered() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     let g = insert(&mut gpu, 1, mask(2, 1, &[0, 255]));
     let mut s = scene(Color::BLACK);
     s.layer(None)
@@ -168,7 +179,7 @@ fn stretched_glyph_is_filtered() {
 
 #[test]
 fn glyphs_draw_between_backgrounds_and_overlays() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     let g = insert(&mut gpu, 1, mask(4, 4, &[255; 16]));
     let mut s = scene(Color::BLACK);
     {
@@ -185,7 +196,7 @@ fn glyphs_draw_between_backgrounds_and_overlays() {
 
 #[test]
 fn glyphs_are_clipped_by_their_layer() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     let g = insert(&mut gpu, 1, mask(4, 4, &[255; 16]));
     let mut s = scene(Color::BLACK);
     s.layer(Some(ClipRect::new(0, 0, 2, 4)))
@@ -197,7 +208,7 @@ fn glyphs_are_clipped_by_their_layer() {
 
 #[test]
 fn rasterizer_runs_once_per_key_and_empty_results_are_cached() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     let calls = Cell::new(0);
     let data = [255u8; 4];
     for _ in 0..3 {
@@ -223,7 +234,7 @@ fn rasterizer_runs_once_per_key_and_empty_results_are_cached() {
 
 #[test]
 fn bitmaps_that_cannot_be_stored_are_rejected_without_panicking() {
-    let Some(mut gpu) = gpu_with(small_atlas(16, 64)) else {
+    let Some(mut gpu) = gpu_plain_with(small_atlas(16, 64)) else {
         return;
     };
     // Too little data.
@@ -266,7 +277,7 @@ fn test_glyph(i: u32) -> Vec<u8> {
 
 #[test]
 fn atlas_grows_and_keeps_its_contents() {
-    let Some(mut gpu) = gpu_with(small_atlas(16, 64)) else {
+    let Some(mut gpu) = gpu_plain_with(small_atlas(16, 64)) else {
         return;
     };
     let count = 40;
@@ -313,7 +324,7 @@ fn atlas_grows_and_keeps_its_contents() {
 #[test]
 fn full_atlas_resets_once_per_frame() {
     // 16×16 holds four 8×8 glyphs and cannot grow.
-    let Some(mut gpu) = gpu_with(small_atlas(16, 16)) else {
+    let Some(mut gpu) = gpu_plain_with(small_atlas(16, 16)) else {
         return;
     };
     let datas: Vec<Vec<u8>> = (0..8).map(test_glyph).collect();
@@ -374,7 +385,7 @@ fn full_atlas_resets_once_per_frame() {
 
 #[test]
 fn clear_glyphs_invalidates_handles() {
-    let Some(mut gpu) = gpu() else { return };
+    let Some(mut gpu) = gpu_plain() else { return };
     let calls = Cell::new(0);
     let data = [255u8; 4];
     let lookup = |gpu: &mut Renderer| {
@@ -402,4 +413,67 @@ fn clear_glyphs_invalidates_handles() {
     let (status, img) = render_with_status(&mut gpu, &mut target, &s);
     assert_eq!(status, FrameStatus::Drawn);
     assert_pixel(&img, 0, 0, [255, 255, 255, 255], 0);
+}
+
+/// Luma of an sRGB-encoded colour, as `TextRendering::apply` expects it.
+fn luma([r, g, b]: [u8; 3]) -> f32 {
+    (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) / 255.0
+}
+
+/// Draws a row of mask pixels with the given coverages in `fg` over `bg`
+/// and checks each against the CPU formula of `text`.
+fn check_text_rendering(text: TextRendering, fg: [u8; 3], bg: [u8; 3]) {
+    let Some(mut gpu) = gpu() else { return };
+    gpu.set_text_rendering(text);
+    assert_eq!(gpu.text_rendering(), text.sanitized());
+    let coverage: Vec<u8> = (0..=255).step_by(15).collect();
+    let g = insert(&mut gpu, 1, mask(coverage.len() as u32, 1, &coverage));
+    let mut s = scene(Color::rgb(bg[0], bg[1], bg[2]));
+    s.layer(None)
+        .glyph(0.0, 0.0, g, Color::rgb(fg[0], fg[1], fg[2]));
+    let img = render(&mut gpu, coverage.len() as u32, 1, &s);
+    for (x, &c) in coverage.iter().enumerate() {
+        let a = text.apply(f32::from(c) / 255.0, luma(fg));
+        let want = blend(fg, bg, (a * 255.0).round() as u8);
+        assert_pixel(&img, x as u32, 0, want, 1);
+    }
+}
+
+#[test]
+fn text_gamma_brightens_light_text() {
+    let text = TextRendering {
+        gamma: 2.0,
+        contrast: 0.0,
+    };
+    check_text_rendering(text, [255, 255, 255], [0, 0, 0]);
+    // A quarter coverage of white text shows as half brightness.
+    assert!((text.apply(0.25, 1.0) - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn text_gamma_leaves_dark_text_alone() {
+    let text = TextRendering {
+        gamma: 2.0,
+        contrast: 0.0,
+    };
+    check_text_rendering(text, [0, 0, 0], [255, 255, 255]);
+    assert_eq!(text.apply(0.25, 0.0), 0.25);
+}
+
+#[test]
+fn text_contrast_thickens_text() {
+    check_text_rendering(
+        TextRendering {
+            gamma: 1.0,
+            contrast: 1.0,
+        },
+        [128, 128, 128],
+        [20, 20, 20],
+    );
+}
+
+#[test]
+fn default_text_rendering_matches_its_cpu_formula() {
+    check_text_rendering(TextRendering::default(), FG, BG);
+    check_text_rendering(TextRendering::default(), [30, 30, 30], [250, 250, 240]);
 }
