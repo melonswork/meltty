@@ -23,9 +23,14 @@
 //! The caller decides when an event is a mouse report at all (not a
 //! selection, not a click on a link, not with the "bypass" modifier) and
 //! sends motion only when the cell (or, for SGR-pixels, the pixel) changes.
+//!
+//! [`encode_alternate_scroll`] turns the wheel into cursor keys for
+//! applications on the alternate screen that did not enable mouse reporting
+//! (xterm's alternateScroll, mode 1007).
 
-use crate::key::Modifiers;
-use crate::modes::{MouseEncoding, MouseModes, MouseProtocol};
+use crate::key::{Key, KeyEvent, Modifiers, NamedKey};
+use crate::keyboard::encode_key;
+use crate::modes::{KeyboardModes, MouseEncoding, MouseModes, MouseProtocol};
 use crate::write::{csi, decimal, utf8};
 
 /// A mouse button, including the wheel directions.
@@ -217,9 +222,47 @@ fn numbers(out: &mut Vec<u8>, code: u32, x: u32, y: u32) {
     decimal(out, y);
 }
 
+/// Whether wheel events should be sent as cursor keys: the application is on
+/// the alternate screen, has not enabled mouse reporting, and alternate
+/// scroll mode (1007) is on.
+pub fn uses_alternate_scroll(modes: &MouseModes, alt_screen: bool) -> bool {
+    alt_screen && modes.alternate_scroll && modes.protocol == MouseProtocol::Off
+}
+
+/// Most cursor key presses one wheel event turns into.
+pub const MAX_ALTERNATE_SCROLL_LINES: u32 = 256;
+
+/// Append `lines` Up (wheel up) or Down (wheel down) cursor key presses for
+/// alternate scroll, encoded like real key presses (so DECCKM and the kitty
+/// flags apply). `lines` is capped at [`MAX_ALTERNATE_SCROLL_LINES`].
+/// Horizontal wheel and other buttons append nothing. Returns whether
+/// anything was appended.
+pub fn encode_alternate_scroll(
+    button: MouseButton,
+    lines: u32,
+    modes: &KeyboardModes,
+    out: &mut Vec<u8>,
+) -> bool {
+    let key = match button {
+        MouseButton::WheelUp => NamedKey::ArrowUp,
+        MouseButton::WheelDown => NamedKey::ArrowDown,
+        _ => return false,
+    };
+    let event = KeyEvent {
+        key: Key::Named(key),
+        ..KeyEvent::default()
+    };
+    let mut wrote = false;
+    for _ in 0..lines.min(MAX_ALTERNATE_SCROLL_LINES) {
+        wrote |= encode_key(&event, modes, out);
+    }
+    wrote
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modes::KittyKeyboardFlags;
 
     const S: Modifiers = Modifiers::SHIFT;
     const A: Modifiers = Modifiers::ALT;
@@ -502,5 +545,50 @@ mod tests {
                 assert_eq!(is_reported(e, protocol), want, "{protocol:?} {e:?}");
             }
         }
+    }
+
+    #[test]
+    fn alternate_scroll_mode() {
+        let on = MouseModes {
+            alternate_scroll: true,
+            ..MouseModes::default()
+        };
+        assert!(uses_alternate_scroll(&on, true));
+        assert!(!uses_alternate_scroll(&on, false));
+        assert!(!uses_alternate_scroll(&MouseModes::default(), true));
+        let reporting = MouseModes {
+            protocol: MouseProtocol::Normal,
+            ..on
+        };
+        assert!(!uses_alternate_scroll(&reporting, true));
+    }
+
+    #[test]
+    fn alternate_scroll_sends_cursor_keys() {
+        let enc = |button, lines, modes: &KeyboardModes| {
+            let mut out = Vec::new();
+            let wrote = encode_alternate_scroll(button, lines, modes, &mut out);
+            assert_eq!(wrote, !out.is_empty());
+            out
+        };
+        let normal = KeyboardModes::default();
+        let app = KeyboardModes {
+            app_cursor: true,
+            ..KeyboardModes::default()
+        };
+        let kitty = KeyboardModes {
+            kitty: KittyKeyboardFlags::DISAMBIGUATE_ESCAPE_CODES
+                | KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES,
+            app_cursor: true,
+            ..KeyboardModes::default()
+        };
+        assert_eq!(enc(WheelUp, 3, &normal), b"\x1b[A\x1b[A\x1b[A");
+        assert_eq!(enc(WheelDown, 1, &normal), b"\x1b[B");
+        assert_eq!(enc(WheelUp, 2, &app), b"\x1bOA\x1bOA");
+        assert_eq!(enc(WheelDown, 1, &kitty), b"\x1b[B");
+        assert_eq!(enc(WheelUp, 0, &normal), b"");
+        assert_eq!(enc(WheelLeft, 3, &normal), b"");
+        assert_eq!(enc(Left, 3, &normal), b"");
+        assert_eq!(enc(WheelUp, u32::MAX, &normal).len(), 3 * 256);
     }
 }
