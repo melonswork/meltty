@@ -407,6 +407,7 @@ impl TermWindow {
                     if let Some(pane) = self.panes.get_mut(&id) {
                         pane.mouse_modes = modes;
                     }
+                    self.refresh_pointer(shared);
                 }
                 TermEvent::AlternateScreen(on) => {
                     if let Some(pane) = self.panes.get_mut(&id) {
@@ -486,13 +487,22 @@ impl TermWindow {
                     self.window.request_redraw();
                 }
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers,
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers;
+                // Shift bypasses mouse reporting: text cursor or arrow.
+                self.refresh_pointer(shared);
+            }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
                 ..
             } => return self.keyboard_input(&event, shared),
-            WindowEvent::Ime(ime) => self.ime(ime),
+            WindowEvent::Ime(ime) => {
+                if let Ime::Commit(_) = ime {
+                    self.hide_pointer_while_typing(shared);
+                }
+                self.ime(ime);
+            }
             WindowEvent::CursorMoved { position, .. } => self.cursor_moved(position, shared),
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
             WindowEvent::MouseInput { state, button, .. } => {
@@ -530,6 +540,9 @@ impl TermWindow {
             log::debug!("{:?} → {action}", binding.combo);
             self.swallowed.swallow(event.physical_key);
             return self.perform(&action, shared);
+        }
+        if key.state != KeyState::Release && !keyboard::is_modifier(&key) {
+            self.hide_pointer_while_typing(shared);
         }
         self.send_key(&key);
         None

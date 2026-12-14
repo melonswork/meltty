@@ -138,6 +138,11 @@ pub fn convert_modifiers(state: ModifiersState) -> Modifiers {
     mods
 }
 
+/// Whether `key` is a modifier key on its own (Shift, Ctrl, Alt, Super …).
+pub fn is_modifier(key: &KeyEvent) -> bool {
+    matches!(key.key, Key::Named(named) if modifier_bit(named).is_some())
+}
+
 fn modifier_bit(key: NamedKey) -> Option<Modifiers> {
     Some(match key {
         NamedKey::Shift => Modifiers::SHIFT,
@@ -427,6 +432,7 @@ mod tests {
         let ev = convert(&raw, ModifiersState::empty(), true).unwrap();
         assert_eq!(ev.mods, Modifiers::SHIFT);
         assert_eq!(ev.location, KeyLocation::Left);
+        assert!(is_modifier(&ev));
         raw.state = ElementState::Released;
         let ev = convert(&raw, ModifiersState::SHIFT, true).unwrap();
         assert_eq!(ev.mods, Modifiers::empty());

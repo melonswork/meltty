@@ -12,6 +12,7 @@ use meltty_mux::{DividerDrag, Point, Size};
 use meltty_term::Scroll;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseScrollDelta, TouchPhase};
+use winit::window::CursorIcon;
 
 use super::TermWindow;
 use crate::app::Shared;
@@ -43,6 +44,10 @@ pub(super) struct Pointer {
     wheel: Wheel,
     /// The last motion reported: pane and cell (pixel for SGR-pixels).
     last_motion: Option<(PaneId, u32, u32)>,
+    /// The pointer shape set last.
+    icon: CursorIcon,
+    /// The pointer is hidden while typing.
+    hidden: bool,
 }
 
 impl TermWindow {
@@ -59,6 +64,10 @@ impl TermWindow {
     pub(super) fn cursor_moved(&mut self, position: PhysicalPosition<f64>, shared: &Shared) {
         let point = Point::new(position.x.floor() as i32, position.y.floor() as i32);
         self.pointer.pos = Some(point);
+        if self.pointer.hidden {
+            self.pointer.hidden = false;
+            self.window.set_cursor_visible(true);
+        }
         let config = &shared.settings.config;
         let params = self.layout_params(config);
         if let Some(drag) = self.pointer.drag {
@@ -70,6 +79,7 @@ impl TermWindow {
         let layout = self.mux.active_tab().layout(&params);
         let cell = self.cell_size();
         let hit = hit_test(&layout, point, cell);
+        self.set_pointer_icon(self.icon_for(hit));
         if let Hit::Pane(pane, _) = hit
             && config.panes.focus_follows_mouse
             && self.pointer.held.is_empty()
@@ -135,6 +145,8 @@ impl TermWindow {
         let cell = self.cell_size();
         if !pressed {
             if button == MouseButton::Left && self.pointer.drag.take().is_some() {
+                let layout = self.mux.active_tab().layout(&params);
+                self.set_pointer_icon(self.icon_for(hit_test(&layout, point, cell)));
                 return;
             }
             if let Some((pane, true)) = self.pointer.capture {
@@ -160,6 +172,7 @@ impl TermWindow {
                 .begin_drag(point, DIVIDER_GRAB, &params)
         {
             self.pointer.drag = Some(drag);
+            self.set_pointer_icon(mouse::drag_icon(drag.axis));
             return;
         }
         let layout = self.mux.active_tab().layout(&params);
@@ -270,6 +283,51 @@ impl TermWindow {
                     self.window.request_redraw();
                 }
             }
+        }
+    }
+
+    /// The pointer shape for `hit`: whether the pane's program takes the
+    /// mouse decides between a text cursor and an arrow.
+    fn icon_for(&self, hit: Hit) -> CursorIcon {
+        let reporting = match hit {
+            Hit::Pane(pane, _) => self.panes.get(&pane).is_some_and(|p| {
+                reports(&p.mouse_modes, self.mouse_mods().contains(Modifiers::SHIFT))
+            }),
+            _ => false,
+        };
+        mouse::pointer_icon(hit, reporting)
+    }
+
+    fn set_pointer_icon(&mut self, icon: CursorIcon) {
+        if icon != self.pointer.icon {
+            self.pointer.icon = icon;
+            self.window.set_cursor(icon);
+        }
+    }
+
+    /// Set the pointer shape again for what is under it now (a program
+    /// changed its mouse modes, Shift was pressed).
+    pub(super) fn refresh_pointer(&mut self, shared: &Shared) {
+        let (Some(point), None) = (self.pointer.pos, self.pointer.drag) else {
+            return;
+        };
+        let layout = self
+            .mux
+            .active_tab()
+            .layout(&self.layout_params(&shared.settings.config));
+        let hit = hit_test(&layout, point, self.cell_size());
+        self.set_pointer_icon(self.icon_for(hit));
+    }
+
+    /// Hide the pointer while typing (`mouse.hide_while_typing`); it comes
+    /// back when it moves.
+    pub(super) fn hide_pointer_while_typing(&mut self, shared: &Shared) {
+        if shared.settings.config.mouse.hide_while_typing
+            && !self.pointer.hidden
+            && self.pointer.pos.is_some()
+        {
+            self.pointer.hidden = true;
+            self.window.set_cursor_visible(false);
         }
     }
 
