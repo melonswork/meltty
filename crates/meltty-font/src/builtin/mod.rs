@@ -1,5 +1,5 @@
 //! Glyphs drawn in code instead of taken from a font: box drawing, block
-//! elements and legacy computing mosaics (and later braille and powerline
+//! elements, legacy computing mosaics and braille (and later powerline
 //! symbols).
 //!
 //! Fonts draw these with their own idea of the cell, so lines leave gaps
@@ -8,8 +8,9 @@
 
 mod blocks;
 mod boxes;
+mod braille;
 
-use swash::zeno::{Command, Mask, Stroke};
+use swash::zeno::{Command, Fill, Mask, Stroke};
 
 use crate::bitmap::{BitmapKind, GlyphBitmap};
 use crate::metrics::CellMetrics;
@@ -25,6 +26,7 @@ pub(crate) fn index(ch: char) -> Option<u32> {
     match c {
         0x2500..=0x259F => Some(c - 0x2500),
         0x1FB00..=0x1FBFF if blocks::covers(c) => Some(0x100 + c - 0x1FB00),
+        0x2800..=0x28FF => Some(0x200 + c - 0x2800),
         _ => None,
     }
 }
@@ -39,6 +41,7 @@ pub(crate) fn draw(ch: char, m: &CellMetrics, cells: u8) -> Option<GlyphBitmap> 
     }
     let drawn = match ch as u32 {
         0x2500..=0x257F => boxes::draw(ch, &mut canvas, m.box_thickness.max(1)),
+        0x2800..=0x28FF => braille::draw(ch, &mut canvas),
         _ => blocks::draw(ch, &mut canvas),
     };
     (drawn && canvas.data.iter().any(|&a| a != 0)).then(|| canvas.into_bitmap(m.baseline))
@@ -69,6 +72,15 @@ impl Canvas {
                 *px = (*px).max(alpha);
             }
         }
+    }
+
+    /// Fills a path (in pixels, y down) with anti-aliasing.
+    pub fn fill(&mut self, path: &[Command]) {
+        let (mask, _) = Mask::new(path)
+            .style(Fill::NonZero)
+            .size(self.width, self.height)
+            .render();
+        self.merge(&mask);
     }
 
     /// Strokes a path (in pixels, y down) `width` wide with butt caps.
@@ -166,7 +178,9 @@ pub(crate) mod tests {
         for (w, h, t) in SIZES {
             let m = metrics(w, h, t);
             for c in 0..=0x10FFFF {
-                let Some(ch) = char::from_u32(c).filter(|&ch| is_builtin(ch)) else {
+                // The blank braille pattern has no ink, by design.
+                let Some(ch) = char::from_u32(c).filter(|&ch| is_builtin(ch) && ch != '\u{2800}')
+                else {
                     continue;
                 };
                 for cells in [1, 2] {
