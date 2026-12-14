@@ -6,6 +6,10 @@
 //! [`Config::default_for`]: uncommented, it must load without diagnostics
 //! into exactly the defaults, and it must mention every option.
 
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
+use std::path::Path;
+
 use crate::action::{Action, SIMPLE_ACTIONS};
 use crate::keybindings::{Binding, common_defaults, format_combo, linux_defaults, macos_defaults};
 use crate::platform::Platform;
@@ -50,6 +54,24 @@ pub fn default_config_toml_for(platform: Platform) -> String {
         )
         .replace("@PLATFORM@", platform.name())
         .replace("@KEYBINDINGS@", &keybinding_lines(platform))
+}
+
+/// Create the config file at `path` with [`default_config_toml_for`] if it
+/// does not exist, creating missing parent directories. Never overwrites
+/// anything (not even through a dangling symlink): returns `Ok(false)` when
+/// `path` already exists. Meant for the `open_config_file` action.
+pub fn create_config_file(path: &Path, platform: Platform) -> io::Result<bool> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => {
+            file.write_all(default_config_toml_for(platform).as_bytes())?;
+            Ok(true)
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// `13.0`, `0.5`: always with a decimal point, so it reads as a float.
@@ -338,6 +360,34 @@ mod tests {
         assert!(text.lines().all(|l| l.len() <= WRAP));
         assert!(text.ends_with("aaaa"));
         assert_eq!(wrap_list("# ", "# ", &["a", "b"]), "# a, b");
+    }
+
+    #[test]
+    fn creates_a_missing_config_file_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config/meltty/meltty.toml");
+        assert!(create_config_file(&path, Platform::MacOs).unwrap());
+        let loaded = crate::load::load_for(&path, Platform::MacOs).unwrap();
+        assert_eq!(loaded, crate::load::LoadedConfig::defaults(Platform::MacOs));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            default_config_toml_for(Platform::MacOs)
+        );
+
+        fs::write(&path, "theme = \"nord\"\n").unwrap();
+        assert!(!create_config_file(&path, Platform::MacOs).unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theme = \"nord\"\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_write_through_a_dangling_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meltty.toml");
+        let target = dir.path().join("elsewhere.toml");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(!create_config_file(&path, Platform::Linux).unwrap());
+        assert!(!target.exists());
     }
 
     #[test]

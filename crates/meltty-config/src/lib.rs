@@ -20,7 +20,7 @@ pub mod watch;
 
 pub use action::Action;
 pub use color::{ParseColorError, Rgb};
-pub use default_config::{default_config_toml, default_config_toml_for};
+pub use default_config::{create_config_file, default_config_toml, default_config_toml_for};
 pub use keybindings::{Binding, Keybindings, default_bindings, format_combo};
 pub use load::{
     ConfigError, Diagnostic, LoadedConfig, Location, Severity, load, load_for, parse, parse_for,
