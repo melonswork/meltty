@@ -5,7 +5,7 @@
 
 use std::process::ExitCode;
 
-use meltty_app::{cli, config};
+use meltty_app::{cli, config, snapshot_mode};
 
 fn main() -> ExitCode {
     let cli = match cli::parse(std::env::args_os().skip(1)) {
@@ -29,6 +29,15 @@ fn main() -> ExitCode {
     }
     init_logging();
     let settings = config::load(cli.config.as_deref());
+    if let Some(args) = &cli.snapshot {
+        return match snapshot_mode::run(&cli, args, &settings) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                log::error!("snapshot failed: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     log::info!(
         "meltty {} (config {:?}, theme {}, font {} {} pt)",
         env!("CARGO_PKG_VERSION"),
