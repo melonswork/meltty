@@ -4,6 +4,8 @@
 //!
 //! See `docs/ARCHITECTURE.md` for the crate map and threading model.
 
+pub mod actions;
+pub mod app;
 pub mod cli;
 pub mod clipboard;
 pub mod config;
@@ -13,3 +15,4 @@ pub mod paint;
 pub mod pane;
 pub mod platform;
 pub mod snapshot_mode;
+pub mod window;

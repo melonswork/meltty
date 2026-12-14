@@ -11,11 +11,13 @@ use std::time::{Duration, Instant};
 
 use meltty_config::Config;
 use meltty_pty::{ExitStatus, Program, Pty, PtySize, SpawnError, SpawnOptions};
-use meltty_term::{TermSize, Terminal};
+use meltty_term::{TermEvent, TermSize, Terminal};
 use parking_lot::FairMutex;
 
 use crate::config;
 use crate::io::{self, IoShared, Notify, OutputHandler};
+use crate::paint::cursor::Preedit;
+use crate::paint::{self, PaneRender};
 
 /// Identifies a pane. Unique in the process (panes can move between
 /// windows), allocated by [`PaneId::next`].
@@ -57,6 +59,10 @@ pub struct Pane {
     pub title: Option<String>,
     /// Set once the child exited.
     pub exit_status: Option<ExitStatus>,
+    /// The painter's copy of the visible rows and its caches.
+    pub render: PaneRender,
+    /// Text being composed with an input method, shown at the cursor.
+    pub preedit: Option<Preedit>,
 }
 
 impl fmt::Debug for Pane {
@@ -115,6 +121,8 @@ impl Pane {
             size,
             title: None,
             exit_status: None,
+            render: PaneRender::default(),
+            preedit: None,
         })
     }
 
@@ -143,6 +151,44 @@ impl Pane {
         if !self.pty.write(bytes) {
             log::debug!("{}: input dropped, the pty is closed", self.id);
         }
+    }
+
+    /// Take the pending wake-up and copy what changed into the painter's
+    /// snapshot (see [`paint::update_snapshot`]). Returns whether anything
+    /// visible changed.
+    pub fn update_snapshot(&mut self) -> bool {
+        self.io.take_wake();
+        paint::update_snapshot(&self.term, &mut self.render)
+    }
+
+    /// Change the terminal at the main thread's request. Replies the
+    /// terminal produces go to the program; other events are appended to
+    /// `events` for the caller to handle.
+    pub fn update<R>(&self, events: &mut Vec<TermEvent>, f: impl FnOnce(&mut Terminal) -> R) -> R {
+        let mut term = self.term.lock();
+        let result = f(&mut term);
+        for event in term.drain_events() {
+            match event {
+                TermEvent::PtyWrite(reply) => self.write(reply),
+                other => events.push(other),
+            }
+        }
+        result
+    }
+
+    /// Resize the terminal (it reflows) and the PTY, which signals the
+    /// program. Returns whether the size changed.
+    pub fn resize(&mut self, size: TermSize, events: &mut Vec<TermEvent>) -> bool {
+        if size == self.size {
+            return false;
+        }
+        self.size = size;
+        self.update(events, |term| term.resize(size));
+        if let Err(e) = self.pty.resize(pty_size(size)) {
+            log::warn!("{}: cannot resize the pty: {e}", self.id);
+        }
+        log::debug!("{}: resized to {}x{}", self.id, size.cols, size.rows);
+        true
     }
 
     /// Wait up to `timeout` for the reader thread to reach the end of the

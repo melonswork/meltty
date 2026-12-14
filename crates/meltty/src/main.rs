@@ -4,10 +4,12 @@
 //! itself lives in the `meltty_app` library next to this file.
 
 use std::process::ExitCode;
+use std::time::Instant;
 
-use meltty_app::{cli, config, snapshot_mode};
+use meltty_app::{app, cli, config, snapshot_mode};
 
 fn main() -> ExitCode {
+    let started = Instant::now();
     let cli = match cli::parse(std::env::args_os().skip(1)) {
         Ok(cli) => cli,
         Err(e) => {
@@ -46,7 +48,13 @@ fn main() -> ExitCode {
         settings.config.font.family,
         settings.config.font.size,
     );
-    ExitCode::SUCCESS
+    match app::run(&cli, settings, started) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            log::error!("{e:#}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// `RUST_LOG` filters as usual; without it meltty logs its own info
