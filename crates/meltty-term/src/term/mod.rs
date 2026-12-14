@@ -274,6 +274,10 @@ pub struct Terminal {
     user_vars: BTreeMap<String, String>,
     /// Host from OSC 1337 `RemoteHost`, for `CurrentDir`.
     remote_host: Option<String>,
+    /// The DCS being received, and its data (capped).
+    dcs_kind: dcs::DcsKind,
+    dcs_buf: Vec<u8>,
+    dcs_overflow: bool,
 }
 
 impl Terminal {
@@ -323,6 +327,9 @@ impl Terminal {
             last_command: None,
             user_vars: BTreeMap::new(),
             remote_host: None,
+            dcs_kind: dcs::DcsKind::Ignore,
+            dcs_buf: Vec::new(),
+            dcs_overflow: false,
             size,
             config,
         };
