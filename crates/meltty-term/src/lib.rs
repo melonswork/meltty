@@ -6,6 +6,8 @@
 //!   drain [`TermEvent`]s (replies, bell, mode changes) afterwards.
 //! - [`Grid`] holds the screen and scrollback as [`Row`]s of [`Cell`]s,
 //!   with stable absolute line indices.
+//! - [`RenderSnapshot`] copies the visible rows, cursor and palette out
+//!   for the painter, with per-row damage.
 //!
 //! See `docs/ARCHITECTURE.md` for this crate's responsibilities.
 
@@ -18,6 +20,7 @@ pub mod event;
 pub mod grid;
 pub mod modes;
 pub mod row;
+pub mod snapshot;
 mod tabs;
 mod term;
 mod unicode;
@@ -33,4 +36,5 @@ pub use event::TermEvent;
 pub use grid::{Grid, Scroll};
 pub use modes::{ColorScheme, TermModes};
 pub use row::{Row, RowFlags};
+pub use snapshot::{CursorColors, RenderCursor, RenderRow, RenderSnapshot};
 pub use term::{TermSize, Terminal};
