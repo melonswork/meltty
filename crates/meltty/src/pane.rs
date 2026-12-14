@@ -18,6 +18,7 @@ use crate::config;
 use crate::io::{self, IoShared, Notify, OutputHandler};
 use crate::paint::cursor::Preedit;
 use crate::paint::{self, PaneRender};
+use crate::platform;
 
 /// Identifies a pane. Unique in the process (panes can move between
 /// windows), allocated by [`PaneId::next`].
@@ -79,6 +80,9 @@ pub struct Pane {
     size: TermSize,
     /// Title set by the program (OSC 0/2); `None` is the default title.
     pub title: Option<String>,
+    /// Name of the program in the foreground when last looked up (see
+    /// [`Pane::foreground_name`]), the title when the program set none.
+    pub process_name: Option<String>,
     /// Set once the child exited.
     pub exit_status: Option<ExitStatus>,
     /// The painter's copy of the visible rows and its caches.
@@ -142,6 +146,7 @@ impl Pane {
             reader: Some(reader),
             size,
             title: None,
+            process_name: None,
             exit_status: None,
             render: PaneRender::default(),
             preedit: None,
@@ -174,6 +179,26 @@ impl Pane {
     // knows about remote hosts and is exact) once the terminal parses it.
     pub fn current_dir(&self) -> Option<PathBuf> {
         self.pty.current_dir()
+    }
+
+    /// The name of the program in the foreground (`zsh`, `vim`, `ssh`):
+    /// a job the shell runs, else the shell. `None` while the shell is
+    /// still starting.
+    pub fn foreground_name(&self) -> Option<String> {
+        self.pty
+            .foreground_job()
+            .or_else(|| self.pty.shell_pid())
+            .and_then(meltty_pty::process_name)
+            .filter(|name| !platform::is_session_helper(name))
+    }
+
+    /// The title to show for this pane: the one the program set, else the
+    /// foreground program's name.
+    pub fn display_title(&self) -> Option<&str> {
+        self.title
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .or(self.process_name.as_deref())
     }
 
     /// Send input to the program. Never blocks.

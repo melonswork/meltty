@@ -50,6 +50,12 @@ pub fn alt_is_alt(config: &Config, modifiers: &Modifiers) -> bool {
     (left && setting.left()) || (right && setting.right())
 }
 
+/// Whether a process name is the `login(1)` that starts login shells
+/// (seen for a moment while it starts the shell), not a program to name.
+pub fn is_session_helper(name: &str) -> bool {
+    name == "login"
+}
+
 /// Open `path` in the default text editor.
 pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
     Command::new("open").arg("-t").arg(path).spawn().map(drop)

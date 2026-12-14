@@ -28,6 +28,12 @@ pub fn alt_is_alt(_config: &Config, _modifiers: &Modifiers) -> bool {
     true
 }
 
+/// Whether a process name is a helper that starts login shells, not a
+/// program to name. Shells start directly on Linux.
+pub fn is_session_helper(_name: &str) -> bool {
+    false
+}
+
 /// Open `path` with the desktop's handler.
 pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
     Command::new("xdg-open").arg(path).spawn().map(drop)

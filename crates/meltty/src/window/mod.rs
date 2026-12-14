@@ -45,6 +45,8 @@ const DEFAULT_TITLE: &str = "meltty";
 /// A blinking cursor stops blinking (stays on) after this long without
 /// keyboard input, so an idle window costs no CPU.
 const BLINK_IDLE_STOP: Duration = Duration::from_secs(15);
+/// The foreground program is looked up for the title at most this often.
+const TITLE_INTERVAL: Duration = Duration::from_millis(250);
 /// Font zoom step and limits, in points.
 const FONT_STEP: f32 = 1.0;
 const FONT_MIN: f32 = 4.0;
@@ -83,6 +85,38 @@ impl Blink {
     }
 }
 
+/// Throttles looking up the foreground program for the title.
+#[derive(Debug, Default)]
+struct TitleCheck {
+    /// The last lookup.
+    last: Option<Instant>,
+    /// A lookup is due then.
+    due: Option<Instant>,
+}
+
+impl TitleCheck {
+    /// Ask for a lookup: right away if the last one was long enough ago,
+    /// else when it will be.
+    fn request(&mut self, now: Instant) {
+        let earliest = self.last.map_or(now, |last| last + TITLE_INTERVAL);
+        self.due = Some(self.due.map_or(earliest, |d| d.min(earliest)).max(now));
+    }
+
+    /// A lookup happened at `now`.
+    fn done(&mut self, now: Instant) {
+        self.last = Some(now);
+        self.due = None;
+    }
+}
+
+/// The earlier of two optional instants.
+fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// One terminal window.
 pub struct TermWindow {
     window: Arc<Window>,
@@ -96,6 +130,8 @@ pub struct TermWindow {
     modifiers: Modifiers,
     swallowed: SwallowedKeys,
     blink: Blink,
+    /// When to look up the foreground program for the title.
+    title_check: TitleCheck,
     /// The window focus and focused pane last brought up to date by
     /// [`TermWindow::sync_focus`].
     synced_focus: (bool, PaneId),
@@ -205,6 +241,7 @@ impl TermWindow {
             swallowed: SwallowedKeys::default(),
             blink: Blink::new(config),
             synced_focus: (false, pane),
+            title_check: TitleCheck::default(),
             sync_deadline: None,
             layout_dirty: false,
             title: DEFAULT_TITLE.to_owned(),
@@ -323,6 +360,10 @@ impl TermWindow {
 
     /// New output in `pane`.
     pub fn on_wake(&mut self, pane: PaneId) {
+        if pane == self.mux.focused_pane() {
+            // Output often means another program took over the terminal.
+            self.title_check.request(Instant::now());
+        }
         if self.visible(pane) {
             self.window.request_redraw();
         } else if let Some(pane) = self.panes.get(&pane) {
@@ -372,13 +413,22 @@ impl TermWindow {
         last
     }
 
+    /// Title the window after the focused pane: the title its program set,
+    /// else the name of its foreground program (looked up again now).
     pub(super) fn update_title(&mut self) {
-        let title = self
-            .focused_pane()
-            .and_then(|p| p.title.as_deref())
-            .filter(|t| !t.is_empty())
-            .unwrap_or(DEFAULT_TITLE);
+        let focused = self.mux.focused_pane();
+        if let Some(pane) = self.panes.get_mut(&focused)
+            && pane.title.is_none()
+        {
+            pane.process_name = pane.foreground_name();
+        }
+        self.title_check.done(Instant::now());
+        // While a new shell starts, the title it replaces stays.
+        let Some(title) = self.focused_pane().and_then(Pane::display_title) else {
+            return;
+        };
         if title != self.title {
+            log::debug!("title: {title}");
             self.window.set_title(title);
             self.title = title.to_owned();
         }
@@ -631,7 +681,7 @@ impl TermWindow {
 
     /// The next time [`TermWindow::on_timer`] must run, if any.
     pub fn next_deadline(&mut self, now: Instant) -> Option<Instant> {
-        let mut next = self.sync_deadline;
+        let mut next = earliest(self.sync_deadline, self.title_check.due);
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
             let interval = self.blink.interval?;
             let blink = *self.blink.next.get_or_insert(now + interval);
@@ -648,6 +698,9 @@ impl TermWindow {
 
     /// Run timers that are due.
     pub fn on_timer(&mut self, now: Instant) {
+        if self.title_check.due.is_some_and(|d| d <= now) {
+            self.update_title();
+        }
         if self.sync_deadline.is_some_and(|d| d <= now) {
             self.sync_deadline = None;
             self.window.request_redraw();
@@ -771,4 +824,37 @@ fn initial_size(config: &Config, fonts: &Fonts) -> PhysicalSize<u32> {
         cols * m.cell_width + 2 * layout::px(config.window.padding.x, scale),
         rows * m.cell_height + 2 * layout::px(config.window.padding.y, scale),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_lookups_are_throttled() {
+        let t0 = Instant::now();
+        let mut check = TitleCheck::default();
+        check.request(t0);
+        assert_eq!(check.due, Some(t0), "the first lookup is immediate");
+        check.done(t0);
+        let t1 = t0 + Duration::from_millis(10);
+        check.request(t1);
+        assert_eq!(check.due, Some(t0 + TITLE_INTERVAL));
+        check.request(t1 + Duration::from_millis(10));
+        assert_eq!(check.due, Some(t0 + TITLE_INTERVAL), "requests coalesce");
+        check.done(t0 + TITLE_INTERVAL);
+        assert_eq!(check.due, None);
+        let later = t0 + 10 * TITLE_INTERVAL;
+        check.request(later);
+        assert_eq!(check.due, Some(later));
+    }
+
+    #[test]
+    fn earliest_of_optional_instants() {
+        let t = Instant::now();
+        let u = t + Duration::from_secs(1);
+        assert_eq!(earliest(Some(u), Some(t)), Some(t));
+        assert_eq!(earliest(None, Some(u)), Some(u));
+        assert_eq!(earliest(None, None), None);
+    }
 }
