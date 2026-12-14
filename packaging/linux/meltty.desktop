@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=meltty
+GenericName=Terminal
+Comment=A fast, GPU-accelerated terminal emulator with splits and graphics
+Exec=meltty
+Icon=meltty
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;terminal;
+StartupWMClass=meltty
