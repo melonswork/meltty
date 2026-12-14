@@ -7,9 +7,18 @@ pub mod action;
 pub mod color;
 pub mod keybindings;
 pub mod platform;
+pub mod schema;
+pub mod theme;
 mod util;
 
 pub use action::Action;
 pub use color::{ParseColorError, Rgb};
 pub use keybindings::{Binding, Keybindings, default_bindings, format_combo};
 pub use platform::Platform;
+pub use schema::{
+    AnsiColors, Bell, Colors, Config, CursorConfig, CursorStyle, Decorations, FontConfig,
+    FontFeature, MacosConfig, MouseConfig, NewPaneCwd, OptionAsAlt, Osc52, Padding, PanesConfig,
+    ProgressColors, SearchColors, StartupMode, TabBarColors, TabBarPosition, TabBarVisibility,
+    TabsConfig, TerminalConfig, UnfocusedCursor, WindowConfig,
+};
+pub use theme::{DEFAULT_THEME, builtin_theme, builtin_theme_names};

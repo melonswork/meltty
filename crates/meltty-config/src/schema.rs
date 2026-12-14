@@ -1,0 +1,1273 @@
+//! The configuration schema: every option, its type, range and default.
+//!
+//! Build a [`Config`] with [`crate::load`] or [`crate::parse`]; those merge
+//! the user's file over [`Config::default_for`], report problems and
+//! resolve keybindings. Deserializing these types directly skips all of
+//! that.
+//!
+//! Lengths are in logical pixels (scaled by the window's scale factor),
+//! font sizes in points, durations in milliseconds.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::marker::PhantomData;
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use meltty_input::{KeyCombo, Modifiers};
+use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, Visitor};
+use serde::{Deserialize, Serialize, Serializer};
+
+use crate::color::Rgb;
+use crate::keybindings::Keybindings;
+use crate::platform::Platform;
+use crate::theme;
+
+/// The whole configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    /// Built-in theme the `[colors]` section starts from (see
+    /// [`theme::builtin_theme_names`]).
+    pub theme: String,
+    /// Whether `[keybindings]` extends the platform defaults (`true`) or
+    /// replaces them entirely (`false`).
+    pub keybindings_inherit_defaults: bool,
+    /// Fonts.
+    pub font: FontConfig,
+    /// Windows.
+    pub window: WindowConfig,
+    /// The tab bar.
+    pub tabs: TabsConfig,
+    /// Split panes.
+    pub panes: PanesConfig,
+    /// Colours.
+    pub colors: Colors,
+    /// The text cursor.
+    pub cursor: CursorConfig,
+    /// The shell and terminal emulation.
+    pub terminal: TerminalConfig,
+    /// Mouse and selection.
+    pub mouse: MouseConfig,
+    /// macOS-only options.
+    pub macos: MacosConfig,
+    /// The effective keybinding table: defaults (if inherited) plus the
+    /// user's `[keybindings]`. Filled in by the loader.
+    #[serde(skip)]
+    pub keybindings: Keybindings,
+}
+
+impl Config {
+    /// The defaults for `platform`.
+    pub fn default_for(platform: Platform) -> Config {
+        Config {
+            theme: theme::DEFAULT_THEME.to_owned(),
+            keybindings_inherit_defaults: true,
+            font: FontConfig::default_for(platform),
+            window: WindowConfig::default(),
+            tabs: TabsConfig::default(),
+            panes: PanesConfig::default(),
+            colors: Colors::default(),
+            cursor: CursorConfig::default(),
+            terminal: TerminalConfig::default(),
+            mouse: MouseConfig::default_for(platform),
+            macos: MacosConfig::default(),
+            keybindings: Keybindings::defaults(platform),
+        }
+    }
+}
+
+impl Default for Config {
+    /// The defaults for [`Platform::current`].
+    fn default() -> Config {
+        Config::default_for(Platform::current())
+    }
+}
+
+// ---------------------------------------------------------------- font
+
+/// `[font]`: fonts and glyph metrics.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FontConfig {
+    /// Primary font family. `"monospace"` means the system's default
+    /// monospace font.
+    #[serde(deserialize_with = "nonempty_string")]
+    pub family: String,
+    /// Family for bold text; `None` uses the bold face of `family`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bold_family: Option<String>,
+    /// Family for italic text; `None` uses the italic face of `family`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub italic_family: Option<String>,
+    /// Family for bold italic text; `None` uses the bold italic face of
+    /// `family`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bold_italic_family: Option<String>,
+    /// Size in points, 4 to 256.
+    #[serde(deserialize_with = "font_size")]
+    pub size: f32,
+    /// Families tried, in order, for characters the primary font lacks,
+    /// before the platform's emoji/symbol/CJK fallbacks.
+    pub fallback: Vec<String>,
+    /// Programming ligatures (`liga`, `calt`). `false` turns off `liga`,
+    /// `clig`, `dlig` and `calt`.
+    pub ligatures: bool,
+    /// Extra OpenType features, applied after `ligatures`.
+    pub features: Vec<FontFeature>,
+    /// Line height as a factor of the font's natural height, 0.5 to 3.
+    #[serde(deserialize_with = "cell_factor")]
+    pub line_height: f32,
+    /// Cell width as a factor of the font's advance width, 0.5 to 3.
+    #[serde(deserialize_with = "cell_factor")]
+    pub cell_width: f32,
+    /// Draw glyphs with slightly heavier strokes.
+    pub thicken: bool,
+    /// Draw box drawing, block, braille and powerline glyphs procedurally
+    /// so they connect seamlessly, instead of using the font's glyphs.
+    pub builtin_box_drawing: bool,
+}
+
+impl FontConfig {
+    /// The defaults for `platform`: Menlo 13 pt on macOS, the system
+    /// monospace font at 11 pt on Linux.
+    pub fn default_for(platform: Platform) -> FontConfig {
+        let (family, size) = match platform {
+            Platform::MacOs => ("Menlo", 13.0),
+            Platform::Linux => ("monospace", 11.0),
+        };
+        FontConfig {
+            family: family.to_owned(),
+            bold_family: None,
+            italic_family: None,
+            bold_italic_family: None,
+            size,
+            fallback: Vec::new(),
+            ligatures: true,
+            features: Vec::new(),
+            line_height: 1.0,
+            cell_width: 1.0,
+            thicken: false,
+            builtin_box_drawing: true,
+        }
+    }
+}
+
+impl Default for FontConfig {
+    fn default() -> FontConfig {
+        FontConfig::default_for(Platform::current())
+    }
+}
+
+/// An OpenType feature setting, written `"+liga"` (on), `"-calt"` (off),
+/// `"ss01"` (on) or `"cv01=2"` (a value).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FontFeature {
+    /// The four-character feature tag, such as `*b"liga"`.
+    pub tag: [u8; 4],
+    /// The feature value: 0 is off, 1 is on, higher values pick
+    /// alternates.
+    pub value: u16,
+}
+
+impl FontFeature {
+    /// The tag as text.
+    pub fn tag_str(&self) -> &str {
+        // Invariant: tags are validated as printable ASCII when parsed.
+        std::str::from_utf8(&self.tag).unwrap_or("????")
+    }
+}
+
+/// Error from parsing a [`FontFeature`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "invalid font feature `{0}`, expected a 4-letter OpenType tag such as \"+liga\", \
+     \"-calt\", \"ss01\" or \"cv01=2\""
+)]
+pub struct ParseFontFeatureError(pub String);
+
+impl FromStr for FontFeature {
+    type Err = ParseFontFeatureError;
+
+    fn from_str(s: &str) -> Result<FontFeature, ParseFontFeatureError> {
+        let err = || ParseFontFeatureError(s.to_owned());
+        let s = s.trim();
+        let (tag, value) = if let Some(tag) = s.strip_prefix('+') {
+            (tag, 1)
+        } else if let Some(tag) = s.strip_prefix('-') {
+            (tag, 0)
+        } else if let Some((tag, value)) = s.split_once('=') {
+            (tag.trim(), value.trim().parse().map_err(|_| err())?)
+        } else {
+            (s, 1)
+        };
+        let tag: [u8; 4] = tag.as_bytes().try_into().map_err(|_| err())?;
+        if !tag.iter().all(|b| (0x20..=0x7e).contains(b)) {
+            return Err(err());
+        }
+        Ok(FontFeature { tag, value })
+    }
+}
+
+impl fmt::Display for FontFeature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.value {
+            0 => write!(f, "-{}", self.tag_str()),
+            1 => write!(f, "+{}", self.tag_str()),
+            v => write!(f, "{}={v}", self.tag_str()),
+        }
+    }
+}
+
+impl Serialize for FontFeature {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for FontFeature {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<FontFeature, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        s.parse().map_err(de::Error::custom)
+    }
+}
+
+// ---------------------------------------------------------------- window
+
+/// `[window]`: window size, look and behaviour.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindowConfig {
+    /// Space between the window edge and the terminal grid, logical px.
+    pub padding: Padding,
+    /// Background opacity, 0 (fully transparent) to 1. Text stays opaque.
+    #[serde(deserialize_with = "unit_interval")]
+    pub opacity: f32,
+    /// Blur what is behind a translucent window (macOS only).
+    pub blur: bool,
+    /// Title bar and border style.
+    pub decorations: Decorations,
+    /// Width of a new window, in cells.
+    #[serde(deserialize_with = "window_columns")]
+    pub columns: u16,
+    /// Height of a new window, in cells.
+    #[serde(deserialize_with = "window_lines")]
+    pub lines: u16,
+    /// How new windows open.
+    pub startup_mode: StartupMode,
+    /// Ask before closing a window, tab or pane whose shell is running
+    /// another program.
+    pub confirm_close: bool,
+}
+
+impl Default for WindowConfig {
+    fn default() -> WindowConfig {
+        WindowConfig {
+            padding: Padding { x: 6.0, y: 4.0 },
+            opacity: 1.0,
+            blur: false,
+            decorations: Decorations::Full,
+            columns: 100,
+            lines: 30,
+            startup_mode: StartupMode::Windowed,
+            confirm_close: true,
+        }
+    }
+}
+
+/// Window padding in logical pixels. Written `{ x = 6, y = 4 }` or as one
+/// number for both (`padding = 8`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Padding {
+    /// Left and right padding.
+    pub x: f32,
+    /// Top and bottom padding.
+    pub y: f32,
+}
+
+const MAX_PADDING: f64 = 1000.0;
+
+fn padding_value<E: de::Error>(v: f64) -> Result<f32, E> {
+    if (0.0..=MAX_PADDING).contains(&v) {
+        Ok(v as f32)
+    } else {
+        Err(E::custom(format_args!(
+            "padding {v} out of range, expected 0 to {MAX_PADDING}"
+        )))
+    }
+}
+
+impl<'de> Deserialize<'de> for Padding {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Padding, D::Error> {
+        struct PaddingVisitor;
+
+        impl<'de> Visitor<'de> for PaddingVisitor {
+            type Value = Padding;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a number or a table { x = …, y = … }")
+            }
+
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Padding, E> {
+                self.visit_f64(v as f64)
+            }
+
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Padding, E> {
+                self.visit_f64(v as f64)
+            }
+
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Padding, E> {
+                let p = padding_value(v)?;
+                Ok(Padding { x: p, y: p })
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Padding, A::Error> {
+                let (mut x, mut y) = (None, None);
+                while let Some(key) = map.next_key::<String>()? {
+                    let slot = match key.as_str() {
+                        "x" => &mut x,
+                        "y" => &mut y,
+                        other => {
+                            return Err(de::Error::unknown_field(other, &["x", "y"]));
+                        }
+                    };
+                    *slot = Some(padding_value(map.next_value::<f64>()?)?);
+                }
+                match (x, y) {
+                    (Some(x), Some(y)) => Ok(Padding { x, y }),
+                    (None, _) => Err(de::Error::missing_field("x")),
+                    (_, None) => Err(de::Error::missing_field("y")),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(PaddingVisitor)
+    }
+}
+
+/// Window title bar and border.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Decorations {
+    /// The system title bar and border.
+    #[default]
+    Full,
+    /// A transparent title bar over full-size content: the terminal
+    /// extends under it and the window controls float on top (macOS; same
+    /// as `full` elsewhere).
+    Transparent,
+    /// No title bar and no border.
+    None,
+}
+
+/// How new windows open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartupMode {
+    /// At `columns` × `lines`.
+    #[default]
+    Windowed,
+    /// Maximized.
+    Maximized,
+    /// Fullscreen (a separate Space on macOS).
+    Fullscreen,
+}
+
+// ---------------------------------------------------------------- tabs
+
+/// `[tabs]`: the tab bar.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TabsConfig {
+    /// When the tab bar is shown.
+    pub visibility: TabBarVisibility,
+    /// Where the tab bar is.
+    pub position: TabBarPosition,
+    /// Draw a progress bar on tabs whose program reports progress
+    /// (OSC 9;4).
+    pub show_progress: bool,
+}
+
+impl Default for TabsConfig {
+    fn default() -> TabsConfig {
+        TabsConfig {
+            visibility: TabBarVisibility::Auto,
+            position: TabBarPosition::Top,
+            show_progress: true,
+        }
+    }
+}
+
+/// When the tab bar is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TabBarVisibility {
+    /// Only when the window has two or more tabs.
+    #[default]
+    Auto,
+    /// Always.
+    Always,
+    /// Never (tabs still work from the keyboard).
+    Never,
+}
+
+impl TabBarVisibility {
+    /// Whether the bar is shown for a window with `tabs` tabs.
+    pub fn is_visible(self, tabs: usize) -> bool {
+        match self {
+            TabBarVisibility::Auto => tabs >= 2,
+            TabBarVisibility::Always => true,
+            TabBarVisibility::Never => false,
+        }
+    }
+}
+
+/// Where the tab bar is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TabBarPosition {
+    /// Above the panes.
+    #[default]
+    Top,
+    /// Below the panes.
+    Bottom,
+}
+
+// ---------------------------------------------------------------- panes
+
+/// `[panes]`: split panes. The divider colour is `colors.divider`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PanesConfig {
+    /// Width of the line between panes, logical px, 0 to 50. Dragging
+    /// works on a slightly larger area.
+    #[serde(deserialize_with = "divider_width")]
+    pub divider_width: f32,
+    /// How much to dim panes without focus, 0 (not at all) to 1 (black).
+    #[serde(deserialize_with = "unit_interval")]
+    pub dim_inactive: f32,
+    /// Focus the pane under the mouse pointer without clicking.
+    pub focus_follows_mouse: bool,
+    /// Working directory of new panes and tabs.
+    pub cwd: NewPaneCwd,
+}
+
+impl Default for PanesConfig {
+    fn default() -> PanesConfig {
+        PanesConfig {
+            divider_width: 1.0,
+            dim_inactive: 0.2,
+            focus_follows_mouse: false,
+            cwd: NewPaneCwd::Inherit,
+        }
+    }
+}
+
+/// Working directory of new panes and tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NewPaneCwd {
+    /// The focused pane's directory (from OSC 7, else its foreground
+    /// process).
+    #[default]
+    Inherit,
+    /// `terminal.working_directory`, or the home directory.
+    Home,
+}
+
+// ---------------------------------------------------------------- colors
+
+/// `[colors]`: all colours. Starts from the selected `theme`; every entry
+/// here overrides the theme's value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Colors {
+    /// Default text colour.
+    pub foreground: Rgb,
+    /// Default background colour.
+    pub background: Rgb,
+    /// Cursor colour.
+    pub cursor: Rgb,
+    /// Colour of the text under a block cursor.
+    pub cursor_text: Rgb,
+    /// Selected text colour; `None` keeps the text's own colour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_foreground: Option<Rgb>,
+    /// Selection background.
+    pub selection_background: Rgb,
+    /// ANSI colours 0–7.
+    pub normal: AnsiColors,
+    /// ANSI colours 8–15.
+    pub bright: AnsiColors,
+    /// Overrides for palette entries 16–255 (keys `"16"` to `"255"`).
+    #[serde(
+        serialize_with = "serialize_indexed",
+        deserialize_with = "deserialize_indexed"
+    )]
+    pub indexed: BTreeMap<u8, Rgb>,
+    /// Line between split panes.
+    pub divider: Rgb,
+    /// Tab bar.
+    pub tab_bar: TabBarColors,
+    /// Search matches.
+    pub search: SearchColors,
+    /// Tab progress bars.
+    pub progress: ProgressColors,
+}
+
+impl Colors {
+    /// The full 256-colour palette: ANSI 0–15 from `normal`/`bright`, the
+    /// xterm 6×6×6 cube (16–231) and grey ramp (232–255), then `indexed`
+    /// overrides.
+    pub fn palette(&self) -> [Rgb; 256] {
+        let mut palette = [Rgb::default(); 256];
+        palette[..8].copy_from_slice(&self.normal.to_array());
+        palette[8..16].copy_from_slice(&self.bright.to_array());
+        const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+        for (i, slot) in palette[16..232].iter_mut().enumerate() {
+            *slot = Rgb::new(LEVELS[i / 36], LEVELS[(i / 6) % 6], LEVELS[i % 6]);
+        }
+        for (i, slot) in palette[232..].iter_mut().enumerate() {
+            let v = 8 + 10 * i as u8;
+            *slot = Rgb::new(v, v, v);
+        }
+        for (&i, &c) in &self.indexed {
+            palette[usize::from(i)] = c;
+        }
+        palette
+    }
+}
+
+impl Default for Colors {
+    /// The default theme's colours.
+    fn default() -> Colors {
+        // Invariant: the default theme is built in (tested in `theme`).
+        theme::builtin_theme(theme::DEFAULT_THEME).expect("default theme exists")
+    }
+}
+
+/// The eight colours of one ANSI intensity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AnsiColors {
+    /// Black (0 / 8).
+    pub black: Rgb,
+    /// Red (1 / 9).
+    pub red: Rgb,
+    /// Green (2 / 10).
+    pub green: Rgb,
+    /// Yellow (3 / 11).
+    pub yellow: Rgb,
+    /// Blue (4 / 12).
+    pub blue: Rgb,
+    /// Magenta (5 / 13).
+    pub magenta: Rgb,
+    /// Cyan (6 / 14).
+    pub cyan: Rgb,
+    /// White (7 / 15).
+    pub white: Rgb,
+}
+
+impl AnsiColors {
+    /// From colours in ANSI order (black, red, …, white).
+    pub fn from_array(c: [Rgb; 8]) -> AnsiColors {
+        AnsiColors {
+            black: c[0],
+            red: c[1],
+            green: c[2],
+            yellow: c[3],
+            blue: c[4],
+            magenta: c[5],
+            cyan: c[6],
+            white: c[7],
+        }
+    }
+
+    /// The colours in ANSI order.
+    pub fn to_array(&self) -> [Rgb; 8] {
+        [
+            self.black,
+            self.red,
+            self.green,
+            self.yellow,
+            self.blue,
+            self.magenta,
+            self.cyan,
+            self.white,
+        ]
+    }
+}
+
+/// `[colors.tab_bar]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TabBarColors {
+    /// Bar background and inactive tabs.
+    pub background: Rgb,
+    /// Inactive tab titles.
+    pub foreground: Rgb,
+    /// The active tab.
+    pub active_background: Rgb,
+    /// The active tab's title.
+    pub active_foreground: Rgb,
+}
+
+/// `[colors.search]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SearchColors {
+    /// Text of other matches.
+    pub match_foreground: Rgb,
+    /// Background of other matches.
+    pub match_background: Rgb,
+    /// Text of the current match.
+    pub current_foreground: Rgb,
+    /// Background of the current match.
+    pub current_background: Rgb,
+}
+
+/// `[colors.progress]`: tab progress bars by OSC 9;4 state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProgressColors {
+    /// Normal and indeterminate progress.
+    pub normal: Rgb,
+    /// Error state.
+    pub error: Rgb,
+    /// Paused / warning state.
+    pub paused: Rgb,
+}
+
+// ---------------------------------------------------------------- cursor
+
+/// `[cursor]`: the text cursor. Programs can change style and blinking
+/// (DECSCUSR); these are the defaults they reset to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CursorConfig {
+    /// Shape.
+    pub style: CursorStyle,
+    /// Blink.
+    pub blink: bool,
+    /// Blink half-period in milliseconds, 100 to 5000.
+    #[serde(deserialize_with = "blink_interval")]
+    pub blink_interval_ms: u32,
+    /// How the cursor looks in a pane or window without focus.
+    pub unfocused: UnfocusedCursor,
+}
+
+impl Default for CursorConfig {
+    fn default() -> CursorConfig {
+        CursorConfig {
+            style: CursorStyle::Block,
+            blink: false,
+            blink_interval_ms: 500,
+            unfocused: UnfocusedCursor::Hollow,
+        }
+    }
+}
+
+/// Cursor shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CursorStyle {
+    /// A filled cell.
+    #[default]
+    Block,
+    /// A vertical bar at the left of the cell.
+    Bar,
+    /// A line under the cell.
+    Underline,
+}
+
+/// Cursor without focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnfocusedCursor {
+    /// An outlined block.
+    #[default]
+    Hollow,
+    /// The same as with focus (but never blinking).
+    Unchanged,
+    /// Not drawn.
+    Hidden,
+}
+
+// ---------------------------------------------------------------- terminal
+
+/// `[terminal]`: the shell and terminal emulation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TerminalConfig {
+    /// Program to run; `None` runs the user's login shell (`$SHELL`, else
+    /// the passwd entry) as a login shell. A leading `~/` is expanded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+    /// Arguments for `shell` (ignored when `shell` is `None`).
+    pub shell_args: Vec<String>,
+    /// Value of `TERM`.
+    #[serde(deserialize_with = "term_name")]
+    pub term: String,
+    /// Extra environment variables for the shell.
+    #[serde(deserialize_with = "deserialize_env")]
+    pub env: BTreeMap<String, String>,
+    /// Directory the first shell starts in; `None` is the home directory.
+    /// A leading `~/` is expanded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<PathBuf>,
+    /// Lines of scrollback per pane, 0 to 1 000 000.
+    #[serde(deserialize_with = "scrollback_lines")]
+    pub scrollback_lines: usize,
+    /// Treat grapheme clusters (emoji sequences, combining marks) as one
+    /// character for width and cursor movement.
+    pub grapheme_clustering: bool,
+    /// What programs may do with the clipboard via OSC 52.
+    pub osc52: Osc52,
+    /// What the bell (BEL) does.
+    pub bell: Bell,
+    /// Show desktop notifications requested by programs (OSC 9, 99, 777).
+    pub notifications: bool,
+    /// Memory for images (kitty graphics, iTerm2 images, sixel) per pane,
+    /// in MB, 0 to 65 536. Least recently used images not on screen are
+    /// evicted first. 0 disables images.
+    #[serde(deserialize_with = "image_memory")]
+    pub image_memory_limit_mb: u32,
+}
+
+impl Default for TerminalConfig {
+    fn default() -> TerminalConfig {
+        TerminalConfig {
+            shell: None,
+            shell_args: Vec::new(),
+            term: "xterm-256color".to_owned(),
+            env: BTreeMap::new(),
+            working_directory: None,
+            scrollback_lines: 10_000,
+            grapheme_clustering: true,
+            osc52: Osc52::Copy,
+            bell: Bell::Visual,
+            notifications: true,
+            image_memory_limit_mb: 320,
+        }
+    }
+}
+
+/// OSC 52 clipboard access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Osc52 {
+    /// Programs may set the clipboard but not read it.
+    #[default]
+    Copy,
+    /// Programs may set and read the clipboard.
+    CopyPaste,
+    /// OSC 52 is ignored.
+    None,
+}
+
+impl Osc52 {
+    /// Whether programs may write the clipboard.
+    pub fn allows_copy(self) -> bool {
+        matches!(self, Osc52::Copy | Osc52::CopyPaste)
+    }
+
+    /// Whether programs may read the clipboard.
+    pub fn allows_paste(self) -> bool {
+        matches!(self, Osc52::CopyPaste)
+    }
+}
+
+/// What the bell does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Bell {
+    /// Flash the pane briefly (and mark the tab if it is not active).
+    #[default]
+    Visual,
+    /// Play the system alert sound.
+    Audible,
+    /// Nothing.
+    None,
+}
+
+// ---------------------------------------------------------------- mouse
+
+/// `[mouse]`: mouse, selection and links.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MouseConfig {
+    /// Hide the pointer while typing; it reappears when moved.
+    pub hide_while_typing: bool,
+    /// Copy selected text to the clipboard as soon as it is selected. (On
+    /// Linux the primary selection is always set.)
+    pub copy_on_select: bool,
+    /// Modifiers to hold while clicking a URL to open it (`"none"` opens
+    /// on a plain click).
+    #[serde(
+        serialize_with = "serialize_modifiers",
+        deserialize_with = "deserialize_modifiers"
+    )]
+    pub url_modifier: Modifiers,
+    /// Characters that end a word for double-click selection, besides
+    /// whitespace.
+    pub word_separators: String,
+    /// Multiplier for wheel and trackpad scrolling, 0.01 to 100.
+    #[serde(deserialize_with = "scroll_multiplier")]
+    pub scroll_multiplier: f32,
+}
+
+impl MouseConfig {
+    /// The defaults for `platform`: Command-click and copy-on-select on
+    /// macOS (iTerm2), Control-click and no copy-on-select on Linux.
+    pub fn default_for(platform: Platform) -> MouseConfig {
+        let (url_modifier, copy_on_select) = match platform {
+            Platform::MacOs => (Modifiers::SUPER, true),
+            Platform::Linux => (Modifiers::CTRL, false),
+        };
+        MouseConfig {
+            hide_while_typing: true,
+            copy_on_select,
+            url_modifier,
+            word_separators: ",│`|:\"'()[]{}<>".to_owned(),
+            scroll_multiplier: 1.0,
+        }
+    }
+}
+
+impl Default for MouseConfig {
+    fn default() -> MouseConfig {
+        MouseConfig::default_for(Platform::current())
+    }
+}
+
+// ---------------------------------------------------------------- macos
+
+/// `[macos]`: options that only apply on macOS.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct MacosConfig {
+    /// Which Option keys act as Alt (sending ESC-prefixed keys) instead of
+    /// typing special characters.
+    pub option_as_alt: OptionAsAlt,
+}
+
+/// Which Option keys act as Alt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OptionAsAlt {
+    /// Neither: Option types characters (needed by layouts such as Polish
+    /// Pro). The arrow/backspace text navigation bindings still work.
+    #[default]
+    None,
+    /// Only the left Option key.
+    Left,
+    /// Only the right Option key.
+    Right,
+    /// Both Option keys.
+    Both,
+}
+
+impl OptionAsAlt {
+    /// Whether the left Option key acts as Alt.
+    pub fn left(self) -> bool {
+        matches!(self, OptionAsAlt::Left | OptionAsAlt::Both)
+    }
+
+    /// Whether the right Option key acts as Alt.
+    pub fn right(self) -> bool {
+        matches!(self, OptionAsAlt::Right | OptionAsAlt::Both)
+    }
+}
+
+// ---------------------------------------------------------------- serde helpers
+
+/// A float in `min..=max` (integers accepted).
+fn float_in<'de, D: Deserializer<'de>>(d: D, min: f64, max: f64) -> Result<f32, D::Error> {
+    let v = f64::deserialize(d)?;
+    if (min..=max).contains(&v) {
+        Ok(v as f32)
+    } else {
+        Err(de::Error::custom(format_args!(
+            "{v} is out of range, expected {min} to {max}"
+        )))
+    }
+}
+
+/// An integer in `min..=max`.
+fn int_in<'de, D: Deserializer<'de>, T: TryFrom<i64>>(
+    d: D,
+    min: i64,
+    max: i64,
+) -> Result<T, D::Error> {
+    let v = i64::deserialize(d)?;
+    match T::try_from(v) {
+        Ok(t) if (min..=max).contains(&v) => Ok(t),
+        _ => Err(de::Error::custom(format_args!(
+            "{v} is out of range, expected {min} to {max}"
+        ))),
+    }
+}
+
+macro_rules! ranged {
+    ($( $name:ident: $ty:ty = $f:ident($min:expr, $max:expr); )*) => {
+        $(
+            fn $name<'de, D: Deserializer<'de>>(d: D) -> Result<$ty, D::Error> {
+                $f(d, $min, $max)
+            }
+        )*
+    };
+}
+
+ranged! {
+    font_size: f32 = float_in(4.0, 256.0);
+    cell_factor: f32 = float_in(0.5, 3.0);
+    unit_interval: f32 = float_in(0.0, 1.0);
+    divider_width: f32 = float_in(0.0, 50.0);
+    scroll_multiplier: f32 = float_in(0.01, 100.0);
+    window_columns: u16 = int_in(10, 1000);
+    window_lines: u16 = int_in(2, 1000);
+    blink_interval: u32 = int_in(100, 5000);
+    scrollback_lines: usize = int_in(0, 1_000_000);
+    image_memory: u32 = int_in(0, 65_536);
+}
+
+fn nonempty_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    if s.trim().is_empty() {
+        Err(de::Error::custom("must not be empty"))
+    } else {
+        Ok(s)
+    }
+}
+
+fn term_name<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    if s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        Err(de::Error::custom(format_args!(
+            "invalid TERM value {s:?}, expected a terminfo name such as \"xterm-256color\""
+        )))
+    } else {
+        Ok(s)
+    }
+}
+
+/// Deserialize a map whose keys are validated one by one.
+///
+/// The key check runs while deserializing the *value*, so an error is
+/// attributed to the path of that entry (`colors.indexed.300`) and the
+/// loader can drop just that entry instead of the whole map.
+fn checked_map<'de, D, K, V>(
+    d: D,
+    check_key: fn(&str) -> Result<K, String>,
+    check_value: fn(V) -> Result<V, String>,
+) -> Result<BTreeMap<K, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    K: Ord,
+    V: Deserialize<'de>,
+{
+    struct Entry<K, V> {
+        key: Result<K, String>,
+        check_value: fn(V) -> Result<V, String>,
+    }
+
+    impl<'de, K, V: Deserialize<'de>> DeserializeSeed<'de> for Entry<K, V> {
+        type Value = (K, V);
+
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(K, V), D::Error> {
+            let key = self.key.map_err(de::Error::custom)?;
+            let value = (self.check_value)(V::deserialize(d)?).map_err(de::Error::custom)?;
+            Ok((key, value))
+        }
+    }
+
+    struct MapVisitor<K, V> {
+        check_key: fn(&str) -> Result<K, String>,
+        check_value: fn(V) -> Result<V, String>,
+        marker: PhantomData<fn() -> (K, V)>,
+    }
+
+    impl<'de, K: Ord, V: Deserialize<'de>> Visitor<'de> for MapVisitor<K, V> {
+        type Value = BTreeMap<K, V>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a table")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<BTreeMap<K, V>, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                let (k, v) = map.next_value_seed(Entry {
+                    key: (self.check_key)(&key),
+                    check_value: self.check_value,
+                })?;
+                out.insert(k, v);
+            }
+            Ok(out)
+        }
+    }
+
+    d.deserialize_map(MapVisitor {
+        check_key,
+        check_value,
+        marker: PhantomData,
+    })
+}
+
+fn deserialize_indexed<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<u8, Rgb>, D::Error> {
+    checked_map(
+        d,
+        |key| match key.trim().parse::<u8>() {
+            Ok(i) if i >= 16 => Ok(i),
+            _ => Err(format!(
+                "invalid palette index `{key}`, expected 16 to 255 (0-15 are set in \
+                 [colors.normal] and [colors.bright])"
+            )),
+        },
+        Ok,
+    )
+}
+
+fn serialize_indexed<S: Serializer>(map: &BTreeMap<u8, Rgb>, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_map(map.iter().map(|(k, v)| (k.to_string(), v)))
+}
+
+fn deserialize_env<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, String>, D::Error> {
+    checked_map(
+        d,
+        |key| {
+            if key.is_empty() || key.contains(['=', '\0']) {
+                Err(format!(
+                    "invalid environment variable name {key:?} (must be non-empty, without \
+                     `=` or NUL)"
+                ))
+            } else {
+                Ok(key.to_owned())
+            }
+        },
+        |value: String| {
+            if value.contains('\0') {
+                Err("environment variable values cannot contain NUL".to_owned())
+            } else {
+                Ok(value)
+            }
+        },
+    )
+}
+
+/// Parse modifiers written like a combo prefix: `"cmd"`, `"ctrl+shift"`,
+/// `"none"`.
+pub(crate) fn parse_modifiers(s: &str) -> Result<Modifiers, String> {
+    let s = s.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("none") {
+        return Ok(Modifiers::empty());
+    }
+    // Reuse the combo parser for modifier names by adding a dummy key.
+    format!("{s}+a")
+        .parse::<KeyCombo>()
+        .map(|c| c.mods)
+        .map_err(|_| {
+            format!(
+                "invalid modifiers `{s}`, expected names joined by `+` such as \"cmd\", \
+                 \"ctrl+shift\" or \"none\""
+            )
+        })
+}
+
+/// Format modifiers as `parse_modifiers` reads them (`"super"` for the
+/// Command/logo key, `"none"` when empty).
+pub(crate) fn modifiers_to_string(mods: Modifiers, platform: Platform) -> String {
+    if mods.bindable().is_empty() {
+        return "none".to_owned();
+    }
+    let combo = crate::keybindings::format_combo(
+        &KeyCombo::new(meltty_input::Key::Char('a'), mods),
+        platform,
+    );
+    combo.trim_end_matches("+a").to_owned()
+}
+
+fn deserialize_modifiers<'de, D: Deserializer<'de>>(d: D) -> Result<Modifiers, D::Error> {
+    let s = String::deserialize(d)?;
+    parse_modifiers(&s).map_err(de::Error::custom)
+}
+
+fn serialize_modifiers<S: Serializer>(mods: &Modifiers, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&modifiers_to_string(*mods, Platform::Linux))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_defaults_differ_where_documented() {
+        let mac = Config::default_for(Platform::MacOs);
+        let linux = Config::default_for(Platform::Linux);
+        assert_eq!(mac.font.family, "Menlo");
+        assert_eq!(mac.font.size, 13.0);
+        assert_eq!(linux.font.family, "monospace");
+        assert_eq!(linux.font.size, 11.0);
+        assert_eq!(mac.mouse.url_modifier, Modifiers::SUPER);
+        assert_eq!(linux.mouse.url_modifier, Modifiers::CTRL);
+        assert!(mac.mouse.copy_on_select);
+        assert!(!linux.mouse.copy_on_select);
+        assert_eq!(mac.keybindings, Keybindings::defaults(Platform::MacOs));
+        assert_eq!(linux.keybindings, Keybindings::defaults(Platform::Linux));
+        // Everything else is shared.
+        assert_eq!(mac.window, linux.window);
+        assert_eq!(mac.terminal, linux.terminal);
+        assert_eq!(mac.colors, linux.colors);
+    }
+
+    #[test]
+    fn defaults_match_the_spec() {
+        let c = Config::default_for(Platform::Linux);
+        assert_eq!(c.theme, "meltty-dark");
+        assert!(c.keybindings_inherit_defaults);
+        assert!(c.font.ligatures);
+        assert!(c.font.builtin_box_drawing);
+        assert_eq!(c.terminal.term, "xterm-256color");
+        assert_eq!(c.terminal.scrollback_lines, 10_000);
+        assert_eq!(c.terminal.osc52, Osc52::Copy);
+        assert_eq!(c.terminal.image_memory_limit_mb, 320);
+        assert_eq!(c.terminal.shell, None);
+        assert_eq!(c.tabs.visibility, TabBarVisibility::Auto);
+        assert_eq!(c.window.decorations, Decorations::Full);
+        assert_eq!(c.cursor.unfocused, UnfocusedCursor::Hollow);
+        assert_eq!(c.macos.option_as_alt, OptionAsAlt::None);
+        assert_eq!(c.panes.cwd, NewPaneCwd::Inherit);
+    }
+
+    #[test]
+    fn tab_bar_visibility() {
+        assert!(!TabBarVisibility::Auto.is_visible(1));
+        assert!(TabBarVisibility::Auto.is_visible(2));
+        assert!(TabBarVisibility::Always.is_visible(1));
+        assert!(!TabBarVisibility::Never.is_visible(5));
+    }
+
+    #[test]
+    fn osc52_and_option_as_alt_helpers() {
+        assert!(Osc52::Copy.allows_copy() && !Osc52::Copy.allows_paste());
+        assert!(Osc52::CopyPaste.allows_paste());
+        assert!(!Osc52::None.allows_copy());
+        assert!(OptionAsAlt::Both.left() && OptionAsAlt::Both.right());
+        assert!(OptionAsAlt::Left.left() && !OptionAsAlt::Left.right());
+        assert!(!OptionAsAlt::None.left());
+    }
+
+    #[test]
+    fn palette_follows_xterm() {
+        let mut colors = Colors::default();
+        let p = colors.palette();
+        assert_eq!(p[1], colors.normal.red);
+        assert_eq!(p[15], colors.bright.white);
+        assert_eq!(p[16], Rgb::new(0, 0, 0));
+        assert_eq!(p[21], Rgb::new(0, 0, 255));
+        assert_eq!(p[196], Rgb::new(255, 0, 0));
+        assert_eq!(p[231], Rgb::new(255, 255, 255));
+        assert_eq!(p[232], Rgb::new(8, 8, 8));
+        assert_eq!(p[255], Rgb::new(238, 238, 238));
+        colors.indexed.insert(100, Rgb::new(1, 2, 3));
+        assert_eq!(colors.palette()[100], Rgb::new(1, 2, 3));
+    }
+
+    #[test]
+    fn font_features_parse_and_display() {
+        let f = |s: &str| s.parse::<FontFeature>();
+        assert_eq!(
+            f("+liga"),
+            Ok(FontFeature {
+                tag: *b"liga",
+                value: 1
+            })
+        );
+        assert_eq!(f("-calt").unwrap().value, 0);
+        assert_eq!(f("ss01").unwrap().value, 1);
+        assert_eq!(f("cv01=3").unwrap().value, 3);
+        assert_eq!(f(" zero ").unwrap().tag_str(), "zero");
+        for bad in [
+            "",
+            "+lig",
+            "ligatures",
+            "cv01=x",
+            "cv01=70000",
+            "+li\u{1}a",
+            "+ąbc",
+        ] {
+            assert!(f(bad).is_err(), "{bad:?}");
+        }
+        for s in ["+liga", "-calt", "cv01=3"] {
+            assert_eq!(f(s).unwrap().to_string(), s);
+        }
+    }
+
+    #[test]
+    fn modifiers_parse_and_format() {
+        assert_eq!(parse_modifiers("cmd"), Ok(Modifiers::SUPER));
+        assert_eq!(
+            parse_modifiers("ctrl+shift"),
+            Ok(Modifiers::CTRL | Modifiers::SHIFT)
+        );
+        assert_eq!(parse_modifiers("none"), Ok(Modifiers::empty()));
+        assert_eq!(parse_modifiers(""), Ok(Modifiers::empty()));
+        assert!(parse_modifiers("ctrl+x").is_err());
+        assert!(parse_modifiers("hyperdrive").is_err());
+        assert_eq!(
+            modifiers_to_string(Modifiers::SUPER, Platform::MacOs),
+            "cmd"
+        );
+        assert_eq!(
+            modifiers_to_string(Modifiers::CTRL | Modifiers::SHIFT, Platform::Linux),
+            "ctrl+shift"
+        );
+        assert_eq!(
+            modifiers_to_string(Modifiers::empty(), Platform::Linux),
+            "none"
+        );
+    }
+
+    #[test]
+    fn default_config_survives_a_toml_round_trip() {
+        for platform in Platform::ALL {
+            let mut config = Config::default_for(platform);
+            config.colors.indexed.insert(42, Rgb::new(9, 9, 9));
+            config.terminal.env.insert("FOO".into(), "bar".into());
+            config.font.features.push("cv01=2".parse().unwrap());
+            config.terminal.working_directory = Some("/tmp".into());
+            let value = toml::Value::try_from(&config).unwrap();
+            let mut back: Config = value.try_into().unwrap();
+            back.keybindings = config.keybindings.clone();
+            assert_eq!(back, config, "{platform}");
+        }
+    }
+
+    #[test]
+    fn ranges_are_enforced() {
+        fn window(src: &str) -> Result<WindowConfig, String> {
+            let mut value = toml::Value::try_from(WindowConfig::default()).unwrap();
+            let patch: toml::Table = toml::from_str(src).unwrap();
+            for (k, v) in patch {
+                value.as_table_mut().unwrap().insert(k, v);
+            }
+            value
+                .try_into()
+                .map_err(|e: toml::de::Error| e.message().to_owned())
+        }
+        assert!(window("opacity = 0.5").is_ok());
+        assert!(window("opacity = 1").is_ok());
+        assert_eq!(
+            window("opacity = 1.5"),
+            Err("1.5 is out of range, expected 0 to 1".into())
+        );
+        assert!(window("opacity = nan").is_err());
+        assert_eq!(
+            window("columns = 5"),
+            Err("5 is out of range, expected 10 to 1000".into())
+        );
+        assert!(window("columns = 70000").is_err());
+        assert_eq!(
+            window("padding = 8").unwrap().padding,
+            Padding { x: 8.0, y: 8.0 }
+        );
+        assert_eq!(
+            window("padding = { x = 1, y = 2.5 }").unwrap().padding,
+            Padding { x: 1.0, y: 2.5 }
+        );
+        assert!(window("padding = -1").is_err());
+        assert!(window("padding = { x = 1 }").is_err());
+        assert!(window("padding = { x = 1, y = 1, z = 1 }").is_err());
+        assert!(window("decorations = \"fancy\"").is_err());
+        assert_eq!(
+            window("decorations = \"transparent\"").unwrap().decorations,
+            Decorations::Transparent
+        );
+    }
+}
