@@ -68,6 +68,7 @@ impl Terminal {
                 3 => self.tabs.clear_all(),
                 _ => {}
             },
+            ([], b'm') => self.sgr(params),
             ([], b'r') => self.set_scroll_region(params),
             ([], b's') => {
                 if self.modes.contains(TermModes::LEFT_RIGHT_MARGINS) {

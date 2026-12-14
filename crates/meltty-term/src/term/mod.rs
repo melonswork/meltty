@@ -7,6 +7,7 @@
 //! - `print`: text, wrapping, wide characters, grapheme clusters.
 //! - `control`: C0 controls and `ESC` sequences.
 //! - `csi`: control sequences (cursor, editing, scrolling, margins).
+//! - `sgr`: graphic rendition (colours and attributes of new text).
 //! - `osc`, `dcs`, `apc`: string sequences (extension points).
 
 mod apc;
@@ -15,6 +16,7 @@ mod csi;
 mod dcs;
 mod osc;
 mod print;
+mod sgr;
 
 use std::fmt;
 use std::sync::Arc;
