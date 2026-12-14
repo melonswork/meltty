@@ -1,5 +1,6 @@
 //! A tab: a split tree of panes with focus.
 
+mod navigate;
 mod resize;
 
 pub use resize::DividerDrag;
