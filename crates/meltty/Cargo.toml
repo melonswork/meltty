@@ -36,3 +36,4 @@ parking_lot.workspace = true
 unicode-segmentation = "1.14.0"
 unicode-width = "0.2.3"
 png = "0.18.1"
+winit = "0.30.13"
