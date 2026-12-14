@@ -5,6 +5,7 @@
 
 pub mod action;
 pub mod color;
+pub mod default_config;
 pub mod keybindings;
 mod keys;
 pub mod load;
@@ -17,6 +18,7 @@ pub mod watch;
 
 pub use action::Action;
 pub use color::{ParseColorError, Rgb};
+pub use default_config::{default_config_toml, default_config_toml_for};
 pub use keybindings::{Binding, Keybindings, default_bindings, format_combo};
 pub use load::{
     ConfigError, Diagnostic, LoadedConfig, Location, Severity, load, load_for, parse, parse_for,
