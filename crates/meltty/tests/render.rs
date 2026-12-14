@@ -271,7 +271,7 @@ fn colour_emoji_keep_their_colours() {
 }
 
 /// A renderer with a glyph atlas of at most `side × side` pixels.
-fn small_atlas_renderer(side: u32) -> Option<Renderer> {
+fn renderer_with_atlas(side: u32) -> Option<Renderer> {
     let mut options = RendererOptions::default();
     options.atlas = meltty_render::AtlasOptions {
         initial_size: side,
@@ -290,7 +290,7 @@ fn small_atlas_renderer(side: u32) -> Option<Renderer> {
 
 #[test]
 fn atlas_reset_rebuilds_cached_rows() {
-    let Some(mut small) = small_atlas_renderer(144) else {
+    let Some(mut small) = renderer_with_atlas(144) else {
         return;
     };
     let config = LoadedConfig::defaults(Platform::current()).config;
@@ -334,4 +334,71 @@ fn atlas_reset_rebuilds_cached_rows() {
         image.pixels == expected.pixels,
         "frame after an atlas reset differs from a fresh frame"
     );
+}
+
+#[test]
+fn ime_preedit_is_drawn_at_the_cursor() {
+    use meltty_app::paint::cursor::Preedit;
+    use meltty_app::paint::{FrameParams, Painter, PanePaint};
+    use meltty_app::snapshot_mode::render_scene;
+
+    let Some(mut renderer) = renderer_with_atlas(1024) else {
+        return;
+    };
+    let config = LoadedConfig::defaults(Platform::current()).config;
+    let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+    let m = *fonts.metrics();
+    let size = TermSize {
+        cols: 6,
+        rows: 1,
+        cell_width: m.cell_width as u16,
+        cell_height: m.cell_height as u16,
+    };
+    let mut term = Terminal::new(size, config::term_config(&config));
+    feed(&mut term, b"ab");
+    let term = FairMutex::new(term);
+    let mut render = PaneRender::default();
+    meltty_app::paint::update_snapshot(&term, &mut render);
+    let (cw, ch) = (m.cell_width, m.cell_height);
+    let (width, height) = (6 * cw, ch);
+    let preedit = Preedit {
+        text: "日".into(),
+        cursor: Some("日".len()),
+    };
+    let mut panes = [PanePaint {
+        render: &mut render,
+        tile: meltty_render::Rect::new(0.0, 0.0, width as f32, height as f32),
+        origin: (0.0, 0.0),
+        focused: true,
+        active: true,
+        preedit: Some(&preedit),
+    }];
+    let background = config::term_rgb(config.colors.background);
+    let params = FrameParams {
+        background,
+        opacity: 1.0,
+        blink_on: true,
+        unfocused_cursor: config.cursor.unfocused,
+        dim_inactive: 0.0,
+        dividers: &[],
+        divider_color: background,
+        ligatures: false,
+    };
+    let mut painter = Painter::new();
+    painter.build(&mut renderer, &mut fonts, &mut panes, &params);
+    let image = render_scene(&mut renderer, painter.scene(), width, height).expect("render");
+    let ink = |col: u32| {
+        (col * cw..(col + 1) * cw)
+            .flat_map(|x| (0..ch).map(move |y| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, g, b, _] = image.pixel(x, y).expect("pixel");
+                distance(Rgb::new(r, g, b), background) > 60
+            })
+            .count()
+    };
+    // "ab", then the wide preedit character over cells 2 and 3 with the
+    // input method's cursor bar after it in cell 4.
+    assert!(ink(2) > 20 && ink(3) > 20, "{} {}", ink(2), ink(3));
+    assert!(ink(4) >= ch as usize, "IME cursor bar: {}", ink(4));
+    assert_eq!(ink(5), 0);
 }
