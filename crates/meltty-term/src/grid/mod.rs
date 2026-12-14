@@ -371,6 +371,11 @@ impl Grid {
         self.display_offset = self.display_offset.min(self.history_len());
     }
 
+    /// Return the viewport to the live screen.
+    pub(crate) fn reset_display_offset(&mut self) {
+        self.display_offset = 0;
+    }
+
     /// Move the viewport. Returns `true` if the offset changed.
     pub(crate) fn scroll_display(&mut self, scroll: Scroll) -> bool {
         let max = self.history_len();

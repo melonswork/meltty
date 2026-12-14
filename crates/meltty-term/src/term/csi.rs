@@ -68,6 +68,12 @@ impl Terminal {
                 3 => self.tabs.clear_all(),
                 _ => {}
             },
+            ([], b'h') => self.set_ansi_modes(params, true),
+            ([], b'l') => self.set_ansi_modes(params, false),
+            ([b'?'], b'h') => self.set_dec_modes(params, true),
+            ([b'?'], b'l') => self.set_dec_modes(params, false),
+            ([b'$'], b'p') => self.report_ansi_mode(params),
+            ([b'?', b'$'], b'p') => self.report_dec_mode(params),
             ([], b'm') => self.sgr(params),
             ([], b'r') => self.set_scroll_region(params),
             ([], b's') => {

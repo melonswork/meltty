@@ -8,18 +8,21 @@
 //! - `control`: C0 controls and `ESC` sequences.
 //! - `csi`: control sequences (cursor, editing, scrolling, margins).
 //! - `sgr`: graphic rendition (colours and attributes of new text).
+//! - `mode`: SM/RM, DECSET/DECRST, DECRQM and the alternate screen.
 //! - `osc`, `dcs`, `apc`: string sequences (extension points).
 
 mod apc;
 mod control;
 mod csi;
 mod dcs;
+mod mode;
 mod osc;
 mod print;
 mod sgr;
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Instant;
 
 use meltty_input::{KeyboardModes, MouseModes};
 use meltty_vt::{Params, Parser, ParserConfig, Perform};
@@ -31,7 +34,7 @@ use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
 use crate::event::TermEvent;
 use crate::grid::{Grid, Scroll};
-use crate::modes::TermModes;
+use crate::modes::{ColorScheme, TermModes};
 use crate::tabs::TabStops;
 
 /// Terminal dimensions: cells, and the pixel size of one cell (needed for
@@ -201,6 +204,10 @@ pub struct Terminal {
     damage_epoch: u64,
     /// The last printed graphic character (for REP).
     last_char: Option<char>,
+    /// Start of the synchronized update in progress (mode 2026).
+    sync_since: Option<Instant>,
+    /// Desktop colour scheme, for mode 2031 reports.
+    color_scheme: ColorScheme,
 }
 
 impl Terminal {
@@ -232,6 +239,8 @@ impl Terminal {
             generation: 0,
             damage_epoch: 0,
             last_char: None,
+            sync_since: None,
+            color_scheme: ColorScheme::default(),
             size,
             config,
         };
@@ -268,6 +277,7 @@ impl Terminal {
         self.tabs = TabStops::new(cols);
         self.palette = self.config.palette.clone();
         self.last_char = None;
+        self.sync_since = None;
         self.damage_epoch += 1;
         self.set_generation();
     }
@@ -448,6 +458,11 @@ impl Terminal {
     /// `true` if events are pending.
     pub fn has_events(&self) -> bool {
         !self.events.is_empty()
+    }
+
+    /// Queue bytes to write back to the PTY.
+    pub(crate) fn reply(&mut self, bytes: impl Into<Vec<u8>>) {
+        self.push_event(TermEvent::PtyWrite(bytes.into()));
     }
 
     /// Queue an event, coalescing it with the previous one of the same
