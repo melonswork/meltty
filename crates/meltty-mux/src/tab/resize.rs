@@ -4,7 +4,7 @@ use super::Tab;
 use crate::error::MuxError;
 use crate::geometry::{Axis, Direction, Point};
 use crate::layout::{self, Divider, LayoutParams, Rounding};
-use crate::tree::SplitId;
+use crate::tree::{Node, Split, SplitId};
 
 /// A divider being dragged with the mouse, from [`Tab::begin_drag`].
 ///
@@ -147,6 +147,29 @@ impl<P: Copy + Eq> Tab<P> {
     ) -> u32 {
         self.resize_pane(self.focused(), direction, amount, params)
             .unwrap_or(0)
+    }
+
+    /// Whether splitting `target` in `direction` still leaves every pane
+    /// at least [`LayoutParams::min_pane`] in `params.area`, taking room
+    /// from other panes as the layout does. Check it to refuse splitting a
+    /// pane that is too small; [`Tab::split`] itself always splits. `false`
+    /// if `target` is not in the tab.
+    pub fn can_split(&self, target: P, direction: Direction, params: &LayoutParams) -> bool {
+        if !self.contains(target) {
+            return false;
+        }
+        let mut root = self.root.clone();
+        // Ids do not matter for minimum sizes: reuse the target's.
+        root.split_leaf(target, &mut |target| Split {
+            id: SplitId(u32::MAX),
+            axis: direction.axis(),
+            ratio: 0.5,
+            first: Node::Leaf(target),
+            second: Node::Leaf(target),
+        });
+        [Axis::Horizontal, Axis::Vertical]
+            .into_iter()
+            .all(|axis| layout::min_extent(&root, axis, params) <= params.area.span(axis).1)
     }
 
     /// Gives all panes side by side the same width and all stacked panes
@@ -403,6 +426,29 @@ mod tests {
                 assert_eq!(shift, expected, "{p:?}");
             }
         }
+    }
+
+    #[test]
+    fn can_split_while_minimums_fit() {
+        let p = LayoutParams {
+            min_pane: Size::new(50, 20),
+            ..params(201, 101)
+        };
+        let mut tab = Tab::new(1);
+        assert!(tab.can_split(1, Direction::Right, &p));
+        tab.split(1, Direction::Right, 2).unwrap();
+        tab.split(2, Direction::Right, 3).unwrap();
+        // Three columns need 152 pixels, four would need 203.
+        assert!(!tab.can_split(1, Direction::Left, &p));
+        assert!(!tab.can_split(3, Direction::Right, &p));
+        // Rows are independent: four stacked panes need 83 of 101.
+        for pane in 4..7 {
+            assert!(tab.can_split(pane - 1, Direction::Down, &p), "{pane}");
+            tab.split(pane - 1, Direction::Down, pane).unwrap();
+        }
+        assert!(!tab.can_split(6, Direction::Up, &p));
+        assert!(tab.can_split(1, Direction::Down, &p));
+        assert!(!tab.can_split(9, Direction::Down, &p));
     }
 
     #[test]
