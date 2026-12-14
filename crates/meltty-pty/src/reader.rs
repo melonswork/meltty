@@ -47,14 +47,15 @@ impl PtyReader {
     }
 
     /// Reads the child's output until end of file or until the
-    /// [`Pty`](crate::Pty) is closed, calling `on_output` with each chunk.
+    /// [`Pty`](crate::Pty) is closed, calling `on_output` with each chunk
+    /// (at most [`READ_BUFFER_SIZE`] bytes).
     ///
-    /// Chunks are as large as possible (up to [`READ_BUFFER_SIZE`]): after
-    /// waking up, the reader drains everything the kernel has buffered
-    /// before calling `on_output`, so a flood of output costs few calls,
-    /// while a single keystroke echo is delivered immediately. While
-    /// `on_output` runs nothing is read, which throttles a child that
-    /// produces output faster than it is processed.
+    /// Every chunk is delivered as soon as it is read, so a keystroke's echo
+    /// is never held back. A read returns everything the kernel has queued:
+    /// on macOS that is at most about 1 KiB (the tty's output queue limit),
+    /// on Linux up to a few pages. While `on_output` runs nothing is read,
+    /// which throttles a child that produces output faster than it is
+    /// processed.
     ///
     /// Returns an error only for unexpected read failures; the output read
     /// before the error has been delivered.
@@ -66,16 +67,6 @@ impl PtyReader {
         self.shared.finish_output();
         end
     }
-}
-
-/// How one drain of the master went.
-enum Drained {
-    /// Nothing more to read right now.
-    WouldBlock,
-    /// End of file (Linux reports a closed slave as `EIO`).
-    Eof,
-    /// The buffer is full; there may be more.
-    Full,
 }
 
 fn read_loop(
@@ -95,34 +86,28 @@ fn read_loop(
         if fds[0].revents != 0 || shared.is_closed() {
             return Ok(ReadEnd::Closed);
         }
-        let hangup = fds[1].revents & (libc::POLLHUP | libc::POLLERR) != 0;
         if fds[1].revents & libc::POLLNVAL != 0 {
             return Err(io::Error::from_raw_os_error(libc::EBADF));
         }
-
-        let mut filled = 0;
-        let drained = loop {
-            if filled == buf.len() {
-                break Ok(Drained::Full);
-            }
-            match sys::read(master_fd, &mut buf[filled..]) {
-                Ok(0) => break Ok(Drained::Eof),
-                Ok(n) => filled += n,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break Ok(Drained::WouldBlock),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) if e.raw_os_error() == Some(libc::EIO) => break Ok(Drained::Eof),
-                Err(e) => break Err(e),
-            }
-        };
-        if filled > 0 {
-            on_output(&buf[..filled]);
-        }
-        match drained? {
-            Drained::Eof => return Ok(ReadEnd::Eof),
+        let hangup = fds[1].revents & (libc::POLLHUP | libc::POLLERR) != 0;
+        // One read per wakeup: it returns everything queued, so draining
+        // until EAGAIN would only add a system call per chunk.
+        match sys::read(master_fd, buf) {
+            Ok(0) => return Ok(ReadEnd::Eof),
+            Ok(n) => on_output(&buf[..n]),
             // A hangup with nothing left to read is the end too; polling
             // again would report it forever.
-            Drained::WouldBlock if hangup && filled == 0 => return Ok(ReadEnd::Eof),
-            Drained::WouldBlock | Drained::Full => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && hangup => {
+                return Ok(ReadEnd::Eof);
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) => {}
+            // Linux reports a slave closed by everyone as EIO.
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => return Ok(ReadEnd::Eof),
+            Err(e) => return Err(e),
         }
     }
 }
