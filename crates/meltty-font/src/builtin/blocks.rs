@@ -113,7 +113,7 @@ struct Blocks {
 }
 
 /// The `k`th of `n` rounded divisions of `len`.
-fn split(len: u32, k: u32, n: u32) -> u32 {
+pub(super) fn split(len: u32, k: u32, n: u32) -> u32 {
     (len * k + n / 2) / n
 }
 
