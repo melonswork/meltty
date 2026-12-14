@@ -15,10 +15,14 @@
 //! line whose index is below `first_line` is gone. Reflow on resize is the
 //! only operation that renumbers lines.
 
+mod resize;
+
 use std::collections::VecDeque;
 
 use crate::cell::Cell;
 use crate::row::Row;
+
+pub(crate) use resize::GridCursor;
 
 /// A request to move the viewport through history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
