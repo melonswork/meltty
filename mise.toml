@@ -1,0 +1,51 @@
+[tools]
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
+
+[env]
+RUST_BACKTRACE = "1"
+
+[tasks.build]
+description = "Build the whole workspace (debug)"
+run = "cargo build --workspace --all-targets"
+
+[tasks.release]
+description = "Build the optimized meltty binary"
+run = "cargo build --release -p meltty"
+
+[tasks.run]
+description = "Run meltty from a debug build (extra args go to meltty)"
+raw_args = true
+run = "cargo run -p meltty --"
+
+[tasks."run:release"]
+description = "Run meltty from a release build (extra args go to meltty)"
+raw_args = true
+run = "cargo run --release -p meltty --"
+
+[tasks.test]
+description = "Run all workspace tests"
+run = "cargo test --workspace"
+
+[tasks.fmt]
+description = "Format all Rust code"
+run = "cargo fmt --all"
+
+[tasks."fmt:check"]
+description = "Check formatting without changing files"
+run = "cargo fmt --all -- --check"
+
+[tasks.lint]
+description = "Clippy over all targets, warnings are errors"
+run = "cargo clippy --workspace --all-targets -- -D warnings"
+
+[tasks.check]
+description = "Everything a commit must pass: fmt, clippy, tests"
+depends = ["fmt:check", "lint", "test"]
+
+[tasks.pre-commit]
+description = "Checks that run before every commit"
+depends = ["check"]
+
+[tasks.bench]
+description = "Throughput benchmark of the VT parser and terminal core"
+run = "cargo bench -p meltty-term"
