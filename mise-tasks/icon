@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="Regenerate app icons from packaging/icon/meltty.svg (needs rsvg-convert)"
+#MISE sources=["packaging/icon/meltty.svg"]
+#MISE outputs=["packaging/macos/meltty.icns", "packaging/linux/meltty.png"]
+set -euo pipefail
+svg=packaging/icon/meltty.svg
+set_dir=$(mktemp -d)/meltty.iconset
+mkdir -p "$set_dir"
+for s in 16 32 128 256 512; do
+  rsvg-convert -w "$s" -h "$s" "$svg" -o "$set_dir/icon_${s}x${s}.png"
+  rsvg-convert -w $((s * 2)) -h $((s * 2)) "$svg" -o "$set_dir/icon_${s}x${s}@2x.png"
+done
+iconutil -c icns "$set_dir" -o packaging/macos/meltty.icns
+rsvg-convert -w 256 -h 256 "$svg" -o packaging/linux/meltty.png
+rm -rf "$(dirname "$set_dir")"

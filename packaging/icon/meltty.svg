@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2f3a"/>
+      <stop offset="1" stop-color="#14161c"/>
+    </linearGradient>
+    <linearGradient id="melt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffb454"/>
+      <stop offset="1" stop-color="#ff6a3d"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="12" stdDeviation="18" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)" filter="url(#shadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="4"/>
+  <!-- prompt chevron -->
+  <path d="M262 352 L422 462 L262 572" fill="none" stroke="#e6e9ef" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- melting cursor block with drips -->
+  <path d="M482 520 h236 a28 28 0 0 1 28 28 v40
+           c0 22 -14 30 -30 30 c-20 0 -26 16 -26 36 v86 c0 26 -18 40 -38 40 s-38 -14 -38 -40 v-50
+           c0 -18 -10 -26 -24 -26 s-24 8 -24 26 v120 c0 26 -18 40 -38 40 s-38 -14 -38 -40 v-150
+           c0 -16 -8 -24 -20 -24 c-12 0 -16 -10 -16 -22 v-66 a28 28 0 0 1 28 -28 z"
+        fill="url(#melt)"/>
+  <circle cx="634" cy="828" r="18" fill="url(#melt)"/>
+</svg>
