@@ -26,7 +26,7 @@ pub use cell::{
     Cell, CellExtra, CellFlags, HyperlinkId, MAX_GRAPHEME_TAIL, Multicell, UnderlineStyle,
 };
 pub use charset::Charset;
-pub use color::{Color, NamedColor, Palette, Rgb};
+pub use color::{CellColors, Color, NamedColor, Palette, Rgb};
 pub use config::TermConfig;
 pub use cursor::{CursorShape, CursorState, CursorStyle};
 pub use event::TermEvent;

@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use crate::cell::{Cell, CellFlags};
+
 /// A 24-bit RGB colour.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Rgb {
@@ -209,6 +211,68 @@ impl Palette {
             Color::Rgb(rgb) => rgb,
         }
     }
+
+    /// The default foreground and background, swapped in reverse video
+    /// mode (DECSCNM).
+    pub fn defaults(&self, reverse_video: bool) -> (Rgb, Rgb) {
+        if reverse_video {
+            (self.background, self.foreground)
+        } else {
+            (self.foreground, self.background)
+        }
+    }
+
+    /// The colours `cell` is drawn with.
+    ///
+    /// - Default colours come from [`defaults`](Palette::defaults), so
+    ///   reverse video swaps them (explicit colours are kept, like xterm).
+    /// - INVERSE swaps the cell's foreground and background.
+    /// - DIM blends the foreground halfway towards the background.
+    /// - HIDDEN draws the text and its decorations in the background
+    ///   colour.
+    /// - The underline colour (SGR 58) defaults to the text colour.
+    pub fn cell_colors(&self, cell: &Cell, reverse_video: bool) -> CellColors {
+        let (default_fg, default_bg) = self.defaults(reverse_video);
+        let mut fg = self.resolve(cell.fg, default_fg);
+        let mut bg = self.resolve(cell.bg, default_bg);
+        let mut is_default_bg = cell.bg == Color::Default;
+        if cell.flags.contains(CellFlags::INVERSE) {
+            std::mem::swap(&mut fg, &mut bg);
+            is_default_bg = false;
+        }
+        if cell.flags.contains(CellFlags::DIM) {
+            fg = fg.mix(bg, DIM_BLEND);
+        }
+        let mut underline = cell.underline_color().map_or(fg, |c| self.resolve(c, fg));
+        if cell.flags.contains(CellFlags::HIDDEN) {
+            fg = bg;
+            underline = bg;
+        }
+        CellColors {
+            fg,
+            bg,
+            is_default_bg,
+            underline,
+        }
+    }
+}
+
+/// How far DIM text is blended towards its background (0 = not at all,
+/// 1 = invisible).
+const DIM_BLEND: f32 = 0.5;
+
+/// The resolved colours of one cell (see [`Palette::cell_colors`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CellColors {
+    /// Text colour (also strikethrough and overline).
+    pub fg: Rgb,
+    /// Background colour.
+    pub bg: Rgb,
+    /// `bg` is the terminal's default background: the painter can skip
+    /// the cell's background (and apply window opacity instead).
+    pub is_default_bg: bool,
+    /// Underline colour.
+    pub underline: Rgb,
 }
 
 impl Default for Palette {
@@ -272,6 +336,71 @@ mod tests {
             assert_eq!(NamedColor::from_index(i).map(NamedColor::index), Some(i));
         }
         assert_eq!(NamedColor::from_index(16), None);
+    }
+
+    fn cell(fg: Color, bg: Color, flags: CellFlags) -> Cell {
+        Cell {
+            c: 'x',
+            fg,
+            bg,
+            flags,
+            ..Cell::default()
+        }
+    }
+
+    #[test]
+    fn cell_colors_plain() {
+        let p = Palette::default();
+        let c = p.cell_colors(&Cell::default(), false);
+        assert_eq!(
+            (c.fg, c.bg, c.underline),
+            (p.foreground, p.background, p.foreground)
+        );
+        assert!(c.is_default_bg);
+        let red = Color::Named(NamedColor::Red);
+        let c = p.cell_colors(&cell(red, Color::Indexed(200), CellFlags::empty()), false);
+        assert_eq!((c.fg, c.bg), (p.color(1), p.color(200)));
+        assert!(!c.is_default_bg);
+    }
+
+    #[test]
+    fn cell_colors_inverse_and_reverse_video() {
+        let p = Palette::default();
+        let c = p.cell_colors(
+            &cell(Color::Default, Color::Default, CellFlags::INVERSE),
+            false,
+        );
+        assert_eq!((c.fg, c.bg), (p.background, p.foreground));
+        assert!(!c.is_default_bg);
+        let c = p.cell_colors(&Cell::default(), true);
+        assert_eq!((c.fg, c.bg), (p.background, p.foreground));
+        assert!(c.is_default_bg, "the default background, reversed");
+        let blue = Color::Rgb(Rgb::new(0, 0, 255));
+        let c = p.cell_colors(&cell(blue, Color::Default, CellFlags::empty()), true);
+        assert_eq!(c.fg, Rgb::new(0, 0, 255), "explicit colours are kept");
+        let c = p.cell_colors(&cell(blue, Color::Default, CellFlags::INVERSE), true);
+        assert_eq!((c.fg, c.bg), (p.foreground, Rgb::new(0, 0, 255)));
+    }
+
+    #[test]
+    fn cell_colors_dim_and_hidden() {
+        let p = Palette::default();
+        let white = Color::Rgb(Rgb::new(200, 200, 200));
+        let black = Color::Rgb(Rgb::new(0, 0, 0));
+        let c = p.cell_colors(&cell(white, black, CellFlags::DIM), false);
+        assert_eq!(c.fg, Rgb::new(100, 100, 100));
+        let c = p.cell_colors(&cell(white, black, CellFlags::HIDDEN), false);
+        assert_eq!((c.fg, c.underline), (c.bg, c.bg));
+    }
+
+    #[test]
+    fn cell_colors_underline() {
+        let p = Palette::default();
+        let mut c = cell(Color::Indexed(3), Color::Default, CellFlags::empty());
+        c.extra_mut().underline_color = Some(Color::Indexed(5));
+        assert_eq!(p.cell_colors(&c, false).underline, p.color(5));
+        c.extra_mut().underline_color = None;
+        assert_eq!(p.cell_colors(&c, false).underline, p.color(3));
     }
 
     #[test]
