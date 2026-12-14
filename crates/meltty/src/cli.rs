@@ -1,0 +1,287 @@
+//! Command line arguments.
+//!
+//! Hand-rolled: the interface is small, `-e` swallows everything after it
+//! (like xterm and kitty), and arguments may not be valid UTF-8 (paths and
+//! commands are passed through as `OsString`).
+
+use std::ffi::{OsStr, OsString};
+use std::fmt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Usage text for `--help` and argument errors.
+pub const USAGE: &str = "\
+usage: meltty [OPTIONS] [-e COMMAND [ARGS...]]
+
+Options:
+  -e, --command COMMAND [ARGS...]  Run COMMAND instead of the shell (takes
+                                   all remaining arguments)
+  -d, --working-directory DIR      Start in DIR
+      --config PATH                Read the configuration from PATH
+      --print-default-config       Print the default configuration and exit
+  -V, --version                    Print the version and exit
+  -h, --help                       Print this help and exit
+
+Headless rendering (no window):
+      --snapshot OUT.png           Render a terminal to a PNG and exit
+      --size COLSxROWS             Terminal size (default 100x30)
+      --input FILE                 Feed FILE's bytes to the terminal
+                                   (instead of -e)
+      --wait-ms N                  Wait at most N ms for the command to exit
+                                   (default 5000)
+      --scale F                    Display scale factor (default 2)
+";
+
+/// Parsed command line.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Cli {
+    /// `-e COMMAND ARGS…`: the program and its arguments.
+    pub command: Option<Vec<OsString>>,
+    /// `--working-directory DIR`.
+    pub working_directory: Option<PathBuf>,
+    /// `--config PATH`.
+    pub config: Option<PathBuf>,
+    /// `--print-default-config`.
+    pub print_default_config: bool,
+    /// `--version`.
+    pub version: bool,
+    /// `--help`.
+    pub help: bool,
+    /// `--snapshot OUT.png` and its options.
+    pub snapshot: Option<SnapshotArgs>,
+}
+
+/// Options of the headless `--snapshot` mode.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotArgs {
+    /// Where to write the PNG.
+    pub out: PathBuf,
+    /// Columns.
+    pub cols: u16,
+    /// Rows.
+    pub rows: u16,
+    /// A file whose bytes are fed to the terminal.
+    pub input: Option<PathBuf>,
+    /// How long to wait for `-e COMMAND` to exit.
+    pub wait: Duration,
+    /// Display scale factor (physical pixels per logical pixel).
+    pub scale: f32,
+}
+
+impl SnapshotArgs {
+    /// Defaults for a snapshot written to `out`.
+    pub fn new(out: PathBuf) -> SnapshotArgs {
+        SnapshotArgs {
+            out,
+            cols: 100,
+            rows: 30,
+            input: None,
+            wait: Duration::from_millis(5000),
+            scale: 2.0,
+        }
+    }
+}
+
+/// A command line error, shown with the usage text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliError(pub String);
+
+impl fmt::Display for CliError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CliError {}
+
+/// Largest terminal size accepted by `--size`.
+const MAX_SNAPSHOT_CELLS: u16 = 1000;
+
+/// Parse the arguments after the program name.
+pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> {
+    let mut cli = Cli::default();
+    let mut snapshot_out = None;
+    let mut size = None;
+    let mut input = None;
+    let mut wait = None;
+    let mut scale = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let text = arg.to_string_lossy();
+        // `--name=value` form.
+        let (name, inline) = match text.split_once('=') {
+            Some((n, v)) if n.starts_with("--") => (n.to_owned(), Some(OsString::from(v))),
+            _ => (text.into_owned(), None),
+        };
+        let mut value = |what: &str| -> Result<OsString, CliError> {
+            match inline.clone() {
+                Some(v) => Ok(v),
+                None => args
+                    .next()
+                    .ok_or_else(|| CliError(format!("{what} needs a value"))),
+            }
+        };
+        match name.as_str() {
+            "-e" | "--command" => {
+                let mut command: Vec<OsString> = inline.into_iter().collect();
+                command.extend(args.by_ref());
+                if command.is_empty() {
+                    return Err(CliError(format!("{name} needs a command")));
+                }
+                cli.command = Some(command);
+            }
+            "-d" | "--working-directory" => {
+                cli.working_directory = Some(PathBuf::from(value(&name)?));
+            }
+            "--config" => cli.config = Some(PathBuf::from(value(&name)?)),
+            "--print-default-config" => cli.print_default_config = true,
+            "-V" | "--version" => cli.version = true,
+            "-h" | "--help" => cli.help = true,
+            "--snapshot" => snapshot_out = Some(PathBuf::from(value(&name)?)),
+            "--size" => size = Some(parse_size(&value(&name)?)?),
+            "--input" => input = Some(PathBuf::from(value(&name)?)),
+            "--wait-ms" => {
+                let ms: u64 = parse_number(&name, &value(&name)?)?;
+                wait = Some(Duration::from_millis(ms));
+            }
+            "--scale" => {
+                let s: f32 = parse_number(&name, &value(&name)?)?;
+                if !(s.is_finite() && (0.25..=8.0).contains(&s)) {
+                    return Err(CliError(format!(
+                        "--scale must be between 0.25 and 8, not {s}"
+                    )));
+                }
+                scale = Some(s);
+            }
+            _ => return Err(CliError(format!("unexpected argument {name:?}"))),
+        }
+    }
+
+    let snapshot_only = [
+        ("--size", size.is_some()),
+        ("--input", input.is_some()),
+        ("--wait-ms", wait.is_some()),
+        ("--scale", scale.is_some()),
+    ];
+    match snapshot_out {
+        Some(out) => {
+            let mut snap = SnapshotArgs::new(out);
+            if let Some((cols, rows)) = size {
+                snap.cols = cols;
+                snap.rows = rows;
+            }
+            if input.is_some() && cli.command.is_some() {
+                return Err(CliError("--input and -e cannot be used together".into()));
+            }
+            snap.input = input;
+            if let Some(wait) = wait {
+                snap.wait = wait;
+            }
+            if let Some(scale) = scale {
+                snap.scale = scale;
+            }
+            cli.snapshot = Some(snap);
+        }
+        None => {
+            if let Some((option, _)) = snapshot_only.iter().find(|(_, given)| *given) {
+                return Err(CliError(format!("{option} needs --snapshot")));
+            }
+        }
+    }
+    Ok(cli)
+}
+
+fn parse_number<T: std::str::FromStr>(name: &str, value: &OsStr) -> Result<T, CliError> {
+    value
+        .to_str()
+        .and_then(|s| s.trim().parse().ok())
+        .ok_or_else(|| CliError(format!("{name}: invalid number {value:?}")))
+}
+
+/// `COLSxROWS`, e.g. `100x30`.
+fn parse_size(value: &OsStr) -> Result<(u16, u16), CliError> {
+    let err = || CliError(format!("--size: expected COLSxROWS, got {value:?}"));
+    let s = value.to_str().ok_or_else(err)?;
+    let (cols, rows) = s.split_once(['x', 'X']).ok_or_else(err)?;
+    let cols: u16 = cols.trim().parse().map_err(|_| err())?;
+    let rows: u16 = rows.trim().parse().map_err(|_| err())?;
+    if !(2..=MAX_SNAPSHOT_CELLS).contains(&cols) || !(1..=MAX_SNAPSHOT_CELLS).contains(&rows) {
+        return Err(CliError(format!(
+            "--size: {cols}x{rows} is out of range (2x1 to {MAX_SNAPSHOT_CELLS}x{MAX_SNAPSHOT_CELLS})"
+        )));
+    }
+    Ok((cols, rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Result<Cli, CliError> {
+        parse(list.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn no_arguments() {
+        assert_eq!(args(&[]).unwrap(), Cli::default());
+    }
+
+    #[test]
+    fn command_takes_the_rest() {
+        let cli = args(&["-d", "/tmp", "-e", "vim", "-d", "x"]).unwrap();
+        assert_eq!(cli.working_directory, Some(PathBuf::from("/tmp")));
+        let command: Vec<OsString> = ["vim", "-d", "x"].map(OsString::from).into();
+        assert_eq!(cli.command, Some(command));
+        assert!(args(&["-e"]).is_err());
+    }
+
+    #[test]
+    fn flags() {
+        let cli = args(&["--version", "--print-default-config", "--config=/x.toml"]).unwrap();
+        assert!(cli.version && cli.print_default_config);
+        assert_eq!(cli.config, Some(PathBuf::from("/x.toml")));
+        assert!(args(&["-h"]).unwrap().help);
+        assert!(args(&["--bogus"]).is_err());
+        assert!(args(&["--config"]).is_err());
+    }
+
+    #[test]
+    fn snapshot_options() {
+        let cli = args(&[
+            "--snapshot",
+            "out.png",
+            "--size",
+            "80x24",
+            "--wait-ms",
+            "100",
+            "--scale",
+            "1",
+            "-e",
+            "ls",
+        ])
+        .unwrap();
+        let snap = cli.snapshot.unwrap();
+        assert_eq!(snap.out, PathBuf::from("out.png"));
+        assert_eq!((snap.cols, snap.rows), (80, 24));
+        assert_eq!(snap.wait, Duration::from_millis(100));
+        assert_eq!(snap.scale, 1.0);
+        assert_eq!(cli.command.map(|c| c.len()), Some(1));
+
+        let snap = args(&["--snapshot", "o.png", "--input", "f"])
+            .unwrap()
+            .snapshot
+            .unwrap();
+        assert_eq!((snap.cols, snap.rows), (100, 30));
+        assert_eq!(snap.input, Some(PathBuf::from("f")));
+    }
+
+    #[test]
+    fn snapshot_errors() {
+        assert!(args(&["--size", "80x24"]).is_err(), "needs --snapshot");
+        assert!(args(&["--snapshot", "o", "--size", "80"]).is_err());
+        assert!(args(&["--snapshot", "o", "--size", "0x10"]).is_err());
+        assert!(args(&["--snapshot", "o", "--size", "5000x10"]).is_err());
+        assert!(args(&["--snapshot", "o", "--scale", "nan"]).is_err());
+        assert!(args(&["--snapshot", "o", "--input", "f", "-e", "ls"]).is_err());
+    }
+}
