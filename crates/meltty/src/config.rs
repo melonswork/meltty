@@ -1,8 +1,11 @@
-//! Loading the configuration at startup.
+//! Loading the configuration, and turning it into the settings of the
+//! other crates (terminal, fonts, program to run).
 //!
 //! The file never stops meltty from starting: read and syntax errors fall
 //! back to the defaults, invalid values to their defaults, and every
-//! problem is logged with its location.
+//! problem is logged with its location. On a live reload a broken file
+//! keeps the configuration in effect (see `app.rs`); [`Changes`] says what
+//! the windows must re-apply.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -26,7 +29,12 @@ pub struct Settings {
 /// Load the configuration from `--config PATH` or the default location,
 /// logging every problem.
 pub fn load(explicit: Option<&Path>) -> Settings {
-    let path = meltty_config::config_path(explicit);
+    load_from(meltty_config::config_path(explicit))
+}
+
+/// Load the configuration from `path` (`None`: no home directory),
+/// logging every problem.
+pub fn load_from(path: Option<PathBuf>) -> Settings {
     let config = match &path {
         Some(path) => load_file(path),
         None => {
@@ -61,6 +69,46 @@ pub fn report(loaded: &LoadedConfig, path: &Path) {
         match d.severity {
             Severity::Warning => log::warn!("{message}"),
             Severity::Error => log::error!("{message}"),
+        }
+    }
+}
+
+/// What a configuration change means for running windows. Options that
+/// only matter when something is created (window size, startup mode,
+/// shell, environment) apply to new windows and panes by themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Changes {
+    /// The fonts must be reconfigured (and the panes laid out again).
+    pub fonts: bool,
+    /// The panes must be laid out again (padding, dividers, title bar).
+    pub layout: bool,
+    /// The terminals get new settings: colours, scrollback length, cursor
+    /// style.
+    pub terminal: bool,
+    /// Window translucency or blur changed.
+    pub transparency: bool,
+    /// The window decorations changed.
+    pub decorations: bool,
+    /// Cursor blinking changed.
+    pub blink: bool,
+}
+
+impl Changes {
+    /// What changed from `old` to `new`.
+    pub fn between(old: &Config, new: &Config) -> Changes {
+        let fonts = old.font != new.font;
+        Changes {
+            fonts,
+            layout: fonts
+                || old.window.padding != new.window.padding
+                || old.panes.divider_width != new.panes.divider_width
+                || old.window.decorations != new.window.decorations,
+            terminal: term_config(old) != term_config(new),
+            transparency: old.window.opacity != new.window.opacity
+                || old.window.blur != new.window.blur,
+            decorations: old.window.decorations != new.window.decorations,
+            blink: old.cursor.blink != new.cursor.blink
+                || old.cursor.blink_interval_ms != new.cursor.blink_interval_ms,
         }
     }
 }
@@ -210,6 +258,51 @@ mod tests {
         assert!(!program(&config, None).1);
         config.terminal.shell = Some("  ".into());
         assert_eq!(program(&config, None).0, Program::DefaultShell);
+    }
+
+    #[test]
+    fn changes_between_configs() {
+        let old = Config::default();
+        assert_eq!(Changes::between(&old, &old), Changes::default());
+
+        let mut new = old.clone();
+        new.font.size += 1.0;
+        let c = Changes::between(&old, &new);
+        assert!(c.fonts && c.layout && !c.terminal);
+
+        let mut new = old.clone();
+        new.window.padding.x = 20.0;
+        let c = Changes::between(&old, &new);
+        assert!(c.layout && !c.fonts);
+
+        let mut new = old.clone();
+        new.colors.background = meltty_config::Rgb::new(1, 2, 3);
+        new.terminal.scrollback_lines = 5;
+        let c = Changes::between(&old, &new);
+        assert!(c.terminal && !c.layout, "{c:?}");
+
+        let mut new = old.clone();
+        new.cursor.style = ConfigCursorStyle::Bar;
+        assert!(Changes::between(&old, &new).terminal);
+
+        let mut new = old.clone();
+        new.window.opacity = 0.8;
+        let c = Changes::between(&old, &new);
+        assert!(c.transparency && !c.terminal && !c.layout);
+
+        // Blinking is also the terminal's default cursor style.
+        let mut new = old.clone();
+        new.cursor.blink = !old.cursor.blink;
+        let c = Changes::between(&old, &new);
+        assert!(c.blink && c.terminal && !c.transparency);
+
+        // Divider colour, dimming and keybindings are read every frame or
+        // key press: nothing to re-apply.
+        let mut new = old.clone();
+        new.colors.divider = meltty_config::Rgb::new(9, 9, 9);
+        new.panes.dim_inactive = 0.5;
+        new.keybindings = meltty_config::Keybindings::empty();
+        assert_eq!(Changes::between(&old, &new), Changes::default());
     }
 
     #[test]

@@ -7,14 +7,16 @@
 //! `meltty-pty`); they reach the main thread through [`UserEvent`]s sent
 //! with the event loop proxy. Idle, the loop waits with
 //! [`ControlFlow::Wait`]; timers (cursor blink, synchronized update
-//! deadlines) use [`ControlFlow::WaitUntil`] only while needed.
+//! deadlines) use [`ControlFlow::WaitUntil`] only while needed. The config
+//! watcher thread sends reloaded configurations the same way.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use meltty_config::Platform;
+use meltty_config::watch::ConfigWatcher;
+use meltty_config::{ConfigUpdate, LoadedConfig, Platform};
 use meltty_font::FontIndex;
 use meltty_pty::ExitStatus;
 use meltty_render::{FrameStatus, RenderError, Renderer};
@@ -27,7 +29,7 @@ use winit::window::WindowId;
 use crate::actions::Request;
 use crate::cli::Cli;
 use crate::clipboard::Clipboard;
-use crate::config::Settings;
+use crate::config::{self, Changes, Settings};
 use crate::io::Notify;
 use crate::pane::{PaneId, PaneLaunch};
 use crate::platform;
@@ -49,6 +51,8 @@ pub enum UserEvent {
     SyncHold(PaneId, Instant),
     /// A pane's program exited.
     Exited(PaneId, ExitStatus),
+    /// The config file changed (the config watcher).
+    Config(Box<ConfigUpdate>),
 }
 
 /// Sends a pane's IO events to the event loop.
@@ -121,13 +125,37 @@ pub struct App {
     started: Instant,
     first_frame: bool,
     error: Option<anyhow::Error>,
+    /// Watches the config file while the app runs.
+    _watcher: Option<ConfigWatcher>,
 }
 
 /// Run the GUI until the last window closes. `started` is when the
 /// process started, for the time-to-first-frame log line.
-pub fn run(cli: &Cli, settings: Settings, started: Instant) -> anyhow::Result<()> {
+///
+/// The configuration is loaded here, after the config watcher started, so
+/// an edit made during startup is not missed.
+pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
+    let path = meltty_config::config_path(cli.config.as_deref());
+    let watcher = path.as_ref().and_then(|path| {
+        let proxy = event_loop.create_proxy();
+        let on_change = move |update| {
+            let _ = proxy.send_event(UserEvent::Config(Box::new(update)));
+        };
+        ConfigWatcher::spawn(path, Platform::current(), on_change)
+            .inspect_err(|e| log::warn!("not watching the config file: {e}"))
+            .ok()
+    });
+    let settings = config::load_from(path);
+    log::info!(
+        "meltty {} (config {:?}, theme {}, font {} {} pt)",
+        env!("CARGO_PKG_VERSION"),
+        settings.path,
+        settings.config.theme,
+        settings.config.font.family,
+        settings.config.font.size,
+    );
     let debug_frame = std::env::var_os(DEBUG_FRAME_ENV)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
@@ -152,6 +180,7 @@ pub fn run(cli: &Cli, settings: Settings, started: Instant) -> anyhow::Result<()
         started,
         first_frame: false,
         error: None,
+        _watcher: watcher,
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -208,10 +237,36 @@ impl App {
                 }
             }
             Request::OpenConfigFile => self.open_config_file(),
-            Request::ReloadConfig => {
-                // TODO(app): stage 2 reloads (and watches) the config.
-                log::info!("reloading the configuration is not available yet");
+            Request::ReloadConfig => match self.shared.settings.path.clone() {
+                Some(path) => self.reload_config(meltty_config::load(&path)),
+                None => log::warn!("no config file location (no home directory)"),
+            },
+        }
+    }
+
+    /// Apply a reloaded configuration to every window. A file that cannot
+    /// be read or parsed keeps the configuration in effect; invalid values
+    /// fall back to their defaults, as at startup.
+    fn reload_config(&mut self, update: ConfigUpdate) {
+        let loaded = match update {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                log::error!("{e}; keeping the configuration in effect");
+                return;
             }
+        };
+        self.apply_config(loaded);
+    }
+
+    fn apply_config(&mut self, loaded: LoadedConfig) {
+        if let Some(path) = &self.shared.settings.path {
+            config::report(&loaded, path);
+        }
+        let old = std::mem::replace(&mut self.shared.settings.config, loaded.config);
+        let changes = Changes::between(&old, &self.shared.settings.config);
+        log::info!("configuration reloaded: {changes:?}");
+        for window in self.windows.values_mut() {
+            window.apply_config(&old, changes, &mut self.shared);
         }
     }
 
@@ -349,6 +404,7 @@ impl ApplicationHandler<UserEvent> for App {
                     self.close_window(event_loop, id);
                 }
             }
+            UserEvent::Config(update) => self.reload_config(*update),
         }
     }
 

@@ -1,7 +1,8 @@
 //! meltty: a fast, GPU-accelerated terminal emulator.
 //!
-//! The entry point: command line, logging, configuration. The application
-//! itself lives in the `meltty_app` library next to this file.
+//! The entry point: command line and logging. The application (which
+//! loads and watches the configuration) lives in the `meltty_app` library
+//! next to this file.
 
 use std::process::ExitCode;
 use std::time::Instant;
@@ -30,8 +31,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     init_logging();
-    let settings = config::load(cli.config.as_deref());
     if let Some(args) = &cli.snapshot {
+        let settings = config::load(cli.config.as_deref());
         return match snapshot_mode::run(&cli, args, &settings) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -40,15 +41,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    log::info!(
-        "meltty {} (config {:?}, theme {}, font {} {} pt)",
-        env!("CARGO_PKG_VERSION"),
-        settings.path,
-        settings.config.theme,
-        settings.config.font.family,
-        settings.config.font.size,
-    );
-    match app::run(&cli, settings, started) {
+    match app::run(&cli, started) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             log::error!("{e:#}");
