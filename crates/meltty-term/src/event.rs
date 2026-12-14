@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use meltty_input::MouseModes;
 
 use crate::cursor::CursorStyle;
+use crate::notification::Notification;
 
 /// Something the owner of a [`Terminal`](crate::Terminal) must act on.
 /// Drain them with [`Terminal::drain_events`](crate::Terminal::drain_events)
@@ -56,6 +57,8 @@ pub enum TermEvent {
     /// The progress an application reports (OSC 9;4) changed; `None`
     /// removes the progress indicator.
     ProgressChanged(Option<Progress>),
+    /// An application asked for a desktop notification (OSC 9, 777, 99).
+    Notification(Notification),
 }
 
 impl TermEvent {

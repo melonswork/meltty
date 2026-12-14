@@ -21,6 +21,7 @@ pub mod event;
 pub mod grid;
 pub mod hyperlink;
 pub mod modes;
+pub mod notification;
 pub mod row;
 pub mod snapshot;
 mod tabs;
@@ -41,6 +42,7 @@ pub use event::{
 pub use grid::{Grid, Scroll};
 pub use hyperlink::Hyperlink;
 pub use modes::{ColorScheme, TermModes};
+pub use notification::{Notification, NotificationTimeout, NotifyWhen, Urgency};
 pub use row::{Row, RowFlags};
 pub use snapshot::{CursorColors, RenderCursor, RenderRow, RenderSnapshot};
 pub use term::{TermSize, Terminal};

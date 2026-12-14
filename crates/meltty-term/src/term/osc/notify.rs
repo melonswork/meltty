@@ -1,5 +1,10 @@
-//! OSC 9: ConEmu's sub-commands, of which meltty supports progress
-//! (`9;4`) and the working directory (`9;9`).
+//! Notifications and OSC 9.
+//!
+//! OSC 9 is two protocols in one: iTerm2's `OSC 9 ; text ST` shows a
+//! notification, and ConEmu's sub-commands (`9;1` to `9;12`) do other
+//! things, of which meltty supports progress (`9;4`) and the working
+//! directory (`9;9`); the rest are ignored, like kitty does. OSC 777 is
+//! rxvt-unicode's `OSC 777 ; notify ; title ; body ST`.
 //!
 //! Progress is `OSC 9 ; 4 ; state ; percent ST`
 //! (<https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences>):
@@ -10,9 +15,13 @@
 
 use std::path::PathBuf;
 
-use super::parse_decimal;
+use super::{parse_decimal, sanitize_text};
 use crate::event::{Progress, ProgressState, TermEvent, WorkingDirectory};
+use crate::notification::Notification;
 use crate::term::Terminal;
+
+/// Longest notification title or body kept, in bytes.
+pub(crate) const MAX_NOTIFICATION_TEXT: usize = 4096;
 
 impl Terminal {
     /// OSC 9.
@@ -27,7 +36,29 @@ impl Terminal {
             // Other ConEmu sub-commands (sleep, message box, tab title,
             // macros, …) are ignored.
             Some(1..=12) => log::trace!("ignoring ConEmu OSC 9;{sub:?}"),
-            _ => log::trace!("unhandled OSC 9"),
+            _ => {
+                let text = sanitize_text(rest, MAX_NOTIFICATION_TEXT);
+                self.notify(Notification::plain(text, String::new()));
+            }
+        }
+    }
+
+    /// OSC 777: `notify ; title ; body` (the body may contain `;`).
+    pub(super) fn osc_777(&mut self, rest: &[u8]) {
+        let mut parts = rest.splitn(3, |&b| b == b';');
+        if parts.next() != Some(b"notify") {
+            log::trace!("unhandled OSC 777");
+            return;
+        }
+        let title = sanitize_text(parts.next().unwrap_or_default(), MAX_NOTIFICATION_TEXT);
+        let body = sanitize_text(parts.next().unwrap_or_default(), MAX_NOTIFICATION_TEXT);
+        self.notify(Notification::plain(title, body));
+    }
+
+    /// Queue a notification (if there is one).
+    pub(crate) fn notify(&mut self, notification: Option<Notification>) {
+        if let Some(n) = notification {
+            self.push_event(TermEvent::Notification(n));
         }
     }
 

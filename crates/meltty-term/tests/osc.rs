@@ -6,8 +6,8 @@ mod common;
 
 use common::*;
 use meltty_term::{
-    ClipboardKind, Hyperlink, NamedColor, Palette, Progress, ProgressState, Rgb, TermConfig,
-    TermEvent, Terminal, Terminator, WorkingDirectory,
+    ClipboardKind, Hyperlink, NamedColor, Notification, NotifyWhen, Palette, Progress,
+    ProgressState, Rgb, TermConfig, TermEvent, Terminal, Terminator, Urgency, WorkingDirectory,
 };
 
 /// The events of `input` other than replies.
@@ -756,4 +756,82 @@ fn other_conemu_commands_are_ignored() {
         assert!(events.is_empty(), "{input:?}");
         assert_eq!(t.progress(), None);
     }
+}
+
+// ----- notifications (OSC 9, 777) ---------------------------------------------------------
+
+fn notifications(input: &[u8]) -> Vec<Notification> {
+    events_of(input)
+        .into_iter()
+        .filter_map(|e| match e {
+            TermEvent::Notification(n) => Some(n),
+            _ => None,
+        })
+        .collect()
+}
+
+fn texts(n: &[Notification]) -> Vec<(&str, &str)> {
+    n.iter()
+        .map(|n| (n.title.as_str(), n.body.as_str()))
+        .collect()
+}
+
+#[test]
+fn osc_9_text_notifies() {
+    let n = notifications(b"\x1b]9;Build finished\x07");
+    assert_eq!(texts(&n), [("Build finished", "")]);
+    let n = &n[0];
+    assert_eq!(n.id, None);
+    assert_eq!(n.urgency, Urgency::Normal);
+    assert_eq!(n.when, NotifyWhen::Always);
+    assert!(n.focus_on_click);
+    assert!(!n.report_click && !n.report_close);
+    assert_eq!(n.activation_response(None), None);
+}
+
+#[test]
+fn osc_9_text_with_semicolons_and_utf8() {
+    let n = notifications("\x1b]9;a;b ✓\x1b\\".as_bytes());
+    assert_eq!(texts(&n), [("a;b ✓", "")]);
+    let n = notifications(b"\x1b]9;42;x\x07");
+    assert_eq!(texts(&n), [("42;x", "")], "not a ConEmu command");
+}
+
+#[test]
+fn osc_9_empty_text_is_ignored() {
+    assert!(notifications(b"\x1b]9;\x07").is_empty());
+    assert!(notifications(b"\x1b]9\x07").is_empty());
+}
+
+#[test]
+fn osc_9_strips_controls_and_caps_length() {
+    let n = notifications(b"\x1b]9;a\tb\x07");
+    assert_eq!(texts(&n), [("ab", "")]);
+    let mut input = b"\x1b]9;".to_vec();
+    input.extend(std::iter::repeat_n(b'x', 10_000));
+    input.push(0x07);
+    assert_eq!(notifications(&input)[0].title.len(), 4096);
+}
+
+#[test]
+fn consecutive_notifications_are_all_kept() {
+    let n = notifications(b"\x1b]9;one\x07\x1b]9;two\x07");
+    assert_eq!(texts(&n), [("one", ""), ("two", "")]);
+}
+
+#[test]
+fn osc_777_notify() {
+    let n = notifications(b"\x1b]777;notify;Title;Body; with semicolon\x07");
+    assert_eq!(texts(&n), [("Title", "Body; with semicolon")]);
+    let n = notifications(b"\x1b]777;notify;;only body\x1b\\");
+    assert_eq!(texts(&n), [("only body", "")]);
+    let n = notifications(b"\x1b]777;notify;only title\x07");
+    assert_eq!(texts(&n), [("only title", "")]);
+}
+
+#[test]
+fn osc_777_other_commands_are_ignored() {
+    assert!(notifications(b"\x1b]777;precmd\x07").is_empty());
+    assert!(notifications(b"\x1b]777;notify;;\x07").is_empty());
+    assert!(notifications(b"\x1b]777\x07").is_empty());
 }

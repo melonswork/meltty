@@ -53,6 +53,7 @@ impl Terminal {
             Some(8) => self.osc_hyperlink(rest),
             Some(9) => self.osc_9(rest),
             Some(52) => self.osc_clipboard(rest, terminator),
+            Some(777) => self.osc_777(rest),
             Some(104) => self.osc_reset_palette(rest),
             Some(code @ 10..=19) => self.osc_dynamic_colors(code, rest, terminator),
             Some(code @ 110..=119) => self.osc_reset_dynamic_color(code),
