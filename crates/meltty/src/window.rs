@@ -776,12 +776,12 @@ impl TermWindow {
             FrameStatus::StaleGlyphs => self.window.request_redraw(),
             FrameStatus::Skipped => {}
         }
-        self.update_ime_area(&params, &layout);
+        self.update_ime_area(&layout);
         Ok(status)
     }
 
     /// Tell the input method where the cursor is, for its candidate window.
-    fn update_ime_area(&mut self, _params: &LayoutParams, layout: &meltty_mux::Layout<PaneId>) {
+    fn update_ime_area(&mut self, layout: &meltty_mux::Layout<PaneId>) {
         let focused = self.mux.focused_pane();
         let (Some(pane), Some(place)) = (self.panes.get(&focused), layout.pane(focused)) else {
             return;
