@@ -21,3 +21,7 @@ pollster = "1.0.3"
 # Examples only: a window to draw into and PNG output.
 winit = "0.30.13"
 png = "0.18.1"
+
+[[bench]]
+name = "encode"
+harness = false
