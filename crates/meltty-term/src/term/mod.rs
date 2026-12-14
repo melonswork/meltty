@@ -258,6 +258,8 @@ pub struct Terminal {
     hyperlinks: HyperlinkTable,
     /// Progress reported with OSC 9;4.
     progress: Option<Progress>,
+    /// OSC 99 notifications still arriving in chunks.
+    pending_notifications: Vec<osc::PendingNotification>,
 }
 
 impl Terminal {
@@ -300,6 +302,7 @@ impl Terminal {
             cwd: None,
             hyperlinks: HyperlinkTable::default(),
             progress: None,
+            pending_notifications: Vec::new(),
             size,
             config,
         };
@@ -342,6 +345,7 @@ impl Terminal {
         self.title_stack.clear();
         self.icon_stack.clear();
         self.hyperlinks.clear();
+        self.pending_notifications.clear();
         self.damage_epoch += 1;
         self.set_generation();
     }

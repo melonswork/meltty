@@ -4,10 +4,13 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::*;
 use meltty_term::{
-    ClipboardKind, Hyperlink, NamedColor, Notification, NotifyWhen, Palette, Progress,
-    ProgressState, Rgb, TermConfig, TermEvent, Terminal, Terminator, Urgency, WorkingDirectory,
+    ClipboardKind, Hyperlink, NamedColor, Notification, NotificationTimeout, NotifyWhen, Palette,
+    Progress, ProgressState, Rgb, TermConfig, TermEvent, Terminal, Terminator, Urgency,
+    WorkingDirectory,
 };
 
 /// The events of `input` other than replies.
@@ -834,4 +837,213 @@ fn osc_777_other_commands_are_ignored() {
     assert!(notifications(b"\x1b]777;precmd\x07").is_empty());
     assert!(notifications(b"\x1b]777;notify;;\x07").is_empty());
     assert!(notifications(b"\x1b]777\x07").is_empty());
+}
+
+// ----- kitty notifications (OSC 99) -------------------------------------------------------
+
+#[test]
+fn osc_99_simple_title() {
+    let n = notifications(b"\x1b]99;;Hello world\x1b\\");
+    assert_eq!(texts(&n), [("Hello world", "")]);
+    assert_eq!(n[0].id, None);
+    assert!(n[0].focus_on_click);
+}
+
+#[test]
+fn osc_99_chunks_join_by_id() {
+    let input = b"\x1b]99;i=1:d=0;Hello \x1b\\\x1b]99;i=1:d=0;world\x1b\\\x1b]99;i=1:p=body;This is cool\x1b\\";
+    let n = notifications(input);
+    assert_eq!(texts(&n), [("Hello world", "This is cool")]);
+    assert_eq!(n[0].id.as_deref(), Some("1"));
+}
+
+#[test]
+fn osc_99_incomplete_chunks_wait() {
+    assert!(notifications(b"\x1b]99;i=1:d=0;Hello\x1b\\").is_empty());
+    let n = notifications(b"\x1b]99;i=a:d=0;A\x1b\\\x1b]99;i=b;B\x1b\\\x1b]99;i=a;A2\x1b\\");
+    assert_eq!(texts(&n), [("B", ""), ("AA2", "")], "interleaved ids");
+}
+
+#[test]
+fn osc_99_body_only_becomes_the_title() {
+    let n = notifications(b"\x1b]99;p=body;just a body\x1b\\");
+    assert_eq!(texts(&n), [("just a body", "")]);
+    assert!(
+        notifications(b"\x1b]99;p=body;\x1b\\").is_empty(),
+        "no text"
+    );
+}
+
+#[test]
+fn osc_99_base64_payloads() {
+    let title = base64_of("Zażółć".as_bytes());
+    let body = base64_of(b"line;with;semicolons");
+    let input = format!("\x1b]99;i=x:d=0:e=1;{title}\x1b\\\x1b]99;i=x:e=1:p=body;{body}\x1b\\");
+    let n = notifications(input.as_bytes());
+    assert_eq!(texts(&n), [("Zażółć", "line;with;semicolons")]);
+}
+
+#[test]
+fn osc_99_base64_split_after_encoding() {
+    let encoded = base64_of(b"Hello world!");
+    let (a, b) = encoded.split_at(5);
+    let input = format!("\x1b]99;i=s:d=0:e=1;{a}\x1b\\\x1b]99;i=s:e=1;{b}\x1b\\");
+    assert_eq!(
+        texts(&notifications(input.as_bytes())),
+        [("Hello world!", "")]
+    );
+}
+
+#[test]
+fn osc_99_metadata() {
+    let app = base64_of(b"myapp");
+    let icon = base64_of(b"error");
+    let sound = base64_of(b"silent");
+    let kind = base64_of(b"build");
+    let input = format!(
+        "\x1b]99;i=n1:u=2:o=invisible:w=2500:f={app}:n={icon}:n={app}:s={sound}:t={kind}:g=cache-1;T\x1b\\"
+    );
+    let n = notifications(input.as_bytes());
+    let n = &n[0];
+    assert_eq!(n.urgency, Urgency::Critical);
+    assert_eq!(n.when, NotifyWhen::Invisible);
+    assert_eq!(
+        n.timeout,
+        NotificationTimeout::After(Duration::from_millis(2500))
+    );
+    assert_eq!(n.app_name.as_deref(), Some("myapp"));
+    assert_eq!(n.icon_names, ["error", "myapp"]);
+    assert_eq!(n.sound.as_deref(), Some("silent"));
+    assert_eq!(n.types, ["build"]);
+    assert_eq!(n.icon_cache_id.as_deref(), Some("cache-1"));
+    let n = notifications(b"\x1b]99;w=0;T\x1b\\");
+    assert_eq!(n[0].timeout, NotificationTimeout::Never);
+    let n = notifications(b"\x1b]99;w=-1:u=0;T\x1b\\");
+    assert_eq!(n[0].timeout, NotificationTimeout::System);
+    assert_eq!(n[0].urgency, Urgency::Low);
+}
+
+#[test]
+fn osc_99_actions_and_replies() {
+    let n = notifications(b"\x1b]99;i=job:a=report,-focus:c=1;Done\x07");
+    let n = &n[0];
+    assert!(n.report_click && n.report_close && !n.focus_on_click);
+    assert_eq!(n.activation_response(None).unwrap(), b"\x1b]99;i=job;\x07");
+    assert_eq!(
+        n.activation_response(Some(1)).unwrap(),
+        b"\x1b]99;i=job;1\x07"
+    );
+    assert_eq!(n.close_response().unwrap(), b"\x1b]99;i=job:p=close;\x07");
+    let n = notifications(b"\x1b]99;a=report;No id\x1b\\");
+    assert_eq!(
+        n[0].activation_response(None).unwrap(),
+        b"\x1b]99;i=0;\x1b\\"
+    );
+    assert_eq!(n[0].close_response(), None, "c=1 not given");
+}
+
+#[test]
+fn osc_99_id_is_sanitized_before_echoing() {
+    let n = notifications(b"\x1b]99;i=a b%c/\xc5\xbc:a=report;T\x07");
+    assert_eq!(n[0].id.as_deref(), Some("abc"));
+}
+
+#[test]
+fn osc_99_buttons() {
+    let input =
+        "\x1b]99;i=b:d=0:a=report;Pick\x1b\\\x1b]99;i=b:p=buttons;Yes\u{2028}No\u{2028}\x1b\\";
+    let n = notifications(input.as_bytes());
+    assert_eq!(n[0].buttons, ["Yes", "No"]);
+    let encoded = base64_of("A\u{2028}B".as_bytes());
+    let input = format!("\x1b]99;i=c:d=0;T\x1b\\\x1b]99;i=c:p=buttons:e=1;{encoded}\x1b\\");
+    assert_eq!(notifications(input.as_bytes())[0].buttons, ["A", "B"]);
+}
+
+#[test]
+fn osc_99_icon_data_is_dropped() {
+    let input = b"\x1b]99;i=i:d=0:p=icon:e=1;iVBORw0KGgo=\x1b\\\x1b]99;i=i;Title\x1b\\";
+    assert_eq!(texts(&notifications(input)), [("Title", "")]);
+}
+
+#[test]
+fn osc_99_close() {
+    let events = events_of(b"\x1b]99;i=x:p=close;\x1b\\");
+    assert_eq!(events, [TermEvent::CloseNotification("x".into())]);
+    assert!(events_of(b"\x1b]99;p=close;\x1b\\").is_empty(), "no id");
+    let events =
+        events_of(b"\x1b]99;i=y:d=0;Pending\x1b\\\x1b]99;i=y:p=close;\x1b\\\x1b]99;i=y;New\x1b\\");
+    let n: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            TermEvent::Notification(n) => Some(n.title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(n, ["New"], "closing drops the pending chunks");
+}
+
+#[test]
+fn osc_99_query_replies_with_capabilities() {
+    let reply = reply_to(b"\x1b]99;i=q:p=?;\x1b\\");
+    assert!(reply.starts_with("\x1b]99;i=q:p=?;"), "{reply:?}");
+    assert!(reply.ends_with("\x1b\\"));
+    for key in [
+        "a=focus,report",
+        "c=1",
+        "p=title,body,?,close,alive,buttons",
+        "u=0,1,2",
+        "w=1",
+    ] {
+        assert!(reply.contains(key), "{key} missing from {reply:?}");
+    }
+    let reply = reply_to(b"\x1b]99;p=?;\x07");
+    assert!(
+        reply.starts_with("\x1b]99;p=?;") && reply.ends_with('\x07'),
+        "{reply:?}"
+    );
+    assert!(notifications(b"\x1b]99;p=?;\x07").is_empty());
+}
+
+#[test]
+fn osc_99_alive_query() {
+    let events = events_of(b"\x1b]99;i=me:p=alive;\x1b\\");
+    let [TermEvent::NotificationQuery(q)] = &events[..] else {
+        panic!("expected a query, got {events:?}");
+    };
+    assert_eq!(q.id.as_deref(), Some("me"));
+    assert_eq!(
+        q.response(&["a", "b;c"]),
+        b"\x1b]99;i=me:p=alive;a,bc\x1b\\"
+    );
+    assert_eq!(q.response(&[]), b"\x1b]99;i=me:p=alive;\x1b\\");
+}
+
+#[test]
+fn osc_99_garbage_is_ignored() {
+    for input in [
+        &b"\x1b]99\x1b\\"[..],
+        b"\x1b]99;\x1b\\",
+        b"\x1b]99;p=unknown;x\x1b\\",
+        b"\x1b]99;e=1;!!!\x1b\\",
+        b"\x1b]99;;\x01\x02\x1b\\",
+    ] {
+        assert!(notifications(input).is_empty(), "{input:?}");
+    }
+}
+
+#[test]
+fn osc_99_pending_notifications_are_bounded() {
+    let mut t = new_term(20, 4);
+    for i in 0..1000 {
+        t.advance(format!("\x1b]99;i={i}:d=0;{}\x1b\\", "x".repeat(5000)).as_bytes());
+    }
+    assert!(!t.has_events());
+    // The oldest were dropped: finishing one of them starts it afresh.
+    t.advance(b"\x1b]99;i=0;fresh\x1b\\\x1b]99;i=999;!\x1b\\");
+    let events: Vec<_> = t.drain_events().collect();
+    let [TermEvent::Notification(a), TermEvent::Notification(b)] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert_eq!(a.title, "fresh");
+    assert_eq!(b.title.len(), 4096, "text capped");
 }

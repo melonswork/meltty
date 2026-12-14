@@ -36,8 +36,8 @@ pub use color::{CellColors, Color, NamedColor, Palette, Rgb};
 pub use config::TermConfig;
 pub use cursor::{CursorShape, CursorState, CursorStyle};
 pub use event::{
-    ClipboardKind, ClipboardRequest, Progress, ProgressState, TermEvent, Terminator,
-    WorkingDirectory,
+    ClipboardKind, ClipboardRequest, NotificationQuery, Progress, ProgressState, TermEvent,
+    Terminator, WorkingDirectory,
 };
 pub use grid::{Grid, Scroll};
 pub use hyperlink::Hyperlink;

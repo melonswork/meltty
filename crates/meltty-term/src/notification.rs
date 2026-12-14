@@ -108,9 +108,19 @@ impl Notification {
     /// everything else. `None` if both texts are empty.
     pub(crate) fn plain(title: String, body: String) -> Option<Notification> {
         let mut n = Notification {
-            id: None,
             title,
             body,
+            ..Notification::blank()
+        };
+        n.normalize().then_some(n)
+    }
+
+    /// A notification without text, with every option at its default.
+    pub(crate) fn blank() -> Notification {
+        Notification {
+            id: None,
+            title: String::new(),
+            body: String::new(),
             urgency: Urgency::Normal,
             when: NotifyWhen::Always,
             focus_on_click: true,
@@ -124,8 +134,7 @@ impl Notification {
             sound: None,
             buttons: Vec::new(),
             terminator: Terminator::St,
-        };
-        n.normalize().then_some(n)
+        }
     }
 
     /// Move a lone body into the title. `false` if there is no text.

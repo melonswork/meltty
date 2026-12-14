@@ -59,6 +59,12 @@ pub enum TermEvent {
     ProgressChanged(Option<Progress>),
     /// An application asked for a desktop notification (OSC 9, 777, 99).
     Notification(Notification),
+    /// An application asked to close the notification it sent with this
+    /// id (OSC 99 `p=close`). Ignore it if no such notification is shown.
+    CloseNotification(String),
+    /// An application asked which of its notifications are still shown
+    /// (OSC 99 `p=alive`); answer with [`NotificationQuery::response`].
+    NotificationQuery(NotificationQuery),
 }
 
 impl TermEvent {
@@ -186,4 +192,43 @@ pub struct Progress {
     /// Completion from 0 to 100; `None` when unknown (indeterminate, or
     /// an error or pause without a percentage).
     pub percent: Option<u8>,
+}
+
+/// An OSC 99 `p=alive` query: which notifications from this terminal
+/// are still shown?
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NotificationQuery {
+    /// The query's own identifier, echoed in the reply.
+    pub id: Option<String>,
+    /// How the query was terminated, for the reply.
+    pub terminator: Terminator,
+}
+
+impl NotificationQuery {
+    /// The reply listing the ids of the notifications from this terminal
+    /// that are still shown: `OSC 99 ; i=id : p=alive ; id1,id2 ST`.
+    /// Ids are filtered to the characters the protocol allows.
+    pub fn response(&self, live: &[&str]) -> Vec<u8> {
+        let clean = |s: &str| -> String {
+            s.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.'))
+                .collect()
+        };
+        let ids: Vec<String> = live
+            .iter()
+            .map(|s| clean(s))
+            .filter(|s| !s.is_empty())
+            .collect();
+        let id = self
+            .id
+            .as_deref()
+            .map(|i| format!("i={}:", clean(i)))
+            .unwrap_or_default();
+        format!(
+            "\x1b]99;{id}p=alive;{}{}",
+            ids.join(","),
+            self.terminator.as_str()
+        )
+        .into_bytes()
+    }
 }
