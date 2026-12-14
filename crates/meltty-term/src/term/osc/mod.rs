@@ -11,6 +11,7 @@
 //!
 //! [`TermConfig::max_osc_bytes`]: crate::TermConfig::max_osc_bytes
 
+mod clipboard;
 mod color;
 mod cwd;
 mod hyperlink;
@@ -49,6 +50,7 @@ impl Terminal {
             Some(4) => self.osc_palette(rest, terminator),
             Some(7) => self.osc_cwd(rest),
             Some(8) => self.osc_hyperlink(rest),
+            Some(52) => self.osc_clipboard(rest, terminator),
             Some(104) => self.osc_reset_palette(rest),
             Some(code @ 10..=19) => self.osc_dynamic_colors(code, rest, terminator),
             Some(code @ 110..=119) => self.osc_reset_dynamic_color(code),

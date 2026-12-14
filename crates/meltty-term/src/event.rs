@@ -11,8 +11,9 @@ use crate::cursor::CursorStyle;
 /// after each [`advance`](crate::Terminal::advance).
 ///
 /// Consecutive replies are coalesced into one `PtyWrite`, and consecutive
-/// events of the same kind into the latest one, so the queue stays small
-/// under floods.
+/// state changes of the same kind (title, colours, modes, working
+/// directory, bell) into the latest one, so the queue stays small under
+/// floods. Requests (clipboard, notifications, …) are never coalesced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TermEvent {
@@ -40,6 +41,80 @@ pub enum TermEvent {
     /// The shell reported its working directory (OSC 7, OSC 1337
     /// `CurrentDir`). Sent only when it changes.
     CwdChanged(WorkingDirectory),
+    /// An application asked to put text on a clipboard (OSC 52). Whether
+    /// to allow it is the owner's policy.
+    ClipboardStore {
+        /// Which clipboard.
+        clipboard: ClipboardKind,
+        /// The text (decoded from base64; invalid UTF-8 is replaced).
+        text: String,
+    },
+    /// An application asked to read a clipboard (OSC 52 `?`). If the
+    /// owner allows it, it writes [`ClipboardRequest::response`] to the
+    /// PTY.
+    ClipboardLoad(ClipboardRequest),
+}
+
+impl TermEvent {
+    /// `true` for events that report a state, where only the latest of
+    /// several consecutive ones matters.
+    pub(crate) fn is_state(&self) -> bool {
+        matches!(
+            self,
+            TermEvent::Bell
+                | TermEvent::TitleChanged(_)
+                | TermEvent::MouseModesChanged(_)
+                | TermEvent::AlternateScreen(_)
+                | TermEvent::CursorStyleChanged(_)
+                | TermEvent::ColorsChanged
+                | TermEvent::CwdChanged(_)
+        )
+    }
+}
+
+/// A clipboard named by OSC 52.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClipboardKind {
+    /// `c`: the system clipboard (also used when no clipboard is named).
+    Clipboard,
+    /// `p`: the primary selection (X11 and Wayland).
+    Primary,
+    /// `s`: xterm's "select" target, usually the primary selection too.
+    Selection,
+}
+
+impl ClipboardKind {
+    /// The OSC 52 selection character.
+    pub fn as_char(self) -> char {
+        match self {
+            ClipboardKind::Clipboard => 'c',
+            ClipboardKind::Primary => 'p',
+            ClipboardKind::Selection => 's',
+        }
+    }
+}
+
+/// A pending OSC 52 clipboard read.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ClipboardRequest {
+    /// The clipboard to read.
+    pub clipboard: ClipboardKind,
+    /// How the query was terminated, for the reply.
+    pub terminator: Terminator,
+}
+
+impl ClipboardRequest {
+    /// The bytes to write to the PTY to answer the request with `text`:
+    /// `OSC 52 ; c ; base64 ST`.
+    pub fn response(&self, text: &str) -> Vec<u8> {
+        format!(
+            "\x1b]52;{};{}{}",
+            self.clipboard.as_char(),
+            crate::base64::encode(text.as_bytes()),
+            self.terminator.as_str()
+        )
+        .into_bytes()
+    }
 }
 
 /// A working directory reported by the shell.

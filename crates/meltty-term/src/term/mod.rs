@@ -609,10 +609,11 @@ impl Terminal {
     }
 
     /// Queue an event, coalescing it with the previous one of the same
-    /// kind.
+    /// kind if it is a reply or a state change.
     pub(crate) fn push_event(&mut self, event: TermEvent) {
         if let Some(last) = self.events.last_mut()
             && std::mem::discriminant(last) == std::mem::discriminant(&event)
+            && (event.is_state() || matches!(event, TermEvent::PtyWrite(_)))
         {
             match (last, event) {
                 (TermEvent::PtyWrite(buf), TermEvent::PtyWrite(more)) => {

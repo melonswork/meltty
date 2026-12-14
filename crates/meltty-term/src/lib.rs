@@ -11,6 +11,7 @@
 //!
 //! See `docs/ARCHITECTURE.md` for this crate's responsibilities.
 
+mod base64;
 pub mod cell;
 mod charset;
 pub mod color;
@@ -33,7 +34,7 @@ pub use charset::Charset;
 pub use color::{CellColors, Color, NamedColor, Palette, Rgb};
 pub use config::TermConfig;
 pub use cursor::{CursorShape, CursorState, CursorStyle};
-pub use event::{TermEvent, Terminator, WorkingDirectory};
+pub use event::{ClipboardKind, ClipboardRequest, TermEvent, Terminator, WorkingDirectory};
 pub use grid::{Grid, Scroll};
 pub use hyperlink::Hyperlink;
 pub use modes::{ColorScheme, TermModes};

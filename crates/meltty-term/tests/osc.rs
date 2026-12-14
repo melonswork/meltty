@@ -6,7 +6,8 @@ mod common;
 
 use common::*;
 use meltty_term::{
-    Hyperlink, NamedColor, Palette, Rgb, TermConfig, TermEvent, Terminal, WorkingDirectory,
+    ClipboardKind, Hyperlink, NamedColor, Palette, Rgb, TermConfig, TermEvent, Terminal,
+    Terminator, WorkingDirectory,
 };
 
 /// The events of `input` other than replies.
@@ -538,4 +539,111 @@ fn erased_cells_lose_their_link() {
 fn reset_drops_links() {
     let t = term(20, 4, b"\x1b]8;;http://a\x1b\\a\x1bcb");
     assert_eq!(link_at(&t, 0, 0), None);
+}
+
+// ----- clipboard (OSC 52) -----------------------------------------------------------------
+
+fn store(clipboard: ClipboardKind, text: &str) -> TermEvent {
+    TermEvent::ClipboardStore {
+        clipboard,
+        text: text.into(),
+    }
+}
+
+#[test]
+fn osc_52_stores_decoded_text() {
+    let events = events_of(b"\x1b]52;c;aGVsbG8gd29ybGQ=\x07");
+    assert_eq!(events, [store(ClipboardKind::Clipboard, "hello world")]);
+}
+
+#[test]
+fn osc_52_targets() {
+    let events = events_of(b"\x1b]52;p;eA==\x1b\\\x1b]52;s;eQ==\x1b\\");
+    assert_eq!(
+        events,
+        [
+            store(ClipboardKind::Primary, "x"),
+            store(ClipboardKind::Selection, "y"),
+        ],
+        "requests are not coalesced"
+    );
+    let events = events_of(b"\x1b]52;;eA==\x07");
+    assert_eq!(events, [store(ClipboardKind::Clipboard, "x")], "empty Pc");
+    let events = events_of(b"\x1b]52;cpc;eA==\x07");
+    assert_eq!(
+        events,
+        [
+            store(ClipboardKind::Clipboard, "x"),
+            store(ClipboardKind::Primary, "x"),
+        ]
+    );
+    assert!(events_of(b"\x1b]52;0q;eA==\x07").is_empty(), "cut buffers");
+}
+
+#[test]
+fn osc_52_utf8_and_unpadded() {
+    let text = "zażółć 🦀";
+    let mut input = b"\x1b]52;c;".to_vec();
+    let encoded = base64_of(text.as_bytes());
+    input.extend_from_slice(encoded.trim_end_matches('=').as_bytes());
+    input.push(0x07);
+    assert_eq!(events_of(&input), [store(ClipboardKind::Clipboard, text)]);
+}
+
+#[test]
+fn osc_52_invalid_utf8_is_replaced() {
+    let events = events_of(b"\x1b]52;c;/w==\x07");
+    assert_eq!(events, [store(ClipboardKind::Clipboard, "\u{FFFD}")]);
+}
+
+#[test]
+fn osc_52_empty_data_clears() {
+    let events = events_of(b"\x1b]52;c;\x07");
+    assert_eq!(events, [store(ClipboardKind::Clipboard, "")]);
+}
+
+#[test]
+fn osc_52_invalid_base64_is_ignored() {
+    assert!(events_of(b"\x1b]52;c;!!!\x07").is_empty());
+    assert!(events_of(b"\x1b]52;c\x07").is_empty(), "no data section");
+}
+
+#[test]
+fn osc_52_query_requests_a_load() {
+    let events = events_of(b"\x1b]52;c;?\x07");
+    let [TermEvent::ClipboardLoad(request)] = &events[..] else {
+        panic!("expected a load request, got {events:?}");
+    };
+    assert_eq!(request.clipboard, ClipboardKind::Clipboard);
+    assert_eq!(request.terminator, Terminator::Bel);
+    assert_eq!(request.response("hi"), b"\x1b]52;c;aGk=\x07");
+}
+
+#[test]
+fn osc_52_query_with_st_answers_with_st() {
+    let events = events_of(b"\x1b]52;ps;?\x1b\\");
+    let [TermEvent::ClipboardLoad(request)] = &events[..] else {
+        panic!("expected a load request, got {events:?}");
+    };
+    assert_eq!(request.clipboard, ClipboardKind::Primary);
+    assert_eq!(request.response(""), b"\x1b]52;p;\x1b\\");
+}
+
+/// Standard base64 with padding, for building test input.
+fn base64_of(bytes: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(A[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
