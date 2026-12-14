@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use meltty_term::{Palette, Rgb, TermConfig, TermEvent};
+use meltty_term::{Palette, Rgb, TermConfig, TermEvent, WorkingDirectory};
 
 /// The events of `input` other than replies.
 fn events_of(input: &[u8]) -> Vec<TermEvent> {
@@ -333,4 +333,61 @@ fn osc_reset_uses_the_configured_colours() {
 #[test]
 fn reset_without_change_sends_no_event() {
     assert!(events_of(b"\x1b]110\x07\x1b]112\x07\x1b]119\x07").is_empty());
+}
+
+// ----- working directory (OSC 7) ----------------------------------------------------------
+
+fn cwd(host: Option<&str>, path: &str) -> WorkingDirectory {
+    WorkingDirectory {
+        host: host.map(str::to_owned),
+        path: path.into(),
+    }
+}
+
+#[test]
+fn osc_7_reports_the_working_directory() {
+    let (t, events) = feed(20, 4, b"\x1b]7;file://myhost/home/me/src\x07");
+    let expected = cwd(Some("myhost"), "/home/me/src");
+    assert_eq!(t.working_directory(), Some(&expected));
+    assert_eq!(events, [TermEvent::CwdChanged(expected)]);
+}
+
+#[test]
+fn osc_7_percent_decodes_the_path() {
+    let t = term(20, 4, b"\x1b]7;file:///tmp/a%20dir/za%C5%BC\x1b\\");
+    assert_eq!(t.working_directory(), Some(&cwd(None, "/tmp/a dir/zaż")));
+}
+
+#[test]
+fn osc_7_only_reports_changes() {
+    let mut t = new_term(20, 4);
+    t.advance(b"\x1b]7;file:///a\x07");
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(events, [TermEvent::CwdChanged(cwd(None, "/a"))]);
+    t.advance(b"\x1b]7;file:///a\x07");
+    assert!(!t.has_events(), "unchanged");
+    // Consecutive changes coalesce into the latest.
+    let events = events_of(b"\x1b]7;file:///a\x07\x1b]7;file:///b\x07");
+    assert_eq!(events, [TermEvent::CwdChanged(cwd(None, "/b"))]);
+}
+
+#[test]
+fn osc_7_rejects_garbage() {
+    for bad in [
+        &b"\x1b]7;\x07"[..],
+        b"\x1b]7;/tmp\x07",
+        b"\x1b]7;https://example.com/x\x07",
+        b"\x1b]7;file://host\x07",
+        b"\x1b]7;file:///%ff\x07",
+    ] {
+        let (t, events) = feed(20, 4, bad);
+        assert_eq!(t.working_directory(), None, "{bad:?}");
+        assert!(events.is_empty());
+    }
+}
+
+#[test]
+fn osc_7_survives_reset() {
+    let t = term(20, 4, b"\x1b]7;file:///a\x07\x1bc");
+    assert_eq!(t.working_directory(), Some(&cwd(None, "/a")));
 }

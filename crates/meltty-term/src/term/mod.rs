@@ -36,7 +36,7 @@ use crate::charset::Charsets;
 use crate::color::{Color, Palette};
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
-use crate::event::TermEvent;
+use crate::event::{TermEvent, WorkingDirectory};
 use crate::grid::{Grid, GridCursor, Scroll};
 use crate::modes::{ColorScheme, TermModes};
 use crate::tabs::TabStops;
@@ -251,6 +251,8 @@ pub struct Terminal {
     title_stack: Vec<Option<String>>,
     /// Icon names saved by XTWINOPS 22.
     icon_stack: Vec<Option<String>>,
+    /// The shell's working directory (OSC 7).
+    cwd: Option<WorkingDirectory>,
 }
 
 impl Terminal {
@@ -290,6 +292,7 @@ impl Terminal {
             icon_name: None,
             title_stack: Vec::new(),
             icon_stack: Vec::new(),
+            cwd: None,
             size,
             config,
         };
@@ -536,6 +539,12 @@ impl Terminal {
     /// keeps it for the title stack and the owner's use.
     pub fn icon_name(&self) -> Option<&str> {
         self.icon_name.as_deref()
+    }
+
+    /// The working directory the shell last reported (OSC 7), if any.
+    /// It survives a reset: it belongs to the shell, not the screen.
+    pub fn working_directory(&self) -> Option<&WorkingDirectory> {
+        self.cwd.as_ref()
     }
 
     /// The effective palette (config colours plus application changes).

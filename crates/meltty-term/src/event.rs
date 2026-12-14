@@ -1,5 +1,7 @@
 //! Events from the terminal to its owner.
 
+use std::path::PathBuf;
+
 use meltty_input::MouseModes;
 
 use crate::cursor::CursorStyle;
@@ -35,6 +37,20 @@ pub enum TermEvent {
     /// redraw; window-level colours (background, title bar) may need
     /// updating.
     ColorsChanged,
+    /// The shell reported its working directory (OSC 7, OSC 1337
+    /// `CurrentDir`). Sent only when it changes.
+    CwdChanged(WorkingDirectory),
+}
+
+/// A working directory reported by the shell.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WorkingDirectory {
+    /// The host the directory is on, if the shell said (OSC 7 URLs carry
+    /// one). Compare it with the local host name before using the path
+    /// for new panes: over ssh the directory is on another machine.
+    pub host: Option<String>,
+    /// The absolute path.
+    pub path: PathBuf,
 }
 
 /// How a string sequence (OSC, DCS) was terminated. Replies to a query
