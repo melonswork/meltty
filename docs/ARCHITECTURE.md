@@ -132,9 +132,12 @@ main thread ── winit event loop (App)
   coverage (cached per codepoint).
 - Cell metrics from the primary font (advance of `M`/`0`, ascent+descent+gap
   × line-height factor), all values in physical pixels.
-- Box drawing (U+2500–U+259F), block/legacy computing symbols
-  (U+1FB00–U+1FBFF), braille and powerline (U+E0B0–U+E0BF) are drawn
-  procedurally at exact cell size so lines connect seamlessly.
+- Box drawing and block elements (U+2500–U+259F), legacy computing
+  sextants, smooth mosaics and eighth blocks, braille and powerline
+  (U+E0B0–U+E0BF) are drawn procedurally at exact cell size so lines
+  connect seamlessly; the rest of U+1FB00–U+1FBFF comes from fonts.
+- Glyph keys come from `FontSystem::glyph_key` and are only meaningful per
+  `FontSystem`: the painter namespaces atlas keys per font system.
 - Underline styles (single, double, curly, dotted, dashed) are produced as
   cell-sized sprites.
 - Text sizing (kitty OSC 66) only needs glyphs at a scaled pixel size; the
