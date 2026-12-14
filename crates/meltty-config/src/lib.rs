@@ -1,3 +1,37 @@
-//! Configuration schema, defaults and loading for meltty
+//! Configuration schema, defaults and loading for meltty.
 //!
-//! See `docs/ARCHITECTURE.md` for this crate's responsibilities.
+//! See `docs/ARCHITECTURE.md` for this crate's responsibilities and
+//! `docs/CONFIG.md` for the user-facing reference.
+
+pub mod action;
+pub mod color;
+pub mod default_config;
+#[cfg(test)]
+mod docs_tests;
+pub mod keybindings;
+mod keys;
+pub mod load;
+pub mod path;
+pub mod platform;
+pub mod schema;
+pub mod theme;
+mod util;
+pub mod watch;
+
+pub use action::Action;
+pub use color::{ParseColorError, Rgb};
+pub use default_config::{create_config_file, default_config_toml, default_config_toml_for};
+pub use keybindings::{Binding, Keybindings, default_bindings, format_combo};
+pub use load::{
+    ConfigError, Diagnostic, LoadedConfig, Location, Severity, load, load_for, parse, parse_for,
+};
+pub use path::{config_path, default_config_path};
+pub use platform::Platform;
+pub use schema::{
+    AnsiColors, Bell, Colors, Config, CursorConfig, CursorStyle, Decorations, FontConfig,
+    FontFeature, MacosConfig, MouseConfig, NewPaneCwd, OptionAsAlt, Osc52, Padding, PanesConfig,
+    ProgressColors, SearchColors, StartupMode, TabBarColors, TabBarPosition, TabBarVisibility,
+    TabsConfig, TerminalConfig, UnfocusedCursor, WindowConfig,
+};
+pub use theme::{DEFAULT_THEME, builtin_theme, builtin_theme_names};
+pub use watch::{ConfigUpdate, ConfigWatcher, WatchError};

@@ -1,0 +1,307 @@
+# meltty configuration
+#
+# Location: $XDG_CONFIG_HOME/meltty/meltty.toml, or
+# ~/.config/meltty/meltty.toml when XDG_CONFIG_HOME is not set (on macOS
+# too). `meltty --config PATH` reads another file instead.
+#
+# Every option is listed with its default value, commented out: uncomment
+# a line and change the value to override it. Options that are unset by
+# default show an example after "e.g.". Changes apply to running windows
+# when the file is saved. An invalid value is reported and replaced by its
+# default, the rest of the file still applies; unknown keys are reported
+# and ignored.
+#
+# Units: lengths in logical pixels (scaled with the display), font sizes in
+# points, durations in milliseconds. Colours are "#rrggbb" or "#rgb".
+#
+# Full reference: docs/CONFIG.md in the meltty repository.
+
+# Built-in colour theme. Entries in [colors] override single colours of it.
+@THEMES@
+# theme = "meltty-dark"
+
+# Whether [keybindings] adds to the default keybindings (true) or replaces
+# them entirely (false). Keep it above the first [section].
+# keybindings_inherit_defaults = true
+
+
+# Fonts.
+# [font]
+
+# Font family. "monospace" is the system's default monospace font.
+# Default: "Menlo" on macOS, "monospace" on Linux.
+# family = @FONT_FAMILY@
+
+# Families for bold, italic and bold italic text. Unset: the matching face
+# of `family`.
+# e.g. bold_family = "JetBrains Mono ExtraBold"
+# e.g. italic_family = "Victor Mono"
+# e.g. bold_italic_family = "Victor Mono"
+
+# Size in points, 4 to 256. Default: 13 on macOS, 11 on Linux.
+# size = @FONT_SIZE@
+
+# Families tried in order for characters the main font lacks, before the
+# built-in emoji, symbol and CJK fallbacks.
+# fallback = []
+# e.g. fallback = ["Symbols Nerd Font Mono", "Noto Sans CJK JP"]
+
+# Programming ligatures. false turns off liga, clig, dlig and calt.
+# ligatures = true
+
+# Extra OpenType features: "+tag" on, "-tag" off, "tag=N" a value.
+# features = []
+# e.g. features = ["+ss01", "-calt", "cv01=2"]
+
+# Line height and cell width as factors of the font's natural size, 0.5
+# to 3.
+# line_height = 1.0
+# cell_width = 1.0
+
+# Draw glyphs with slightly heavier strokes.
+# thicken = false
+
+# Draw box drawing, block, braille and powerline characters exactly at cell
+# size so they connect, instead of using the font's glyphs.
+# builtin_box_drawing = true
+
+
+# Windows.
+# [window]
+
+# Space between the window edge and the text, 0 to 1000: x is left and
+# right, y is top and bottom. One number sets both: padding = 8.
+# padding = { x = 6, y = 4 }
+
+# Background opacity, 0 (transparent) to 1. Text stays opaque.
+# opacity = 1.0
+
+# Blur what is behind a translucent window (macOS only).
+# blur = false
+
+# Title bar: "full" (system title bar), "transparent" (macOS: the terminal
+# extends under a transparent title bar; elsewhere like "full") or "none"
+# (no title bar or border).
+# decorations = "full"
+
+# Size of new windows in cells: columns 10 to 1000, lines 2 to 1000.
+# columns = 100
+# lines = 30
+
+# How new windows open: "windowed", "maximized" or "fullscreen".
+# startup_mode = "windowed"
+
+# Ask before closing a window, tab or pane whose shell is running another
+# program.
+# confirm_close = true
+
+
+# The tab bar.
+# [tabs]
+
+# "auto" (only with two or more tabs), "always" or "never".
+# visibility = "auto"
+
+# "top" or "bottom".
+# position = "top"
+
+# Show the progress programs report (OSC 9;4) as a bar on their tab.
+# show_progress = true
+
+
+# Split panes.
+# [panes]
+
+# Width of the line between panes, 0 to 50. Its colour is colors.divider.
+# divider_width = 1.0
+
+# Dim panes without focus: 0 (not at all) to 1 (black).
+# dim_inactive = 0.2
+
+# Focus the pane under the mouse pointer without clicking.
+# focus_follows_mouse = false
+
+# Working directory of new panes and tabs: "inherit" (the focused pane's
+# directory) or "home" (terminal.working_directory, else the home
+# directory).
+# cwd = "inherit"
+
+
+# Colours. The values below are the default theme (meltty-dark); every
+# entry here overrides the selected theme.
+# [colors]
+
+# foreground = "#d5d9e0"
+# background = "#16181d"
+# cursor = "#e8ebf0"
+
+# Text under a block cursor.
+# cursor_text = "#16181d"
+
+# Selected text. Unset: the text keeps its own colour.
+# e.g. selection_foreground = "#ffffff"
+# selection_background = "#334059"
+
+# The line between split panes.
+# divider = "#353a45"
+
+# Overrides for the 256-colour palette entries 16 to 255. Entries 0 to 15
+# are the [colors.normal] and [colors.bright] tables.
+# indexed = {}
+# e.g. indexed = { 16 = "#101010", 232 = "#121212" }
+
+# ANSI colours 0 to 7.
+# [colors.normal]
+# black = "#2c313a"
+# red = "#ec6a72"
+# green = "#98c379"
+# yellow = "#e5c07b"
+# blue = "#62a8f5"
+# magenta = "#c792ea"
+# cyan = "#56c2c9"
+# white = "#c4c9d2"
+
+# ANSI colours 8 to 15.
+# [colors.bright]
+# black = "#6b7385"
+# red = "#f58b92"
+# green = "#b4dc98"
+# yellow = "#f2d59a"
+# blue = "#8ec2fa"
+# magenta = "#dcb1f5"
+# cyan = "#86dde2"
+# white = "#f3f5f8"
+
+# The tab bar: background and inactive tabs, the active tab.
+# [colors.tab_bar]
+# background = "#0f1014"
+# foreground = "#8a92a3"
+# active_background = "#16181d"
+# active_foreground = "#d5d9e0"
+
+# Search matches, and the current match.
+# [colors.search]
+# match_foreground = "#16181d"
+# match_background = "#e5c07b"
+# current_foreground = "#16181d"
+# current_background = "#f0a35e"
+
+# Tab progress bars: normal, error and paused states.
+# [colors.progress]
+# normal = "#62a8f5"
+# error = "#ec6a72"
+# paused = "#e5c07b"
+
+
+# The text cursor. Programs can change its style and blinking; these are
+# what a reset returns to.
+# [cursor]
+
+# "block", "bar" or "underline".
+# style = "block"
+
+# Blink, with this half-period (100 to 5000 ms).
+# blink = false
+# blink_interval_ms = 500
+
+# In a pane or window without focus: "hollow" (outlined block),
+# "unchanged" (same shape, not blinking) or "hidden".
+# unfocused = "hollow"
+
+
+# The shell and terminal emulation.
+# [terminal]
+
+# Program to run. Unset: your login shell ($SHELL, else the user
+# database), started as a login shell. A leading ~ is expanded.
+# e.g. shell = "/opt/homebrew/bin/fish"
+
+# Arguments for `shell` (only used when shell is set).
+# shell_args = []
+
+# Value of TERM. COLORTERM=truecolor and TERM_PROGRAM=meltty are always
+# set.
+# term = "xterm-256color"
+
+# Extra environment variables for the shell.
+# env = {}
+# e.g. env = { EDITOR = "nvim", LANG = "en_US.UTF-8" }
+
+# Directory the first shell starts in. Unset: the home directory. A
+# leading ~ is expanded.
+# e.g. working_directory = "~/src"
+
+# Lines of scrollback per pane, 0 to 1000000.
+# scrollback_lines = 10000
+
+# Treat grapheme clusters (emoji sequences, combining marks) as one
+# character.
+# grapheme_clustering = true
+
+# Clipboard access for programs (OSC 52): "copy" (they may set the
+# clipboard but not read it), "copy-paste" (also read) or "none".
+# osc52 = "copy"
+
+# The bell: "visual" (flash the pane, mark its tab), "audible" (system
+# alert sound) or "none".
+# bell = "visual"
+
+# Show desktop notifications that programs request (OSC 9, 99, 777).
+# notifications = true
+
+# Memory for images (kitty graphics, iTerm2 images, sixel) per pane in MB,
+# 0 to 65536. Images not on screen are evicted first; 0 turns images off.
+# image_memory_limit_mb = 320
+
+
+# Mouse, selection and links.
+# [mouse]
+
+# Hide the pointer while typing.
+# hide_while_typing = true
+
+# Copy selected text to the clipboard right away (on Linux the primary
+# selection is always set). Default: true on macOS, false on Linux.
+# copy_on_select = @COPY_ON_SELECT@
+
+# Modifiers to hold when clicking a link to open it, such as "cmd" or
+# "ctrl+shift"; "none" opens links on a plain click. Default: "cmd" on
+# macOS, "ctrl" on Linux.
+# url_modifier = @URL_MODIFIER@
+
+# Characters that end a word for double-click selection, besides spaces.
+# word_separators = ",│`|:\"'()[]{}<>"
+
+# Multiplier for wheel and trackpad scrolling, 0.01 to 100.
+# scroll_multiplier = 1.0
+
+
+# Options that only apply on macOS.
+# [macos]
+
+# Which Option keys act as Alt (sending Esc-prefixed keys to programs)
+# instead of typing characters: "none", "left", "right" or "both". Keep
+# "none" for layouts that type letters with Option (such as Polish Pro);
+# the text navigation keybindings work either way.
+# option_as_alt = "none"
+
+
+# Keybindings: "key combo" = action.
+#
+# A combo is modifiers joined by "+" and then one key: "cmd+shift+d",
+# "ctrl+alt+left", "f11". Modifiers: ctrl, alt (or opt), shift, cmd (or
+# super; the logo key on Linux), hyper, meta. Keys: a character ("a", "1",
+# ",", "["), or plus, minus, space, enter, tab, backspace, delete, escape,
+# left, right, up, down, home, end, pageup, pagedown, insert, f1 to f35.
+#
+# An action is a name, "none" (removes a default binding so the key goes
+# to the program), { send_text = "..." } (types the text; "\u001b" is
+# Esc) or { goto_tab = N }. Action names:
+@ACTIONS@
+#
+# Tables [keybindings.macos] and [keybindings.linux] apply on one platform
+# only and override [keybindings], so one file can serve both.
+#
+# The defaults on @PLATFORM@:
+# [keybindings]
+@KEYBINDINGS@
