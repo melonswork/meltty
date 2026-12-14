@@ -57,6 +57,25 @@
 //! - Lock keys, Print Screen, Pause, media keys and modifier keys send
 //!   nothing.
 //!
+//! # modifyOtherKeys
+//!
+//! With `modify_other_keys` 1 or 2 (higher values act as 2), modified
+//! character keys, Enter, Tab, Escape and (level 2 only) Backspace are sent
+//! as `CSI 27 ; m ; code ~`, where `code` is the character the key produces
+//! (Shift applied; the US-layout key for non-ASCII keys with Ctrl, Alt or
+//! Super) and `m` the modifier parameter above. Which combinations are
+//! encoded follows xterm's `ModifyOtherKeys` and is checked against xterm's
+//! published US table:
+//!
+//! - Level 2 encodes every modified key except Shift with a key that does
+//!   not produce `@`–`~` or space (Shift+1 still sends `!`).
+//! - Level 1 also leaves alone Ctrl or Shift with a letter, Ctrl (and Shift)
+//!   with keys that have a control-character mapping (`ctrl+[`, `ctrl+2`),
+//!   Shift with printable keys, Shift+Tab and Backspace.
+//! - With `alt_sends_escape`, Alt alone never makes a key "modified" (it
+//!   adds the ESC prefix instead); when other modifiers do, Alt is still
+//!   included in `m`. Super, Hyper and Meta are encoded too.
+//!
 //! [`KeyLocation::Numpad`]: crate::KeyLocation::Numpad
 //! [`Key::Char`]: crate::Key::Char
 //! [`Key::Named`]: crate::Key::Named

@@ -28,7 +28,7 @@ pub(super) fn param(mods: Modifiers) -> u32 {
 }
 
 /// The X11 `XLookupString` Control mapping.
-pub(super) fn ctrl_map(c: char) -> Option<u8> {
+fn x11_ctrl(c: char) -> Option<u8> {
     match c {
         // `c` is ASCII in all arms, so the casts cannot truncate.
         '@'..='~' | ' ' => Some(c as u8 & 0x1f),
@@ -37,6 +37,14 @@ pub(super) fn ctrl_map(c: char) -> Option<u8> {
         '8' => Some(0x7f),
         '/' => Some(0x1f),
         _ => None,
+    }
+}
+
+/// The byte Ctrl+`c` sends: the X11 mapping, plus xterm's own `ctrl+?` → DEL.
+pub(super) fn ctrl_map(c: char) -> Option<u8> {
+    match c {
+        '?' => Some(0x7f),
+        c => x11_ctrl(c),
     }
 }
 
@@ -54,12 +62,24 @@ pub(super) fn ascii_char(ev: &KeyEvent, produced: char, shift: bool) -> char {
 }
 
 fn text_key(ev: &KeyEvent, key: char, modes: &KeyboardModes, out: &mut Vec<u8>) {
-    let mut mods = ev.mods.bindable();
+    let all = ev.mods.bindable();
+    let shift = all.contains(Modifiers::SHIFT);
+    let produced = produced_char(ev, key, shift);
+    // Use the US-layout key only for shortcuts, never for typed text.
+    let c = if (all - Modifiers::SHIFT).is_empty() {
+        produced
+    } else {
+        ascii_char(ev, produced, shift)
+    };
+    if modify_other_text(c, all, modes) {
+        other_key(u32::from(c), all, out);
+        return;
+    }
+
+    let mut mods = all;
     if !modes.alt_sends_escape {
         mods.remove(Modifiers::ALT);
     }
-    let shift = mods.contains(Modifiers::SHIFT);
-    let produced = produced_char(ev, key, shift);
     let rest = mods - Modifiers::SHIFT;
     if rest.is_empty() {
         match printable_text(ev) {
@@ -74,11 +94,74 @@ fn text_key(ev: &KeyEvent, key: char, modes: &KeyboardModes, out: &mut Vec<u8>) 
     if rest.contains(Modifiers::ALT) {
         out.push(ESC);
     }
-    let c = ascii_char(ev, produced, shift);
     match ctrl_map(c) {
         Some(byte) if rest.contains(Modifiers::CTRL) => out.push(byte),
         _ => utf8(out, c),
     }
+}
+
+/// The effective modifyOtherKeys level: 0, 1 or 2 (3 and up act as 2).
+fn mok_level(modes: &KeyboardModes) -> u8 {
+    modes.modify_other_keys.min(2)
+}
+
+/// The modifiers modifyOtherKeys decides on. With `alt_sends_escape` Alt is
+/// handled by the ESC prefix instead (xterm's `altSendsEscape`), so it is
+/// excluded.
+fn mok_mods(mods: Modifiers, modes: &KeyboardModes) -> Modifiers {
+    if modes.alt_sends_escape {
+        mods - Modifiers::ALT
+    } else {
+        mods
+    }
+}
+
+/// Whether a character key is sent as `CSI 27 ; m ; code ~`. This mirrors
+/// xterm's `ModifyOtherKeys` and `allowedCharModifiers`.
+fn modify_other_text(c: char, all: Modifiers, modes: &KeyboardModes) -> bool {
+    let level = mok_level(modes);
+    let mut s = mok_mods(all, modes);
+    if level == 0 || s.is_empty() {
+        return false;
+    }
+    // Characters that combine with Ctrl into a control character.
+    let control_input = matches!(c, '@'..='\x7f');
+    if level >= 2 {
+        return control_input
+            || (s == Modifiers::SHIFT && c == ' ')
+            || !(s - Modifiers::SHIFT).is_empty();
+    }
+    // Level 1 leaves the well-known combinations alone: Ctrl or Shift with
+    // a letter, Ctrl with a key that has a control-character mapping, and
+    // Shift with a printable key.
+    let alias = s.contains(Modifiers::CTRL) && x11_ctrl(c).is_some();
+    if control_input && (s - Modifiers::CTRL).is_empty() {
+        // Keep Ctrl as is.
+    } else if alias {
+        if (s - (Modifiers::CTRL | Modifiers::SHIFT)).is_empty() {
+            return false;
+        }
+    } else if !s.contains(Modifiers::CTRL) {
+        s.remove(Modifiers::SHIFT);
+    }
+    if s.is_empty() {
+        false
+    } else if control_input {
+        s != Modifiers::CTRL && s != Modifiers::SHIFT
+    } else if alias {
+        s != Modifiers::SHIFT && !(s - Modifiers::CTRL).is_empty()
+    } else {
+        true
+    }
+}
+
+/// xterm's `CSI 27 ; m ; code ~` for modified "other" keys.
+fn other_key(code: u32, mods: Modifiers, out: &mut Vec<u8>) {
+    out.extend_from_slice(b"\x1b[27;");
+    decimal(out, param(mods));
+    out.push(b';');
+    decimal(out, code);
+    out.push(b'~');
 }
 
 fn func_key(ev: &KeyEvent, f: Func, modes: &KeyboardModes, out: &mut Vec<u8>) {
@@ -159,12 +242,20 @@ fn alt_prefix(mods: Modifiers, modes: &KeyboardModes, out: &mut Vec<u8>) -> bool
 }
 
 fn enter(mods: Modifiers, modes: &KeyboardModes, out: &mut Vec<u8>) {
-    if alt_prefix(mods, modes, out) {
+    if mok_level(modes) >= 1 && !mok_mods(mods, modes).is_empty() {
+        other_key(13, mods, out);
+    } else if alt_prefix(mods, modes, out) {
         out.push(b'\r');
     }
 }
 
 fn tab(mods: Modifiers, modes: &KeyboardModes, out: &mut Vec<u8>) {
+    // Shift+Tab is a key of its own (ISO_Left_Tab, `CSI Z`), so only other
+    // modifiers make it a modified "other" key.
+    if mok_level(modes) >= 1 && !(mok_mods(mods, modes) - Modifiers::SHIFT).is_empty() {
+        other_key(9, mods, out);
+        return;
+    }
     if !alt_prefix(mods, modes, out) {
         return;
     }
@@ -185,13 +276,27 @@ pub(super) fn backspace_byte(mods: Modifiers, modes: &KeyboardModes) -> u8 {
 }
 
 fn backspace(mods: Modifiers, modes: &KeyboardModes, out: &mut Vec<u8>) {
-    if alt_prefix(mods, modes, out) {
-        out.push(backspace_byte(mods, modes));
+    let byte = backspace_byte(mods, modes);
+    // Ctrl is part of the byte, so only other modifiers count; level 1
+    // never modifies Backspace.
+    if mok_level(modes) >= 2 && !(mok_mods(mods, modes) - Modifiers::CTRL).is_empty() {
+        other_key(u32::from(byte), mods, out);
+    } else if alt_prefix(mods, modes, out) {
+        out.push(byte);
     }
 }
 
 fn escape(mods: Modifiers, modes: &KeyboardModes, out: &mut Vec<u8>) {
-    if alt_prefix(mods, modes, out) {
+    let s = mok_mods(mods, modes);
+    let modified = match mok_level(modes) {
+        0 => false,
+        // Level 1 treats Escape like Ctrl+[: Ctrl and Shift keep it ESC.
+        1 => !(s - (Modifiers::CTRL | Modifiers::SHIFT)).is_empty(),
+        _ => !s.is_empty(),
+    };
+    if modified {
+        other_key(27, mods, out);
+    } else if alt_prefix(mods, modes, out) {
         out.push(ESC);
     }
 }
@@ -353,9 +458,10 @@ mod tests {
                 // Shifted letters map like their lowercase versions.
                 (K::ch('a').mods(C | S), b"\x01"),
                 (K::ch('i').mods(C | S), b"\t"),
+                // xterm sends DEL for ctrl+? (on top of the X11 rules).
+                (K::ch('/').mods(C | S), b"\x7f"),
                 // No mapping: the character itself.
                 (K::ch('3').mods(C | S), b"#"),
-                (K::ch('/').mods(C | S), b"?"),
                 (K::ch(';').mods(C | S), b":"),
                 (K::ch('a').mods(C | S | A), b"\x1b\x01"),
             ],
@@ -749,5 +855,146 @@ mod tests {
         cases.push((named(NamedKey::PageUp).numpad(), b"\x1b[5~".to_vec()));
         let cases: Vec<(K, &[u8])> = cases.iter().map(|(k, v)| (k.clone(), &v[..])).collect();
         check(&app, &cases);
+    }
+
+    fn mok(level: u8) -> KeyboardModes {
+        KeyboardModes {
+            modify_other_keys: level,
+            ..legacy()
+        }
+    }
+
+    #[test]
+    fn modify_other_keys_with_alt_sending_escape() {
+        // Alt is the ESC prefix, so it does not make a key "modified"; when
+        // other modifiers do, Alt still shows in the parameter.
+        for level in [1, 2] {
+            check(
+                &mok(level),
+                &[
+                    (K::ch('a').mods(A), b"\x1ba"),
+                    (K::ch('1').mods(A), b"\x1b1"),
+                    (K::ch('1').mods(C | A), b"\x1b[27;7;49~"),
+                    (named(NamedKey::Enter).mods(A), b"\x1b\r"),
+                    (named(NamedKey::Enter).mods(C | A), b"\x1b[27;7;13~"),
+                    (named(NamedKey::Escape).mods(A), b"\x1b\x1b"),
+                    (named(NamedKey::Tab).mods(A), b"\x1b\t"),
+                    (named(NamedKey::Tab).mods(A | S), b"\x1b\x1b[Z"),
+                    (named(NamedKey::Backspace).mods(A), b"\x1b\x7f"),
+                ],
+            );
+        }
+        check(
+            &mok(1),
+            &[
+                (K::ch('a').mods(C | A), b"\x1b\x01"),
+                (named(NamedKey::Escape).mods(C | A), b"\x1b\x1b"),
+            ],
+        );
+        check(
+            &mok(2),
+            &[
+                (K::ch('a').mods(C | A), b"\x1b[27;7;97~"),
+                (named(NamedKey::Escape).mods(C | A), b"\x1b[27;7;27~"),
+            ],
+        );
+    }
+
+    #[test]
+    fn modify_other_keys_tab_and_backspace() {
+        check(
+            &mok(1),
+            &[
+                (named(NamedKey::Tab), b"\t"),
+                (named(NamedKey::Tab).mods(S), b"\x1b[Z"),
+                (named(NamedKey::Tab).mods(C), b"\x1b[27;5;9~"),
+                (named(NamedKey::Tab).mods(C | S), b"\x1b[27;6;9~"),
+                // Level 1 never modifies Backspace.
+                (named(NamedKey::Backspace).mods(S), b"\x7f"),
+                (named(NamedKey::Backspace).mods(C), b"\x08"),
+                (named(NamedKey::Backspace).mods(C | S), b"\x08"),
+            ],
+        );
+        check(
+            &mok(2),
+            &[
+                (named(NamedKey::Tab).mods(S), b"\x1b[Z"),
+                (named(NamedKey::Tab).mods(C | S), b"\x1b[27;6;9~"),
+                (named(NamedKey::Backspace), b"\x7f"),
+                // Ctrl is already in the byte.
+                (named(NamedKey::Backspace).mods(C), b"\x08"),
+                (named(NamedKey::Backspace).mods(S), b"\x1b[27;2;127~"),
+                (named(NamedKey::Backspace).mods(C | S), b"\x1b[27;6;8~"),
+            ],
+        );
+        let bs = KeyboardModes {
+            backarrow_sends_bs: true,
+            ..mok(2)
+        };
+        check(
+            &bs,
+            &[
+                (named(NamedKey::Backspace).mods(S), b"\x1b[27;2;8~"),
+                (named(NamedKey::Backspace).mods(C), b"\x7f"),
+                (named(NamedKey::Backspace).mods(C | S), b"\x1b[27;6;127~"),
+            ],
+        );
+    }
+
+    #[test]
+    fn modify_other_keys_super_and_levels() {
+        // Super has no legacy encoding but is reported by modifyOtherKeys.
+        for level in [1, 2, 3, 255] {
+            check(
+                &mok(level),
+                &[
+                    (K::ch('a').mods(SUP), b"\x1b[27;9;97~"),
+                    (K::ch('a').mods(SUP | C), b"\x1b[27;13;97~"),
+                    (named(NamedKey::Enter).mods(SUP), b"\x1b[27;9;13~"),
+                ],
+            );
+        }
+        // Levels above 2 behave like 2.
+        check(&mok(3), &[(K::ch('a').mods(C), b"\x1b[27;5;97~")]);
+        check(&mok(1), &[(K::ch('a').mods(C), b"\x01")]);
+    }
+
+    #[test]
+    fn modify_other_keys_leave_other_keys_alone() {
+        let app_keypad = KeyboardModes {
+            app_keypad: true,
+            ..mok(2)
+        };
+        check(
+            &mok(2),
+            &[
+                (named(NamedKey::ArrowUp).mods(C), b"\x1b[1;5A"),
+                (named(NamedKey::F(5)).mods(S), b"\x1b[15;2~"),
+                (named(NamedKey::Delete).mods(C), b"\x1b[3;5~"),
+                (K::ch('5').numpad().mods(C), b"5"),
+                (K::ch('a').release(), b""),
+            ],
+        );
+        check(&app_keypad, &[(K::ch('5').numpad().mods(C), b"\x1bO5u")]);
+    }
+
+    #[test]
+    fn modify_other_keys_non_ascii() {
+        let pl = || K::bare('ą').text(Some("ą")).base('a');
+        let ru = || K::bare('с').text(Some("с")).base('c');
+        check(
+            &mok(2),
+            &[
+                // Typed text is never replaced by the US-layout key.
+                (pl(), "ą".as_bytes()),
+                (pl().mods(S).text(Some("Ą")), "Ą".as_bytes()),
+                // Shortcuts use the US-layout key.
+                (ru().mods(C), b"\x1b[27;5;99~"),
+                (ru().mods(C | S).shifted(Some('С')), b"\x1b[27;6;67~"),
+                // Without a base layout key, the character's code point.
+                (K::bare('ф').mods(C), b"\x1b[27;5;1092~"),
+            ],
+        );
+        check(&mok(1), &[(ru().mods(C), b"\x03")]);
     }
 }
