@@ -11,6 +11,7 @@ pub mod clipboard;
 pub mod config;
 pub mod input;
 pub mod io;
+pub mod layout;
 pub mod paint;
 pub mod pane;
 pub mod platform;

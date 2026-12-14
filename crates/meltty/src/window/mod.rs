@@ -14,7 +14,7 @@ use anyhow::Context;
 use meltty_config::Config;
 use meltty_config::schema::{Bell, Decorations, StartupMode};
 use meltty_input::{KeyEvent, KeyState, encode_focus, encode_key, encode_paste, encode_text};
-use meltty_mux::{LayoutParams, PaneClosed, Size, Tab};
+use meltty_mux::{LayoutParams, PaneClosed, Tab};
 use meltty_pty::ExitStatus;
 use meltty_render::{
     FrameStatus, Rect, RenderError, Renderer, RendererOptions, SurfaceOptions, WindowSurface,
@@ -31,6 +31,7 @@ use crate::clipboard::Selection;
 use crate::config;
 use crate::input::keyboard::{self, RawKey, SwallowedKeys};
 use crate::io::Notify;
+use crate::layout;
 use crate::paint::cursor::Preedit;
 use crate::paint::fonts::Fonts;
 use crate::paint::{FrameParams, Painter, PanePaint};
@@ -263,41 +264,32 @@ impl TermWindow {
     // --- layout ---
 
     fn layout_params(&self, config: &Config) -> LayoutParams {
-        let (width, height) = self.surface.size();
-        let scale = self.fonts.system().scale_factor();
-        let pad_x = px(config.window.padding.x, scale);
-        let pad_y = px(config.window.padding.y, scale);
-        let m = self.fonts.metrics();
-        LayoutParams {
-            area: meltty_mux::Rect::new(
-                pad_x as i32,
-                pad_y as i32,
-                width.saturating_sub(2 * pad_x),
-                height.saturating_sub(2 * pad_y),
-            ),
-            divider: px(config.panes.divider_width, scale),
-            min_pane: Size::new(m.cell_width * 2, m.cell_height),
-            cell: Some(Size::new(m.cell_width, m.cell_height)),
-            padding: 0,
-        }
+        layout::layout_params(
+            config,
+            self.fonts.metrics(),
+            self.surface.size(),
+            self.fonts.system().scale_factor(),
+        )
     }
 
     /// The terminal size of `pane` in the current layout.
     fn pane_size(&self, config: &Config, pane: PaneId) -> TermSize {
         let params = self.layout_params(config);
         let m = self.fonts.metrics();
-        let (cols, rows) = self
+        let place = self
             .mux
             .tabs()
             .iter()
             .find(|t| t.contains(pane))
-            .and_then(|t| t.layout(&params).pane(pane).map(|p| (p.cols, p.rows)))
-            .unwrap_or((0, 0));
-        TermSize {
-            cols: cols.max(2),
-            rows: rows.max(1),
-            cell_width: u16::try_from(m.cell_width).unwrap_or(u16::MAX),
-            cell_height: u16::try_from(m.cell_height).unwrap_or(u16::MAX),
+            .and_then(|t| t.layout(&params).pane(pane).copied());
+        match place {
+            Some(place) => layout::term_size(&place, m),
+            None => TermSize {
+                cols: 2,
+                rows: 1,
+                cell_width: u16::try_from(m.cell_width).unwrap_or(u16::MAX),
+                cell_height: u16::try_from(m.cell_height).unwrap_or(u16::MAX),
+            },
         }
     }
 
@@ -319,18 +311,12 @@ impl TermWindow {
         let mut events = std::mem::take(&mut self.events);
         let mut resized = Vec::new();
         for tab in self.mux.tabs() {
-            for layout in tab.layout(&params).panes {
-                let size = TermSize {
-                    cols: layout.cols.max(2),
-                    rows: layout.rows.max(1),
-                    cell_width: u16::try_from(m.cell_width).unwrap_or(u16::MAX),
-                    cell_height: u16::try_from(m.cell_height).unwrap_or(u16::MAX),
-                };
-                if let Some(pane) = self.panes.get_mut(&layout.pane) {
+            for place in tab.layout(&params).panes {
+                if let Some(pane) = self.panes.get_mut(&place.pane) {
                     events.clear();
-                    pane.resize(size, &mut events);
+                    pane.resize(layout::term_size(&place, &m), &mut events);
                     if !events.is_empty() {
-                        resized.push((layout.pane, std::mem::take(&mut events)));
+                        resized.push((place.pane, std::mem::take(&mut events)));
                     }
                 }
             }
@@ -732,14 +718,18 @@ impl TermWindow {
             let is_focused = pane.id() == focused;
             paints.push(PanePaint {
                 render: &mut pane.render,
-                tile: tile(place.rect, params.area, width, height),
+                tile: layout::tile(place.rect, params.area, width, height),
                 origin: (place.content.x as f32, place.content.y as f32),
                 focused: self.focused && is_focused,
                 active: single || is_focused,
                 preedit: pane.preedit.as_ref(),
             });
         }
-        let dividers: Vec<Rect> = layout.dividers.iter().map(|d| rect(d.rect)).collect();
+        let dividers: Vec<Rect> = layout
+            .dividers
+            .iter()
+            .map(|d| layout::rect(d.rect))
+            .collect();
         let frame = FrameParams {
             background: config::term_rgb(config.colors.background),
             opacity: config.window.opacity,
@@ -802,11 +792,6 @@ impl TermWindow {
     }
 }
 
-/// Logical pixels → physical pixels.
-fn px(logical: f32, scale: f32) -> u32 {
-    (logical.max(0.0) * scale).round() as u32
-}
-
 /// The inner size for `window.columns × window.lines` cells plus padding.
 fn initial_size(config: &Config, fonts: &Fonts) -> PhysicalSize<u32> {
     let m = fonts.metrics();
@@ -814,36 +799,8 @@ fn initial_size(config: &Config, fonts: &Fonts) -> PhysicalSize<u32> {
     let cols = u32::from(config.window.columns.max(2));
     let rows = u32::from(config.window.lines.max(1));
     PhysicalSize::new(
-        cols * m.cell_width + 2 * px(config.window.padding.x, scale),
-        rows * m.cell_height + 2 * px(config.window.padding.y, scale),
-    )
-}
-
-/// A mux rectangle for the renderer.
-fn rect(r: meltty_mux::Rect) -> Rect {
-    Rect::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
-}
-
-/// A pane's tile, extended over the window padding where it touches the
-/// edge of the pane area, so a pane background reaches the window edge.
-fn tile(r: meltty_mux::Rect, area: meltty_mux::Rect, width: u32, height: u32) -> Rect {
-    let left = if r.x <= area.x { 0 } else { r.x };
-    let top = if r.y <= area.y { 0 } else { r.y };
-    let right = if r.right() >= area.right() {
-        width as i32
-    } else {
-        r.right()
-    };
-    let bottom = if r.bottom() >= area.bottom() {
-        height as i32
-    } else {
-        r.bottom()
-    };
-    Rect::new(
-        left as f32,
-        top as f32,
-        (right - left).max(0) as f32,
-        (bottom - top).max(0) as f32,
+        cols * m.cell_width + 2 * layout::px(config.window.padding.x, scale),
+        rows * m.cell_height + 2 * layout::px(config.window.padding.y, scale),
     )
 }
 
@@ -856,27 +813,5 @@ fn describe(launch: &PaneLaunch) -> String {
             .collect::<Vec<_>>()
             .join(" "),
         None => "the shell".to_owned(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tiles_reach_the_window_edges() {
-        let area = meltty_mux::Rect::new(10, 8, 100, 50);
-        let t = tile(area, area, 120, 66);
-        assert_eq!((t.x, t.y, t.width, t.height), (0.0, 0.0, 120.0, 66.0));
-        let left = meltty_mux::Rect::new(10, 8, 40, 50);
-        let t = tile(left, area, 120, 66);
-        assert_eq!((t.x, t.width), (0.0, 50.0));
-    }
-
-    #[test]
-    fn logical_to_physical() {
-        assert_eq!(px(6.0, 2.0), 12);
-        assert_eq!(px(-1.0, 2.0), 0);
-        assert_eq!(px(1.3, 1.5), 2);
     }
 }
