@@ -180,12 +180,20 @@ impl Pane {
         self.size
     }
 
-    /// The working directory of the pane's foreground program, else its
-    /// shell's, for new panes started from this one.
-    // TODO(term): prefer the directory the shell reports with OSC 7 (it
-    // knows about remote hosts and is exact) once the terminal parses it.
+    /// The directory for new panes started from this one: the one the
+    /// shell reports (OSC 7) when it is on this machine and still exists,
+    /// else the working directory of the pane's foreground program (or
+    /// its shell). Over ssh the reported directory is remote, so new panes
+    /// start where ssh was started.
     pub fn current_dir(&self) -> Option<PathBuf> {
-        self.pty.current_dir()
+        let reported = self.term.lock().working_directory().cloned();
+        reported
+            .filter(|wd| {
+                let local = meltty_pty::host_name();
+                is_local_host(wd.host.as_deref(), local.as_deref()) && wd.path.is_dir()
+            })
+            .map(|wd| wd.path)
+            .or_else(|| self.pty.current_dir())
     }
 
     /// The name of the program in the foreground (`zsh`, `vim`, `ssh`):
@@ -302,6 +310,18 @@ fn spawn_options(
     }
 }
 
+/// Whether `host` from an OSC 7 URL is this machine (`local`): no host,
+/// `localhost`, or the same name up to the domain (`mac` and
+/// `mac.local`), ignoring case.
+fn is_local_host(host: Option<&str>, local: Option<&str>) -> bool {
+    let first_label = |name: &str| name.split('.').next().unwrap_or("").to_ascii_lowercase();
+    match host {
+        None | Some("") => true,
+        Some(host) if host.eq_ignore_ascii_case("localhost") => true,
+        Some(host) => local.is_some_and(|local| first_label(host) == first_label(local)),
+    }
+}
+
 /// The PTY size for a terminal size: cells plus the pixel size of exactly
 /// the cell grid.
 pub fn pty_size(size: TermSize) -> PtySize {
@@ -332,6 +352,42 @@ mod tests {
             *self.status.lock() = Some(status);
             self.cond.notify_all();
         }
+    }
+
+    #[test]
+    fn reported_directories_on_this_machine() {
+        let local = Some("Mac.local");
+        assert!(is_local_host(None, local));
+        assert!(is_local_host(Some(""), None));
+        assert!(is_local_host(Some("LOCALHOST"), None));
+        assert!(is_local_host(Some("mac"), local));
+        assert!(is_local_host(Some("Mac.local"), local));
+        assert!(!is_local_host(Some("server"), local));
+        assert!(!is_local_host(Some("server.example.com"), local));
+        assert!(!is_local_host(Some("mac"), None), "unknown local name");
+    }
+
+    #[test]
+    fn new_panes_start_in_the_reported_directory() {
+        let exit = Arc::new(Exit::default());
+        let launch = PaneLaunch {
+            command: Some(vec!["sleep".into(), "5".into()]),
+            cwd: None,
+        };
+        let config = Config::default();
+        let pane = Pane::spawn(PaneId::next(), &launch, &config, TermSize::new(20, 5), exit)
+            .expect("spawn");
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let osc7 = format!("\x1b]7;file://localhost{}\x07", dir.display());
+        pane.term().lock().advance(osc7.as_bytes());
+        assert_eq!(pane.current_dir(), Some(dir));
+        let remote = "\x1b]7;file://some-remote-server.example/tmp\x07";
+        pane.term().lock().advance(remote.as_bytes());
+        assert_ne!(
+            pane.current_dir(),
+            Some(PathBuf::from("/tmp")),
+            "a remote directory is not used"
+        );
     }
 
     #[test]
