@@ -1,0 +1,32 @@
+//! Events from the terminal to its owner.
+
+use meltty_input::MouseModes;
+
+use crate::cursor::CursorStyle;
+
+/// Something the owner of a [`Terminal`](crate::Terminal) must act on.
+/// Drain them with [`Terminal::drain_events`](crate::Terminal::drain_events)
+/// after each [`advance`](crate::Terminal::advance).
+///
+/// Consecutive replies are coalesced into one `PtyWrite`, and consecutive
+/// events of the same kind into the latest one, so the queue stays small
+/// under floods.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TermEvent {
+    /// Bytes to write back to the PTY: replies to queries (DA, DSR,
+    /// DECRQM, XTVERSION, …) and reports (focus, colour scheme, in-band
+    /// resize).
+    PtyWrite(Vec<u8>),
+    /// BEL was received.
+    Bell,
+    /// The window title changed; `None` resets it to the default.
+    TitleChanged(Option<String>),
+    /// Mouse reporting changed (protocol, encoding or alternate scroll):
+    /// update the pointer shape and selection behaviour.
+    MouseModesChanged(MouseModes),
+    /// The alternate screen was entered (`true`) or left.
+    AlternateScreen(bool),
+    /// Cursor shape or blinking changed (restart the blink timer).
+    CursorStyleChanged(CursorStyle),
+}

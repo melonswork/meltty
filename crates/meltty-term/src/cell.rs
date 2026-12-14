@@ -1,0 +1,325 @@
+//! Grid cells.
+//!
+//! A [`Cell`] is 24 bytes: the base character, foreground and background
+//! colour, attribute flags, underline style and an optional pointer to
+//! [`CellExtra`] for data most cells never have (grapheme cluster tails,
+//! underline colour, hyperlinks, kitty text-sizing data).
+//!
+//! The extra is reference counted rather than boxed: the pen shares one
+//! `CellExtra` (underline colour, hyperlink) with every cell it writes, so
+//! printing a hyperlink or coloured underline does not allocate per cell,
+//! and copying rows into a render snapshot only bumps reference counts.
+//! Mutation goes through [`Arc::make_mut`] (copy on write).
+
+use std::sync::Arc;
+
+use bitflags::bitflags;
+
+use crate::color::Color;
+
+bitflags! {
+    /// Cell attributes and wide-character bookkeeping.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+    pub struct CellFlags: u16 {
+        /// SGR 1.
+        const BOLD = 1 << 0;
+        /// SGR 2 (faint).
+        const DIM = 1 << 1;
+        /// SGR 3.
+        const ITALIC = 1 << 2;
+        /// SGR 5 or 6.
+        const BLINK = 1 << 3;
+        /// SGR 7: swap foreground and background.
+        const INVERSE = 1 << 4;
+        /// SGR 8: draw the text in the background colour.
+        const HIDDEN = 1 << 5;
+        /// SGR 9.
+        const STRIKETHROUGH = 1 << 6;
+        /// SGR 53.
+        const OVERLINE = 1 << 7;
+        /// The left half of a double-width character; the next cell is a
+        /// [`WIDE_SPACER`](CellFlags::WIDE_SPACER).
+        const WIDE = 1 << 8;
+        /// The right half of a double-width character. Holds no text.
+        const WIDE_SPACER = 1 << 9;
+        /// A blank in the last column of a soft-wrapped row, left because
+        /// the wide character that followed did not fit. Not part of the
+        /// text: reflow and copy skip it.
+        const LEADING_WIDE_SPACER = 1 << 10;
+    }
+}
+
+/// Underline style (SGR 4, 4:0–4:5, 21, 24).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum UnderlineStyle {
+    /// No underline.
+    #[default]
+    None = 0,
+    /// SGR 4 / 4:1.
+    Single,
+    /// SGR 21 / 4:2.
+    Double,
+    /// SGR 4:3 (undercurl).
+    Curly,
+    /// SGR 4:4.
+    Dotted,
+    /// SGR 4:5.
+    Dashed,
+}
+
+/// Identifies an OSC 8 hyperlink in the terminal's hyperlink table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HyperlinkId(pub u32);
+
+/// kitty text sizing protocol (OSC 66) data of a cell that belongs to a
+/// multicell block.
+///
+/// Reserved: the terminal does not produce these yet. Field ranges follow
+/// <https://sw.kovidgoyal.net/kitty/text-sizing-protocol/>.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Multicell {
+    /// Scale `s`, 1–7: the block is `scale` rows tall.
+    pub scale: u8,
+    /// Width `w` in cells, 0–7 (0: computed from the text).
+    pub width: u8,
+    /// Fractional scale numerator `n`, 0–15.
+    pub numerator: u8,
+    /// Fractional scale denominator `d`, 0–15.
+    pub denominator: u8,
+    /// Vertical alignment `v`, 0–2 (top, bottom, centre).
+    pub vertical_align: u8,
+    /// Horizontal alignment `h`, 0–2 (left, right, centre).
+    pub horizontal_align: u8,
+    /// This cell's column offset inside the block.
+    pub x: u8,
+    /// This cell's row offset inside the block.
+    pub y: u8,
+}
+
+/// Rarely used cell data, kept out of line.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CellExtra {
+    /// The code points after [`Cell::c`] in this cell's grapheme cluster:
+    /// combining marks, ZWJ sequences, variation selectors, emoji
+    /// modifiers, kitty unicode-placeholder diacritics. Capped at
+    /// [`MAX_GRAPHEME_TAIL`] bytes.
+    pub grapheme_tail: String,
+    /// Underline colour (SGR 58); `None` is the foreground colour.
+    pub underline_color: Option<Color>,
+    /// OSC 8 hyperlink.
+    pub hyperlink: Option<HyperlinkId>,
+    /// kitty text sizing data (reserved).
+    pub multicell: Option<Multicell>,
+}
+
+/// Longest grapheme cluster tail kept per cell, in bytes. Further
+/// combining characters are dropped, so hostile input cannot grow a cell
+/// without bound.
+pub const MAX_GRAPHEME_TAIL: usize = 128;
+
+impl CellExtra {
+    /// `true` when nothing is set, so the extra can be dropped.
+    pub fn is_empty(&self) -> bool {
+        self.grapheme_tail.is_empty()
+            && self.underline_color.is_none()
+            && self.hyperlink.is_none()
+            && self.multicell.is_none()
+    }
+}
+
+/// One grid cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cell {
+    /// The first code point of the cell's text (`' '` when empty).
+    pub c: char,
+    /// Foreground colour.
+    pub fg: Color,
+    /// Background colour.
+    pub bg: Color,
+    /// Attributes.
+    pub flags: CellFlags,
+    /// Underline style.
+    pub underline: UnderlineStyle,
+    /// Rare data, shared copy-on-write.
+    pub extra: Option<Arc<CellExtra>>,
+}
+
+impl Default for Cell {
+    fn default() -> Cell {
+        Cell {
+            c: ' ',
+            fg: Color::Default,
+            bg: Color::Default,
+            flags: CellFlags::empty(),
+            underline: UnderlineStyle::None,
+            extra: None,
+        }
+    }
+}
+
+impl Cell {
+    /// An erased cell with background `bg` (background colour erase).
+    pub fn blank(bg: Color) -> Cell {
+        Cell {
+            bg,
+            ..Cell::default()
+        }
+    }
+
+    /// `true` if the cell shows nothing and carries no text: a space with
+    /// the default background and no visible attributes. Used to trim
+    /// trailing cells (reflow, copy) and find the end of content.
+    pub fn is_blank(&self) -> bool {
+        self.c == ' '
+            && self.bg == Color::Default
+            && self.underline == UnderlineStyle::None
+            && self.extra.is_none()
+            && !self.flags.intersects(
+                CellFlags::INVERSE
+                    | CellFlags::STRIKETHROUGH
+                    | CellFlags::OVERLINE
+                    | CellFlags::WIDE
+                    | CellFlags::WIDE_SPACER,
+            )
+    }
+
+    /// `true` if the cell equals [`Cell::default()`] (cheaper than `==`).
+    #[inline]
+    pub fn is_default(&self) -> bool {
+        self.c == ' '
+            && self.fg == Color::Default
+            && self.bg == Color::Default
+            && self.flags.is_empty()
+            && self.underline == UnderlineStyle::None
+            && self.extra.is_none()
+    }
+
+    /// The grapheme cluster tail (empty for most cells).
+    pub fn grapheme_tail(&self) -> &str {
+        self.extra
+            .as_deref()
+            .map_or("", |e| e.grapheme_tail.as_str())
+    }
+
+    /// Append the cell's text (base character and tail) to `out`. Wide
+    /// spacers and leading wide spacers contribute nothing.
+    pub fn push_text(&self, out: &mut String) {
+        if self
+            .flags
+            .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)
+        {
+            return;
+        }
+        out.push(self.c);
+        out.push_str(self.grapheme_tail());
+    }
+
+    /// Underline colour (SGR 58), if set.
+    pub fn underline_color(&self) -> Option<Color> {
+        self.extra.as_deref().and_then(|e| e.underline_color)
+    }
+
+    /// OSC 8 hyperlink, if any.
+    pub fn hyperlink(&self) -> Option<HyperlinkId> {
+        self.extra.as_deref().and_then(|e| e.hyperlink)
+    }
+
+    /// kitty text sizing data, if any.
+    pub fn multicell(&self) -> Option<Multicell> {
+        self.extra.as_deref().and_then(|e| e.multicell)
+    }
+
+    /// Mutable access to the extra, creating it if needed (copy on write
+    /// if it is shared with other cells).
+    pub fn extra_mut(&mut self) -> &mut CellExtra {
+        Arc::make_mut(self.extra.get_or_insert_with(Default::default))
+    }
+
+    /// Turn the cell into a space, keeping its colours, but dropping its
+    /// text, wide-character flags and extra. Used when half of a wide
+    /// character is overwritten.
+    pub fn clear_text(&mut self) {
+        self.c = ' ';
+        self.flags
+            .remove(CellFlags::WIDE | CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER);
+        self.extra = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cell_is_24_bytes() {
+        assert_eq!(std::mem::size_of::<Cell>(), 24);
+    }
+
+    #[test]
+    fn default_is_blank() {
+        assert!(Cell::default().is_blank());
+        assert!(!Cell::blank(Color::Indexed(1)).is_blank());
+        let mut c = Cell {
+            flags: CellFlags::BOLD | CellFlags::ITALIC,
+            ..Cell::default()
+        };
+        assert!(c.is_blank(), "invisible attributes on a space");
+        c.flags = CellFlags::INVERSE;
+        assert!(!c.is_blank());
+        let c = Cell {
+            c: 'x',
+            ..Cell::default()
+        };
+        assert!(!c.is_blank());
+    }
+
+    #[test]
+    fn extra_is_copy_on_write() {
+        let shared = Arc::new(CellExtra {
+            underline_color: Some(Color::Indexed(3)),
+            ..CellExtra::default()
+        });
+        let mut a = Cell {
+            extra: Some(shared.clone()),
+            ..Cell::default()
+        };
+        let b = a.clone();
+        a.extra_mut().grapheme_tail.push('\u{301}');
+        assert_eq!(a.grapheme_tail(), "\u{301}");
+        assert_eq!(b.grapheme_tail(), "");
+        assert_eq!(a.underline_color(), Some(Color::Indexed(3)));
+        assert_eq!(shared.grapheme_tail, "");
+    }
+
+    #[test]
+    fn push_text_skips_spacers() {
+        let mut s = String::new();
+        let mut c = Cell {
+            c: 'e',
+            ..Cell::default()
+        };
+        c.extra_mut().grapheme_tail.push('\u{301}');
+        c.push_text(&mut s);
+        let spacer = Cell {
+            flags: CellFlags::WIDE_SPACER,
+            ..Cell::default()
+        };
+        spacer.push_text(&mut s);
+        assert_eq!(s, "e\u{301}");
+    }
+
+    #[test]
+    fn clear_text_keeps_colours() {
+        let mut c = Cell {
+            c: '漢',
+            bg: Color::Indexed(4),
+            flags: CellFlags::WIDE | CellFlags::BOLD,
+            ..Cell::default()
+        };
+        c.clear_text();
+        assert_eq!(c.c, ' ');
+        assert_eq!(c.bg, Color::Indexed(4));
+        assert_eq!(c.flags, CellFlags::BOLD);
+    }
+}
