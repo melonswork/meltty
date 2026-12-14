@@ -181,8 +181,15 @@ impl CellPainter<'_> {
         text.push(cell.ch);
         text.push_str(cell.tail());
         let run = self.fonts.system_mut().shape_cluster(text, style);
-        for glyph in run.iter() {
-            self.place(*glyph, col, width, color, out)?;
+        let span = self.span(width);
+        for (i, glyph) in run.iter().enumerate() {
+            self.place(
+                keep_marks_in_cell(*glyph, i > 0, span),
+                col,
+                width,
+                color,
+                out,
+            )?;
         }
         Ok(())
     }
@@ -206,8 +213,10 @@ impl CellPainter<'_> {
             .fonts
             .system_mut()
             .shape_cluster(cluster, Style::Regular);
-        for glyph in run.iter() {
-            self.place(*glyph, col, width, rgb(color), out)?;
+        let span = self.span(width);
+        for (i, glyph) in run.iter().enumerate() {
+            let glyph = keep_marks_in_cell(*glyph, i > 0, span);
+            self.place(glyph, col, width, rgb(color), out)?;
         }
         Ok(())
     }
@@ -250,6 +259,7 @@ impl CellPainter<'_> {
             text.push_str(cell.tail());
         }
         let run = self.fonts.system_mut().shape_run(text, style);
+        let mut previous = None;
         for glyph in run.iter() {
             let clusters = &self.scratch.clusters;
             let i = clusters
@@ -258,9 +268,16 @@ impl CellPainter<'_> {
             let Some(&(_, col, width)) = clusters.get(i) else {
                 continue;
             };
-            self.place(*glyph, usize::from(col), width, color, out)?;
+            let follows = previous.replace(glyph.cluster) == Some(glyph.cluster);
+            let glyph = keep_marks_in_cell(*glyph, follows, self.span(width));
+            self.place(glyph, usize::from(col), width, color, out)?;
         }
         Ok(())
+    }
+
+    /// Width in pixels of `cells` cells.
+    fn span(&self, cells: u8) -> f32 {
+        f32::from(cells) * self.fonts.metrics().cell_width as f32
     }
 
     /// Look a shaped glyph up in the atlas and place it in its cell.
@@ -335,6 +352,19 @@ impl CellPainter<'_> {
         }
         Ok(())
     }
+}
+
+/// A glyph after the first of its cluster (a combining mark) that the
+/// shaper placed at or past the end of the cluster's cells goes back to the
+/// cluster origin, over its base.
+// TODO(font): the font system has no fallback mark positioning: with fonts
+// whose marks have no anchors (Menlo: `q` + U+0323 U+0307) marks come back
+// with spacing advances, beside the base instead of on it.
+fn keep_marks_in_cell(mut glyph: ShapedGlyph, follows: bool, span: f32) -> ShapedGlyph {
+    if follows && glyph.x >= span - 0.5 {
+        glyph.x = 0.0;
+    }
+    glyph
 }
 
 /// Merge runs of equal, non-default backgrounds.
@@ -441,6 +471,20 @@ mod tests {
             bg,
             ..SnapCell::default()
         }
+    }
+
+    #[test]
+    fn marks_past_the_cell_go_back_over_their_base() {
+        let mark = |x: f32| ShapedGlyph {
+            glyph: meltty_font::GlyphRef::Tofu,
+            cluster: 0,
+            x,
+            y: 0.0,
+            advance: 16.0,
+        };
+        assert_eq!(keep_marks_in_cell(mark(16.0), true, 16.0).x, 0.0);
+        assert_eq!(keep_marks_in_cell(mark(3.0), true, 16.0).x, 3.0);
+        assert_eq!(keep_marks_in_cell(mark(16.0), false, 16.0).x, 16.0);
     }
 
     #[test]
