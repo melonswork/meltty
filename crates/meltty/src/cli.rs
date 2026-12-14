@@ -9,6 +9,10 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::actions::{self, Command};
+use crate::layout::LayoutCommand;
+use crate::script::{self, Step};
+
 /// Usage text for `--help` and argument errors.
 pub const USAGE: &str = "\
 usage: meltty [OPTIONS] [-e COMMAND [ARGS...]]
@@ -31,6 +35,11 @@ Headless rendering (no window):
       --wait-ms N                  Wait at most N ms for the command to exit
                                    (default 5000)
       --scale F                    Display scale factor (default 2)
+      --layout ACTIONS             Split the --size area first: pane and tab
+                                   actions separated by commas, e.g.
+                                   split_right,split_down,focus_pane_left;
+                                   every pane gets the --input bytes or
+                                   runs -e
 ";
 
 /// Parsed command line.
@@ -67,6 +76,8 @@ pub struct SnapshotArgs {
     pub wait: Duration,
     /// Display scale factor (physical pixels per logical pixel).
     pub scale: f32,
+    /// `--layout`: pane and tab commands applied before rendering.
+    pub layout: Vec<LayoutCommand>,
 }
 
 impl SnapshotArgs {
@@ -79,6 +90,7 @@ impl SnapshotArgs {
             input: None,
             wait: Duration::from_millis(5000),
             scale: 2.0,
+            layout: Vec::new(),
         }
     }
 }
@@ -106,6 +118,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
     let mut input = None;
     let mut wait = None;
     let mut scale = None;
+    let mut layout = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
@@ -154,6 +167,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
                 }
                 scale = Some(s);
             }
+            "--layout" => layout = Some(parse_layout(&value(&name)?)?),
             _ => return Err(CliError(format!("unexpected argument {name:?}"))),
         }
     }
@@ -163,6 +177,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
         ("--input", input.is_some()),
         ("--wait-ms", wait.is_some()),
         ("--scale", scale.is_some()),
+        ("--layout", layout.is_some()),
     ];
     match snapshot_out {
         Some(out) => {
@@ -181,6 +196,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
             if let Some(scale) = scale {
                 snap.scale = scale;
             }
+            snap.layout = layout.unwrap_or_default();
             cli.snapshot = Some(snap);
         }
         None => {
@@ -190,6 +206,27 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
         }
     }
     Ok(cli)
+}
+
+/// `--layout`: action names as in `MELTTY_DEBUG_ACTIONS`, only pane and
+/// tab actions.
+fn parse_layout(value: &OsStr) -> Result<Vec<LayoutCommand>, CliError> {
+    let text = value
+        .to_str()
+        .ok_or_else(|| CliError(format!("--layout: invalid text {value:?}")))?;
+    let steps = script::parse(text).map_err(|e| CliError(format!("--layout: {e}")))?;
+    steps
+        .into_iter()
+        .map(|step| match step {
+            Step::Action(action) => match actions::command(&action) {
+                Command::Layout(command) => Ok(command),
+                _ => Err(CliError(format!(
+                    "--layout: {action} is not a pane or tab action"
+                ))),
+            },
+            other => Err(CliError(format!("--layout: {other:?} is not an action"))),
+        })
+        .collect()
 }
 
 fn parse_number<T: std::str::FromStr>(name: &str, value: &OsStr) -> Result<T, CliError> {
@@ -274,6 +311,25 @@ mod tests {
             .unwrap();
         assert_eq!((snap.cols, snap.rows), (100, 30));
         assert_eq!(snap.input, Some(PathBuf::from("f")));
+        assert!(snap.layout.is_empty());
+
+        let snap = args(&[
+            "--snapshot",
+            "o.png",
+            "--layout=split_right, goto_tab=2,toggle_zoom",
+        ])
+        .unwrap()
+        .snapshot
+        .unwrap();
+        use meltty_mux::Direction;
+        assert_eq!(
+            snap.layout,
+            [
+                LayoutCommand::Split(Direction::Right),
+                LayoutCommand::GotoTab(2),
+                LayoutCommand::ToggleZoom,
+            ]
+        );
     }
 
     #[test]
@@ -284,5 +340,12 @@ mod tests {
         assert!(args(&["--snapshot", "o", "--size", "5000x10"]).is_err());
         assert!(args(&["--snapshot", "o", "--scale", "nan"]).is_err());
         assert!(args(&["--snapshot", "o", "--input", "f", "-e", "ls"]).is_err());
+        assert!(
+            args(&["--layout", "split_right"]).is_err(),
+            "needs --snapshot"
+        );
+        assert!(args(&["--snapshot", "o", "--layout", "copy"]).is_err());
+        assert!(args(&["--snapshot", "o", "--layout", "split_sideways"]).is_err());
+        assert!(args(&["--snapshot", "o", "--layout", "sleep=5"]).is_err());
     }
 }

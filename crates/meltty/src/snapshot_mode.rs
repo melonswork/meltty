@@ -6,6 +6,11 @@
 //! writes a PNG. Tests and agents use it to check rendering without a
 //! window; [`write_scene_png`] also serves `MELTTY_DEBUG_FRAME_PNG` in the
 //! GUI.
+//!
+//! With `--layout` the `--size` area is split first, exactly as a window
+//! of that size would be ([`crate::layout`]), and every pane gets the
+//! input (or runs the command) at its own size: dividers, dimming and the
+//! focused pane are painted as in a window.
 
 use std::fs::File;
 use std::io::{BufWriter, Read};
@@ -15,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use meltty_config::Config;
+use meltty_mux::{PaneClosed, Tab};
 use meltty_pty::ExitStatus;
 use meltty_render::{
     FrameStatus, OffscreenTarget, Rect, Renderer, RendererOptions, RgbaImage, Scene,
@@ -25,6 +31,7 @@ use parking_lot::{Condvar, FairMutex, Mutex};
 use crate::cli::{Cli, SnapshotArgs};
 use crate::config::{self, Settings};
 use crate::io::{MAX_PARSE_CHUNK, Notify};
+use crate::layout::{self, Mux, Outcome};
 use crate::paint::fonts::Fonts;
 use crate::paint::{FrameParams, FrameStats, Painter, PanePaint, PaneRender, update_snapshot};
 use crate::pane::{Pane, PaneId, PaneLaunch};
@@ -46,22 +53,30 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
         cell_height: u16::try_from(m.cell_height).unwrap_or(u16::MAX),
     };
     log::debug!("fonts ready in {:?}: {m:?}", start.elapsed());
-
-    let term = if let Some(command) = &cli.command {
-        run_command(command, cli, config, size, args.wait)?
-    } else {
-        let mut term = Terminal::new(size, config::term_config(config));
-        if let Some(input) = &args.input {
+    let input = match &args.input {
+        Some(path) => {
             let mut bytes = Vec::new();
-            File::open(input)
+            File::open(path)
                 .and_then(|f| f.take(MAX_INPUT).read_to_end(&mut bytes))
-                .with_context(|| format!("reading {}", input.display()))?;
-            feed(&mut term, &bytes);
+                .with_context(|| format!("reading {}", path.display()))?;
+            bytes
         }
-        Arc::new(FairMutex::new(term))
+        None => Vec::new(),
+    };
+    let make_term = |size: TermSize| match &cli.command {
+        Some(command) => run_command(command, cli, config, size, args.wait),
+        None => {
+            let mut term = Terminal::new(size, config::term_config(config));
+            feed(&mut term, &input);
+            Ok(Arc::new(FairMutex::new(term)))
+        }
     };
 
     let mut renderer = Renderer::new_headless(RendererOptions::default())?;
+    if !args.layout.is_empty() {
+        return run_layout(args, &mut renderer, &mut fonts, config, make_term, start);
+    }
+    let term = make_term(size)?;
     let mut render = PaneRender::default();
     let (image, stats) = render_terminal(&mut renderer, &mut fonts, &term, &mut render, config)?;
     log::info!(
@@ -84,6 +99,87 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
         args.out.display(),
         image.width,
         image.height,
+        start.elapsed()
+    );
+    Ok(())
+}
+
+/// Snapshot of a split layout: the panes of the active tab after
+/// `args.layout`, each with its own terminal from `make_term`.
+fn run_layout(
+    args: &SnapshotArgs,
+    renderer: &mut Renderer,
+    fonts: &mut Fonts,
+    config: &Config,
+    make_term: impl Fn(TermSize) -> anyhow::Result<Arc<FairMutex<Terminal>>>,
+    start: Instant,
+) -> anyhow::Result<()> {
+    let m = *fonts.metrics();
+    let scale = fonts.system().scale_factor();
+    let width =
+        u32::from(args.cols) * m.cell_width + 2 * layout::px(config.window.padding.x, scale);
+    let height =
+        u32::from(args.rows) * m.cell_height + 2 * layout::px(config.window.padding.y, scale);
+    let params = layout::layout_params(config, &m, (width, height), scale, 0.0);
+    let mut mux = Mux::new(Tab::new(PaneId::next()));
+    for &command in &args.layout {
+        if let Outcome::Close(panes) = layout::apply(&mut mux, command, &params) {
+            for pane in panes {
+                if let Ok(PaneClosed::Window) = mux.close_pane(pane) {
+                    anyhow::bail!("--layout closed the last pane");
+                }
+            }
+        }
+    }
+    let tab = mux.active_tab();
+    let layout = tab.layout(&params);
+    let focused = tab.focused();
+    let single = layout.panes.len() == 1;
+    let mut panes = Vec::with_capacity(layout.panes.len());
+    for place in &layout.panes {
+        let term = make_term(layout::term_size(place, &m))?;
+        let mut render = PaneRender::default();
+        update_snapshot(&term, &mut render);
+        panes.push((place, render));
+    }
+    let mut paints: Vec<PanePaint<'_>> = panes
+        .iter_mut()
+        .map(|(place, render)| PanePaint {
+            render,
+            tile: layout::tile(place.rect, params.area, width, height),
+            origin: (place.content.x as f32, place.content.y as f32),
+            focused: place.pane == focused,
+            active: single || place.pane == focused,
+            preedit: None,
+        })
+        .collect();
+    let dividers: Vec<Rect> = layout
+        .dividers
+        .iter()
+        .map(|d| layout::rect(d.rect))
+        .collect();
+    let frame = FrameParams {
+        background: config::term_rgb(config.colors.background),
+        opacity: 1.0,
+        blink_on: true,
+        unfocused_cursor: config.cursor.unfocused,
+        dim_inactive: config.panes.dim_inactive,
+        dividers: &dividers,
+        divider_color: config::term_rgb(config.colors.divider),
+        ligatures: config.font.ligatures,
+        broadcast: (tab.is_broadcasting() && !single)
+            .then(|| config::term_rgb(config.colors.progress.paused)),
+    };
+    let mut painter = Painter::new();
+    painter.build(renderer, fonts, &mut paints, &frame);
+    let image = render_scene(renderer, painter.scene(), width, height)?;
+    write_png(&args.out, &image).with_context(|| format!("writing {}", args.out.display()))?;
+    log::info!(
+        "wrote {} ({}x{} px, {} panes) in {:?}",
+        args.out.display(),
+        image.width,
+        image.height,
+        layout.panes.len(),
         start.elapsed()
     );
     Ok(())

@@ -120,3 +120,35 @@ fn snapshot_of_a_command() {
     };
     assert!(ink(&pixels) > 50, "command output drawn");
 }
+
+#[test]
+fn snapshot_of_a_split_layout() {
+    let empty = scratch("layout.txt");
+    std::fs::write(&empty, b"\x1b[?25l").expect("input file");
+    let empty = empty.display().to_string();
+    let args = ["--input", &empty, "--size", "40x10"];
+    let Some((w, h, single)) = snapshot("single.png", &args) else {
+        return;
+    };
+    let split = [&args[..], &["--layout", "split_right"]].concat();
+    let Some((w2, h2, pixels)) = snapshot("split.png", &split) else {
+        return;
+    };
+    assert_eq!((w, h), (w2, h2), "the same window");
+    assert_ne!(single, pixels);
+    let (px, _) = pixels.as_chunks::<4>();
+    let at = |x: u32, y: u32| px[(y * w + x) as usize];
+    // The new pane on the right has the focus; the left one is dimmed.
+    let (left, right) = (at(1, h - 2), at(w - 2, h - 2));
+    assert_ne!(left, right, "inactive pane dimmed");
+    // A divider: a column in neither pane's colour all the way down
+    // (between the paddings).
+    let divider = (w / 3..2 * w / 3).find(|&x| {
+        let top = at(x, h / 4);
+        top != left && top != right && (h / 4..3 * h / 4).all(|y| at(x, y) == top)
+    });
+    assert!(divider.is_some(), "no divider between the panes");
+
+    let out = meltty(&["--snapshot", "x.png", "--layout", "copy"]);
+    assert_eq!(out.status.code(), Some(2), "not a layout action");
+}
