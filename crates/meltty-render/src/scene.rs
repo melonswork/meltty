@@ -4,11 +4,16 @@
 //! optionally clipped to a rectangle (one layer per pane, clipped to the
 //! pane) and is drawn in this fixed order:
 //!
-//! 1. background quads (cell backgrounds, selection),
-//! 2. glyphs (text),
-//! 3. overlay quads (cursor, search highlights, dimming).
+//! 1. images under the backgrounds ([`ImageQuad::z`] below
+//!    [`ImageQuad::UNDER_BACKGROUND_Z`]),
+//! 2. background quads (cell backgrounds, selection),
+//! 3. images below the text (negative `z`),
+//! 4. glyphs (text),
+//! 5. images above the text (`z >= 0`),
+//! 6. overlay quads (cursor, search highlights, dimming).
 //!
-//! Within each of those, items are drawn in the order they were added.
+//! Images are ordered by `z`; otherwise items of one kind are drawn in the
+//! order they were added.
 //! Window-level UI (tab bar, split dividers, progress bars, search box) is a
 //! layer without a clip added last, see [`Scene::ui_layer`].
 //!
@@ -121,10 +126,105 @@ pub(crate) struct GlyphInstance {
 /// `GlyphInstance::flags` bit of colour glyphs.
 const GLYPH_FLAG_COLOR: u32 = 1;
 
+/// Part of an image stretched over a rectangle of the target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageQuad {
+    /// The image, as uploaded with [`Renderer::image`](crate::Renderer::image).
+    /// Quads of images that are not on the GPU are skipped.
+    pub key: u64,
+    /// The part of the image to draw, in pixels of the image as uploaded
+    /// ([`ImageInfo`](crate::ImageInfo)); `None` for the whole image.
+    pub src: Option<Rect>,
+    /// Where to draw it, in physical pixels.
+    pub dst: Rect,
+    /// Opacity, `0.0..=1.0`.
+    pub opacity: f32,
+    /// Stacking order, like the kitty graphics protocol's z-index:
+    /// negative values go below the text, values below
+    /// [`UNDER_BACKGROUND_Z`](Self::UNDER_BACKGROUND_Z) even below the cell
+    /// backgrounds. Quads with equal `z` are drawn in the order added.
+    pub z: i32,
+}
+
+impl ImageQuad {
+    /// Quads with a `z` below this are drawn under the cell backgrounds
+    /// (kitty: z-index < -1,073,741,824).
+    pub const UNDER_BACKGROUND_Z: i32 = i32::MIN / 2;
+
+    /// The whole image `key` stretched over `dst`, opaque, above the text.
+    pub const fn new(key: u64, dst: Rect) -> ImageQuad {
+        ImageQuad {
+            key,
+            src: None,
+            dst,
+            opacity: 1.0,
+            z: 0,
+        }
+    }
+
+    /// The same quad showing only `src` (image pixels) of the image.
+    #[must_use]
+    pub const fn with_src(self, src: Rect) -> ImageQuad {
+        ImageQuad {
+            src: Some(src),
+            ..self
+        }
+    }
+
+    /// The same quad with an opacity.
+    #[must_use]
+    pub const fn with_opacity(self, opacity: f32) -> ImageQuad {
+        ImageQuad { opacity, ..self }
+    }
+
+    /// The same quad with a stacking order.
+    #[must_use]
+    pub const fn with_z(self, z: i32) -> ImageQuad {
+        ImageQuad { z, ..self }
+    }
+
+    /// Which of the three image planes of a layer the quad belongs to: 0
+    /// under the backgrounds, 1 below the text, 2 above it.
+    fn plane(&self) -> usize {
+        if self.z < Self::UNDER_BACKGROUND_Z {
+            0
+        } else if self.z < 0 {
+            1
+        } else {
+            2
+        }
+    }
+}
+
+/// GPU layout of an image quad (vertex buffer, one instance per quad).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct ImageInstance {
+    /// Destination x, y, width, height.
+    pub(crate) dst: [f32; 4],
+    /// Source rectangle in normalized texture coordinates: x0, y0, x1, y1.
+    pub(crate) src: [f32; 4],
+    pub(crate) opacity: f32,
+}
+
+impl ImageInstance {
+    /// The instance drawing `quad` from an image of `width × height`.
+    pub(crate) fn new(quad: &ImageQuad, width: u32, height: u32) -> ImageInstance {
+        let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+        let src = quad.src.unwrap_or(Rect::new(0.0, 0.0, w, h));
+        ImageInstance {
+            dst: quad.dst.to_array(),
+            src: [src.x / w, src.y / h, src.right() / w, src.bottom() / h],
+            opacity: quad.opacity,
+        }
+    }
+}
+
 /// Where a layer's items start in each of the scene's arrays.
 #[derive(Clone, Copy, Debug)]
 struct LayerStart {
     clip: Option<ClipRect>,
+    images: u32,
     backgrounds: u32,
     glyphs: u32,
     overlays: u32,
@@ -134,6 +234,7 @@ struct LayerStart {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LayerRanges {
     pub(crate) clip: Option<ClipRect>,
+    pub(crate) images: Range<u32>,
     pub(crate) backgrounds: Range<u32>,
     pub(crate) glyphs: Range<u32>,
     pub(crate) overlays: Range<u32>,
@@ -156,6 +257,8 @@ pub(crate) enum GlyphGeneration {
 pub struct Scene {
     clear_color: Color,
     layers: Vec<LayerStart>,
+    /// Sorted by `z` within each layer.
+    images: Vec<ImageQuad>,
     backgrounds: Vec<RectInstance>,
     glyphs: Vec<GlyphInstance>,
     overlays: Vec<RectInstance>,
@@ -172,6 +275,7 @@ impl Scene {
     pub fn clear(&mut self, clear_color: Color) {
         self.clear_color = clear_color;
         self.layers.clear();
+        self.images.clear();
         self.backgrounds.clear();
         self.glyphs.clear();
         self.overlays.clear();
@@ -196,6 +300,7 @@ impl Scene {
     pub fn layer(&mut self, clip: Option<ClipRect>) -> Layer<'_> {
         self.layers.push(LayerStart {
             clip,
+            images: len_u32(&self.images),
             backgrounds: len_u32(&self.backgrounds),
             glyphs: len_u32(&self.glyphs),
             overlays: len_u32(&self.overlays),
@@ -224,9 +329,32 @@ impl Scene {
         self.glyphs.len()
     }
 
+    /// Number of image quads in all layers.
+    pub fn image_count(&self) -> usize {
+        self.images.len()
+    }
+
     /// Whether the scene draws nothing but the clear colour.
     pub fn is_empty(&self) -> bool {
-        self.quad_count() == 0 && self.glyphs.is_empty()
+        self.quad_count() == 0 && self.glyphs.is_empty() && self.images.is_empty()
+    }
+
+    pub(crate) fn images(&self) -> &[ImageQuad] {
+        &self.images
+    }
+
+    /// Splits a layer's (z-sorted) image range into its three planes, see
+    /// [`ImageQuad::plane`].
+    pub(crate) fn image_planes(&self, range: Range<u32>) -> [Range<u32>; 3] {
+        let quads = &self.images[range.start as usize..range.end as usize];
+        let below_text = quads.partition_point(|q| q.plane() < 1) as u32;
+        let above_text = quads.partition_point(|q| q.plane() < 2) as u32;
+        let s = range.start;
+        [
+            s..s + below_text,
+            s + below_text..s + above_text,
+            s + above_text..range.end,
+        ]
     }
 
     pub(crate) fn backgrounds(&self) -> &[RectInstance] {
@@ -255,6 +383,7 @@ impl Scene {
     pub(crate) fn layer_ranges(&self) -> impl Iterator<Item = LayerRanges> + '_ {
         let ends = LayerStart {
             clip: None,
+            images: len_u32(&self.images),
             backgrounds: len_u32(&self.backgrounds),
             glyphs: len_u32(&self.glyphs),
             overlays: len_u32(&self.overlays),
@@ -263,6 +392,7 @@ impl Scene {
             let end = self.layers.get(i + 1).unwrap_or(&ends);
             LayerRanges {
                 clip: start.clip,
+                images: start.images..end.images,
                 backgrounds: start.backgrounds..end.backgrounds,
                 glyphs: start.glyphs..end.glyphs,
                 overlays: start.overlays..end.overlays,
@@ -349,6 +479,24 @@ impl Layer<'_> {
             return;
         }
         self.push_glyph(x0, y0, size, glyph, color);
+    }
+
+    /// Adds an image quad, placed by its `z` among the layer's images.
+    pub fn image(&mut self, quad: ImageQuad) {
+        let opacity = if quad.opacity.is_nan() {
+            0.0
+        } else {
+            quad.opacity.clamp(0.0, 1.0)
+        };
+        let src_empty = quad.src.is_some_and(|src| src.is_empty());
+        if opacity == 0.0 || quad.dst.is_empty() || src_empty {
+            return;
+        }
+        let scene = &mut *self.scene;
+        // A `Layer` exists only after `Scene::layer` pushed its start.
+        let start = scene.layers.last().map_or(0, |l| l.images as usize);
+        let pos = start + scene.images[start..].partition_point(|q| q.z <= quad.z);
+        scene.images.insert(pos, ImageQuad { opacity, ..quad });
     }
 
     fn push_glyph(&mut self, x: i32, y: i32, size: [u16; 2], glyph: AtlasGlyph, color: Color) {
@@ -528,8 +676,60 @@ mod tests {
     }
 
     #[test]
+    fn images_are_sorted_by_z_within_their_layer_and_split_into_planes() {
+        let mut scene = Scene::new();
+        scene.layer(None).image(ImageQuad::new(99, R).with_z(-5));
+        {
+            let mut layer = scene.layer(None);
+            for (key, z) in [(1, 3), (2, -1), (3, i32::MIN), (4, 0), (5, -1), (6, 3)] {
+                layer.image(ImageQuad::new(key, R).with_z(z));
+            }
+        }
+        let keys: Vec<u64> = scene.images().iter().map(|q| q.key).collect();
+        // Layer one keeps its image first; equal z keeps insertion order.
+        assert_eq!(keys, [99, 3, 2, 5, 4, 1, 6]);
+        let ranges: Vec<_> = scene.layer_ranges().collect();
+        assert_eq!(ranges[0].images, 0..1);
+        assert_eq!(ranges[1].images, 1..7);
+        assert_eq!(
+            scene.image_planes(ranges[0].images.clone()),
+            [0..0, 0..1, 1..1]
+        );
+        assert_eq!(
+            scene.image_planes(ranges[1].images.clone()),
+            [1..2, 2..4, 4..7]
+        );
+    }
+
+    #[test]
+    fn invisible_images_are_dropped_and_opacity_is_clamped() {
+        let mut scene = Scene::new();
+        let mut layer = scene.layer(None);
+        layer.image(ImageQuad::new(1, R).with_opacity(0.0));
+        layer.image(ImageQuad::new(1, R).with_opacity(f32::NAN));
+        layer.image(ImageQuad::new(1, Rect::new(0.0, 0.0, 0.0, 1.0)));
+        layer.image(ImageQuad::new(1, R).with_src(Rect::new(0.0, 0.0, 1.0, -1.0)));
+        assert_eq!(scene.image_count(), 0);
+        scene
+            .layer(None)
+            .image(ImageQuad::new(1, R).with_opacity(7.0));
+        assert_eq!(scene.images()[0].opacity, 1.0);
+    }
+
+    #[test]
+    fn image_instances_normalize_the_source_rect() {
+        let quad = ImageQuad::new(1, Rect::new(5.0, 6.0, 7.0, 8.0));
+        let whole = ImageInstance::new(&quad, 20, 10);
+        assert_eq!(whole.dst, [5.0, 6.0, 7.0, 8.0]);
+        assert_eq!(whole.src, [0.0, 0.0, 1.0, 1.0]);
+        let part = ImageInstance::new(&quad.with_src(Rect::new(5.0, 5.0, 10.0, 5.0)), 20, 10);
+        assert_eq!(part.src, [0.25, 0.5, 0.75, 1.0]);
+    }
+
+    #[test]
     fn instance_layouts_match_shaders() {
         assert_eq!(size_of::<RectInstance>(), 32);
         assert_eq!(size_of::<GlyphInstance>(), 24);
+        assert_eq!(size_of::<ImageInstance>(), 36);
     }
 }

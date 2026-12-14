@@ -111,9 +111,29 @@ pub fn unpremultiply_rgba8(pixels: &mut [u8]) {
     }
 }
 
+/// Converts straight-alpha RGBA8 pixels to premultiplied alpha in place.
+pub(crate) fn premultiply_rgba8(pixels: &mut [u8]) {
+    for px in pixels.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]);
+        if a == 255 {
+            continue;
+        }
+        for c in &mut px[..3] {
+            *c = ((u32::from(*c) * a + 127) / 255) as u8;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn premultiply_scales_channels_by_alpha() {
+        let mut px = [255, 128, 0, 128, 10, 20, 30, 255, 200, 200, 200, 0];
+        premultiply_rgba8(&mut px);
+        assert_eq!(px, [128, 64, 0, 128, 10, 20, 30, 255, 0, 0, 0, 0]);
+    }
 
     #[test]
     fn from_rgb_u32_splits_channels() {

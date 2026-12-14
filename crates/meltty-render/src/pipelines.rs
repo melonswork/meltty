@@ -6,13 +6,15 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::scene::{GlyphInstance, RectInstance};
+use crate::scene::{GlyphInstance, ImageInstance, RectInstance};
 
 /// Vertex buffer slot of each pipeline's instance buffer. Every pipeline
 /// uses its own slot so all instance buffers can be bound once per pass.
 pub(crate) const RECT_SLOT: u32 = 0;
 /// See [`RECT_SLOT`].
 pub(crate) const GLYPH_SLOT: u32 = 1;
+/// See [`RECT_SLOT`].
+pub(crate) const IMAGE_SLOT: u32 = 2;
 
 /// A shader's source with the shared prelude (globals, helpers) in front.
 macro_rules! shader_source {
@@ -27,6 +29,7 @@ macro_rules! shader_source {
 
 const RECT_WGSL: &str = shader_source!("rect.wgsl");
 const GLYPH_WGSL: &str = shader_source!("glyph.wgsl");
+const IMAGE_WGSL: &str = shader_source!("image.wgsl");
 
 /// The uniform block shared by all shaders (`Globals` in the WGSL).
 #[repr(C)]
@@ -43,18 +46,23 @@ pub(crate) struct SharedLayouts {
     pub(crate) globals: wgpu::BindGroupLayout,
     /// Group 1 of the glyph pipeline: mask atlas, colour atlas, sampler.
     pub(crate) atlas: wgpu::BindGroupLayout,
+    /// Group 1 of the image pipeline: the image texture, sampler.
+    pub(crate) image: wgpu::BindGroupLayout,
     /// Linear filtering, clamped to the edge.
     pub(crate) linear_sampler: wgpu::Sampler,
     rect_layout: wgpu::PipelineLayout,
     rect_shader: wgpu::ShaderModule,
     glyph_layout: wgpu::PipelineLayout,
     glyph_shader: wgpu::ShaderModule,
+    image_layout: wgpu::PipelineLayout,
+    image_shader: wgpu::ShaderModule,
 }
 
 /// The pipelines for one target format.
 pub(crate) struct Pipelines {
     pub(crate) rect: wgpu::RenderPipeline,
     pub(crate) glyph: wgpu::RenderPipeline,
+    pub(crate) image: wgpu::RenderPipeline,
 }
 
 const RECT_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
@@ -70,6 +78,12 @@ const GLYPH_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     2 => Uint16x4,
     3 => Unorm8x4,
     4 => Uint32,
+];
+
+const IMAGE_ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+    0 => Float32x4,
+    1 => Float32x4,
+    2 => Float32,
 ];
 
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -113,6 +127,10 @@ impl SharedLayouts {
             label: Some("meltty glyph atlas"),
             entries: &[texture_entry(0), texture_entry(1), sampler_entry(2)],
         });
+        let image = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("meltty image"),
+            entries: &[texture_entry(0), sampler_entry(1)],
+        });
         let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("meltty linear"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -132,6 +150,11 @@ impl SharedLayouts {
             bind_group_layouts: &[Some(&globals), Some(&atlas)],
             immediate_size: 0,
         });
+        let image_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("meltty image"),
+            bind_group_layouts: &[Some(&globals), Some(&image)],
+            immediate_size: 0,
+        });
         let shader = |label, source: &'static str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -141,11 +164,14 @@ impl SharedLayouts {
         SharedLayouts {
             rect_shader: shader("meltty rect.wgsl", RECT_WGSL),
             glyph_shader: shader("meltty glyph.wgsl", GLYPH_WGSL),
+            image_shader: shader("meltty image.wgsl", IMAGE_WGSL),
             globals,
             atlas,
+            image,
             linear_sampler,
             rect_layout,
             glyph_layout,
+            image_layout,
         }
     }
 
@@ -184,7 +210,22 @@ impl SharedLayouts {
             ),
             format,
         );
-        Pipelines { rect, glyph }
+        let image = create_quad_pipeline(
+            device,
+            "meltty image",
+            &self.image_layout,
+            &self.image_shader,
+            &vertex_buffers(
+                IMAGE_SLOT,
+                wgpu::VertexBufferLayout {
+                    array_stride: size_of::<ImageInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &IMAGE_ATTRIBUTES,
+                },
+            ),
+            format,
+        );
+        Pipelines { rect, glyph, image }
     }
 }
 
@@ -259,5 +300,6 @@ mod tests {
     fn shaders_are_valid_wgsl() {
         validate("rect.wgsl", RECT_WGSL);
         validate("glyph.wgsl", GLYPH_WGSL);
+        validate("image.wgsl", IMAGE_WGSL);
     }
 }

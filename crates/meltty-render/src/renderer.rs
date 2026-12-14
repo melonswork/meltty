@@ -6,6 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::atlas::{AtlasGlyph, AtlasOptions, AtlasReset, AtlasStats, GlyphAtlas, GlyphBitmap};
 use crate::frame::{EncodeContext, FrameResources, TargetView, encode_frame};
+use crate::images::{
+    DEFAULT_IMAGE_BUDGET, DEFAULT_MAX_IMAGE_SIZE, ImageCache, ImageData, ImageInfo,
+};
 use crate::offscreen::OffscreenTarget;
 use crate::pipelines::{Globals, Pipelines, SharedLayouts};
 use crate::{RenderError, Scene, TextRendering};
@@ -24,7 +27,6 @@ pub enum GpuPreference {
 type DisplayHook = Box<dyn Fn(wgpu::InstanceDescriptor) -> wgpu::InstanceDescriptor + Send + Sync>;
 
 /// Options for creating a [`Renderer`].
-#[derive(Default)]
 pub struct RendererOptions {
     /// Which GPU to prefer.
     pub gpu: GpuPreference,
@@ -34,7 +36,27 @@ pub struct RendererOptions {
     pub backends: Option<wgpu::Backends>,
     /// Glyph atlas size limits.
     pub atlas: AtlasOptions,
+    /// GPU memory for image textures, in bytes; least recently used images
+    /// are evicted beyond it. Default 256 MiB. Changeable later with
+    /// [`Renderer::set_image_budget`].
+    pub image_budget: u64,
+    /// Largest image texture side; bigger images are downscaled on upload.
+    /// Default 8192, also limited by the GPU.
+    pub max_image_size: u32,
     display: Option<DisplayHook>,
+}
+
+impl Default for RendererOptions {
+    fn default() -> RendererOptions {
+        RendererOptions {
+            gpu: GpuPreference::default(),
+            backends: None,
+            atlas: AtlasOptions::default(),
+            image_budget: DEFAULT_IMAGE_BUDGET,
+            max_image_size: DEFAULT_MAX_IMAGE_SIZE,
+            display: None,
+        }
+    }
 }
 
 impl RendererOptions {
@@ -59,6 +81,8 @@ impl fmt::Debug for RendererOptions {
             .field("gpu", &self.gpu)
             .field("backends", &self.backends)
             .field("atlas", &self.atlas)
+            .field("image_budget", &self.image_budget)
+            .field("max_image_size", &self.max_image_size)
             .field("display", &self.display.is_some())
             .finish()
     }
@@ -98,9 +122,16 @@ pub struct Renderer {
     /// is created.
     pipelines: Vec<(wgpu::TextureFormat, Pipelines)>,
     atlas: GlyphAtlas,
+    images: ImageCache,
     text: TextRendering,
     health: Arc<DeviceHealth>,
 }
+
+// The renderer may be moved to (or shared with) another thread.
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Renderer>();
+};
 
 impl fmt::Debug for Renderer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -227,6 +258,13 @@ impl Renderer {
             &layouts.linear_sampler,
             &options.atlas,
         );
+        let images = ImageCache::new(
+            &device,
+            &layouts.image,
+            &layouts.linear_sampler,
+            options.image_budget,
+            options.max_image_size,
+        );
         Ok(Renderer {
             adapter,
             device,
@@ -234,6 +272,7 @@ impl Renderer {
             layouts,
             pipelines: Vec::new(),
             atlas,
+            images,
             text: TextRendering::default(),
             health,
         })
@@ -311,6 +350,54 @@ impl Renderer {
         self.atlas.stats()
     }
 
+    /// Makes sure the image `key` is on the GPU, uploading it from `load`
+    /// the first time (and again after it was evicted), and returns its
+    /// size.
+    ///
+    /// Call it for every image of a frame while building the scene: it also
+    /// marks the image as used, so images of the frame being built are
+    /// never evicted to make room for others. `None` if `load` returns
+    /// `None` or invalid data (logged).
+    pub fn image<'a>(
+        &mut self,
+        key: u64,
+        load: impl FnOnce() -> Option<ImageData<'a>>,
+    ) -> Option<ImageInfo> {
+        self.images.ensure(&self.device, &self.queue, key, load)
+    }
+
+    /// Whether the image `key` is on the GPU.
+    pub fn has_image(&self, key: u64) -> bool {
+        self.images.get(key).is_some()
+    }
+
+    /// Drops the image `key` from the GPU (the terminal deleted it).
+    /// Returns whether it was there.
+    pub fn remove_image(&mut self, key: u64) -> bool {
+        self.images.remove(key)
+    }
+
+    /// Drops every image from the GPU.
+    pub fn clear_images(&mut self) {
+        self.images.clear();
+    }
+
+    /// Changes the image memory budget, evicting images not used in the
+    /// frame being built if the cache is now over it.
+    pub fn set_image_budget(&mut self, bytes: u64) {
+        self.images.set_budget(bytes);
+    }
+
+    /// GPU memory taken by image textures, in bytes.
+    pub fn image_memory(&self) -> u64 {
+        self.images.used_bytes()
+    }
+
+    /// Number of images on the GPU.
+    pub fn image_count(&self) -> usize {
+        self.images.len()
+    }
+
     /// Sets how glyph coverage is adjusted for weight (applies to the next
     /// frame of every target). Out-of-range values are clamped.
     pub fn set_text_rendering(&mut self, text: TextRendering) {
@@ -364,10 +451,12 @@ impl Renderer {
             },
             atlas: self.atlas.bind_group(),
             glyphs_valid,
+            images: &self.images,
         };
         let commands = encode_frame(&cx, frame, target, scene);
         self.queue.submit([commands]);
         self.atlas.end_frame();
+        self.images.end_frame();
         if glyphs_valid {
             Ok(FrameStatus::Drawn)
         } else {

@@ -1,7 +1,10 @@
 //! Per-target GPU resources and frame encoding.
 
-use crate::pipelines::{GLYPH_SLOT, Globals, Pipelines, RECT_SLOT, SharedLayouts};
-use crate::scene::{GlyphInstance, LayerRanges, RectInstance, Scene};
+use std::ops::Range;
+
+use crate::images::ImageCache;
+use crate::pipelines::{GLYPH_SLOT, Globals, IMAGE_SLOT, Pipelines, RECT_SLOT, SharedLayouts};
+use crate::scene::{GlyphInstance, ImageInstance, LayerRanges, RectInstance, Scene};
 use crate::{ClipRect, Color};
 
 /// Smallest instance buffer, in bytes.
@@ -75,14 +78,28 @@ fn create_vertex_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::
     })
 }
 
+/// One image draw call: consecutive instances showing the same image.
+struct ImageDraw {
+    key: u64,
+    bind_group: wgpu::BindGroup,
+    instances: Range<u32>,
+}
+
 /// GPU resources owned by one render target (window surface or offscreen
-/// texture): the uniform block and the instance buffers.
+/// texture): the uniform block, the instance buffers, and scratch space
+/// for resolving image draws, all reused from frame to frame.
 pub(crate) struct FrameResources {
     globals: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
     last_globals: Option<Globals>,
     rects: InstanceBuffer,
     glyphs: InstanceBuffer,
+    images: InstanceBuffer,
+    image_instances: Vec<ImageInstance>,
+    image_draws: Vec<ImageDraw>,
+    /// Per layer: the image draws of its three planes (under the
+    /// backgrounds, below the text, above the text).
+    layer_image_draws: Vec<[Range<u32>; 3]>,
 }
 
 impl FrameResources {
@@ -107,8 +124,58 @@ impl FrameResources {
             last_globals: None,
             rects: InstanceBuffer::new(device, "meltty rects"),
             glyphs: InstanceBuffer::new(device, "meltty glyphs"),
+            images: InstanceBuffer::new(device, "meltty images"),
+            image_instances: Vec::new(),
+            image_draws: Vec::new(),
+            layer_image_draws: Vec::new(),
         }
     }
+
+    /// Looks up the scene's images, marks them used, and groups their
+    /// quads into draw calls. Returns how many quads show images that are
+    /// not on the GPU (they are skipped).
+    fn resolve_images(&mut self, scene: &Scene, images: &ImageCache) -> usize {
+        self.image_instances.clear();
+        self.image_draws.clear();
+        self.layer_image_draws.clear();
+        let mut missing = 0;
+        for layer in scene.layer_ranges() {
+            let planes = scene.image_planes(layer.images).map(|plane| {
+                let first_draw = self.image_draws.len();
+                for quad in &scene.images()[plane.start as usize..plane.end as usize] {
+                    let Some(image) = images.get(quad.key) else {
+                        missing += 1;
+                        continue;
+                    };
+                    image.touch(images.frame());
+                    let info = image.info();
+                    let index = len_u32(&self.image_instances);
+                    self.image_instances
+                        .push(ImageInstance::new(quad, info.width, info.height));
+                    // Instances are contiguous, so extending the last draw
+                    // of this plane batches runs of one image.
+                    let in_plane = self.image_draws.len() > first_draw;
+                    match self.image_draws.last_mut() {
+                        Some(draw) if in_plane && draw.key == quad.key => {
+                            draw.instances.end = index + 1;
+                        }
+                        _ => self.image_draws.push(ImageDraw {
+                            key: quad.key,
+                            bind_group: image.bind_group.clone(),
+                            instances: index..index + 1,
+                        }),
+                    }
+                }
+                first_draw as u32..len_u32(&self.image_draws)
+            });
+            self.layer_image_draws.push(planes);
+        }
+        missing
+    }
+}
+
+fn len_u32<T>(v: &[T]) -> u32 {
+    u32::try_from(v.len()).unwrap_or(u32::MAX)
 }
 
 /// The texture a frame is drawn into.
@@ -131,6 +198,7 @@ pub(crate) struct EncodeContext<'a> {
     /// Whether the scene's glyphs are from the current atlas generation;
     /// stale glyphs are not drawn.
     pub(crate) glyphs_valid: bool,
+    pub(crate) images: &'a ImageCache,
 }
 
 /// The clear colour for a target: premultiplied when the target keeps
@@ -184,6 +252,20 @@ pub(crate) fn encode_frame(
     } else {
         0
     };
+    let missing = frame.resolve_images(scene, cx.images);
+    if missing > 0 {
+        log::debug!("{missing} image quads show images that are not uploaded");
+    }
+    let image_count = if frame.image_instances.is_empty() {
+        0
+    } else {
+        let bytes = frame.images.write(
+            cx.device,
+            cx.queue,
+            &[bytemuck::cast_slice(&frame.image_instances)],
+        );
+        (bytes / size_of::<ImageInstance>() as u64) as u32
+    };
 
     let mut encoder = cx
         .device
@@ -210,16 +292,19 @@ pub(crate) fn encode_frame(
         pass.set_bind_group(0, &frame.globals_bind_group, &[]);
         pass.set_vertex_buffer(RECT_SLOT, frame.rects.buffer().slice(..));
         pass.set_vertex_buffer(GLYPH_SLOT, frame.glyphs.buffer().slice(..));
+        pass.set_vertex_buffer(IMAGE_SLOT, frame.images.buffer().slice(..));
         let mut draw = PassState {
             pass,
             pipelines: cx.pipelines,
             atlas: cx.atlas,
+            image_draws: &frame.image_draws,
             bound: Bound::Nothing,
             rect_count,
             glyph_count,
+            image_count,
         };
-        for layer in scene.layer_ranges() {
-            draw.layer(&layer, overlay_base, target);
+        for (layer, images) in scene.layer_ranges().zip(&frame.layer_image_draws) {
+            draw.layer(&layer, images, overlay_base, target);
         }
     }
     encoder.finish()
@@ -231,21 +316,31 @@ enum Bound {
     Nothing,
     Rect,
     Glyph,
+    Image,
 }
 
 struct PassState<'p> {
     pass: wgpu::RenderPass<'p>,
     pipelines: &'p Pipelines,
     atlas: &'p wgpu::BindGroup,
+    image_draws: &'p [ImageDraw],
     bound: Bound,
     /// Rect instances actually uploaded (may be fewer than in the scene).
     rect_count: u32,
     /// Glyph instances uploaded: none if they are stale.
     glyph_count: u32,
+    /// Image instances uploaded.
+    image_count: u32,
 }
 
 impl PassState<'_> {
-    fn layer(&mut self, layer: &LayerRanges, overlay_base: u32, target: &TargetView<'_>) {
+    fn layer(
+        &mut self,
+        layer: &LayerRanges,
+        images: &[Range<u32>; 3],
+        overlay_base: u32,
+        target: &TargetView<'_>,
+    ) {
         let full = ClipRect::new(0, 0, target.width, target.height);
         let Some(clip) = layer
             .clip
@@ -256,12 +351,33 @@ impl PassState<'_> {
         };
         self.pass
             .set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
+        let [under_backgrounds, below_text, above_text] = images.clone();
+        self.images(under_backgrounds);
         self.rects(layer.backgrounds.clone());
+        self.images(below_text);
         self.glyphs(layer.glyphs.clone());
+        self.images(above_text);
         self.rects(overlay_base + layer.overlays.start..overlay_base + layer.overlays.end);
     }
 
-    fn glyphs(&mut self, range: std::ops::Range<u32>) {
+    fn images(&mut self, draws: Range<u32>) {
+        let draws = &self.image_draws[draws.start as usize..draws.end as usize];
+        for draw in draws {
+            let instances = draw.instances.start.min(self.image_count)
+                ..draw.instances.end.min(self.image_count);
+            if instances.is_empty() {
+                continue;
+            }
+            if self.bound != Bound::Image {
+                self.pass.set_pipeline(&self.pipelines.image);
+                self.bound = Bound::Image;
+            }
+            self.pass.set_bind_group(1, &draw.bind_group, &[]);
+            self.pass.draw(0..4, instances);
+        }
+    }
+
+    fn glyphs(&mut self, range: Range<u32>) {
         let range = range.start.min(self.glyph_count)..range.end.min(self.glyph_count);
         if range.is_empty() {
             return;
@@ -274,7 +390,7 @@ impl PassState<'_> {
         self.pass.draw(0..4, range);
     }
 
-    fn rects(&mut self, range: std::ops::Range<u32>) {
+    fn rects(&mut self, range: Range<u32>) {
         let range = range.start.min(self.rect_count)..range.end.min(self.rect_count);
         if range.is_empty() {
             return;
