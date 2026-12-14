@@ -43,6 +43,7 @@ use crate::event::{Progress, TermEvent, WorkingDirectory};
 use crate::grid::{Grid, GridCursor, Scroll};
 use crate::hyperlink::HyperlinkTable;
 use crate::modes::{ColorScheme, TermModes};
+use crate::point::Point;
 use crate::pointer::PointerShape;
 use crate::tabs::TabStops;
 use keyboard::KittyFlagStack;
@@ -448,7 +449,12 @@ impl Terminal {
 
     fn resize_grids(&mut self) {
         let (cols, rows) = (self.cols(), self.rows());
-        let cols_changed = cols != self.primary.cols();
+        // Points kept on the primary screen move with their text.
+        let mut primary_anchors: Vec<Option<Point>> = [&self.command, &self.last_command]
+            .into_iter()
+            .flatten()
+            .flat_map(|c| [c.prompt, c.input, c.output, c.end])
+            .collect();
         let mut live = self.cursor.grid_cursor();
         if self.alt_active {
             // The primary screen's cursor is the one 1049 saved, if any.
@@ -456,29 +462,30 @@ impl Terminal {
                 .saved_primary
                 .as_ref()
                 .map_or(live, |s| s.cursor.grid_cursor());
-            self.primary.resize(cols, rows, true, &mut primary);
+            self.primary
+                .resize(cols, rows, true, &mut primary, &mut primary_anchors);
             if let Some(saved) = &mut self.saved_primary {
                 saved.cursor.set_grid_cursor(primary);
             }
-            self.alternate.resize(cols, rows, false, &mut live);
+            self.alternate.resize(cols, rows, false, &mut live, &mut []);
             clamp_saved(&mut self.saved_alt, cols, rows);
         } else {
-            self.primary.resize(cols, rows, true, &mut live);
+            self.primary
+                .resize(cols, rows, true, &mut live, &mut primary_anchors);
             let mut alt = GridCursor::default();
-            self.alternate.resize(cols, rows, false, &mut alt);
+            self.alternate.resize(cols, rows, false, &mut alt, &mut []);
             clamp_saved(&mut self.saved_primary, cols, rows);
             clamp_saved(&mut self.saved_alt, cols, rows);
         }
         self.cursor.set_grid_cursor(live);
-        if cols_changed {
-            // Reflow renumbered the primary screen's lines.
-            for command in [&mut self.command, &mut self.last_command]
-                .into_iter()
-                .flatten()
-            {
-                for point in command.points_mut() {
-                    *point = None;
-                }
+        // Put the anchors back.
+        let mut mapped = primary_anchors.into_iter();
+        for command in [&mut self.command, &mut self.last_command]
+            .into_iter()
+            .flatten()
+        {
+            for point in command.points_mut() {
+                *point = mapped.next().flatten();
             }
         }
         self.scroll_top = 0;

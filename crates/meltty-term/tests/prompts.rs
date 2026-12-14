@@ -243,3 +243,43 @@ fn reset_forgets_commands() {
     assert!(t.last_command().is_none());
     assert!(row_flags(&t).iter().all(|f| f.is_empty()));
 }
+
+#[test]
+fn command_points_follow_reflow() {
+    let input = cycle("echo a long command line", "out\r\n", 0);
+    let mut t = term(10, 10, input.as_bytes());
+    t.resize(size(30, 10));
+    let last = t.last_command().unwrap().clone();
+    let line = |p: Option<Point>| p.unwrap().line;
+    assert_eq!(last.prompt, Some(Point::new(line(last.prompt), 0)));
+    assert_eq!(last.input.unwrap().col, 2);
+    assert_eq!(line(last.input), line(last.prompt));
+    assert_eq!(
+        t.grid().line(line(last.output)).unwrap().text(),
+        "out",
+        "output start still on the output"
+    );
+    t.resize(size(5, 10));
+    let last = t.last_command().unwrap();
+    assert_eq!(
+        t.grid().line(last.output.unwrap().line).unwrap().text(),
+        "out"
+    );
+}
+
+#[test]
+fn command_points_are_cleared_when_their_text_is_gone() {
+    let input = cycle("ls", "a\r\nb\r\n", 0);
+    let mut t = new_term_with(
+        10,
+        3,
+        meltty_term::TermConfig {
+            scrollback_lines: 0,
+            ..Default::default()
+        },
+    );
+    t.advance(input.as_bytes());
+    t.advance(b"\r\n\r\n\r\n");
+    t.resize(size(12, 3));
+    assert_eq!(t.last_command().unwrap().prompt, None);
+}
