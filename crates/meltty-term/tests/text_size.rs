@@ -408,3 +408,165 @@ fn largest_blocks() {
     assert_eq!(cursor(&t), (48, 0));
     assert!(t.cursor().pending_wrap);
 }
+
+// ----- erasing ----------------------------------------------------------------------
+
+/// Two 2×2 characters `XY` at the top left, the cursor at `(col, row)`
+/// (1-based), then `then`.
+fn xy_then(at: &str, then: &str) -> Terminal {
+    run(10, 4, &format!("{}\x1b[{at}H{then}", osc66("s=2", "XY")))
+}
+
+#[test]
+fn el_over_any_cell_erases_the_character() {
+    assert_eq!(show(&xy_then("2;4", "\x1b[K"))[..2], ["X+", "++"]);
+    assert_eq!(show(&xy_then("2;2", "\x1b[1K"))[..2], ["  Y+", "  ++"]);
+    assert_eq!(show(&xy_then("1;9", "\x1b[2K"))[..2], ["", ""]);
+    assert_eq!(show(&xy_then("1;6", "\x1b[K"))[..2], ["X+Y+", "++++"]);
+}
+
+#[test]
+fn ech_over_any_cell_erases_the_character() {
+    assert_eq!(show(&xy_then("2;2", "\x1b[X"))[..2], ["  Y+", "  ++"]);
+    assert_eq!(show(&xy_then("1;2", "\x1b[2X"))[..2], ["", ""]);
+    assert_eq!(show(&xy_then("1;5", "\x1b[9X"))[..2], ["X+Y+", "++++"]);
+}
+
+#[test]
+fn ed_erases_characters_crossing_its_boundary() {
+    // From the second row down: both characters have rows there.
+    assert_eq!(show(&xy_then("2;1", "\x1b[J"))[..2], ["", ""]);
+    assert_eq!(show(&xy_then("2;3", "\x1b[J"))[..2], ["X+", "++"]);
+    assert_eq!(show(&xy_then("2;9", "\x1b[J"))[..2], ["X+Y+", "++++"]);
+    // From the cursor on the first row.
+    assert_eq!(
+        show(&xy_then("1;3", "\x1b[J"))[..2],
+        ["", ""],
+        "X's second row is erased"
+    );
+    // Above and up to the cursor.
+    assert_eq!(show(&xy_then("1;1", "\x1b[1J"))[..2], ["  Y+", "  ++"]);
+    assert_eq!(show(&xy_then("3;1", "\x1b[1J"))[..2], ["", ""]);
+    // Below the characters.
+    assert_eq!(show(&xy_then("3;1", "\x1b[J"))[..2], ["X+Y+", "++++"]);
+}
+
+#[test]
+fn ed2_keeps_characters_in_the_scrollback() {
+    let t = xy_then("4;1", "z\x1b[2J");
+    assert_eq!(show(&t), ["", "", "", ""]);
+    let history = common::history(&t);
+    assert_eq!(history.len(), 4);
+    assert_eq!(history[0], "XY");
+    check_blocks(&t);
+}
+
+#[test]
+fn clearing_the_scrollback_erases_characters_continuing_into_it() {
+    // Scroll the first row of the character into the scrollback.
+    let t = run(
+        10,
+        3,
+        &format!("\x1b[2;1H{}\x1b[3;1H\n\n\x1b[3J", osc66("s=2", "X")),
+    );
+    assert_eq!(show(&t), ["", "", ""]);
+    let t = run(
+        10,
+        3,
+        &format!("\x1b[2;1H{}\x1b[3;1H\n\n", osc66("s=2", "X")),
+    );
+    assert_eq!(
+        show(&t)[0],
+        "++",
+        "kept while the scrollback has its first row"
+    );
+    let mut t = t;
+    t.clear_scrollback();
+    assert_eq!(show(&t)[0], "");
+    check_blocks(&t);
+}
+
+#[test]
+fn decaln_replaces_characters() {
+    let t = run(
+        10,
+        3,
+        &format!("\x1b[2;1H{}\x1b[3;1H\n\n\x1b#8", osc66("s=2", "X")),
+    );
+    assert_eq!(show(&t)[0], "EEEEEEEEEE");
+    assert_eq!(
+        common::history(&t),
+        ["", ""],
+        "no torn rows left in the scrollback"
+    );
+}
+
+// ----- inserting and deleting characters ---------------------------------------------
+
+#[test]
+fn ich_erases_multi_row_characters_right_of_the_cursor() {
+    assert_eq!(show(&xy_then("1;3", "\x1b[@"))[..2], ["X+", "++"]);
+    assert_eq!(show(&xy_then("1;1", "\x1b[@"))[..2], ["", ""]);
+    // Left of the cursor they stay.
+    assert_eq!(show(&xy_then("1;5", "\x1b[2@"))[..2], ["X+Y+", "++++"]);
+}
+
+#[test]
+fn ich_shifts_single_row_characters_and_erases_split_ones() {
+    let t = run(8, 2, &format!("{}\r\x1b[2@", osc66("w=2", "ab")));
+    assert_eq!(show(&t)[0], "  a+");
+    assert_eq!(cell(&t, 3, 0).multicell().map(|m| m.x), Some(1));
+    // Inserting in the middle splits it.
+    let t = run(8, 2, &format!("{}\x1b[1;2H\x1b[@", osc66("w=2", "ab")));
+    assert_eq!(show(&t)[0], "");
+    // Pushed over the right edge.
+    let t = run(
+        8,
+        2,
+        &format!("\x1b[1;6H{}\x1b[1;1H\x1b[2@", osc66("w=3", "ab")),
+    );
+    assert_eq!(show(&t)[0], "");
+}
+
+#[test]
+fn dch_shifts_single_row_characters_and_erases_split_ones() {
+    let t = run(8, 2, &format!("--{}\r\x1b[2P", osc66("w=2", "ab")));
+    assert_eq!(show(&t)[0], "a+");
+    let t = run(8, 2, &format!("-{}\r\x1b[2P", osc66("w=2", "ab")));
+    assert_eq!(show(&t)[0], "", "the deleted cells split it");
+    assert_eq!(show(&xy_then("1;3", "\x1b[P"))[..2], ["X+", "++"]);
+}
+
+#[test]
+fn ich_and_dch_respect_the_margins() {
+    // Margins 1–6: the character straddling the right margin is split.
+    let input = format!(
+        "\x1b[1;5H{}\x1b[?69h\x1b[1;6s\x1b[1;1H\x1b[@",
+        osc66("w=3", "ab")
+    );
+    assert_eq!(show(&run(10, 2, &input))[0], "");
+    let input = format!(
+        "\x1b[1;2H{}\x1b[?69h\x1b[1;6s\x1b[1;1H\x1b[P",
+        osc66("w=2", "ab")
+    );
+    assert_eq!(show(&run(10, 2, &input))[0], "a+");
+}
+
+#[test]
+fn insert_mode_shifts_characters() {
+    let t = run(8, 2, &format!("-{}\r\x1b[4hz", osc66("w=2", "ab")));
+    assert_eq!(show(&t)[0], "z-a+");
+    let t = run(
+        8,
+        3,
+        &format!("--{}\r\x1b[4h{}", osc66("w=2", "ab"), osc66("w=2", "c")),
+    );
+    assert_eq!(show(&t)[0], "c+--a+");
+    // Multi-row characters cannot move.
+    let t = run(8, 3, &format!("-{}\r\x1b[4hz", osc66("s=2", "X")));
+    assert_eq!(show(&t)[..2], ["z-", ""]);
+    // Like kitty, text written at a character replaces it before the
+    // insertion.
+    let t = run(8, 2, &format!("{}\r\x1b[4hz", osc66("w=2", "ab")));
+    assert_eq!(show(&t)[0], "z");
+}

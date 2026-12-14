@@ -9,8 +9,10 @@
 //!   character (all its rows). Text that would land on a lower row of a
 //!   character is moved past it instead (`make_room`), wrapping if
 //!   needed, whatever DECAWM says.
-//! - Inserting text (insert mode) removes the multi-row characters right
-//!   of the cursor and the characters split by the shift.
+//! - Erasing any cell of a character erases the character.
+//! - Inserting and deleting characters (ICH, DCH, insert mode) remove
+//!   the multi-row characters right of the cursor and the characters
+//!   split by the shift.
 //!
 //! All hooks cost one flag check until a multicell character has been
 //! written to the active screen.
@@ -34,6 +36,11 @@ fn multi_row(m: &Multicell) -> bool {
 /// Cells of a character's rows after the first.
 fn lower_row(m: &Multicell) -> bool {
     m.y > 0
+}
+
+/// Cells of rows with more rows of the character below.
+fn extends_below(m: &Multicell) -> bool {
+    usize::from(m.y) + 1 < m.rows()
 }
 
 impl Terminal {
@@ -194,6 +201,61 @@ impl Terminal {
             if cut > 0 && cut < cols {
                 grid.nuke_multicell_in(y, cut..cut + 1, |m| m.x > 0);
             }
+        }
+    }
+
+    /// Before erasing columns `cols` of screen row `y`: remove the
+    /// characters intersecting them.
+    pub(crate) fn multicell_before_erase(&mut self, y: usize, cols: Range<usize>) {
+        if self.multicell_active() {
+            grid_mut!(self).nuke_multicell_in(y, cols, any);
+        }
+    }
+
+    /// Before clearing screen rows `rows` entirely: remove the characters
+    /// that also have rows outside them (the ones inside go anyway).
+    pub(crate) fn multicell_before_clear_rows(&mut self, rows: Range<usize>) {
+        if !self.multicell_active() || rows.is_empty() {
+            return;
+        }
+        let cols = self.cols();
+        let grid = grid_mut!(self);
+        grid.nuke_multicell_in(rows.start, 0..cols, multi_row);
+        grid.nuke_multicell_in(rows.end - 1, 0..cols, multi_row);
+    }
+
+    /// Before ED `mode` with the cursor at `(x, y)`.
+    pub(crate) fn multicell_before_erase_display(&mut self, mode: u16) {
+        if !self.multicell_active() {
+            return;
+        }
+        let (x, y) = (self.cursor.x, self.cursor.y);
+        let (cols, rows) = (self.cols(), self.rows());
+        match mode {
+            0 => {
+                self.multicell_before_erase(y, x..cols);
+                self.multicell_before_clear_rows(y + 1..rows);
+            }
+            1 => {
+                self.multicell_before_clear_rows(0..y);
+                self.multicell_before_erase(y, 0..x + 1);
+            }
+            // The primary screen's content goes into the scrollback first,
+            // whole.
+            2 if !self.alt_active => {
+                grid_mut!(self).nuke_multicell_in(rows - 1, 0..cols, extends_below);
+            }
+            3 if !self.alt_active => self.multicell_before_clear_history(),
+            _ => {}
+        }
+    }
+
+    /// Before dropping the scrollback: remove the characters that
+    /// continue from the top screen row into it.
+    pub(crate) fn multicell_before_clear_history(&mut self) {
+        if self.primary.may_have_multicell() {
+            let cols = self.cols();
+            self.primary.nuke_multicell_in(0, 0..cols, lower_row);
         }
     }
 }

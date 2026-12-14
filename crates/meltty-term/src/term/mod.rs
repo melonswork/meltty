@@ -428,6 +428,7 @@ impl Terminal {
     /// Drop the primary screen's scrollback (like `CSI 3 J`).
     pub fn clear_scrollback(&mut self) {
         self.begin_update();
+        self.multicell_before_clear_history();
         self.primary.clear_history();
         self.damage_epoch += 1;
     }

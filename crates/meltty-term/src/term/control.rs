@@ -189,6 +189,7 @@ impl Terminal {
             c: 'E',
             ..Cell::default()
         };
+        self.multicell_before_clear_rows(0..rows);
         let grid = grid_mut!(self);
         for y in 0..rows {
             grid.row_mut(y).reset(cols, &e);
