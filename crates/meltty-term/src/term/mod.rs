@@ -245,8 +245,12 @@ pub struct Terminal {
     color_scheme: ColorScheme,
     /// Window title (set by OSC 0/2); `None` is the default title.
     title: Option<String>,
+    /// Icon name (set by OSC 0/1); `None` is the default.
+    icon_name: Option<String>,
     /// Titles saved by XTWINOPS 22.
     title_stack: Vec<Option<String>>,
+    /// Icon names saved by XTWINOPS 22.
+    icon_stack: Vec<Option<String>>,
 }
 
 impl Terminal {
@@ -283,7 +287,9 @@ impl Terminal {
             sync_since: None,
             color_scheme: ColorScheme::default(),
             title: None,
+            icon_name: None,
             title_stack: Vec::new(),
+            icon_stack: Vec::new(),
             size,
             config,
         };
@@ -324,6 +330,7 @@ impl Terminal {
         self.last_char = None;
         self.sync_since = None;
         self.title_stack.clear();
+        self.icon_stack.clear();
         self.damage_epoch += 1;
         self.set_generation();
     }
@@ -522,6 +529,13 @@ impl Terminal {
     /// default title.
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
+    }
+
+    /// The icon name set by the application (OSC 0/1); `None` means the
+    /// default. Some desktops show it for minimized windows; meltty only
+    /// keeps it for the title stack and the owner's use.
+    pub fn icon_name(&self) -> Option<&str> {
+        self.icon_name.as_deref()
     }
 
     /// The effective palette (config colours plus application changes).

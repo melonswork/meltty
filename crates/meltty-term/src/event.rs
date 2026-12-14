@@ -30,3 +30,32 @@ pub enum TermEvent {
     /// Cursor shape or blinking changed (restart the blink timer).
     CursorStyleChanged(CursorStyle),
 }
+
+/// How a string sequence (OSC, DCS) was terminated. Replies to a query
+/// use the same terminator, like xterm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Terminator {
+    /// BEL (`0x07`).
+    Bel,
+    /// ST (`ESC \`).
+    #[default]
+    St,
+}
+
+impl Terminator {
+    /// The terminator's bytes.
+    pub fn as_bytes(self) -> &'static [u8] {
+        match self {
+            Terminator::Bel => b"\x07",
+            Terminator::St => b"\x1b\\",
+        }
+    }
+
+    /// The terminator as a string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Terminator::Bel => "\x07",
+            Terminator::St => "\x1b\\",
+        }
+    }
+}
