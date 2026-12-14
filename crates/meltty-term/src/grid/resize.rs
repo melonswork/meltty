@@ -373,7 +373,7 @@ fn rewrap_line(
         }
         if x + width > cols {
             if x < cols {
-                row.cells[x] = Cell {
+                *row.cell_mut(x) = Cell {
                     flags: CellFlags::LEADING_WIDE_SPACER,
                     ..Cell::default()
                 };
@@ -388,7 +388,7 @@ fn rewrap_line(
         }
         map(off, out.len(), x, &mut mapped);
         if width == 2 {
-            row.cells[x + 1] = Cell {
+            *row.cell_mut(x + 1) = Cell {
                 c: ' ',
                 fg: cell.fg,
                 bg: cell.bg,
@@ -398,7 +398,7 @@ fn rewrap_line(
             };
             wide_col = x;
         }
-        row.cells[x] = cell;
+        *row.cell_mut(x) = cell;
         x += width;
     }
     for &(_, flags) in &row_flags[flag_index..] {

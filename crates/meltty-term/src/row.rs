@@ -23,12 +23,27 @@ bitflags! {
 /// Rows always hold exactly as many cells as the grid has columns. Every
 /// modification records the terminal's current generation, so a renderer
 /// can skip rows whose `(line, generation)` it has already drawn.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Row {
     pub(crate) cells: Vec<Cell>,
     pub(crate) flags: RowFlags,
     pub(crate) generation: u64,
+    /// Occupancy bound: every cell from this index on is
+    /// `Cell::default()`. Lets resetting a row (the hot path of scrolling)
+    /// and finding its content skip the untouched tail. Writers raise it;
+    /// it may overestimate.
+    pub(crate) occ: usize,
 }
+
+impl PartialEq for Row {
+    fn eq(&self, other: &Row) -> bool {
+        self.cells == other.cells
+            && self.flags == other.flags
+            && self.generation == other.generation
+    }
+}
+
+impl Eq for Row {}
 
 impl Row {
     /// A row of `cols` default cells.
@@ -42,6 +57,7 @@ impl Row {
             cells: vec![template.clone(); cols],
             flags: RowFlags::empty(),
             generation: 0,
+            occ: if template.is_default() { 0 } else { cols },
         }
     }
 
@@ -77,7 +93,8 @@ impl Row {
 
     /// Index one past the last non-blank cell (0 for a blank row).
     pub fn content_len(&self) -> usize {
-        self.cells
+        self.debug_check_occupancy();
+        self.cells[..self.occ.min(self.cells.len())]
             .iter()
             .rposition(|c| !c.is_blank())
             .map_or(0, |i| i + 1)
@@ -102,18 +119,46 @@ impl Row {
     /// `WIDE` cell is followed by a `WIDE_SPACER` and is never in the last
     /// column. The other editing methods keep them automatically.
     pub fn cells_mut(&mut self) -> &mut [Cell] {
+        self.occ = self.cells.len();
         &mut self.cells
     }
 
+    /// Mutable cells `range` (see [`cells_mut`](Row::cells_mut)), only
+    /// marking that range as possibly occupied.
+    #[inline]
+    pub(crate) fn cells_mut_range(&mut self, range: Range<usize>) -> &mut [Cell] {
+        self.occ = self.occ.max(range.end);
+        &mut self.cells[range]
+    }
+
+    /// Mutable cell `x` (see [`cells_mut_range`](Row::cells_mut_range)).
+    #[inline]
+    pub(crate) fn cell_mut(&mut self, x: usize) -> &mut Cell {
+        self.occ = self.occ.max(x + 1);
+        &mut self.cells[x]
+    }
+
     /// Reset to `cols` copies of `template` and clear the flags, reusing
-    /// the allocation.
+    /// the allocation. Resetting to default cells only touches the
+    /// occupied part of the row.
     pub fn reset(&mut self, cols: usize, template: &Cell) {
+        self.debug_check_occupancy();
+        let default = template.is_default();
         if self.cells.len() == cols {
-            self.cells.fill(template.clone());
+            if default {
+                for cell in &mut self.cells[..self.occ.min(cols)] {
+                    *cell = Cell::default();
+                }
+            } else {
+                for cell in &mut self.cells {
+                    cell.clone_from(template);
+                }
+            }
         } else {
             self.cells.clear();
             self.cells.resize(cols, template.clone());
         }
+        self.occ = if default { 0 } else { cols };
         self.flags = RowFlags::empty();
     }
 
@@ -139,7 +184,16 @@ impl Row {
         }
         self.split_wide_at(start);
         self.split_wide_at(end);
-        self.cells[start..end].fill(template.clone());
+        if template.is_default() {
+            // Nothing to do past the occupied part.
+            let occ_end = end.min(self.occ);
+            if start < occ_end {
+                self.cells[start..occ_end].fill(template.clone());
+            }
+        } else {
+            self.cells[start..end].fill(template.clone());
+            self.occ = self.occ.max(end);
+        }
     }
 
     /// Insert `n` copies of `template` at `x`, shifting cells up to `end`
@@ -152,6 +206,13 @@ impl Row {
         let n = n.min(end - x);
         self.split_wide_at(x);
         self.split_wide_at(end);
+        if self.occ > x {
+            // Occupied cells move right, up to `end`.
+            self.occ = self.occ.max((self.occ + n).min(end));
+        }
+        if !template.is_default() {
+            self.occ = self.occ.max(x + n);
+        }
         self.cells[x..end].rotate_right(n);
         self.cells[x..x + n].fill(template.clone());
         // A wide character shifted against `end` lost its spacer.
@@ -173,6 +234,21 @@ impl Row {
         self.split_wide_at(end);
         self.cells[x..end].rotate_left(n);
         self.cells[end - n..end].fill(template.clone());
+        if !template.is_default() {
+            self.occ = self.occ.max(end);
+        }
+    }
+
+    /// Debug builds check that nothing past the occupancy bound was
+    /// written.
+    #[inline]
+    fn debug_check_occupancy(&self) {
+        debug_assert!(
+            self.cells
+                .get(self.occ..)
+                .is_none_or(|tail| tail.iter().all(Cell::is_default)),
+            "row cells written past the occupancy bound"
+        );
     }
 
     /// Change the width to `cols`, truncating or padding with `template`.
@@ -180,6 +256,7 @@ impl Row {
     pub fn resize(&mut self, cols: usize, template: &Cell) {
         if cols < self.cells.len() {
             self.cells.truncate(cols);
+            self.occ = self.occ.min(cols);
             if let Some(last) = self.cells.last_mut()
                 && last
                     .flags
@@ -189,6 +266,9 @@ impl Row {
             }
         } else {
             self.cells.resize(cols, template.clone());
+            if !template.is_default() {
+                self.occ = cols;
+            }
         }
     }
 }
@@ -201,7 +281,7 @@ mod tests {
     fn row(s: &str) -> Row {
         // '<' marks a wide character, '>' its spacer.
         let mut r = Row::new(s.chars().count());
-        for (cell, ch) in r.cells.iter_mut().zip(s.chars()) {
+        for (cell, ch) in r.cells_mut().iter_mut().zip(s.chars()) {
             match ch {
                 '<' => {
                     cell.c = 'W';
@@ -301,6 +381,44 @@ mod tests {
         assert_eq!(show(&r), "ab ");
         r.resize(5, &Cell::default());
         assert_eq!(show(&r), "ab   ");
+    }
+
+    /// Every operation keeps the cells past the occupancy bound default.
+    #[test]
+    fn occupancy_bound_holds() {
+        let check = |r: &Row| {
+            assert!(r.cells[r.occ.min(r.len())..].iter().all(Cell::is_default));
+        };
+        let red = Cell::blank(Color::Indexed(1));
+        let x = Cell {
+            c: 'x',
+            ..Cell::default()
+        };
+        let mut r = Row::new(10);
+        assert_eq!(r.occ, 0);
+        r.cells_mut_range(2..4).fill(x.clone());
+        check(&r);
+        assert_eq!(r.content_len(), 4);
+        r.insert_cells(1, 5, 10, &Cell::default());
+        check(&r);
+        assert_eq!(r.text(), "       xx");
+        r.delete_cells(0, 3, 10, &red);
+        check(&r);
+        r.reset(10, &Cell::default());
+        check(&r);
+        assert_eq!(r.occ, 0);
+        r.erase(6..8, &red);
+        check(&r);
+        r.resize(12, &red);
+        check(&r);
+        r.resize(4, &Cell::default());
+        check(&r);
+        r.reset(6, &red);
+        check(&r);
+        *r.cell_mut(5) = x;
+        check(&r);
+        assert_eq!(Row::filled(3, &red).occ, 3);
+        assert_eq!(Row::new(3).occ, 0);
     }
 
     #[test]
