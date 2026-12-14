@@ -25,6 +25,8 @@ bitflags! {
         const INPUT = 1 << 10;
         /// Command output starts on this row (OSC 133 `C`).
         const OUTPUT = 1 << 11;
+        /// A navigation mark set by the application (OSC 1337 `SetMark`).
+        const MARK = 1 << 12;
     }
 }
 

@@ -17,6 +17,7 @@ mod apc;
 mod control;
 mod csi;
 mod dcs;
+mod graphics;
 mod keyboard;
 mod mode;
 mod osc;
@@ -24,6 +25,7 @@ mod print;
 mod report;
 mod sgr;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
@@ -268,6 +270,10 @@ pub struct Terminal {
     /// The shell command in progress and the last finished one (OSC 133).
     command: Option<CommandInfo>,
     last_command: Option<CommandInfo>,
+    /// OSC 1337 user variables.
+    user_vars: BTreeMap<String, String>,
+    /// Host from OSC 1337 `RemoteHost`, for `CurrentDir`.
+    remote_host: Option<String>,
 }
 
 impl Terminal {
@@ -315,6 +321,8 @@ impl Terminal {
             pointer_alt: Vec::new(),
             command: None,
             last_command: None,
+            user_vars: BTreeMap::new(),
+            remote_host: None,
             size,
             config,
         };
@@ -477,6 +485,11 @@ impl Terminal {
     /// Drop the primary screen's scrollback (like `CSI 3 J`).
     pub fn clear_scrollback(&mut self) {
         self.begin_update();
+        self.clear_scrollback_from_app();
+    }
+
+    /// `CSI 3 J` and friends: drop the primary screen's scrollback.
+    pub(crate) fn clear_scrollback_from_app(&mut self) {
         self.primary.clear_history();
         self.damage_epoch += 1;
     }

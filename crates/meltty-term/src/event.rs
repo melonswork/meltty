@@ -76,6 +76,19 @@ pub enum TermEvent {
         /// The exit status, if the shell sent one.
         exit_code: Option<i32>,
     },
+    /// An application set a user variable (OSC 1337 `SetUserVar`).
+    UserVarChanged {
+        /// The variable's name.
+        name: String,
+        /// Its new value.
+        value: String,
+    },
+    /// An application asked for its window to be focused (OSC 1337
+    /// `StealFocus`). Policy is the owner's.
+    StealFocus,
+    /// An application asked for the user's attention (OSC 1337
+    /// `RequestAttention`), for example by bouncing the dock icon.
+    RequestAttention(Attention),
 }
 
 impl TermEvent {
@@ -93,6 +106,8 @@ impl TermEvent {
                 | TermEvent::CwdChanged(_)
                 | TermEvent::ProgressChanged(_)
                 | TermEvent::PointerShapeChanged(_)
+                | TermEvent::StealFocus
+                | TermEvent::RequestAttention(_)
         )
     }
 }
@@ -243,4 +258,18 @@ impl NotificationQuery {
         )
         .into_bytes()
     }
+}
+
+/// What OSC 1337 `RequestAttention` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Attention {
+    /// `once`: get attention once (bounce the dock icon once).
+    Once,
+    /// `yes`: keep asking until the window is activated.
+    Continuous,
+    /// `no`: stop asking.
+    Cancel,
+    /// `fireworks`: iTerm2 shows fireworks at the cursor; treat it as
+    /// `Once` if there is nothing better.
+    Fireworks,
 }

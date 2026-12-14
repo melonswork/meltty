@@ -40,8 +40,8 @@ pub use command::CommandInfo;
 pub use config::TermConfig;
 pub use cursor::{CursorShape, CursorState, CursorStyle};
 pub use event::{
-    ClipboardKind, ClipboardRequest, NotificationQuery, Progress, ProgressState, TermEvent,
-    Terminator, WorkingDirectory,
+    Attention, ClipboardKind, ClipboardRequest, NotificationQuery, Progress, ProgressState,
+    TermEvent, Terminator, WorkingDirectory,
 };
 pub use grid::{Grid, Scroll};
 pub use hyperlink::Hyperlink;

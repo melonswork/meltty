@@ -15,6 +15,7 @@ mod clipboard;
 mod color;
 mod cwd;
 mod hyperlink;
+mod iterm;
 mod kitty_notify;
 mod notify;
 mod pointer;
@@ -62,6 +63,7 @@ impl Terminal {
             Some(99) => self.osc_99(rest, terminator),
             Some(133) => self.osc_semantic_prompt(rest),
             Some(777) => self.osc_777(rest),
+            Some(1337) => self.osc_iterm(rest, terminator),
             Some(104) => self.osc_reset_palette(rest),
             Some(code @ 10..=19) => self.osc_dynamic_colors(code, rest, terminator),
             Some(code @ 110..=119) => self.osc_reset_dynamic_color(code),

@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use common::*;
 use meltty_term::{
-    ClipboardKind, Hyperlink, NamedColor, Notification, NotificationTimeout, NotifyWhen, Palette,
-    PointerShape, Progress, ProgressState, Rgb, TermConfig, TermEvent, Terminal, Terminator,
-    Urgency, WorkingDirectory,
+    Attention, ClipboardKind, Hyperlink, NamedColor, Notification, NotificationTimeout, NotifyWhen,
+    Palette, PointerShape, Progress, ProgressState, Rgb, RowFlags, TermConfig, TermEvent, TermSize,
+    Terminal, Terminator, Urgency, WorkingDirectory,
 };
 
 /// The events of `input` other than replies.
@@ -1156,4 +1156,164 @@ fn reset_clears_pointer_shapes() {
     assert_eq!(t.pointer_shape(), None);
     let events: Vec<_> = t.drain_events().collect();
     assert_eq!(events, [TermEvent::PointerShapeChanged(None)]);
+}
+
+// ----- iTerm2 (OSC 1337) ------------------------------------------------------------------
+
+#[test]
+fn osc_1337_set_user_var() {
+    let input = format!("\x1b]1337;SetUserVar=gitBranch={}\x07", base64_of(b"main"));
+    let (t, events) = feed(20, 4, input.as_bytes());
+    assert_eq!(
+        events,
+        [TermEvent::UserVarChanged {
+            name: "gitBranch".into(),
+            value: "main".into()
+        }]
+    );
+    assert_eq!(t.user_var("gitBranch"), Some("main"));
+    assert_eq!(t.user_var("other"), None);
+}
+
+#[test]
+fn osc_1337_user_var_unchanged_is_quiet_and_empty_is_allowed() {
+    let set = format!("\x1b]1337;SetUserVar=v={}\x07", base64_of(b"x"));
+    let input = format!("{set}{set}\x1b]1337;SetUserVar=v=\x07");
+    let (t, events) = feed(20, 4, input.as_bytes());
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(t.user_var("v"), Some(""));
+    assert_eq!(t.user_vars().collect::<Vec<_>>(), [("v", "")]);
+}
+
+#[test]
+fn osc_1337_bad_user_vars_are_ignored() {
+    for input in [
+        &b"\x1b]1337;SetUserVar=noequals\x07"[..],
+        b"\x1b]1337;SetUserVar==eA==\x07",
+        b"\x1b]1337;SetUserVar=v=!!!\x07",
+        b"\x1b]1337;SetUserVar=a\xffb=eA==\x07",
+    ] {
+        let (t, events) = feed(20, 4, input);
+        assert!(events.is_empty(), "{input:?}");
+        assert_eq!(t.user_vars().count(), 0);
+    }
+}
+
+#[test]
+fn osc_1337_user_vars_are_bounded() {
+    let mut t = new_term(20, 4);
+    for i in 0..1000 {
+        t.advance(format!("\x1b]1337;SetUserVar=v{i}=eA==\x07").as_bytes());
+    }
+    assert_eq!(t.user_vars().count(), 256);
+}
+
+#[test]
+fn osc_1337_current_dir_and_remote_host() {
+    let t = term(20, 4, b"\x1b]1337;CurrentDir=/tmp/x\x07");
+    assert_eq!(t.working_directory(), Some(&cwd(None, "/tmp/x")));
+    let t = term(
+        20,
+        4,
+        b"\x1b]1337;RemoteHost=me@box\x07\x1b]1337;CurrentDir=/home/me\x07",
+    );
+    assert_eq!(t.working_directory(), Some(&cwd(Some("box"), "/home/me")));
+    let t = term(20, 4, b"\x1b]1337;CurrentDir=relative\x07");
+    assert_eq!(t.working_directory(), None);
+}
+
+#[test]
+fn osc_1337_clear_scrollback() {
+    let t = term(10, 2, b"1\r\n2\r\n3\r\n4\x1b]1337;ClearScrollback\x07");
+    assert!(history(&t).is_empty());
+    assert_eq!(screen_str(&t), "3|4");
+}
+
+#[test]
+fn osc_1337_set_mark() {
+    let t = term(10, 4, b"a\r\nb\x1b]1337;SetMark\x07");
+    let flags: Vec<_> = t.grid().screen().map(|(_, r)| r.flags()).collect();
+    assert_eq!(flags[0], RowFlags::empty());
+    assert_eq!(flags[1], RowFlags::MARK);
+}
+
+#[test]
+fn osc_1337_focus_and_attention() {
+    assert_eq!(
+        events_of(b"\x1b]1337;StealFocus\x07"),
+        [TermEvent::StealFocus]
+    );
+    for (value, attention) in [
+        ("yes", Attention::Continuous),
+        ("once", Attention::Once),
+        ("no", Attention::Cancel),
+        ("fireworks", Attention::Fireworks),
+    ] {
+        let input = format!("\x1b]1337;RequestAttention={value}\x07");
+        assert_eq!(
+            events_of(input.as_bytes()),
+            [TermEvent::RequestAttention(attention)]
+        );
+    }
+    assert!(events_of(b"\x1b]1337;RequestAttention=bogus\x07").is_empty());
+    let events = events_of(b"\x1b]1337;RequestAttention=yes\x07\x1b]1337;RequestAttention=no\x07");
+    assert_eq!(
+        events,
+        [TermEvent::RequestAttention(Attention::Cancel)],
+        "the latest request wins"
+    );
+}
+
+#[test]
+fn osc_1337_copy() {
+    let input = format!("\x1b]1337;Copy=:{}\x07", base64_of(b"copied"));
+    assert_eq!(
+        events_of(input.as_bytes()),
+        [store(ClipboardKind::Clipboard, "copied")]
+    );
+}
+
+#[test]
+fn osc_1337_report_cell_size() {
+    let mut t = Terminal::new(
+        TermSize {
+            cols: 20,
+            rows: 4,
+            cell_width: 9,
+            cell_height: 18,
+        },
+        TermConfig::default(),
+    );
+    t.advance(b"\x1b]1337;ReportCellSize\x1b\\");
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(
+        replies(&events),
+        "\x1b]1337;ReportCellSize=18.0;9.0;1.0\x1b\\"
+    );
+    let mut t = Terminal::new(TermSize::new(20, 4), TermConfig::default());
+    t.advance(b"\x1b]1337;ReportCellSize\x07");
+    assert!(!t.has_events(), "size unknown");
+}
+
+#[test]
+fn osc_1337_files_are_accepted_and_dropped() {
+    let (t, events) = feed(
+        20,
+        4,
+        b"\x1b]1337;File=name=eC5wbmc=;inline=1:iVBORw0KGgo=\x07\
+          \x1b]1337;MultipartFile=inline=1\x07\x1b]1337;FilePart=iVBO\x07\x1b]1337;FileEnd\x07ok",
+    );
+    assert!(events.is_empty());
+    assert_eq!(screen_str(&t), "ok");
+}
+
+#[test]
+fn osc_1337_unknown_is_ignored() {
+    let (t, events) = feed(
+        20,
+        4,
+        b"\x1b]1337;Unknown=1\x07\x1b]1337;\x07\x1b]1337\x07ok",
+    );
+    assert!(events.is_empty());
+    assert_eq!(screen_str(&t), "ok");
 }
