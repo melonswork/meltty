@@ -231,8 +231,11 @@ fn close_hangs_up_the_child() {
 
 #[test]
 fn drop_stops_the_reader_while_output_is_pending() {
-    let mut s = sh("trap '' HUP; while :; do printf 'spam '; done");
+    // The child survives SIGHUP and only stops once its writes fail, which
+    // they do as soon as the master is closed.
+    let mut s = sh("trap '' HUP; while printf 'spam '; do :; done; exit 4");
     s.wait_for("spam");
     drop(s.pty.take());
     assert_eq!(s.join_reader(), ReadEnd::Closed);
+    assert_eq!(s.wait_exit(), ExitStatus::Exited(4));
 }

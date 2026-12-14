@@ -44,9 +44,16 @@ pub enum SpawnError {
 }
 
 /// State shared by the [`Pty`] handle, its reader, writer and the child
-/// waiter thread. The master descriptor closes when the last of them is gone.
+/// waiter thread.
+///
+/// The master descriptor is deliberately not part of it: only the handle,
+/// the reader and the writer hold it (as `Arc<OwnedFd>`), so it closes as
+/// soon as they are gone, while the waiter may live on. That matters on
+/// macOS, where an exiting session leader waits in the kernel until its
+/// pending terminal output has drained (`ttywait`): a master that stays
+/// open but is no longer read would keep the child from ever finishing its
+/// exit, and the waiter from ever reporting it.
 pub(crate) struct Shared {
-    pub(crate) master: OwnedFd,
     /// The child's pid, which is also its process group and session id.
     pub(crate) pid: libc::pid_t,
     pub(crate) state: Mutex<State>,
@@ -116,6 +123,7 @@ impl Shared {
 /// group, the reader and writer stop, and the master side is closed once
 /// they are gone. Dropping never blocks on the child.
 pub struct Pty {
+    master: Arc<OwnedFd>,
     shared: Arc<Shared>,
     writer: PtyWriter,
     writer_thread: Option<JoinHandle<()>>,
@@ -194,8 +202,8 @@ impl Pty {
         let pid = libc::pid_t::try_from(child.id()).expect("pid fits pid_t");
         drop(child);
 
+        let master = Arc::new(master);
         let shared = Arc::new(Shared {
-            master,
             pid,
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
@@ -218,10 +226,11 @@ impl Pty {
 
         let (writer, input) = writer::channel();
         let writer_thread = {
+            let master = Arc::clone(&master);
             let shared = Arc::clone(&shared);
             thread::Builder::new()
                 .name("meltty-pty-write".into())
-                .spawn(move || writer::write_loop(&shared, &input))
+                .spawn(move || writer::write_loop(&master, &shared, &input))
         };
         let writer_thread = match writer_thread {
             Ok(thread) => thread,
@@ -232,8 +241,9 @@ impl Pty {
             }
         };
 
-        let reader = PtyReader::new(Arc::clone(&shared));
+        let reader = PtyReader::new(Arc::clone(&master), Arc::clone(&shared));
         let pty = Pty {
+            master,
             shared,
             writer,
             writer_thread: Some(writer_thread),
@@ -268,7 +278,7 @@ impl Pty {
     /// Pass it to [`process_name`](crate::process_name) for tab titles and
     /// to [`process_cwd`](crate::process_cwd) for its working directory.
     pub fn foreground_pid(&self) -> Option<u32> {
-        sys::foreground_pgrp(&self.shared.master).and_then(|pgrp| u32::try_from(pgrp).ok())
+        sys::foreground_pgrp(&self.master).and_then(|pgrp| u32::try_from(pgrp).ok())
     }
 
     /// The shell's pid: the child itself, or, when the child is `login(1)`
@@ -323,12 +333,12 @@ impl Pty {
     /// `ws_ypixel` describe exactly the cell grid: image tools (kitty
     /// graphics, sixel, iTerm2 images) derive the cell size from them.
     pub fn resize(&self, size: PtySize) -> io::Result<()> {
-        sys::set_winsize(&self.shared.master, size)
+        sys::set_winsize(&self.master, size)
     }
 
     /// The terminal size as the kernel has it.
     pub fn size(&self) -> io::Result<PtySize> {
-        sys::get_winsize(&self.shared.master)
+        sys::get_winsize(&self.master)
     }
 
     /// The child's exit status, once it has exited and was reaped.

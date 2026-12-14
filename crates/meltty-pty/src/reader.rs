@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::io;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::Arc;
 
 use crate::pty::Shared;
@@ -24,7 +24,12 @@ pub enum ReadEnd {
 /// The output side of a [`Pty`](crate::Pty), returned by
 /// [`Pty::spawn`](crate::Pty::spawn). Meant to be moved to a dedicated
 /// thread and [run](PtyReader::run) there.
+///
+/// Dropping a reader without running it is fine; a reader that is never
+/// run nor dropped keeps the terminal open after the [`Pty`](crate::Pty)
+/// is closed.
 pub struct PtyReader {
+    master: Arc<OwnedFd>,
     shared: Arc<Shared>,
 }
 
@@ -37,8 +42,8 @@ impl fmt::Debug for PtyReader {
 }
 
 impl PtyReader {
-    pub(crate) fn new(shared: Arc<Shared>) -> Self {
-        Self { shared }
+    pub(crate) fn new(master: Arc<OwnedFd>, shared: Arc<Shared>) -> Self {
+        Self { master, shared }
     }
 
     /// Reads the child's output until end of file or until the
@@ -55,7 +60,9 @@ impl PtyReader {
     /// before the error has been delivered.
     pub fn run(self, mut on_output: impl FnMut(&[u8])) -> io::Result<ReadEnd> {
         let mut buf = vec![0; READ_BUFFER_SIZE];
-        let end = read_loop(&self.shared, &mut buf, &mut on_output);
+        let end = read_loop(&self.master, &self.shared, &mut buf, &mut on_output);
+        // Close the master (if the handle is gone) before reporting.
+        drop(self.master);
         self.shared.finish_output();
         end
     }
@@ -72,11 +79,12 @@ enum Drained {
 }
 
 fn read_loop(
+    master_fd: &OwnedFd,
     shared: &Shared,
     buf: &mut [u8],
     on_output: &mut impl FnMut(&[u8]),
 ) -> io::Result<ReadEnd> {
-    let master = shared.master.as_raw_fd();
+    let master = master_fd.as_raw_fd();
     let shutdown = shared.shutdown_rx.as_raw_fd();
     loop {
         let mut fds = [
@@ -97,7 +105,7 @@ fn read_loop(
             if filled == buf.len() {
                 break Ok(Drained::Full);
             }
-            match sys::read(&shared.master, &mut buf[filled..]) {
+            match sys::read(master_fd, &mut buf[filled..]) {
                 Ok(0) => break Ok(Drained::Eof),
                 Ok(n) => filled += n,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break Ok(Drained::WouldBlock),

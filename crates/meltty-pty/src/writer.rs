@@ -3,7 +3,7 @@
 
 use std::fmt;
 use std::io;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::pty::Shared;
@@ -51,12 +51,12 @@ pub(crate) fn channel() -> (PtyWriter, Receiver<Vec<u8>>) {
 
 /// The writer thread: writes every queued buffer to the master until the
 /// PTY is closed or the terminal hangs up.
-pub(crate) fn write_loop(shared: &Shared, rx: &Receiver<Vec<u8>>) {
+pub(crate) fn write_loop(master: &OwnedFd, shared: &Shared, rx: &Receiver<Vec<u8>>) {
     while let Ok(buf) = rx.recv() {
         if shared.is_closed() {
             return;
         }
-        match write_all(shared, &buf) {
+        match write_all(master, shared, &buf) {
             Ok(true) => {}
             Ok(false) => return,
             Err(err) => {
@@ -71,10 +71,10 @@ pub(crate) fn write_loop(shared: &Shared, rx: &Receiver<Vec<u8>>) {
 /// Writes all of `buf`, waiting for the master to become writable when the
 /// child's input queue is full. Returns `Ok(false)` if the PTY was closed
 /// meanwhile.
-fn write_all(shared: &Shared, mut buf: &[u8]) -> io::Result<bool> {
+fn write_all(master: &OwnedFd, shared: &Shared, mut buf: &[u8]) -> io::Result<bool> {
     let mut hangup = false;
     while !buf.is_empty() {
-        match sys::write(&shared.master, buf) {
+        match sys::write(master, buf) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(n) => {
                 buf = &buf[n..];
@@ -88,7 +88,7 @@ fn write_all(shared: &Shared, mut buf: &[u8]) -> io::Result<bool> {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 let mut fds = [
                     sys::pollfd(shared.shutdown_rx.as_raw_fd(), libc::POLLIN),
-                    sys::pollfd(shared.master.as_raw_fd(), libc::POLLOUT),
+                    sys::pollfd(master.as_raw_fd(), libc::POLLOUT),
                 ];
                 sys::poll(&mut fds, None)?;
                 if fds[0].revents != 0 {
