@@ -1,5 +1,6 @@
 //! Linux: process information through `/proc`.
 
+use std::ffi::{c_int, c_uint};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,40 @@ fn parse_stat_ppid(stat: &[u8]) -> Option<libc::pid_t> {
     let mut fields = rest.split_ascii_whitespace();
     let _state = fields.next()?;
     fields.next()?.parse().ok()
+}
+
+/// Marks every inherited descriptor above 2 close-on-exec in the forked
+/// child.
+pub(crate) struct FdSweep {
+    fallback_limit: c_int,
+}
+
+impl FdSweep {
+    /// Prepares a sweep (everything that needs memory happens here, in the
+    /// parent).
+    pub(crate) fn new() -> Self {
+        Self {
+            fallback_limit: super::sweep_limit(),
+        }
+    }
+
+    /// Runs in the child: `close_range(3, ~0, CLOSE_RANGE_CLOEXEC)` (Linux
+    /// 5.11+), else a sweep over the descriptor range. Async-signal-safe.
+    pub(crate) fn run(&mut self) {
+        // SAFETY: close_range only changes descriptor flags. The raw syscall
+        // avoids depending on glibc 2.34's wrapper.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_close_range,
+                3 as c_uint,
+                c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            )
+        };
+        if rc != 0 {
+            super::cloexec_range(self.fallback_limit);
+        }
+    }
 }
 
 #[cfg(test)]

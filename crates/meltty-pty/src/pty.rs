@@ -1,0 +1,283 @@
+//! The PTY handle: spawning, the child waiter and shutdown.
+
+use std::fmt;
+use std::io::{self, PipeReader, PipeWriter};
+use std::os::fd::OwnedFd;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use parking_lot::{Condvar, Mutex};
+
+use crate::reader::PtyReader;
+use crate::{ExitStatus, SpawnOptions, sys};
+
+/// How long the exit notification waits for the reader to deliver the
+/// child's last output, so that "process exited" is reported after it. Only
+/// matters when another process keeps the terminal open after the child
+/// exited (a background job), or when the reader is slow.
+const EXIT_OUTPUT_GRACE: Duration = Duration::from_millis(100);
+
+/// Why spawning a PTY failed.
+#[derive(Debug, thiserror::Error)]
+pub enum SpawnError {
+    /// No pseudo-terminal could be allocated.
+    #[error("cannot open a pseudo-terminal")]
+    OpenPty(#[source] io::Error),
+    /// The program could not be started (not found, not executable, …).
+    #[error("cannot start {command}")]
+    Spawn {
+        /// The command line, for messages.
+        command: String,
+        /// What went wrong.
+        #[source]
+        source: io::Error,
+    },
+    /// A helper thread could not be started.
+    #[error("cannot start a PTY thread")]
+    Thread(#[source] io::Error),
+}
+
+/// State shared by the [`Pty`] handle, its reader, writer and the child
+/// waiter thread. The master descriptor closes when the last of them is gone.
+pub(crate) struct Shared {
+    pub(crate) master: OwnedFd,
+    /// The child's pid, which is also its process group and session id.
+    pub(crate) pid: libc::pid_t,
+    pub(crate) state: Mutex<State>,
+    /// Notified whenever `state` changes.
+    pub(crate) changed: Condvar,
+    /// Read end of the shutdown pipe. It becomes readable (EOF) when the
+    /// write end is dropped by [`Shared::shut_down`], which wakes every
+    /// thread polling it.
+    pub(crate) shutdown_rx: PipeReader,
+    shutdown_tx: Mutex<Option<PipeWriter>>,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    /// Set once the child has been reaped. From then on its pid may be
+    /// reused by an unrelated process and must never be signalled again.
+    pub(crate) exit: Option<ExitStatus>,
+    /// The reader has delivered its last chunk (EOF, shutdown or error).
+    pub(crate) output_done: bool,
+    /// [`Shared::shut_down`] ran.
+    pub(crate) closed: bool,
+}
+
+impl Shared {
+    /// Whether the PTY has been shut down.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.state.lock().closed
+    }
+
+    /// Records that the reader delivered its last output.
+    pub(crate) fn finish_output(&self) {
+        self.state.lock().output_done = true;
+        self.changed.notify_all();
+    }
+
+    /// Hangs up: sends `SIGHUP` and `SIGCONT` to the child's process group
+    /// (like the kernel does when a terminal goes away) and wakes the IO
+    /// threads so they end. Idempotent.
+    fn shut_down(&self) {
+        let mut state = self.state.lock();
+        if state.closed {
+            return;
+        }
+        state.closed = true;
+        // Signal under the lock: while the child is not reaped its pid (and
+        // so its process group id) cannot be reused.
+        if state.exit.is_none() {
+            sys::signal_group(self.pid, libc::SIGHUP);
+            sys::signal_group(self.pid, libc::SIGCONT);
+        }
+        drop(state);
+        self.changed.notify_all();
+        // Dropping the write end makes the read end readable for every poller.
+        self.shutdown_tx.lock().take();
+    }
+}
+
+/// A child process running in a pseudo-terminal.
+///
+/// Created by [`Pty::spawn`], which also returns the [`PtyReader`] for the
+/// child's output. Behind the handle runs the child waiter thread, which
+/// reaps the child and reports its exit.
+///
+/// Dropping the handle (or [`Pty::close`]) hangs up the terminal like
+/// closing a terminal window does: `SIGHUP` goes to the child's process
+/// group, the reader stops, and the master side is closed once it is gone.
+/// Dropping never blocks on the child.
+pub struct Pty {
+    shared: Arc<Shared>,
+}
+
+impl fmt::Debug for Pty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pty")
+            .field("pid", &self.shared.pid)
+            .field("exit", &self.exit_status())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Pty {
+    /// Opens a PTY of `options.size` and starts the program described by
+    /// `options` in it, as the leader of a new session with the PTY as its
+    /// controlling terminal.
+    ///
+    /// `on_exit` is called once, on the waiter thread, with the child's
+    /// exit status after it ended and was reaped. It is delayed by up to
+    /// 100 ms until the reader has delivered the last output, so a
+    /// "process exited" message comes after the child's final words. It is
+    /// called even if the [`Pty`] was dropped in the meantime (the child is
+    /// then usually killed by `SIGHUP`).
+    ///
+    /// The returned [`PtyReader`] must be run (on a thread of the caller's
+    /// choice) to receive the child's output; until it is, the child blocks
+    /// once the kernel's PTY buffer is full.
+    pub fn spawn(
+        options: &SpawnOptions,
+        on_exit: impl FnOnce(ExitStatus) + Send + 'static,
+    ) -> Result<(Pty, PtyReader), SpawnError> {
+        let command = options.command_line();
+        let cwd = options.working_directory();
+        let env = options.environment_from(std::env::vars_os(), &cwd);
+        log::debug!("spawning {command} in {}", cwd.display());
+
+        let (master, slave) = sys::open_pty(options.size).map_err(SpawnError::OpenPty)?;
+        let (shutdown_rx, shutdown_tx) = io::pipe().map_err(SpawnError::OpenPty)?;
+
+        let mut cmd = Command::new(&command.program);
+        cmd.args(&command.args)
+            .env_clear()
+            .envs(env)
+            .current_dir(&cwd);
+        if let Some(arg0) = &command.arg0 {
+            cmd.arg0(arg0);
+        }
+        let stdio = || slave.try_clone().map(Stdio::from);
+        cmd.stdin(stdio().map_err(SpawnError::OpenPty)?)
+            .stdout(stdio().map_err(SpawnError::OpenPty)?)
+            .stderr(stdio().map_err(SpawnError::OpenPty)?);
+        let mut sweep = sys::FdSweep::new();
+        // SAFETY: `child_setup` only calls async-signal-safe functions and
+        // does not allocate (the sweep's buffer was allocated above).
+        unsafe {
+            cmd.pre_exec(move || sys::child_setup(&mut sweep));
+        }
+        let child = cmd.spawn().map_err(|source| SpawnError::Spawn {
+            command: command.to_string(),
+            source,
+        })?;
+        // The parent must not keep the slave open, or reading the master
+        // would never report EOF after the child is gone.
+        drop(cmd);
+        drop(slave);
+        // `Child` neither kills nor reaps on drop; the waiter thread reaps.
+        let pid = libc::pid_t::try_from(child.id()).expect("pid fits pid_t");
+        drop(child);
+
+        let shared = Arc::new(Shared {
+            master,
+            pid,
+            state: Mutex::new(State::default()),
+            changed: Condvar::new(),
+            shutdown_rx,
+            shutdown_tx: Mutex::new(Some(shutdown_tx)),
+        });
+
+        let waiter = {
+            let shared = Arc::clone(&shared);
+            thread::Builder::new()
+                .name("meltty-pty-wait".into())
+                .spawn(move || wait_for_child(&shared, on_exit))
+        };
+        if let Err(err) = waiter {
+            // Nothing would ever reap the child: kill and reap it here.
+            sys::signal_group(pid, libc::SIGKILL);
+            let _ = sys::reap(pid);
+            return Err(SpawnError::Thread(err));
+        }
+
+        let reader = PtyReader::new(Arc::clone(&shared));
+        Ok((Pty { shared }, reader))
+    }
+
+    /// The pid of the spawned process (on macOS `login`, see
+    /// [`SpawnOptions::command_line`]). It is also the id of the child's
+    /// session and process group.
+    pub fn child_pid(&self) -> u32 {
+        u32::try_from(self.shared.pid).expect("pids are positive")
+    }
+
+    /// The child's exit status, once it has exited and was reaped.
+    pub fn exit_status(&self) -> Option<ExitStatus> {
+        self.shared.state.lock().exit
+    }
+
+    /// Waits up to `timeout` for the child to exit. Returns its status, or
+    /// `None` if it is still running.
+    pub fn wait_exit(&self, timeout: Duration) -> Option<ExitStatus> {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.shared.state.lock();
+        while state.exit.is_none() {
+            if self
+                .shared
+                .changed
+                .wait_until(&mut state, deadline)
+                .timed_out()
+            {
+                break;
+            }
+        }
+        state.exit
+    }
+
+    /// Hangs up the terminal, see the type documentation. Equivalent to
+    /// dropping the handle.
+    pub fn close(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        self.shared.shut_down();
+    }
+}
+
+/// The child waiter thread: blocks until the child exits, reaps it, waits
+/// briefly for the reader to drain the last output and reports the exit.
+fn wait_for_child(shared: &Shared, on_exit: impl FnOnce(ExitStatus)) {
+    let waited = sys::wait_until_exited(shared.pid);
+    let status = {
+        let mut state = shared.state.lock();
+        let status = match waited.and_then(|()| sys::reap(shared.pid)) {
+            Ok(status) => status,
+            Err(err) => {
+                // ECHILD: someone else reaped it (SIGCHLD ignored, or a
+                // `waitpid(-1)` elsewhere in the process).
+                log::warn!("cannot collect exit status of pid {}: {err}", shared.pid);
+                ExitStatus::Unknown
+            }
+        };
+        state.exit = Some(status);
+        status
+    };
+    shared.changed.notify_all();
+    log::debug!("pid {} {status}", shared.pid);
+
+    let deadline = Instant::now() + EXIT_OUTPUT_GRACE;
+    let mut state = shared.state.lock();
+    while !state.output_done {
+        if shared.changed.wait_until(&mut state, deadline).timed_out() {
+            break;
+        }
+    }
+    drop(state);
+    on_exit(status);
+}

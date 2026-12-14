@@ -1,11 +1,16 @@
 //! Platform specific code. Everything that differs between macOS and Linux
 //! lives in the `macos` / `linux` modules; generic Unix code stays here.
 
-use std::ffi::{CStr, OsStr, OsString, c_char};
+use std::ffi::{CStr, OsStr, OsString, c_char, c_int};
+use std::io;
 use std::mem::MaybeUninit;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::{ExitStatus, PtySize};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -84,4 +89,221 @@ pub(crate) fn is_executable(path: &Path) -> bool {
         && path
             .metadata()
             .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Turns a `-1` return value into the current `errno`.
+fn check(rc: c_int) -> io::Result<c_int> {
+    if rc == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(rc)
+    }
+}
+
+fn to_winsize(size: PtySize) -> libc::winsize {
+    libc::winsize {
+        ws_row: size.rows,
+        ws_col: size.cols,
+        ws_xpixel: size.pixel_width,
+        ws_ypixel: size.pixel_height,
+    }
+}
+
+/// Opens a PTY pair of the given size. Both descriptors are close-on-exec,
+/// the master is non-blocking and the slave has `IUTF8` set so the kernel
+/// line editor erases whole UTF-8 characters.
+pub(crate) fn open_pty(size: PtySize) -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut master: c_int = -1;
+    let mut slave: c_int = -1;
+    let mut winsize = to_winsize(size);
+    // SAFETY: the out pointers are valid; a null name and termios ask for
+    // the defaults; `winsize` is a valid struct for the initial size, only
+    // read (macOS declares the pointer `*mut`, Linux `*const`).
+    check(unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &raw mut winsize,
+        )
+    })?;
+    // SAFETY: openpty succeeded and returned two new descriptors we own.
+    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    set_cloexec(master.as_raw_fd())?;
+    set_cloexec(slave.as_raw_fd())?;
+    set_nonblocking(&master)?;
+    enable_iutf8(&slave)?;
+    Ok((master, slave))
+}
+
+fn set_cloexec(fd: RawFd) -> io::Result<()> {
+    // SAFETY: fcntl on a descriptor we own; F_SETFD takes an int flag.
+    check(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) }).map(drop)
+}
+
+fn set_nonblocking(fd: &OwnedFd) -> io::Result<()> {
+    // SAFETY: fcntl on a descriptor we own.
+    let flags = check(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) })?;
+    // SAFETY: as above; F_SETFL takes an int flag set.
+    check(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) }).map(drop)
+}
+
+fn enable_iutf8(fd: &OwnedFd) -> io::Result<()> {
+    let mut termios = MaybeUninit::<libc::termios>::zeroed();
+    // SAFETY: `termios` is valid for writes; `fd` is a terminal we own.
+    check(unsafe { libc::tcgetattr(fd.as_raw_fd(), termios.as_mut_ptr()) })?;
+    // SAFETY: tcgetattr succeeded and initialized the struct.
+    let mut termios = unsafe { termios.assume_init() };
+    termios.c_iflag |= libc::IUTF8;
+    // SAFETY: `termios` is a valid, initialized struct.
+    check(unsafe { libc::tcsetattr(fd.as_raw_fd(), libc::TCSANOW, &termios) }).map(drop)
+}
+
+/// Sends `signal` to process group `pgrp`, ignoring errors (the group may
+/// be gone already).
+pub(crate) fn signal_group(pgrp: libc::pid_t, signal: c_int) {
+    if pgrp > 0 {
+        // SAFETY: killpg has no memory safety preconditions.
+        unsafe { libc::killpg(pgrp, signal) };
+    }
+}
+
+pub(crate) fn pollfd(fd: RawFd, events: libc::c_short) -> libc::pollfd {
+    libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    }
+}
+
+/// `poll(2)` that retries on `EINTR`. `None` waits forever. Returns the
+/// number of ready descriptors (0 on timeout).
+pub(crate) fn poll(fds: &mut [libc::pollfd], timeout: Option<Duration>) -> io::Result<usize> {
+    let timeout_ms = timeout.map_or(-1, |t| {
+        // Round up so short timeouts do not become busy loops.
+        c_int::try_from(t.as_micros().div_ceil(1000)).unwrap_or(c_int::MAX)
+    });
+    let nfds = libc::nfds_t::try_from(fds.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+    loop {
+        // SAFETY: `fds` is a valid, writable slice of `nfds` pollfds.
+        match check(unsafe { libc::poll(fds.as_mut_ptr(), nfds, timeout_ms) }) {
+            Ok(n) => return Ok(usize::try_from(n).unwrap_or(0)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// `read(2)` into `buf`.
+pub(crate) fn read(fd: &OwnedFd, buf: &mut [u8]) -> io::Result<usize> {
+    // SAFETY: `buf` is valid for writes of `buf.len()` bytes.
+    let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+    usize::try_from(n).map_err(|_| io::Error::last_os_error())
+}
+
+/// Blocks until child `pid` has exited *without reaping it*
+/// (`waitid(WEXITED | WNOWAIT)`): the pid stays reserved as a zombie, so it
+/// can still be signalled safely until [`reap`] is called.
+pub(crate) fn wait_until_exited(pid: libc::pid_t) -> io::Result<()> {
+    let id = libc::id_t::try_from(pid).map_err(|_| io::ErrorKind::InvalidInput)?;
+    loop {
+        let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
+        // SAFETY: `info` is valid for writes of a siginfo_t.
+        match check(unsafe {
+            libc::waitid(
+                libc::P_PID,
+                id,
+                info.as_mut_ptr(),
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        }) {
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Reaps exited child `pid` and returns its status.
+pub(crate) fn reap(pid: libc::pid_t) -> io::Result<ExitStatus> {
+    loop {
+        let mut status: c_int = 0;
+        // SAFETY: `status` is valid for writes.
+        match check(unsafe { libc::waitpid(pid, &mut status, 0) }) {
+            Ok(_) => return Ok(ExitStatus::from_raw(status)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Signals whose disposition is reset to the default in the child: ignored
+/// signals survive `exec`, and a shell started with `SIGINT` or `SIGHUP`
+/// ignored misbehaves badly.
+const RESET_SIGNALS: [c_int; 12] = [
+    libc::SIGCHLD,
+    libc::SIGHUP,
+    libc::SIGINT,
+    libc::SIGQUIT,
+    libc::SIGTERM,
+    libc::SIGALRM,
+    libc::SIGPIPE,
+    libc::SIGTSTP,
+    libc::SIGTTIN,
+    libc::SIGTTOU,
+    libc::SIGUSR1,
+    libc::SIGUSR2,
+];
+
+/// Runs in the forked child just before `exec` (stdio already points at the
+/// slave). Makes the child a session leader with the PTY as its controlling
+/// terminal, resets signal state and marks every inherited descriptor above
+/// 2 close-on-exec.
+///
+/// Only async-signal-safe functions may be called here: the parent is
+/// multithreaded, so another thread may have held the allocator lock at
+/// `fork` time.
+pub(crate) fn child_setup(sweep: &mut FdSweep) -> io::Result<()> {
+    // SAFETY: setsid has no preconditions.
+    check(unsafe { libc::setsid() })?;
+    // SAFETY: fd 0 is the PTY slave; TIOCSCTTY takes an int argument.
+    check(unsafe { libc::ioctl(0, libc::TIOCSCTTY as _, 0) })?;
+    for signal in RESET_SIGNALS {
+        // SAFETY: restoring the default disposition is always valid.
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
+    let mut set = MaybeUninit::<libc::sigset_t>::zeroed();
+    // SAFETY: `set` is valid for writes; sigemptyset initializes it, then
+    // pthread_sigmask reads it.
+    unsafe {
+        libc::sigemptyset(set.as_mut_ptr());
+        libc::pthread_sigmask(libc::SIG_SETMASK, set.as_ptr(), std::ptr::null_mut());
+    }
+    sweep.run();
+    Ok(())
+}
+
+/// Marks descriptors `3..limit` close-on-exec one by one. Used when the
+/// platform cannot list open descriptors. Async-signal-safe.
+fn cloexec_range(limit: c_int) {
+    for fd in 3..limit {
+        // SAFETY: fcntl on an arbitrary number is harmless (EBADF if closed).
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+}
+
+/// The descriptor limit to sweep when open descriptors cannot be listed:
+/// the soft `RLIMIT_NOFILE`, capped so a huge limit does not make every
+/// spawn slow.
+fn sweep_limit() -> c_int {
+    const CAP: c_int = 1 << 16;
+    let mut limit = MaybeUninit::<libc::rlimit>::zeroed();
+    // SAFETY: `limit` is valid for writes.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 {
+        return CAP;
+    }
+    // SAFETY: getrlimit succeeded and filled the struct.
+    let soft = unsafe { limit.assume_init() }.rlim_cur;
+    c_int::try_from(soft).map_or(CAP, |soft| soft.min(CAP))
 }

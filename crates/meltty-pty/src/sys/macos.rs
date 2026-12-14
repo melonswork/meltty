@@ -102,3 +102,71 @@ pub(crate) fn parent_pid(pid: libc::pid_t) -> Option<libc::pid_t> {
     let info: libc::proc_bsdshortinfo = pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO)?;
     libc::pid_t::try_from(info.pbsi_ppid).ok()
 }
+
+/// Marks every inherited descriptor above 2 close-on-exec in the forked
+/// child. The descriptor list buffer is allocated in the parent, because
+/// the child may not allocate.
+pub(crate) struct FdSweep {
+    fds: Vec<libc::proc_fdinfo>,
+    fallback_limit: c_int,
+}
+
+impl FdSweep {
+    /// Prepares a sweep, sized for the descriptors open right now plus
+    /// headroom for those other threads open before the `fork`.
+    pub(crate) fn new() -> Self {
+        // SAFETY: getpid has no preconditions.
+        let pid = unsafe { libc::getpid() };
+        // SAFETY: a null buffer asks for the size the list needs.
+        let needed =
+            unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        let count = usize::try_from(needed).unwrap_or(0) / size_of::<libc::proc_fdinfo>();
+        let empty = libc::proc_fdinfo {
+            proc_fd: -1,
+            proc_fdtype: 0,
+        };
+        Self {
+            fds: vec![empty; count * 2 + 64],
+            fallback_limit: super::sweep_limit(),
+        }
+    }
+
+    /// Runs in the child: lists the open descriptors (`proc_pidinfo` is a
+    /// plain system call, async-signal-safe) and marks them close-on-exec.
+    /// Falls back to sweeping the whole descriptor range if the list does
+    /// not fit the buffer.
+    pub(crate) fn run(&mut self) {
+        let Ok(size) = c_int::try_from(self.fds.len() * size_of::<libc::proc_fdinfo>()) else {
+            super::cloexec_range(self.fallback_limit);
+            return;
+        };
+        // SAFETY: getpid has no preconditions.
+        let pid = unsafe { libc::getpid() };
+        // SAFETY: the buffer is valid for writes of `size` bytes.
+        let written = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDLISTFDS,
+                0,
+                self.fds.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        let Ok(written @ 1..) = usize::try_from(written) else {
+            super::cloexec_range(self.fallback_limit);
+            return;
+        };
+        // A completely full buffer may have been truncated.
+        if written >= self.fds.len() * size_of::<libc::proc_fdinfo>() {
+            super::cloexec_range(self.fallback_limit);
+            return;
+        }
+        let count = written / size_of::<libc::proc_fdinfo>();
+        for info in &self.fds[..count] {
+            if info.proc_fd > 2 {
+                // SAFETY: fcntl on a listed descriptor; harmless if closed.
+                unsafe { libc::fcntl(info.proc_fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+            }
+        }
+    }
+}

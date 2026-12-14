@@ -1,5 +1,6 @@
 //! Other Unix systems: process information is not available.
 
+use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 
 use crate::options::CommandLine;
@@ -19,4 +20,24 @@ pub(crate) fn process_name(_pid: libc::pid_t) -> Option<String> {
 
 pub(crate) fn parent_pid(_pid: libc::pid_t) -> Option<libc::pid_t> {
     None
+}
+
+/// Marks every inherited descriptor above 2 close-on-exec in the forked
+/// child, by sweeping the whole descriptor range.
+pub(crate) struct FdSweep {
+    limit: c_int,
+}
+
+impl FdSweep {
+    /// Prepares a sweep.
+    pub(crate) fn new() -> Self {
+        Self {
+            limit: super::sweep_limit(),
+        }
+    }
+
+    /// Runs in the child. Async-signal-safe.
+    pub(crate) fn run(&mut self) {
+        super::cloexec_range(self.limit);
+    }
 }
