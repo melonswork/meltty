@@ -130,6 +130,19 @@ impl<P: Copy + Eq> Node<P> {
         }
     }
 
+    /// Exchanges the leaves `a` and `b`.
+    pub fn swap_leaves(&mut self, a: P, b: P) {
+        match self {
+            Node::Leaf(pane) if *pane == a => *pane = b,
+            Node::Leaf(pane) if *pane == b => *pane = a,
+            Node::Leaf(_) => {}
+            Node::Split(split) => {
+                split.first.swap_leaves(a, b);
+                split.second.swap_leaves(a, b);
+            }
+        }
+    }
+
     /// Removes the leaf `pane`, replacing its parent split with the
     /// sibling. Returns whether it was found. Must not be called on a
     /// lone leaf (the tree cannot become empty).
@@ -247,6 +260,15 @@ mod tests {
         assert!((ratio(&mut tree, 0) - 1.0 / 3.0).abs() < 1e-12);
         assert!((ratio(&mut tree, 1) - 0.5).abs() < 1e-12);
         assert!((ratio(&mut tree, 2) - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn swap_leaves_exchanges_positions() {
+        let mut tree = sample();
+        tree.swap_leaves(1, 3);
+        assert_eq!(leaves(&tree), [3, 2, 1]);
+        tree.swap_leaves(2, 9);
+        assert_eq!(leaves(&tree), [3, 9, 1]);
     }
 
     #[test]

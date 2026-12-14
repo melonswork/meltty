@@ -176,6 +176,30 @@ impl<P: Copy + Eq> Tab<P> {
         Ok(())
     }
 
+    /// Exchanges the places of panes `a` and `b`; each takes over the
+    /// other's tile. The focus stays on the same pane (so it moves with it)
+    /// and the tab is unzoomed.
+    pub fn swap(&mut self, a: P, b: P) -> Result<(), MuxError> {
+        if !self.contains(a) || !self.contains(b) {
+            return Err(MuxError::NoSuchPane);
+        }
+        if a != b {
+            self.root.swap_leaves(a, b);
+            self.zoomed = false;
+        }
+        Ok(())
+    }
+
+    /// Swaps the focused pane with its neighbour in `direction` (see
+    /// [`Tab::neighbor`]), which keeps the focus. Returns the neighbour, or
+    /// `None` (changing nothing) if there is none.
+    pub fn swap_direction(&mut self, direction: Direction, params: &LayoutParams) -> Option<P> {
+        let focused = self.focused();
+        let other = self.neighbor(focused, direction, params)?;
+        self.swap(focused, other).ok()?;
+        Some(other)
+    }
+
     /// The zoomed pane (always the focused one), if the tab is zoomed.
     pub fn zoomed(&self) -> Option<P> {
         self.zoomed.then(|| self.focused())
@@ -466,5 +490,36 @@ mod tests {
         assert_eq!(tab.begin_drag(Point::new(150, 50), 2, &p), None);
         tab.unzoom();
         assert_eq!(rect(&tab, 3, &p), Rect::new(101, 51, 100, 50));
+    }
+
+    #[test]
+    fn swap_exchanges_tiles() {
+        let p = params(201, 101);
+        let mut tab = three();
+        let before = tab.layout(&p);
+        tab.swap(1, 3).unwrap();
+        assert_eq!(tab.panes(), [3, 2, 1]);
+        assert_eq!(rect(&tab, 3, &p), before.pane(1).unwrap().rect);
+        assert_eq!(rect(&tab, 1, &p), before.pane(3).unwrap().rect);
+        assert_eq!(tab.focused(), 3);
+        tab.swap(2, 2).unwrap();
+        assert_eq!(tab.panes(), [3, 2, 1]);
+        assert_eq!(tab.swap(2, 9), Err(MuxError::NoSuchPane));
+        assert_eq!(tab.swap(9, 2), Err(MuxError::NoSuchPane));
+        assert_eq!(tab.panes(), [3, 2, 1]);
+    }
+
+    #[test]
+    fn swap_direction_moves_the_focused_pane() {
+        let p = params(201, 101);
+        let mut tab = three();
+        tab.toggle_zoom();
+        assert_eq!(tab.swap_direction(Direction::Left, &p), Some(1));
+        assert_eq!(tab.panes(), [3, 2, 1]);
+        assert_eq!(tab.focused(), 3);
+        assert_eq!(tab.zoomed(), None);
+        assert_eq!(rect(&tab, 3, &p), Rect::new(0, 0, 100, 101));
+        assert_eq!(tab.swap_direction(Direction::Left, &p), None);
+        assert_eq!(tab.panes(), [3, 2, 1]);
     }
 }
