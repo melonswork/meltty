@@ -98,7 +98,8 @@ main thread ── winit event loop (App)
   lines ever scrolled off + row) so images, marks, selections and search hits
   can be anchored to text and survive scrolling.
 - Cells are small (target ≤ 24 bytes) and rare data lives in an optional
-  boxed extra: grapheme cluster tail (combining marks, ZWJ sequences, VS16),
+  copy-on-write extra (`Option<Arc<CellExtra>>`, so one pen can be stamped onto
+  many cells without allocating): grapheme cluster tail (combining marks, ZWJ sequences, VS16),
   underline style and colour, hyperlink id, kitty unicode-placeholder data and
   text-sizing multicell data.
 - Reflow on resize (wrapped lines rejoin and rewrap), like kitty and iTerm2.
