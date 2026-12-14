@@ -47,5 +47,5 @@ description = "Checks that run before every commit"
 depends = ["check"]
 
 [tasks.bench]
-description = "Throughput benchmark of the VT parser and terminal core"
-run = "cargo bench -p meltty-term"
+description = "Benchmarks: terminal core throughput and renderer frame encoding"
+run = "cargo bench -p meltty-term -p meltty-render"
