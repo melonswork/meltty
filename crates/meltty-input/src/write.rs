@@ -29,6 +29,16 @@ pub(crate) fn decimal(out: &mut Vec<u8>, mut n: u32) {
     out.extend_from_slice(&buf[i..]);
 }
 
+/// Number of decimal digits in `n`.
+pub(crate) fn decimal_len(mut n: u32) -> usize {
+    let mut len = 1;
+    while n >= 10 {
+        n /= 10;
+        len += 1;
+    }
+    len
+}
+
 /// Append `c` as UTF-8.
 pub(crate) fn utf8(out: &mut Vec<u8>, c: char) {
     let mut buf = [0u8; 4];
@@ -50,6 +60,7 @@ mod tests {
             let mut out = Vec::new();
             decimal(&mut out, n);
             assert_eq!(out, n.to_string().into_bytes());
+            assert_eq!(decimal_len(n), out.len());
         }
     }
 

@@ -15,7 +15,7 @@
 //!   configured to act as Alt, clear `ALT` before encoding: the character
 //!   Option composed is in `text` and is then sent as is.
 //! - Dead-key presses and IME composition must not be encoded; send the
-//!   committed text instead.
+//!   committed text with [`encode_text`] instead.
 //! - For modifier keys (Shift, Control, …) `mods` is the modifier state
 //!   *after* the event. The encoder sets the key's own bit on press and
 //!   repeat; on release the caller must already have cleared it (unless the
@@ -34,10 +34,10 @@
 //!   produces (Shift applied): `@`–`~` and space map to `c & 0x1f`
 //!   (so `ctrl+space`, `ctrl+@` and ``ctrl+` `` send NUL, `ctrl+[` ESC,
 //!   `ctrl+\` FS, `ctrl+]` GS, `ctrl+^`/`ctrl+~` RS, `ctrl+_` US), the digits
-//!   `2`–`8` map to NUL, ESC, FS, GS, RS, US, DEL, and `ctrl+/` sends US.
-//!   Other characters are sent unchanged (`ctrl+1` sends `1`). Non-ASCII
-//!   keys use the US-layout key at the same position (`base_layout`), so
-//!   `ctrl+с` on a Cyrillic layout sends ETX.
+//!   `2`–`8` map to NUL, ESC, FS, GS, RS, US, DEL, `ctrl+/` sends US and
+//!   (an xterm addition) `ctrl+?` DEL. Other characters are sent unchanged
+//!   (`ctrl+1` sends `1`). Non-ASCII keys use the US-layout key at the same
+//!   position (`base_layout`), so `ctrl+с` on a Cyrillic layout sends ETX.
 //! - Alt prefixes ESC when `alt_sends_escape` is set, and is ignored
 //!   otherwise.
 //! - Super, Hyper and Meta have no legacy encoding: such character keys and
@@ -76,16 +76,48 @@
 //!   adds the ESC prefix instead); when other modifiers do, Alt is still
 //!   included in `m`. Super, Hyper and Meta are encoded too.
 //!
+//! # Kitty keyboard protocol
+//!
+//! When the kitty flags include disambiguate (1), report event types (2) or
+//! report all keys (8), keys are encoded as the kitty keyboard protocol
+//! specifies, with every combination of the five flags, matching kitty's
+//! own encoder and the test vectors of its spec:
+//!
+//! - Text producing keys send their text, unless all keys are reported.
+//!   With report associated text (16, only meaningful with 8) the text is
+//!   embedded, cut short at a code point so a sequence stays within 128
+//!   bytes.
+//! - Enter, Tab and Backspace without modifiers (lock states aside) keep
+//!   their legacy bytes and have no release events unless all keys are
+//!   reported.
+//! - Keypad keys get their own key numbers with disambiguate or report all
+//!   keys, and act as the main keyboard keys otherwise.
+//! - Modifier and lock keys are only reported with report all keys.
+//! - Caps Lock and Num Lock are included in the modifiers, as the protocol
+//!   requires; `modify_other_keys`, `app_cursor` and `app_keypad` are
+//!   ignored.
+//! - Report alternate keys (4) adds the shifted key (when Shift is held) and
+//!   the `base_layout` key to `CSI u` sequences.
+//! - With report event types alone, presses of modified character keys use
+//!   the spec's legacy algorithm (`ctrl+a` sends `^A`; combinations it does
+//!   not cover, like `ctrl+shift+a`, use `CSI u`), and Escape presses send
+//!   ESC. Kitty also sends ESC for Escape releases; meltty sends
+//!   `CSI 27;1:3u` so that a release is never mistaken for a press.
+//!
+//! Flags 4 and 16 without 1, 2 or 8 do not change the encoding, so the
+//! legacy rules apply.
+//!
 //! [`KeyLocation::Numpad`]: crate::KeyLocation::Numpad
 //! [`Key::Char`]: crate::Key::Char
 //! [`Key::Named`]: crate::Key::Named
 //! [`NamedKey::Enter`]: crate::NamedKey::Enter
 
+mod kitty;
 mod legacy;
 
 use crate::key::{Key, KeyEvent, KeyLocation, NamedKey};
-use crate::modes::KeyboardModes;
-use crate::write::is_control;
+use crate::modes::{KeyboardModes, KittyKeyboardFlags};
+use crate::write::{is_control, utf8};
 
 /// Append the bytes for `event` to `out`.
 ///
@@ -94,7 +126,34 @@ use crate::write::is_control;
 pub fn encode_key(event: &KeyEvent, modes: &KeyboardModes, out: &mut Vec<u8>) -> bool {
     let start = out.len();
     if let Some(kind) = Kind::of(event) {
-        legacy::encode(event, kind, modes, out);
+        if kitty::active(modes.kitty) {
+            kitty::encode(event, kind, modes, out);
+        } else {
+            legacy::encode(event, kind, modes, out);
+        }
+    }
+    out.len() > start
+}
+
+/// Append committed text that has no key event of its own (IME commits,
+/// dictation, the character viewer) to `out`.
+///
+/// The text is sent as UTF-8, except with the kitty flags report all keys
+/// and report associated text, where it is sent as text-only events
+/// (`CSI 0 ; ; code:code… u`, split so each sequence stays within 128
+/// bytes). Control characters are dropped: committed text never contains
+/// them, and dropping them keeps a misbehaving input method from injecting
+/// escape sequences. Returns whether anything was appended.
+pub fn encode_text(text: &str, modes: &KeyboardModes, out: &mut Vec<u8>) -> bool {
+    let start = out.len();
+    let embed = KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+        | KittyKeyboardFlags::REPORT_ASSOCIATED_TEXT;
+    if modes.kitty.contains(embed) {
+        kitty::text_event(text, out);
+    } else {
+        for c in text.chars().filter(|&c| !is_control(c)) {
+            utf8(out, c);
+        }
     }
     out.len() > start
 }
@@ -358,7 +417,7 @@ pub(crate) mod test_util {
 
     use crate::key::{Key, KeyEvent, KeyLocation, KeyState, Modifiers, NamedKey};
     use crate::keyboard::us_shifted;
-    use crate::modes::KeyboardModes;
+    use crate::modes::{KeyboardModes, KittyKeyboardFlags};
 
     /// A key event builder.
     #[derive(Debug, Clone)]
@@ -451,6 +510,14 @@ pub(crate) mod test_util {
     /// Default legacy modes.
     pub(crate) fn legacy() -> KeyboardModes {
         KeyboardModes::default()
+    }
+
+    /// Modes with the given kitty flags.
+    pub(crate) fn kitty(bits: u8) -> KeyboardModes {
+        KeyboardModes {
+            kitty: KittyKeyboardFlags::from_bits_truncate(bits),
+            ..KeyboardModes::default()
+        }
     }
 
     /// Escape bytes for readable assertion failures.

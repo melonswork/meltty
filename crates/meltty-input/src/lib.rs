@@ -3,7 +3,8 @@
 //! - [`key`]: the platform-independent key event model and keybinding
 //!   combos (`"cmd+shift+d"`), shared by config and the binary.
 //! - [`modes`]: terminal mode state the encoders consume.
-//! - [`keyboard`]: key events → bytes for the PTY ([`encode_key`]).
+//! - [`keyboard`]: key events and committed text → bytes for the PTY
+//!   ([`encode_key`], [`encode_text`]), legacy xterm and kitty protocol.
 //!
 //! All encoders append to a caller-provided `Vec<u8>` and never allocate
 //! otherwise, so one buffer can be reused for every event.
@@ -16,5 +17,5 @@ pub mod modes;
 mod write;
 
 pub use key::{Key, KeyCombo, KeyComboError, KeyEvent, KeyLocation, KeyState, Modifiers, NamedKey};
-pub use keyboard::encode_key;
+pub use keyboard::{encode_key, encode_text};
 pub use modes::{KeyboardModes, KittyKeyboardFlags, MouseEncoding, MouseModes, MouseProtocol};
