@@ -1,10 +1,12 @@
-//! Glyphs drawn in code instead of taken from a font: box drawing (and
-//! later blocks, mosaics, braille and powerline symbols).
+//! Glyphs drawn in code instead of taken from a font: box drawing, block
+//! elements and legacy computing mosaics (and later braille and powerline
+//! symbols).
 //!
 //! Fonts draw these with their own idea of the cell, so lines leave gaps
 //! or overlap between cells, and many fonts lack them. Drawn here they
 //! fill the cell exactly at any size, so lines and blocks join seamlessly.
 
+mod blocks;
 mod boxes;
 
 use swash::zeno::{Command, Mask, Stroke};
@@ -21,7 +23,8 @@ pub(crate) fn is_builtin(ch: char) -> bool {
 pub(crate) fn index(ch: char) -> Option<u32> {
     let c = ch as u32;
     match c {
-        0x2500..=0x257F => Some(c - 0x2500),
+        0x2500..=0x259F => Some(c - 0x2500),
+        0x1FB00..=0x1FBFF if blocks::covers(c) => Some(0x100 + c - 0x1FB00),
         _ => None,
     }
 }
@@ -36,7 +39,7 @@ pub(crate) fn draw(ch: char, m: &CellMetrics, cells: u8) -> Option<GlyphBitmap> 
     }
     let drawn = match ch as u32 {
         0x2500..=0x257F => boxes::draw(ch, &mut canvas, m.box_thickness.max(1)),
-        _ => false,
+        _ => blocks::draw(ch, &mut canvas),
     };
     (drawn && canvas.data.iter().any(|&a| a != 0)).then(|| canvas.into_bitmap(m.baseline))
 }
