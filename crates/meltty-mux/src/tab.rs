@@ -53,6 +53,10 @@ pub enum Closed<P> {
 /// fills the whole tab while the other panes are hidden but stay alive.
 /// Splitting, closing the zoomed pane and moving the focus to another pane
 /// end the zoom.
+///
+/// Keyboard input can be broadcast to every pane of the tab (iTerm2's
+/// "broadcast input to all panes in current tab"), see
+/// [`Tab::input_panes`].
 #[derive(Clone, Debug)]
 pub struct Tab<P> {
     id: TabId,
@@ -62,6 +66,8 @@ pub struct Tab<P> {
     next_split: u32,
     /// The focused pane is zoomed. Never set while there is a single pane.
     zoomed: bool,
+    /// Keyboard input goes to every pane.
+    broadcast: bool,
 }
 
 impl<P: Copy + Eq> Tab<P> {
@@ -73,6 +79,7 @@ impl<P: Copy + Eq> Tab<P> {
             history: vec![pane],
             next_split: 0,
             zoomed: false,
+            broadcast: false,
         }
     }
 
@@ -237,6 +244,30 @@ impl<P: Copy + Eq> Tab<P> {
     /// Ends the zoom, if any.
     pub fn unzoom(&mut self) {
         self.zoomed = false;
+    }
+
+    /// Whether keyboard input is broadcast to every pane.
+    pub fn is_broadcasting(&self) -> bool {
+        self.broadcast
+    }
+
+    /// Starts or stops broadcasting keyboard input to every pane. Returns
+    /// whether it is broadcast now.
+    pub fn toggle_broadcast(&mut self) -> bool {
+        self.broadcast = !self.broadcast;
+        self.broadcast
+    }
+
+    /// The panes keyboard input goes to: the focused pane, or while
+    /// broadcasting every pane in tree order (hidden ones of a zoomed tab
+    /// included, and panes split off later too). Mouse input and pastes
+    /// meant for one pane should still go to the focused pane only.
+    pub fn input_panes(&self) -> Vec<P> {
+        if self.broadcast {
+            self.panes()
+        } else {
+            vec![self.focused()]
+        }
     }
 
     /// The geometry of every visible pane and divider in `params.area`.
@@ -545,5 +576,21 @@ mod tests {
         assert_eq!(rect(&tab, 3, &p), Rect::new(0, 0, 100, 101));
         assert_eq!(tab.swap_direction(Direction::Left, &p), None);
         assert_eq!(tab.panes(), [3, 2, 1]);
+    }
+
+    #[test]
+    fn broadcast_sends_input_to_every_pane() {
+        let mut tab = three();
+        assert!(!tab.is_broadcasting());
+        assert_eq!(tab.input_panes(), [3]);
+        assert!(tab.toggle_broadcast());
+        assert_eq!(tab.input_panes(), [1, 2, 3]);
+        tab.toggle_zoom();
+        tab.split(1, Direction::Down, 4).unwrap();
+        assert_eq!(tab.input_panes(), [1, 4, 2, 3]);
+        tab.close(2).unwrap();
+        assert_eq!(tab.input_panes(), [1, 4, 3]);
+        assert!(!tab.toggle_broadcast());
+        assert_eq!(tab.input_panes(), [4]);
     }
 }
