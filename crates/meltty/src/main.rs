@@ -1,12 +1,11 @@
 //! meltty: a fast, GPU-accelerated terminal emulator.
 //!
-//! The binary wires the library crates together; see
-//! `docs/ARCHITECTURE.md` for the crate map and threading model.
-
-mod cli;
-mod config;
+//! The entry point: command line, logging, configuration. The application
+//! itself lives in the `meltty_app` library next to this file.
 
 use std::process::ExitCode;
+
+use meltty_app::{cli, config};
 
 fn main() -> ExitCode {
     let cli = match cli::parse(std::env::args_os().skip(1)) {

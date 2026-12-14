@@ -9,6 +9,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# The application is a library so integration tests can use it; the
+# binary is a thin entry point.
+[lib]
+name = "meltty_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "meltty"
+path = "src/main.rs"
+
 [dependencies]
 meltty-vt.workspace = true
 meltty-term.workspace = true
