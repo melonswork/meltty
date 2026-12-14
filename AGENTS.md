@@ -1,0 +1,77 @@
+# AGENTS.md
+
+Instructions for any agent (human or AI) working in this repository.
+
+## Hard rules
+
+These are not suggestions. Breaking one is a bug in your work.
+
+1. **Atomic commits.** Every commit is exactly one logical, self-contained change.
+   - One concern per commit: a feature, a fix, a refactor, a dependency bump,
+     a formatting pass and a docs change are separate commits. Never mix a
+     refactor with a behaviour change.
+   - Every commit builds and passes `mise run check` (fmt, clippy with
+     warnings as errors, tests) on its own. No "fix the previous commit"
+     commits, no WIP commits, no broken intermediate states.
+   - Commit as you go: when a logical unit is done and green, commit it before
+     starting the next one. Do not save everything for one big commit at the end.
+   - Stage by explicit path and read `git diff --cached` before committing.
+     Never `git add -A` / `git add .` blindly; never commit files you did not
+     mean to change.
+   - Message format: [Conventional Commits](https://www.conventionalcommits.org/),
+     `type(scope): imperative summary` (≤ 72 chars), e.g.
+     `feat(term): handle DECSTBM scroll regions`. Types: `feat`, `fix`,
+     `refactor`, `perf`, `test`, `docs`, `build`, `chore`, `style`.
+     Scope is the crate name without the `meltty-` prefix (`vt`, `term`,
+     `font`, `render`, `config`, `input`, `pty`, `mux`, `app`) or a short
+     area name. Add a body explaining *why* when it is not obvious.
+   - Tests belong in the same commit as the code they test.
+2. **Use mise.** Run the toolchain through mise tasks (`mise run build`,
+   `mise run test`, `mise run lint`, `mise run check`, `mise run run`).
+   Do not install a different toolchain; the version is pinned in `mise.toml`.
+3. **Stay inside your crate's boundaries.** Crate responsibilities and the
+   allowed dependency direction are in `docs/ARCHITECTURE.md`. Do not add a
+   dependency that points the wrong way (for example `meltty-term` must never
+   depend on `wgpu` or `winit`).
+4. **No panics on terminal input.** Bytes coming from the PTY are untrusted.
+   Malformed escape sequences, huge parameters, bogus image data and invalid
+   UTF-8 must never panic, allocate without bound, or hang. Cap every buffer.
+5. **Keep it fast.** Hot paths (parsing, grid writes, building render
+   instances) must not allocate per cell or per byte. If you touch a hot path,
+   check `mise run bench` before and after.
+
+## Project
+
+meltty is a GPU-accelerated terminal emulator for macOS and Linux, written in
+Rust, with minimal chrome, pane splits, the kitty graphics protocol, iTerm2
+inline images, sixel, the kitty text sizing protocol and tab progress bars.
+
+- Architecture, crate map and threading model: `docs/ARCHITECTURE.md`
+- Design decisions and their reasons: `docs/adr/`
+- User configuration reference: `docs/CONFIG.md`
+
+## Conventions
+
+- Rust edition 2024, workspace in `crates/`. Shared lints live in the root
+  `Cargo.toml` `[workspace.lints]`.
+- Errors: `thiserror` in library crates, `anyhow` only in the `meltty` binary.
+- Logging: the `log` facade; the binary installs `env_logger`
+  (`RUST_LOG=meltty=debug`).
+- No `unwrap()`/`expect()` in library code paths reachable from terminal
+  input; they are fine in tests and for true invariants (with a comment).
+- `unsafe` only for FFI (macOS/Linux APIs, PTY), each block with a
+  `// SAFETY:` comment.
+- Public items in library crates get a doc comment.
+- Platform-specific code lives behind `#[cfg(target_os = "macos")]` /
+  `#[cfg(target_os = "linux")]` in a dedicated module, never sprinkled
+  through generic code.
+
+## Testing
+
+- Unit tests next to the code; integration tests in `crates/<crate>/tests/`.
+- Terminal behaviour is tested by feeding byte strings into a `Terminal` and
+  asserting on the grid, cursor and emitted events. Prefer many small tests,
+  each named after the sequence it covers.
+- Rendering is tested headlessly: the renderer can draw to an offscreen
+  texture and read it back (`meltty --snapshot`), so changes can be checked
+  without a window.
