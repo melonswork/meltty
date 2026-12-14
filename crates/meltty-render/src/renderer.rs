@@ -1,0 +1,322 @@
+//! The shared GPU context.
+
+use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use crate::frame::{EncodeContext, FrameResources, TargetView, encode_frame};
+use crate::offscreen::OffscreenTarget;
+use crate::pipelines::{Globals, Pipelines, SharedLayouts};
+use crate::{RenderError, Scene};
+
+/// Which GPU to prefer on machines with more than one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GpuPreference {
+    /// The integrated GPU: a terminal does not need more, and waking a
+    /// discrete GPU costs battery.
+    #[default]
+    LowPower,
+    /// The discrete GPU.
+    HighPerformance,
+}
+
+type DisplayHook = Box<dyn Fn(wgpu::InstanceDescriptor) -> wgpu::InstanceDescriptor + Send + Sync>;
+
+/// Options for creating a [`Renderer`].
+#[derive(Default)]
+pub struct RendererOptions {
+    /// Which GPU to prefer.
+    pub gpu: GpuPreference,
+    /// Graphics APIs to try. `None`: the platform's primary API (Metal on
+    /// macOS, Vulkan on Linux) with a fallback to OpenGL ES if it finds no
+    /// adapter. The `WGPU_BACKEND` environment variable overrides both.
+    pub backends: Option<wgpu::Backends>,
+    display: Option<DisplayHook>,
+}
+
+impl RendererOptions {
+    /// Connects the renderer to the platform display (with winit: the
+    /// event loop's `OwnedDisplayHandle`). Required for the OpenGL backend
+    /// to present on Wayland; unused by Metal and Vulkan.
+    #[must_use]
+    pub fn with_display_handle<D>(mut self, display: D) -> RendererOptions
+    where
+        D: wgpu::rwh::HasDisplayHandle + fmt::Debug + Clone + Send + Sync + 'static,
+    {
+        self.display = Some(Box::new(move |desc: wgpu::InstanceDescriptor| {
+            desc.with_display_handle(Box::new(display.clone()))
+        }));
+        self
+    }
+}
+
+impl fmt::Debug for RendererOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RendererOptions")
+            .field("gpu", &self.gpu)
+            .field("backends", &self.backends)
+            .field("display", &self.display.is_some())
+            .finish()
+    }
+}
+
+/// What happened to a frame.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FrameStatus {
+    /// The frame was drawn.
+    Drawn,
+}
+
+/// Error and device-loss reports from wgpu callbacks.
+#[derive(Debug, Default)]
+struct DeviceHealth {
+    errors: AtomicU64,
+    last_error: Mutex<Option<String>>,
+    lost: AtomicBool,
+}
+
+/// The GPU context shared by all render targets: adapter, device, queue,
+/// shaders and pipelines.
+///
+/// Create one per process and draw every window through it. All methods
+/// take `&mut self` or `&self` on one thread (the event loop's); wgpu
+/// itself is thread-safe, but the renderer's caches are not shared.
+pub struct Renderer {
+    pub(crate) adapter: wgpu::Adapter,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+    pub(crate) layouts: SharedLayouts,
+    /// Pipelines per target format, created when a target of a new format
+    /// is created.
+    pipelines: Vec<(wgpu::TextureFormat, Pipelines)>,
+    health: Arc<DeviceHealth>,
+}
+
+impl fmt::Debug for Renderer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Renderer")
+            .field("adapter", &self.adapter.get_info().name)
+            .field("backend", &self.adapter.get_info().backend)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Renderer {
+    /// A renderer without a window, for offscreen rendering (tests,
+    /// `meltty --snapshot`).
+    ///
+    /// Returns [`RenderError::NoAdapter`] on machines without any GPU
+    /// adapter, which headless tests treat as "skip".
+    pub fn new_headless(options: RendererOptions) -> Result<Renderer, RenderError> {
+        Renderer::create(&options, |_| Ok(None)).map(|(renderer, _)| renderer)
+    }
+
+    /// Creates the instance, lets `make_surface` create a surface from it
+    /// (so the adapter can be chosen to present to it), then the adapter
+    /// and device. Retries with OpenGL if the primary API has no adapter.
+    pub(crate) fn create(
+        options: &RendererOptions,
+        mut make_surface: impl FnMut(
+            &wgpu::Instance,
+        ) -> Result<Option<wgpu::Surface<'static>>, RenderError>,
+    ) -> Result<(Renderer, Option<wgpu::Surface<'static>>), RenderError> {
+        let attempts = match wgpu::Backends::from_env().or(options.backends) {
+            Some(backends) => vec![backends],
+            None => vec![wgpu::Backends::PRIMARY, wgpu::Backends::GL],
+        };
+        let mut failures = Vec::new();
+        for backends in attempts {
+            let backends = backends & wgpu::Instance::enabled_backend_features();
+            if backends.is_empty() {
+                continue;
+            }
+            let mut desc = wgpu::InstanceDescriptor {
+                backends,
+                flags: wgpu::InstanceFlags::default().with_env(),
+                memory_budget_thresholds: Default::default(),
+                backend_options: wgpu::BackendOptions::default().with_env(),
+                display: None,
+            };
+            if let Some(hook) = &options.display {
+                desc = hook(desc);
+            }
+            let instance = wgpu::Instance::new(desc);
+            let surface = make_surface(&instance)?;
+            let adapter =
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: match options.gpu {
+                        GpuPreference::LowPower => wgpu::PowerPreference::LowPower,
+                        GpuPreference::HighPerformance => wgpu::PowerPreference::HighPerformance,
+                    },
+                    force_fallback_adapter: false,
+                    compatible_surface: surface.as_ref(),
+                    apply_limit_buckets: false,
+                }));
+            match adapter {
+                Ok(adapter) => {
+                    let renderer = Renderer::with_adapter(adapter)?;
+                    return Ok((renderer, surface));
+                }
+                Err(e) => {
+                    log::info!("no GPU adapter for {backends:?}: {e}");
+                    failures.push(format!("{backends:?}: {e}"));
+                }
+            }
+        }
+        if failures.is_empty() {
+            failures.push("no graphics API enabled".to_owned());
+        }
+        Err(RenderError::NoAdapter(failures.join("; ")))
+    }
+
+    fn with_adapter(adapter: wgpu::Adapter) -> Result<Renderer, RenderError> {
+        let info = adapter.get_info();
+        log::info!(
+            "GPU adapter: {} ({:?}, {:?})",
+            info.name,
+            info.backend,
+            info.device_type
+        );
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("meltty"),
+                required_features: wgpu::Features::empty(),
+                // Everything the adapter offers, so large atlases and images
+                // work where the hardware allows them.
+                required_limits: adapter.limits(),
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                ..Default::default()
+            }))?;
+
+        let health = Arc::new(DeviceHealth::default());
+        {
+            let health = health.clone();
+            device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+                health.errors.fetch_add(1, Ordering::Relaxed);
+                log::error!("wgpu error: {error}");
+                if let Ok(mut last) = health.last_error.lock() {
+                    *last = Some(error.to_string());
+                }
+            }));
+        }
+        {
+            let health = health.clone();
+            device.set_device_lost_callback(move |reason, message| {
+                health.lost.store(true, Ordering::Relaxed);
+                log::error!("GPU device lost ({reason:?}): {message}");
+            });
+        }
+
+        let layouts = SharedLayouts::new(&device);
+        Ok(Renderer {
+            adapter,
+            device,
+            queue,
+            layouts,
+            pipelines: Vec::new(),
+            health,
+        })
+    }
+
+    /// The wgpu device, for callers that need to create their own GPU
+    /// resources.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// The wgpu queue.
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    /// Name, backend and type of the GPU in use.
+    pub fn adapter_info(&self) -> wgpu::AdapterInfo {
+        self.adapter.get_info()
+    }
+
+    /// Largest texture side the device supports, in pixels. Bounds render
+    /// targets, glyph atlases and images.
+    pub fn max_texture_size(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
+    }
+
+    /// Number of wgpu errors reported so far (logged as they happen). A
+    /// correct renderer keeps this at zero; tests assert it.
+    pub fn error_count(&self) -> u64 {
+        self.health.errors.load(Ordering::Relaxed)
+    }
+
+    /// The message of the most recent wgpu error, if any.
+    pub fn last_error(&self) -> Option<String> {
+        self.health.last_error.lock().ok().and_then(|e| e.clone())
+    }
+
+    /// Whether the device was lost. The renderer and every target must then
+    /// be recreated.
+    pub fn is_device_lost(&self) -> bool {
+        self.health.lost.load(Ordering::Relaxed)
+    }
+
+    /// Creates the pipelines for `format` unless they exist.
+    pub(crate) fn prepare_format(&mut self, format: wgpu::TextureFormat) {
+        if !self.pipelines.iter().any(|(f, _)| *f == format) {
+            let pipelines = self.layouts.create_pipelines(&self.device, format);
+            self.pipelines.push((format, pipelines));
+        }
+    }
+
+    pub(crate) fn new_frame_resources(&self) -> FrameResources {
+        FrameResources::new(&self.device, &self.layouts)
+    }
+
+    /// Encodes `scene` into `target` and submits it.
+    pub(crate) fn draw(
+        &mut self,
+        frame: &mut FrameResources,
+        target: &TargetView<'_>,
+        format: wgpu::TextureFormat,
+        scene: &Scene,
+    ) -> Result<FrameStatus, RenderError> {
+        if self.is_device_lost() {
+            return Err(RenderError::DeviceLost);
+        }
+        self.prepare_format(format);
+        let pipelines = self
+            .pipelines
+            .iter()
+            .find(|(f, _)| *f == format)
+            .map(|(_, p)| p)
+            .expect("prepare_format just created the pipelines");
+        let cx = EncodeContext {
+            device: &self.device,
+            queue: &self.queue,
+            pipelines,
+            globals: Globals {
+                viewport: [0.0; 2],
+                text_gamma: 1.0,
+                text_contrast: 1.0,
+            },
+        };
+        let commands = encode_frame(&cx, frame, target, scene);
+        self.queue.submit([commands]);
+        Ok(FrameStatus::Drawn)
+    }
+
+    /// Draws `scene` into an offscreen target. Read the result with
+    /// [`Renderer::read_pixels`].
+    pub fn render_offscreen(
+        &mut self,
+        target: &mut OffscreenTarget,
+        scene: &Scene,
+    ) -> Result<FrameStatus, RenderError> {
+        let (view, frame, width, height) = target.parts();
+        let target = TargetView {
+            view,
+            width,
+            height,
+            keeps_alpha: true,
+        };
+        self.draw(frame, &target, OffscreenTarget::FORMAT, scene)
+    }
+}

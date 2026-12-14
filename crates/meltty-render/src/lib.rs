@@ -1,16 +1,37 @@
 //! wgpu renderer for meltty.
 //!
 //! The renderer knows nothing about terminals or fonts: callers describe a
-//! frame as a [`Scene`](crate) of primitives (rectangles, glyph quads from
-//! the glyph atlas, image quads) in physical pixels, and the renderer draws
-//! it into a window surface or an offscreen texture.
+//! frame as a [`Scene`] of primitives in physical pixels, and the renderer
+//! draws it into an offscreen texture ([`OffscreenTarget`]).
+//!
+//! - [`Renderer`] is the GPU context shared by all windows: instance,
+//!   adapter, device, queue and pipelines. Create one per process.
+//! - [`Scene`] is plain data, rebuilt (and reused) every frame: a clear
+//!   colour and clipped [`Layer`]s of quads.
+//!
+//! Colours are sRGB-encoded and blended in gamma space on a non-sRGB
+//! target, like native text rendering.
 //!
 //! See `docs/ARCHITECTURE.md` for this crate's responsibilities.
 
 #![warn(missing_docs)]
 
 mod color;
+mod error;
+mod frame;
 mod geom;
+mod offscreen;
+mod pipelines;
+mod renderer;
+pub mod scene;
 
 pub use color::{Color, unpremultiply_rgba8};
+pub use error::RenderError;
 pub use geom::{ClipRect, Rect};
+pub use offscreen::{OffscreenTarget, RgbaImage};
+pub use renderer::{FrameStatus, GpuPreference, Renderer, RendererOptions};
+pub use scene::{Layer, Quad, Scene};
+
+/// The wgpu version the renderer is built on, for callers that need to name
+/// wgpu types (backends, adapter info, raw window handles).
+pub use wgpu;
