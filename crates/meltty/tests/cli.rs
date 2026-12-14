@@ -1,0 +1,122 @@
+//! The `meltty` binary's command line, run as a process.
+
+use std::fs::File;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn meltty(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_meltty"))
+        .args(args)
+        .env("RUST_LOG", "warn")
+        .output()
+        .expect("running meltty")
+}
+
+fn scratch(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("meltty-cli-{}-{name}", std::process::id()))
+}
+
+/// No configuration file, so the user's own does not change the output.
+fn no_config() -> String {
+    scratch("missing.toml").display().to_string()
+}
+
+#[test]
+fn version_and_help() {
+    let out = meltty(&["--version"]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("meltty "));
+    let out = meltty(&["--help"]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("--snapshot"));
+}
+
+#[test]
+fn bad_arguments_exit_with_usage() {
+    let out = meltty(&["--size", "10x10"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--snapshot"));
+}
+
+#[test]
+fn print_default_config_parses() {
+    let out = meltty(&["--print-default-config"]);
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).expect("UTF-8");
+    assert!(text.contains("[font]"));
+}
+
+/// Decode a PNG: (width, height, RGBA pixels).
+fn read_png(path: &PathBuf) -> (u32, u32, Vec<u8>) {
+    let decoder = png::Decoder::new(std::io::BufReader::new(File::open(path).expect("png")));
+    let mut reader = decoder.read_info().expect("png header");
+    let mut pixels = vec![0; reader.output_buffer_size().expect("png size")];
+    let info = reader.next_frame(&mut pixels).expect("png data");
+    pixels.truncate(info.buffer_size());
+    (info.width, info.height, pixels)
+}
+
+/// Run a snapshot; `None` (skip) on machines without a GPU.
+fn snapshot(name: &str, args: &[&str]) -> Option<(u32, u32, Vec<u8>)> {
+    let out_path = scratch(name);
+    let out_str = out_path.display().to_string();
+    let config = no_config();
+    let mut all = vec!["--config", &config, "--snapshot", &out_str];
+    all.extend_from_slice(args);
+    let out = meltty(&all);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() && stderr.contains("adapter") {
+        eprintln!("skipping: {stderr}");
+        return None;
+    }
+    assert!(out.status.success(), "meltty failed: {stderr}");
+    let png = read_png(&out_path);
+    let _ = std::fs::remove_file(&out_path);
+    Some(png)
+}
+
+/// Pixels in the image that are not the first (background) pixel.
+fn ink(pixels: &[u8]) -> usize {
+    let (px, _) = pixels.as_chunks::<4>();
+    px.iter().filter(|p| **p != px[0]).count()
+}
+
+#[test]
+fn snapshot_of_input_bytes() {
+    let input = scratch("input.txt");
+    std::fs::write(&input, b"\x1b[31mhello\x1b[0m\x1b[?25l").expect("input file");
+    let empty = scratch("empty.txt");
+    std::fs::write(&empty, b"\x1b[?25l").expect("input file");
+    let input = input.display().to_string();
+    let empty = empty.display().to_string();
+    let Some((w, h, pixels)) = snapshot("input.png", &["--input", &input, "--size", "20x4"]) else {
+        return;
+    };
+    assert!(w > 20 && h > 4, "{w}x{h}");
+    assert!(ink(&pixels) > 50, "text drawn");
+    let Some((w2, h2, blank)) = snapshot("empty.png", &["--input", &empty, "--size", "20x4"])
+    else {
+        return;
+    };
+    assert_eq!((w, h), (w2, h2));
+    assert_eq!(ink(&blank), 0, "nothing drawn");
+}
+
+#[test]
+fn snapshot_of_a_command() {
+    let Some((_, _, pixels)) = snapshot(
+        "command.png",
+        &[
+            "--size",
+            "20x4",
+            "--wait-ms",
+            "5000",
+            "-e",
+            "printf",
+            "hello",
+        ],
+    ) else {
+        return;
+    };
+    assert!(ink(&pixels) > 50, "command output drawn");
+}

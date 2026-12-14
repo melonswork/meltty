@@ -1,0 +1,54 @@
+//! Linux (X11 and Wayland): application id, the primary selection,
+//! `xdg-open`.
+
+use std::path::Path;
+use std::process::Command;
+
+use arboard::{GetExtLinux, LinuxClipboardKind, SetExtLinux};
+use meltty_config::Config;
+use winit::event::Modifiers;
+use winit::platform::wayland::WindowAttributesExtWayland;
+use winit::platform::x11::WindowAttributesExtX11;
+use winit::window::{Window, WindowAttributes};
+
+/// The application id (Wayland) and WM_CLASS (X11).
+const APP_ID: &str = "meltty";
+
+/// Window attributes for the configuration.
+pub fn window_attributes(attributes: WindowAttributes, _config: &Config) -> WindowAttributes {
+    let attributes = WindowAttributesExtWayland::with_name(attributes, APP_ID, APP_ID);
+    WindowAttributesExtX11::with_name(attributes, APP_ID, APP_ID)
+}
+
+/// Apply settings that can change while the window is open.
+pub fn configure_window(_window: &Window, _config: &Config) {}
+
+/// Alt is always Alt on Linux.
+pub fn alt_is_alt(_config: &Config, _modifiers: &Modifiers) -> bool {
+    true
+}
+
+/// Open `path` with the desktop's handler.
+pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
+    Command::new("xdg-open").arg(path).spawn().map(drop)
+}
+
+/// Put `text` in the primary selection.
+pub fn set_primary_selection(clipboard: &mut arboard::Clipboard, text: &str) {
+    if let Err(e) = clipboard
+        .set()
+        .clipboard(LinuxClipboardKind::Primary)
+        .text(text.to_owned())
+    {
+        log::debug!("cannot set the primary selection: {e}");
+    }
+}
+
+/// Text of the primary selection.
+pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
+    clipboard
+        .get()
+        .clipboard(LinuxClipboardKind::Primary)
+        .text()
+        .ok()
+}
