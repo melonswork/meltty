@@ -207,6 +207,7 @@ impl Terminal {
         if on == self.alt_active {
             return;
         }
+        let pointer = self.pointer_shape();
         if on {
             if save_cursor {
                 self.save_cursor();
@@ -215,6 +216,8 @@ impl Terminal {
             // The alternate screen starts with an empty kitty keyboard
             // stack; the primary's is kept for the return.
             self.kitty_alt = Default::default();
+            // Likewise for the pointer shape stack.
+            self.pointer_alt.clear();
             if clear {
                 let blank = self.cursor.pen.blank();
                 let rows = self.rows();
@@ -231,6 +234,7 @@ impl Terminal {
         self.cursor.pending_wrap = false;
         self.damage_epoch += 1;
         self.push_event(TermEvent::AlternateScreen(on));
+        self.pointer_shape_maybe_changed(pointer);
     }
 
     // ----- reports ----------------------------------------------------------------------

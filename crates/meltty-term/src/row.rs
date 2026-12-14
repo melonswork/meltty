@@ -9,12 +9,24 @@ use crate::cell::{Cell, CellFlags};
 bitflags! {
     /// Per-row state.
     ///
-    /// Bits 8–15 are reserved for semantic prompt marks (OSC 133).
+    /// Bits 8–15 are semantic marks (OSC 133 prompts, OSC 1337 marks).
+    /// Reflow keeps them on the row where the marked text starts.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     pub struct RowFlags: u16 {
         /// The row was soft-wrapped: its text continues on the next row
         /// as one logical line. Reflow rejoins such rows.
         const WRAPPED = 1 << 0;
+        /// A shell prompt starts on this row (OSC 133 `A`, `P`, `N`).
+        const PROMPT = 1 << 8;
+        /// A continuation or secondary prompt starts on this row (OSC 133
+        /// `A` with `k=c` or `k=s`).
+        const PROMPT_CONTINUATION = 1 << 9;
+        /// The command line starts on this row (OSC 133 `B`).
+        const INPUT = 1 << 10;
+        /// Command output starts on this row (OSC 133 `C`).
+        const OUTPUT = 1 << 11;
+        /// A navigation mark set by the application (OSC 1337 `SetMark`).
+        const MARK = 1 << 12;
     }
 }
 

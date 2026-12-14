@@ -17,6 +17,7 @@ mod apc;
 mod control;
 mod csi;
 mod dcs;
+mod graphics;
 mod keyboard;
 mod mode;
 mod osc;
@@ -24,6 +25,7 @@ mod print;
 mod report;
 mod sgr;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
@@ -34,11 +36,15 @@ use meltty_vt::{Params, Parser, ParserConfig, Perform};
 use crate::cell::{Cell, CellExtra, CellFlags, UnderlineStyle};
 use crate::charset::Charsets;
 use crate::color::{Color, Palette};
+use crate::command::CommandInfo;
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
-use crate::event::TermEvent;
+use crate::event::{Progress, TermEvent, WorkingDirectory};
 use crate::grid::{Grid, GridCursor, Scroll};
+use crate::hyperlink::HyperlinkTable;
 use crate::modes::{ColorScheme, TermModes};
+use crate::point::Point;
+use crate::pointer::PointerShape;
 use crate::tabs::TabStops;
 use keyboard::KittyFlagStack;
 
@@ -245,8 +251,34 @@ pub struct Terminal {
     color_scheme: ColorScheme,
     /// Window title (set by OSC 0/2); `None` is the default title.
     title: Option<String>,
+    /// Icon name (set by OSC 0/1); `None` is the default.
+    icon_name: Option<String>,
     /// Titles saved by XTWINOPS 22.
     title_stack: Vec<Option<String>>,
+    /// Icon names saved by XTWINOPS 22.
+    icon_stack: Vec<Option<String>>,
+    /// The shell's working directory (OSC 7).
+    cwd: Option<WorkingDirectory>,
+    /// OSC 8 hyperlinks referred to by cells.
+    hyperlinks: HyperlinkTable,
+    /// Progress reported with OSC 9;4.
+    progress: Option<Progress>,
+    /// OSC 99 notifications still arriving in chunks.
+    pending_notifications: Vec<osc::PendingNotification>,
+    /// OSC 22 pointer shape stacks of the primary and alternate screens.
+    pointer_primary: Vec<PointerShape>,
+    pointer_alt: Vec<PointerShape>,
+    /// The shell command in progress and the last finished one (OSC 133).
+    command: Option<CommandInfo>,
+    last_command: Option<CommandInfo>,
+    /// OSC 1337 user variables.
+    user_vars: BTreeMap<String, String>,
+    /// Host from OSC 1337 `RemoteHost`, for `CurrentDir`.
+    remote_host: Option<String>,
+    /// The DCS being received, and its data (capped).
+    dcs_kind: dcs::DcsKind,
+    dcs_buf: Vec<u8>,
+    dcs_overflow: bool,
 }
 
 impl Terminal {
@@ -283,7 +315,22 @@ impl Terminal {
             sync_since: None,
             color_scheme: ColorScheme::default(),
             title: None,
+            icon_name: None,
             title_stack: Vec::new(),
+            icon_stack: Vec::new(),
+            cwd: None,
+            hyperlinks: HyperlinkTable::default(),
+            progress: None,
+            pending_notifications: Vec::new(),
+            pointer_primary: Vec::new(),
+            pointer_alt: Vec::new(),
+            command: None,
+            last_command: None,
+            user_vars: BTreeMap::new(),
+            remote_host: None,
+            dcs_kind: dcs::DcsKind::Ignore,
+            dcs_buf: Vec::new(),
+            dcs_overflow: false,
             size,
             config,
         };
@@ -324,6 +371,13 @@ impl Terminal {
         self.last_char = None;
         self.sync_since = None;
         self.title_stack.clear();
+        self.icon_stack.clear();
+        self.hyperlinks.clear();
+        self.pending_notifications.clear();
+        self.pointer_primary.clear();
+        self.pointer_alt.clear();
+        self.command = None;
+        self.last_command = None;
         self.damage_epoch += 1;
         self.set_generation();
     }
@@ -354,7 +408,10 @@ impl Terminal {
         let was_alt = self.alt_active;
         let mouse = self.mouse;
         let style = self.cursor_style;
+        let pointer = self.pointer_shape();
         self.reset_state();
+        self.set_progress(None);
+        self.pointer_shape_maybe_changed(pointer);
         if was_alt {
             self.push_event(TermEvent::AlternateScreen(false));
         }
@@ -392,6 +449,12 @@ impl Terminal {
 
     fn resize_grids(&mut self) {
         let (cols, rows) = (self.cols(), self.rows());
+        // Points kept on the primary screen move with their text.
+        let mut primary_anchors: Vec<Option<Point>> = [&self.command, &self.last_command]
+            .into_iter()
+            .flatten()
+            .flat_map(|c| [c.prompt, c.input, c.output, c.end])
+            .collect();
         let mut live = self.cursor.grid_cursor();
         if self.alt_active {
             // The primary screen's cursor is the one 1049 saved, if any.
@@ -399,20 +462,32 @@ impl Terminal {
                 .saved_primary
                 .as_ref()
                 .map_or(live, |s| s.cursor.grid_cursor());
-            self.primary.resize(cols, rows, true, &mut primary);
+            self.primary
+                .resize(cols, rows, true, &mut primary, &mut primary_anchors);
             if let Some(saved) = &mut self.saved_primary {
                 saved.cursor.set_grid_cursor(primary);
             }
-            self.alternate.resize(cols, rows, false, &mut live);
+            self.alternate.resize(cols, rows, false, &mut live, &mut []);
             clamp_saved(&mut self.saved_alt, cols, rows);
         } else {
-            self.primary.resize(cols, rows, true, &mut live);
+            self.primary
+                .resize(cols, rows, true, &mut live, &mut primary_anchors);
             let mut alt = GridCursor::default();
-            self.alternate.resize(cols, rows, false, &mut alt);
+            self.alternate.resize(cols, rows, false, &mut alt, &mut []);
             clamp_saved(&mut self.saved_primary, cols, rows);
             clamp_saved(&mut self.saved_alt, cols, rows);
         }
         self.cursor.set_grid_cursor(live);
+        // Put the anchors back.
+        let mut mapped = primary_anchors.into_iter();
+        for command in [&mut self.command, &mut self.last_command]
+            .into_iter()
+            .flatten()
+        {
+            for point in command.points_mut() {
+                *point = mapped.next().flatten();
+            }
+        }
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
         self.margin_left = 0;
@@ -424,6 +499,11 @@ impl Terminal {
     /// Drop the primary screen's scrollback (like `CSI 3 J`).
     pub fn clear_scrollback(&mut self) {
         self.begin_update();
+        self.clear_scrollback_from_app();
+    }
+
+    /// `CSI 3 J` and friends: drop the primary screen's scrollback.
+    pub(crate) fn clear_scrollback_from_app(&mut self) {
         self.primary.clear_history();
         self.damage_epoch += 1;
     }
@@ -524,6 +604,25 @@ impl Terminal {
         self.title.as_deref()
     }
 
+    /// The icon name set by the application (OSC 0/1); `None` means the
+    /// default. Some desktops show it for minimized windows; meltty only
+    /// keeps it for the title stack and the owner's use.
+    pub fn icon_name(&self) -> Option<&str> {
+        self.icon_name.as_deref()
+    }
+
+    /// The progress an application reports (OSC 9;4), if any. A reset
+    /// removes it.
+    pub fn progress(&self) -> Option<Progress> {
+        self.progress
+    }
+
+    /// The working directory the shell last reported (OSC 7), if any.
+    /// It survives a reset: it belongs to the shell, not the screen.
+    pub fn working_directory(&self) -> Option<&WorkingDirectory> {
+        self.cwd.as_ref()
+    }
+
     /// The effective palette (config colours plus application changes).
     pub fn palette(&self) -> &Palette {
         &self.palette
@@ -581,10 +680,11 @@ impl Terminal {
     }
 
     /// Queue an event, coalescing it with the previous one of the same
-    /// kind.
+    /// kind if it is a reply or a state change.
     pub(crate) fn push_event(&mut self, event: TermEvent) {
         if let Some(last) = self.events.last_mut()
             && std::mem::discriminant(last) == std::mem::discriminant(&event)
+            && (event.is_state() || matches!(event, TermEvent::PtyWrite(_)))
         {
             match (last, event) {
                 (TermEvent::PtyWrite(buf), TermEvent::PtyWrite(more)) => {
