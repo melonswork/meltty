@@ -5,6 +5,7 @@
 //! - [`modes`]: terminal mode state the encoders consume.
 //! - [`keyboard`]: key events and committed text → bytes for the PTY
 //!   ([`encode_key`], [`encode_text`]), legacy xterm and kitty protocol.
+//! - [`mouse`]: mouse events → xterm mouse reports ([`encode_mouse`]).
 //!
 //! All encoders append to a caller-provided `Vec<u8>` and never allocate
 //! otherwise, so one buffer can be reused for every event.
@@ -14,8 +15,10 @@
 pub mod key;
 pub mod keyboard;
 pub mod modes;
+pub mod mouse;
 mod write;
 
 pub use key::{Key, KeyCombo, KeyComboError, KeyEvent, KeyLocation, KeyState, Modifiers, NamedKey};
 pub use keyboard::{encode_key, encode_text};
 pub use modes::{KeyboardModes, KittyKeyboardFlags, MouseEncoding, MouseModes, MouseProtocol};
+pub use mouse::{MouseAction, MouseButton, MouseEvent, encode_mouse};
