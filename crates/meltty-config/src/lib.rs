@@ -6,6 +6,7 @@
 pub mod action;
 pub mod color;
 pub mod keybindings;
+pub mod path;
 pub mod platform;
 pub mod schema;
 pub mod theme;
@@ -14,6 +15,7 @@ mod util;
 pub use action::Action;
 pub use color::{ParseColorError, Rgb};
 pub use keybindings::{Binding, Keybindings, default_bindings, format_combo};
+pub use path::{config_path, default_config_path};
 pub use platform::Platform;
 pub use schema::{
     AnsiColors, Bell, Colors, Config, CursorConfig, CursorStyle, Decorations, FontConfig,
