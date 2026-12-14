@@ -2,7 +2,7 @@
 //! dimming of inactive panes, and the hooks for the tab bar, progress
 //! bars and the search overlay.
 
-use meltty_render::{Color, Layer, Rect};
+use meltty_render::{Color, Layer, Quad, Rect};
 use meltty_term::Rgb;
 
 use super::cells::rgb;
@@ -21,6 +21,11 @@ pub fn paint_dim(layer: &mut Layer<'_>, tile: Rect, amount: f32) {
         let alpha = (amount.clamp(0.0, 1.0) * 255.0).round() as u8;
         layer.overlay(tile, Color::rgba(0, 0, 0, alpha));
     }
+}
+
+/// A thin outline just inside a pane's tile (broadcast input).
+pub fn paint_outline(layer: &mut Layer<'_>, tile: Rect, color: Rgb, width: f32) {
+    layer.overlay_quad(Quad::new(tile, Color::TRANSPARENT).with_border(width, rgb(color)));
 }
 
 /// The tab bar (drawn when the window has a tab bar area).

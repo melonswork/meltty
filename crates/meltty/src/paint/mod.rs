@@ -93,6 +93,9 @@ pub struct FrameParams<'a> {
     pub divider_color: Rgb,
     /// Shape words for programming ligatures.
     pub ligatures: bool,
+    /// While input is broadcast to every pane of the tab, the colour of the
+    /// outline that marks them.
+    pub broadcast: Option<Rgb>,
 }
 
 /// What building the last frame cost.
@@ -226,9 +229,13 @@ impl Painter {
         }
         let mut ui = self.scene.ui_layer();
         ui::paint_dividers(&mut ui, params.dividers, params.divider_color);
+        let outline = metrics.box_thickness.max(1) as f32;
         for pane in panes.iter() {
             if !pane.active {
                 ui::paint_dim(&mut ui, pane.tile, params.dim_inactive);
+            }
+            if let Some(color) = params.broadcast {
+                ui::paint_outline(&mut ui, pane.tile, color, outline);
             }
             ui::paint_progress(&mut ui, pane.tile);
             ui::paint_search(&mut ui, pane.tile);

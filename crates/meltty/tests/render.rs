@@ -383,6 +383,7 @@ fn ime_preedit_is_drawn_at_the_cursor() {
         dividers: &[],
         divider_color: background,
         ligatures: false,
+        broadcast: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -401,4 +402,57 @@ fn ime_preedit_is_drawn_at_the_cursor() {
     assert!(ink(2) > 20 && ink(3) > 20, "{} {}", ink(2), ink(3));
     assert!(ink(4) >= ch as usize, "IME cursor bar: {}", ink(4));
     assert_eq!(ink(5), 0);
+}
+
+#[test]
+fn broadcast_input_outlines_the_panes() {
+    use meltty_app::paint::{FrameParams, Painter, PanePaint};
+    use meltty_app::snapshot_mode::render_scene;
+
+    let Some(mut renderer) = renderer_with_atlas(1024) else {
+        return;
+    };
+    let config = LoadedConfig::defaults(Platform::current()).config;
+    let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+    let m = *fonts.metrics();
+    let term = FairMutex::new(Terminal::new(
+        TermSize::new(4, 2),
+        config::term_config(&config),
+    ));
+    let mut render = PaneRender::default();
+    meltty_app::paint::update_snapshot(&term, &mut render);
+    let (width, height) = (4 * m.cell_width + 20, 2 * m.cell_height + 20);
+    let mut panes = [PanePaint {
+        render: &mut render,
+        tile: meltty_render::Rect::new(0.0, 0.0, width as f32, height as f32),
+        origin: (10.0, 10.0),
+        focused: true,
+        active: true,
+        preedit: None,
+    }];
+    let background = config::term_rgb(config.colors.background);
+    let outline = Rgb::new(255, 200, 0);
+    let params = FrameParams {
+        background,
+        opacity: 1.0,
+        blink_on: true,
+        unfocused_cursor: config.cursor.unfocused,
+        dim_inactive: 0.0,
+        dividers: &[],
+        divider_color: background,
+        ligatures: false,
+        broadcast: Some(outline),
+    };
+    let mut painter = Painter::new();
+    painter.build(&mut renderer, &mut fonts, &mut panes, &params);
+    let image = render_scene(&mut renderer, painter.scene(), width, height).expect("render");
+    let px = |x: u32, y: u32| {
+        let [r, g, b, _] = image.pixel(x, y).expect("pixel");
+        Rgb::new(r, g, b)
+    };
+    assert_eq!(px(0, height / 2), outline, "left edge");
+    assert_eq!(px(width - 1, height / 2), outline, "right edge");
+    assert_eq!(px(width / 2, 0), outline, "top edge");
+    assert_eq!(px(width / 2, height - 1), outline, "bottom edge");
+    assert_eq!(px(5, height - 5), background, "inside");
 }

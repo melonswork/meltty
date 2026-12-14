@@ -124,6 +124,7 @@ pub fn render_terminal(
         dividers: &[],
         divider_color: config::term_rgb(config.colors.divider),
         ligatures: config.font.ligatures,
+        broadcast: None,
     };
     let mut panes = [PanePaint {
         render,

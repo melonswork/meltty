@@ -761,6 +761,8 @@ impl TermWindow {
             dividers: &dividers,
             divider_color: config::term_rgb(config.colors.divider),
             ligatures: config.font.ligatures,
+            broadcast: (tab.is_broadcasting() && !single)
+                .then(|| config::term_rgb(config.colors.progress.paused)),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);
