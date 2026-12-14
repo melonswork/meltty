@@ -46,7 +46,9 @@
 //!
 //! All windows of a process can share one [`FontIndex`] through
 //! [`FontSystem::with_index`]; discovery itself is cached on disk (see
-//! [`FontIndex::load`]).
+//! [`FontIndex::load`]). Once the first frame is up, call
+//! [`prepare_fallback_scan`](FontSystem::prepare_fallback_scan) so the
+//! first character no fallback family has does not stall a frame.
 
 mod bitmap;
 mod builtin;
