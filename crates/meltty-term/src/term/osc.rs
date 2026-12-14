@@ -12,6 +12,10 @@ use super::Terminal;
 impl Terminal {
     /// Handle an OSC payload.
     pub(crate) fn osc(&mut self, payload: &[u8], bell_terminated: bool) {
+        if let Some(rest) = payload.strip_prefix(b"66;") {
+            self.text_size(rest);
+            return;
+        }
         let _ = bell_terminated;
         log::trace!(
             "unhandled OSC {:?}",

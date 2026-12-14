@@ -1,0 +1,410 @@
+//! kitty text sizing protocol (OSC 66): multicell characters.
+//!
+//! Screens are shown with [`show`]: the top-left cell of a multicell
+//! character shows its first character, its other cells `+`.
+
+mod common;
+
+use common::{cell, check_invariants, cursor, feed, replies, term};
+use meltty_term::{Grid, Multicell, Terminal};
+
+/// The screen rows, multicell characters drawn as their first character
+/// followed by `+` for every other cell, trailing spaces trimmed.
+fn show(t: &Terminal) -> Vec<String> {
+    show_grid(t.grid())
+}
+
+fn show_grid(g: &Grid) -> Vec<String> {
+    g.screen().map(|(_, row)| show_row(row)).collect()
+}
+
+fn show_row(row: &meltty_term::Row) -> String {
+    let s: String = row
+        .cells()
+        .iter()
+        .map(|c| match c.multicell() {
+            Some(m) if m.is_origin() => c.c,
+            Some(_) => '+',
+            None => c.c,
+        })
+        .collect();
+    s.trim_end().to_owned()
+}
+
+/// The multicell data of the cell at `(col, row)`.
+fn mc(t: &Terminal, col: usize, row: usize) -> Multicell {
+    cell(t, col, row)
+        .multicell()
+        .unwrap_or_else(|| panic!("no multicell at ({col}, {row})"))
+}
+
+/// Every multicell cell continues its character in the cells around it:
+/// to the left and right within the block, and above and below unless
+/// the block is cut by the top of the stored lines or the bottom of the
+/// screen.
+fn check_blocks(t: &Terminal) {
+    check_invariants(t);
+    for g in [t.primary_grid(), t.grid()] {
+        let lines: Vec<_> = g.lines().collect();
+        let cols = g.cols();
+        for (i, (line, row)) in lines.iter().enumerate() {
+            for (x, c) in row.cells().iter().enumerate() {
+                let Some(m) = c.multicell() else {
+                    continue;
+                };
+                let at = |i: usize, x: usize| lines[i].1.cells()[x].clone();
+                let same = |o: &meltty_term::Cell, dx: i64, dy: i64| {
+                    c.same_multicell_char(o)
+                        && o.multicell().is_some_and(|om| {
+                            i64::from(om.x) == i64::from(m.x) + dx
+                                && i64::from(om.y) == i64::from(m.y) + dy
+                        })
+                };
+                assert!(usize::from(m.x) < m.cols() && usize::from(m.y) < m.rows());
+                if m.x > 0 {
+                    assert!(
+                        x > 0 && same(&at(i, x - 1), -1, 0),
+                        "line {line} col {x}: no left part"
+                    );
+                }
+                if usize::from(m.x) + 1 < m.cols() {
+                    assert!(
+                        x + 1 < cols && same(&at(i, x + 1), 1, 0),
+                        "line {line} col {x}: no right part"
+                    );
+                }
+                if m.y > 0 && i > 0 {
+                    assert!(
+                        same(&at(i - 1, x), 0, -1),
+                        "line {line} col {x}: torn above"
+                    );
+                }
+                if usize::from(m.y) + 1 < m.rows() && i + 1 < lines.len() {
+                    assert!(same(&at(i + 1, x), 0, 1), "line {line} col {x}: torn below");
+                }
+            }
+        }
+    }
+}
+
+/// `OSC 66 ; meta ; text BEL`.
+fn osc66(meta: &str, text: &str) -> String {
+    format!("\x1b]66;{meta};{text}\x07")
+}
+
+fn run(cols: u16, rows: u16, input: &str) -> Terminal {
+    let t = term(cols, rows, input.as_bytes());
+    check_blocks(&t);
+    t
+}
+
+// ----- placement -------------------------------------------------------------------
+
+#[test]
+fn osc66_scale_2_makes_2x2_blocks() {
+    let t = run(10, 4, &osc66("s=2", "AB"));
+    assert_eq!(show(&t)[..2], ["A+B+", "++++"]);
+    assert_eq!(cursor(&t), (4, 0), "the cursor stays on the first row");
+    let m = mc(&t, 3, 1);
+    assert_eq!((m.scale, m.width, m.x, m.y), (2, 1, 1, 1));
+    assert!(!m.explicit_width);
+    assert_eq!(cell(&t, 3, 1).c, 'B', "every cell has the text");
+}
+
+#[test]
+fn osc66_scale_3_heading() {
+    let t = run(20, 5, &format!("{}\r\n\n\nnext", osc66("s=3", "Hi")));
+    assert_eq!(show(&t)[..4], ["H++i++", "++++++", "++++++", "next"]);
+    assert_eq!(t.grid().screen_row(0).map(|r| r.text()), Some("Hi".into()));
+    assert_eq!(
+        t.grid().screen_row(1).map(|r| r.text()),
+        Some(String::new())
+    );
+}
+
+#[test]
+fn osc66_wide_characters_are_twice_as_wide() {
+    let t = run(10, 3, &osc66("s=2", "漢a"));
+    assert_eq!(show(&t)[..2], ["漢+++a+", "++++++"]);
+    assert_eq!(mc(&t, 0, 0).width, 2);
+    assert_eq!(cursor(&t), (6, 0));
+}
+
+#[test]
+fn osc66_explicit_width_holds_all_the_text() {
+    let t = run(10, 2, &osc66("w=3", "abcd"));
+    assert_eq!(show(&t)[0], "a++");
+    assert_eq!(cell(&t, 2, 0).grapheme_tail(), "bcd");
+    assert_eq!(
+        t.grid().screen_row(0).map(|r| r.text()),
+        Some("abcd".into())
+    );
+    assert!(mc(&t, 0, 0).explicit_width);
+    assert_eq!(cursor(&t), (3, 0));
+}
+
+#[test]
+fn osc66_scale_and_width_multiply() {
+    let t = run(10, 3, &osc66("s=2:w=2", "ab"));
+    assert_eq!(show(&t)[..2], ["a+++", "++++"]);
+    assert_eq!(cursor(&t), (4, 0));
+}
+
+#[test]
+fn osc66_fractional_scale_and_alignment() {
+    let t = run(
+        10,
+        2,
+        &(osc66("n=1:d=2:w=1", "ab") + &osc66("n=1:d=2:w=1:v=1:h=2", "c")),
+    );
+    assert_eq!(show(&t)[0], "ac");
+    let m = mc(&t, 0, 0);
+    assert_eq!((m.cols(), m.rows(), m.fraction()), (1, 1, Some((1, 2))));
+    assert_eq!(m.font_scale(), 0.5);
+    let m = mc(&t, 1, 0);
+    assert_eq!((m.vertical_align, m.horizontal_align), (1, 2));
+    let t = run(10, 3, &osc66("s=2:n=3:d=2", "x"));
+    assert_eq!(mc(&t, 0, 0).fraction(), None, "n must be below d");
+    assert_eq!(mc(&t, 0, 0).font_scale(), 2.0);
+}
+
+#[test]
+fn osc66_text_is_split_into_clusters() {
+    let t = run(20, 2, &osc66("", "e\u{301}👍🏽❤\u{FE0F}x"));
+    assert_eq!(show(&t)[0], "e👍+❤+x");
+    assert_eq!(cell(&t, 0, 0).grapheme_tail(), "\u{301}");
+    assert_eq!(cell(&t, 1, 0).grapheme_tail(), "\u{1F3FD}");
+    assert_eq!(mc(&t, 3, 0).width, 2, "VS16 makes it wide");
+    assert_eq!(
+        t.grid().screen_row(0).map(|r| r.text()),
+        Some("e\u{301}👍🏽❤\u{FE0F}x".into())
+    );
+    assert_eq!(cursor(&t), (6, 0));
+}
+
+#[test]
+fn osc66_keeps_the_pen() {
+    let t = run(10, 3, &format!("\x1b[1;31;44m{}", osc66("s=2", "A")));
+    let c = cell(&t, 1, 1);
+    assert_eq!(
+        c.fg,
+        meltty_term::Color::Named(meltty_term::NamedColor::Red)
+    );
+    assert_eq!(
+        c.bg,
+        meltty_term::Color::Named(meltty_term::NamedColor::Blue)
+    );
+    assert!(c.flags.contains(meltty_term::CellFlags::BOLD));
+}
+
+#[test]
+fn osc66_st_terminator_and_semicolons_in_text() {
+    let t = run(10, 2, "\x1b]66;w=2;a;b\x1b\\");
+    assert_eq!(cell(&t, 0, 0).grapheme_tail(), ";b");
+}
+
+// ----- detection -------------------------------------------------------------------
+
+#[test]
+fn osc66_detection_with_cursor_position_reports() {
+    // The spec's detection: CR, CPR, a space two cells wide, CPR, a space
+    // in a 2×2 block, CPR. The cursor moves by two cells each time.
+    let input = format!(
+        "\r\x1b[6n{}\x1b[6n{}\x1b[6n",
+        osc66("w=2", " "),
+        osc66("s=2", " ")
+    );
+    let (t, events) = feed(20, 5, input.as_bytes());
+    assert_eq!(replies(&events), "\x1b[1;1R\x1b[1;3R\x1b[1;5R");
+    check_blocks(&t);
+}
+
+#[test]
+fn osc66_detection_on_the_last_row_scrolls() {
+    let input = format!("\x1b[5;1H\r\x1b[6n{}\x1b[6n", osc66("s=2", " "));
+    let (_, events) = feed(20, 5, input.as_bytes());
+    assert_eq!(replies(&events), "\x1b[5;1R\x1b[4;3R");
+}
+
+// ----- wrapping --------------------------------------------------------------------
+
+#[test]
+fn osc66_ending_at_the_right_edge_leaves_a_pending_wrap() {
+    let t = run(5, 4, &format!("abc{}", osc66("s=2", "X")));
+    assert_eq!(show(&t)[..2], ["abcX+", "   ++"]);
+    assert!(t.cursor().pending_wrap);
+    assert_eq!(cursor(&t), (4, 0));
+    // The next character wraps.
+    let t = run(
+        5,
+        4,
+        &format!("abc{}{}", osc66("s=2", "X"), osc66("s=2", "Y")),
+    );
+    assert_eq!(show(&t)[..3], ["abcX+", "Y+ ++", "++"]);
+    assert_eq!(cursor(&t), (2, 1));
+}
+
+#[test]
+fn osc66_too_wide_for_the_rest_of_the_line_wraps() {
+    let t = run(5, 4, &format!("abcd{}", osc66("s=2", "X")));
+    assert_eq!(show(&t)[..3], ["abcd", "X+", "++"]);
+    assert!(t.grid().screen_row(0).is_some_and(|r| r.is_wrapped()));
+    assert_eq!(
+        t.grid().screen_row(0).map(|r| r.text()),
+        Some("abcd".into()),
+        "the cell left behind is not text"
+    );
+    assert_eq!(cursor(&t), (2, 1));
+}
+
+#[test]
+fn osc66_without_autowrap_moves_back_to_fit() {
+    let t = run(5, 4, &format!("\x1b[?7labcd{}", osc66("s=2", "X")));
+    assert_eq!(show(&t)[..2], ["abcX+", "   ++"]);
+    assert_eq!(cursor(&t), (4, 0));
+}
+
+#[test]
+fn osc66_larger_than_the_screen_is_discarded() {
+    let t = run(8, 4, &format!("a{}b", osc66("s=3:w=3", "X")));
+    assert_eq!(show(&t)[0], "ab");
+    let t = run(20, 4, &format!("a{}b", osc66("s=5", "X")));
+    assert_eq!(show(&t)[0], "ab");
+    // Taller than the scroll region (DECSTBM homes the cursor).
+    let t = run(20, 6, &format!("\x1b[2;3r{}b", osc66("s=3", "X")));
+    assert_eq!(show(&t)[0], "b");
+}
+
+#[test]
+fn osc66_at_the_bottom_scrolls_up() {
+    let t = run(10, 3, &format!("1\r\n2\r\n3{}", osc66("s=2", "X")));
+    assert_eq!(show(&t), ["2", "3X+", " ++"]);
+    assert_eq!(common::history(&t), ["1"]);
+    assert_eq!(cursor(&t), (3, 1));
+    let t = run(10, 4, &format!("1\r\n2\r\n3\r\n4{}", osc66("s=3", "X")));
+    assert_eq!(show(&t), ["3", "4X++", " +++", " +++"]);
+}
+
+#[test]
+fn osc66_below_the_scroll_region_moves_up() {
+    let t = run(10, 5, &format!("\x1b[1;2r\x1b[5;1Ha{}", osc66("s=2", "X")));
+    assert_eq!(show(&t)[3..], [" X+", "a++"]);
+    assert_eq!(cursor(&t), (3, 3));
+}
+
+// ----- overwriting -----------------------------------------------------------------
+
+#[test]
+fn text_over_the_first_cell_erases_the_character() {
+    let t = run(10, 3, &format!("{}\rY", osc66("s=2", "X")));
+    assert_eq!(show(&t)[..2], ["Y", ""]);
+}
+
+#[test]
+fn text_over_another_cell_of_the_first_row_erases_it() {
+    let t = run(10, 3, &format!("{}\x1b[1;2HY", osc66("s=2", "X")));
+    assert_eq!(show(&t)[..2], [" Y", ""]);
+}
+
+#[test]
+fn text_over_a_lower_row_moves_past_it() {
+    let t = run(10, 3, &format!("{}\x1b[2;1Hab", osc66("s=2", "X")));
+    assert_eq!(show(&t)[..2], ["X+", "++ab"]);
+    assert_eq!(cursor(&t), (4, 1));
+    // Also from the middle of the character, and without autowrap.
+    let t = run(10, 3, &format!("{}\x1b[?7l\x1b[2;2Hab", osc66("s=2", "X")));
+    assert_eq!(show(&t)[..2], ["X+", "++ab"]);
+}
+
+#[test]
+fn text_over_lower_rows_to_the_end_of_the_line_wraps_without_autowrap() {
+    let t = run(4, 4, &format!("{}\x1b[?7l\x1b[2;1Ha", osc66("s=2", "XY")));
+    assert_eq!(show(&t)[..3], ["X+Y+", "++++", "a"]);
+}
+
+#[test]
+fn ascii_runs_over_characters_take_the_slow_path() {
+    let t = run(10, 3, &format!("{}\rabcdef", osc66("s=2", "XY")));
+    assert_eq!(show(&t)[..2], ["abcdef", ""]);
+    let t = run(10, 3, &format!("{}\x1b[2;1Habcdef", osc66("s=2", "XY")));
+    assert_eq!(show(&t)[..2], ["X+Y+", "++++abcdef"]);
+}
+
+#[test]
+fn wide_text_over_two_characters_erases_both() {
+    let t = run(10, 3, &format!("{}\x1b[1;2H漢", osc66("s=2", "XY")));
+    assert_eq!(show(&t)[..2], [" 漢", ""]);
+}
+
+#[test]
+fn characters_over_characters() {
+    let t = run(
+        10,
+        3,
+        &format!("{}\r{}", osc66("s=2", "XY"), osc66("w=3", "z")),
+    );
+    assert_eq!(show(&t)[..2], ["z++", ""]);
+    let t = run(
+        10,
+        4,
+        &format!("{}\x1b[2;1H{}", osc66("s=2", "XY"), osc66("s=2", "z")),
+    );
+    assert_eq!(show(&t)[..3], ["X+Y+", "++++z+", "    ++"]);
+}
+
+#[test]
+fn combining_characters_join_the_character() {
+    let t = run(10, 3, &format!("{}\u{301}", osc66("s=2", "e")));
+    for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        assert_eq!(cell(&t, x, y).grapheme_tail(), "\u{301}");
+    }
+    assert_eq!(
+        t.grid().screen_row(0).map(|r| r.text()),
+        Some("e\u{301}".into())
+    );
+    // After a lower row there is nothing to join: dropped.
+    let t = run(10, 3, &format!("{}\x1b[2;3H\u{301}", osc66("s=2", "e")));
+    assert_eq!(cell(&t, 1, 1).grapheme_tail(), "");
+}
+
+// ----- hostile input -----------------------------------------------------------------
+
+#[test]
+fn malformed_commands_are_ignored() {
+    for bad in [
+        "\x1b]66;q=1;x\x07",
+        "\x1b]66;s=a;x\x07",
+        "\x1b]66;s=2\x07",
+        "\x1b]66;\x07",
+        "\x1b]66;s=2;\x07",
+        "\x1b]66;;\x01\x02\x07",
+    ] {
+        let t = run(10, 3, bad);
+        assert_eq!(show(&t)[0], "", "{bad:?}");
+        assert_eq!(cursor(&t), (0, 0), "{bad:?}");
+    }
+}
+
+#[test]
+fn long_text_is_refused() {
+    let t = run(10, 3, &osc66("w=1", &"x".repeat(4097)));
+    assert_eq!(show(&t)[0], "");
+    let t = run(10, 3, &osc66("w=1", &"x".repeat(4096)));
+    assert_eq!(show(&t)[0], "x");
+    assert_eq!(
+        cell(&t, 0, 0).grapheme_tail().len(),
+        meltty_term::MAX_GRAPHEME_TAIL,
+        "the text kept per cell is capped"
+    );
+    // Many cells from one command.
+    let t = run(10, 3, &osc66("s=1", &"y".repeat(4096)));
+    check_blocks(&t);
+}
+
+#[test]
+fn largest_blocks() {
+    let t = run(49, 8, &osc66("s=7:w=7", "W"));
+    assert_eq!(show(&t)[6].chars().count(), 49);
+    assert_eq!(cursor(&t), (48, 0));
+    assert!(t.cursor().pending_wrap);
+}

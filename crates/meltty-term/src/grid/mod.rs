@@ -15,6 +15,7 @@
 //! line whose index is below `first_line` is gone. Reflow on resize is the
 //! only operation that renumbers lines.
 
+mod multicell;
 mod resize;
 
 use std::collections::VecDeque;
@@ -22,6 +23,7 @@ use std::collections::VecDeque;
 use crate::cell::Cell;
 use crate::row::Row;
 
+pub use multicell::MulticellBlock;
 pub(crate) use resize::GridCursor;
 
 /// A request to move the viewport through history.
@@ -53,6 +55,9 @@ pub struct Grid {
     display_offset: usize,
     /// Stamped on every row handed out for modification.
     generation: u64,
+    /// A multicell character (kitty text sizing) was written at some
+    /// point: see `multicell.rs`.
+    multicell: bool,
 }
 
 impl Grid {
@@ -69,6 +74,7 @@ impl Grid {
             dropped: 0,
             display_offset: 0,
             generation: 0,
+            multicell: false,
         }
     }
 

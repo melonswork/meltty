@@ -33,7 +33,7 @@ pub use color::{CellColors, Color, NamedColor, Palette, Rgb};
 pub use config::TermConfig;
 pub use cursor::{CursorShape, CursorState, CursorStyle};
 pub use event::TermEvent;
-pub use grid::{Grid, Scroll};
+pub use grid::{Grid, MulticellBlock, Scroll};
 pub use modes::{ColorScheme, TermModes};
 pub use row::{Row, RowFlags};
 pub use snapshot::{CursorColors, RenderCursor, RenderRow, RenderSnapshot};

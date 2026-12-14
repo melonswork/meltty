@@ -11,6 +11,8 @@
 //! - `mode`: SM/RM, DECSET/DECRST, DECRQM and the alternate screen.
 //! - `report`: queries answered with replies (DA, DSR, XTVERSION, XTWINOPS).
 //! - `keyboard`: kitty keyboard flag stacks and XTMODKEYS.
+//! - `text_size`: kitty text sizing (OSC 66), and `multicell`: the
+//!   rules that keep its multicell characters whole.
 //! - `osc`, `dcs`, `apc`: string sequences (extension points).
 
 mod apc;
@@ -19,10 +21,12 @@ mod csi;
 mod dcs;
 mod keyboard;
 mod mode;
+mod multicell;
 mod osc;
 mod print;
 mod report;
 mod sgr;
+mod text_size;
 
 use std::fmt;
 use std::sync::Arc;

@@ -73,28 +73,91 @@ pub enum UnderlineStyle {
 pub struct HyperlinkId(pub u32);
 
 /// kitty text sizing protocol (OSC 66) data of a cell that belongs to a
-/// multicell block.
+/// multicell character.
 ///
-/// Reserved: the terminal does not produce these yet. Field ranges follow
+/// A multicell character (written by `OSC 66 ; metadata ; text ST`) is a
+/// block of [`cols`](Multicell::cols) × [`rows`](Multicell::rows) cells
+/// showing its text at [`font_scale`](Multicell::font_scale) times the
+/// normal size. Every cell of the block carries the same text and
+/// metadata plus its own position in the block (`x`, `y`), so each row of
+/// the block can be drawn (and survives scrolling) on its own. Only the
+/// top-left cell contributes to the text of a row (copying gives the text
+/// once). Field ranges follow
 /// <https://sw.kovidgoyal.net/kitty/text-sizing-protocol/>.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Multicell {
-    /// Scale `s`, 1–7: the block is `scale` rows tall.
+    /// Scale `s`, 1–7: the block is `scale` rows tall and `scale × width`
+    /// columns wide.
     pub scale: u8,
-    /// Width `w` in cells, 0–7 (0: computed from the text).
+    /// Width in scaled cells, 1–7: `w` when the application gave one,
+    /// else the width of the text (1 or 2).
     pub width: u8,
     /// Fractional scale numerator `n`, 0–15.
     pub numerator: u8,
-    /// Fractional scale denominator `d`, 0–15.
+    /// Fractional scale denominator `d`, 0–15. The fraction applies only
+    /// when `0 < n < d`.
     pub denominator: u8,
-    /// Vertical alignment `v`, 0–2 (top, bottom, centre).
+    /// Vertical alignment `v` of fractionally scaled text in the block,
+    /// 0–2 (top, bottom, centre).
     pub vertical_align: u8,
-    /// Horizontal alignment `h`, 0–2 (left, right, centre).
+    /// Horizontal alignment `h` of fractionally scaled text in the block,
+    /// 0–2 (left, right, centre).
     pub horizontal_align: u8,
-    /// This cell's column offset inside the block.
+    /// This cell's column inside the block, `0..cols()`.
     pub x: u8,
-    /// This cell's row offset inside the block.
+    /// This cell's row inside the block, `0..rows()`.
     pub y: u8,
+    /// The application set the width with `w` (variation selectors and
+    /// spacing marks never resize such a character).
+    pub explicit_width: bool,
+}
+
+impl Multicell {
+    /// Columns the block covers: `scale × width`.
+    pub fn cols(&self) -> usize {
+        usize::from(self.scale.max(1)) * usize::from(self.width.max(1))
+    }
+
+    /// Rows the block covers: `scale`.
+    pub fn rows(&self) -> usize {
+        usize::from(self.scale.max(1))
+    }
+
+    /// The fractional scale `(n, d)`, if it applies (`0 < n < d`).
+    pub fn fraction(&self) -> Option<(u8, u8)> {
+        (self.numerator > 0 && self.denominator > self.numerator)
+            .then_some((self.numerator, self.denominator))
+    }
+
+    /// Font size relative to normal text: `scale × n / d`.
+    pub fn font_scale(&self) -> f32 {
+        let s = f32::from(self.scale.max(1));
+        match self.fraction() {
+            Some((n, d)) => s * f32::from(n) / f32::from(d),
+            None => s,
+        }
+    }
+
+    /// `true` for the top-left cell of the block, the one that holds the
+    /// character as far as text and copying are concerned.
+    pub fn is_origin(&self) -> bool {
+        self.x == 0 && self.y == 0
+    }
+
+    /// The same character's data for the cell at `(x, y)` of the block.
+    pub fn at(self, x: usize, y: usize) -> Multicell {
+        Multicell {
+            x: u8::try_from(x).unwrap_or(u8::MAX),
+            y: u8::try_from(y).unwrap_or(u8::MAX),
+            ..self
+        }
+    }
+
+    /// `true` if `other` has the same metadata (everything but the
+    /// position in the block).
+    pub fn same_metadata(&self, other: &Multicell) -> bool {
+        self.at(0, 0) == other.at(0, 0)
+    }
 }
 
 /// Rarely used cell data, kept out of line.
@@ -109,7 +172,7 @@ pub struct CellExtra {
     pub underline_color: Option<Color>,
     /// OSC 8 hyperlink.
     pub hyperlink: Option<HyperlinkId>,
-    /// kitty text sizing data (reserved).
+    /// kitty text sizing data: the cell is part of a multicell character.
     pub multicell: Option<Multicell>,
 }
 
@@ -203,16 +266,35 @@ impl Cell {
     }
 
     /// Append the cell's text (base character and tail) to `out`. Wide
-    /// spacers and leading wide spacers contribute nothing.
+    /// spacers, leading wide spacers and the cells of a multicell
+    /// character other than its top-left one contribute nothing, so a
+    /// character's text is copied once.
     pub fn push_text(&self, out: &mut String) {
         if self
             .flags
             .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)
+            || self.multicell().is_some_and(|m| !m.is_origin())
         {
             return;
         }
         out.push(self.c);
         out.push_str(self.grapheme_tail());
+    }
+
+    /// `true` if `other` belongs to the same multicell character as this
+    /// cell would at another position: same metadata and same text. Rows
+    /// of a character are recognised this way rather than by trusting
+    /// `y` and `scale`, as characters can be partially scrolled off or
+    /// torn.
+    pub fn same_multicell_char(&self, other: &Cell) -> bool {
+        match (self.multicell(), other.multicell()) {
+            (Some(a), Some(b)) => {
+                a.same_metadata(&b)
+                    && self.c == other.c
+                    && self.grapheme_tail() == other.grapheme_tail()
+            }
+            _ => false,
+        }
     }
 
     /// Underline colour (SGR 58), if set.
@@ -307,6 +389,75 @@ mod tests {
         };
         spacer.push_text(&mut s);
         assert_eq!(s, "e\u{301}");
+    }
+
+    fn multicell_cell(c: char, m: Multicell) -> Cell {
+        Cell {
+            c,
+            extra: Some(Arc::new(CellExtra {
+                multicell: Some(m),
+                ..CellExtra::default()
+            })),
+            ..Cell::default()
+        }
+    }
+
+    #[test]
+    fn multicell_geometry() {
+        let m = Multicell {
+            scale: 3,
+            width: 2,
+            ..Multicell::default()
+        };
+        assert_eq!((m.cols(), m.rows(), m.fraction()), (6, 3, None));
+        assert_eq!(m.font_scale(), 3.0);
+        assert!(m.is_origin() && !m.at(1, 0).is_origin());
+        assert!(m.same_metadata(&m.at(5, 2)));
+        assert!(!m.same_metadata(&Multicell { scale: 2, ..m }));
+        let half = Multicell {
+            numerator: 1,
+            denominator: 2,
+            ..m
+        };
+        assert_eq!((half.fraction(), half.font_scale()), (Some((1, 2)), 1.5));
+        let whole = Multicell {
+            numerator: 2,
+            denominator: 2,
+            ..m
+        };
+        assert_eq!(whole.fraction(), None, "n must be below d");
+        assert_eq!(Multicell::default().cols(), 1, "zero values count as 1");
+    }
+
+    #[test]
+    fn push_text_gives_a_multicell_character_once() {
+        let m = Multicell {
+            scale: 2,
+            width: 1,
+            ..Multicell::default()
+        };
+        let mut s = String::new();
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            multicell_cell('A', m.at(x, y)).push_text(&mut s);
+        }
+        assert_eq!(s, "A");
+    }
+
+    #[test]
+    fn same_multicell_char() {
+        let m = Multicell {
+            scale: 2,
+            width: 1,
+            ..Multicell::default()
+        };
+        let a = multicell_cell('A', m);
+        assert!(a.same_multicell_char(&multicell_cell('A', m.at(1, 1))));
+        assert!(!a.same_multicell_char(&multicell_cell('B', m)));
+        assert!(!a.same_multicell_char(&multicell_cell('A', Multicell { width: 2, ..m })));
+        let mut tailed = multicell_cell('A', m);
+        tailed.extra_mut().grapheme_tail.push('\u{301}');
+        assert!(!a.same_multicell_char(&tailed));
+        assert!(!a.same_multicell_char(&Cell::default()));
     }
 
     #[test]
