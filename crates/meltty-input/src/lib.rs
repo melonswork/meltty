@@ -9,12 +9,14 @@
 //!   wheel → cursor keys for alternate scroll ([`encode_alternate_scroll`]).
 //! - [`paste`]: clipboard text → bytes, with bracketed paste and its
 //!   sanitising ([`encode_paste`], [`paste_danger`]).
+//! - [`focus`]: focus in/out reports ([`encode_focus`]).
 //!
 //! All encoders append to a caller-provided `Vec<u8>` and never allocate
 //! otherwise, so one buffer can be reused for every event.
 //!
 //! See `docs/ARCHITECTURE.md` for this crate's responsibilities.
 
+pub mod focus;
 pub mod key;
 pub mod keyboard;
 pub mod modes;
@@ -22,6 +24,7 @@ pub mod mouse;
 pub mod paste;
 mod write;
 
+pub use focus::{FOCUS_IN, FOCUS_OUT, encode_focus};
 pub use key::{Key, KeyCombo, KeyComboError, KeyEvent, KeyLocation, KeyState, Modifiers, NamedKey};
 pub use keyboard::{encode_key, encode_text};
 pub use modes::{KeyboardModes, KittyKeyboardFlags, MouseEncoding, MouseModes, MouseProtocol};
