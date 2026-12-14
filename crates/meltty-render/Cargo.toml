@@ -12,3 +12,4 @@ workspace = true
 [dependencies]
 log.workspace = true
 thiserror.workspace = true
+bytemuck = { version = "1.25.2", features = ["derive"] }
