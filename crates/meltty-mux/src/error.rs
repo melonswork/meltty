@@ -7,10 +7,13 @@ pub enum MuxError {
     /// The pane is not in the tab (or window).
     #[error("no such pane")]
     NoSuchPane,
-    /// The new pane's id is already used in the tab.
+    /// The new pane's id is already used in the tab (or window).
     #[error("pane id already in use")]
     DuplicatePane,
     /// The split is not in the tab (one of its children was closed).
     #[error("no such split")]
     NoSuchSplit,
+    /// The tab index is out of range.
+    #[error("no such tab")]
+    NoSuchTab,
 }

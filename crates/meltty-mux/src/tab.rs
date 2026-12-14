@@ -5,10 +5,25 @@ mod resize;
 
 pub use resize::DividerDrag;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::error::MuxError;
 use crate::geometry::{Direction, Point};
 use crate::layout::{self, Divider, Layout, LayoutParams};
 use crate::tree::{Node, Split, SplitId};
+
+/// Identifies a tab, for the app's per-tab state (a custom title, say).
+/// Unique among all tabs created in the process, and kept when the tab
+/// moves between windows. A clone of a tab has the same id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TabId(u64);
+
+impl TabId {
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 /// The result of [`Tab::close`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +55,7 @@ pub enum Closed<P> {
 /// end the zoom.
 #[derive(Clone, Debug)]
 pub struct Tab<P> {
+    id: TabId,
     root: Node<P>,
     /// Every pane, most recently focused first: `history[0]` is focused.
     history: Vec<P>,
@@ -52,11 +68,17 @@ impl<P: Copy + Eq> Tab<P> {
     /// A tab holding the single pane `pane`, focused.
     pub fn new(pane: P) -> Self {
         Self {
+            id: TabId::next(),
             root: Node::Leaf(pane),
             history: vec![pane],
             next_split: 0,
             zoomed: false,
         }
+    }
+
+    /// The tab's id.
+    pub fn id(&self) -> TabId {
+        self.id
     }
 
     /// The focused pane.
@@ -272,6 +294,8 @@ mod tests {
     #[test]
     fn new_tab_has_one_focused_pane() {
         let tab = Tab::new(7);
+        assert_ne!(tab.id(), Tab::new(7).id());
+        assert_eq!(tab.id(), tab.clone().id());
         assert_eq!(tab.focused(), 7);
         assert_eq!(tab.panes(), [7]);
         assert_eq!(tab.len(), 1);
