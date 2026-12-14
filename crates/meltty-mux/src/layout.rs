@@ -4,6 +4,11 @@
 //! the divider and the second child, using integer pixels only, so the
 //! panes and dividers of a layout tile the area exactly: no gaps, no
 //! overlaps, whatever the area, ratios or nesting depth.
+//!
+//! With a cell size, splits are snapped to the cell grid: each split's
+//! first child gets an extent that holds a whole number of cells (plus its
+//! padding and inner dividers), so leftover pixels only collect in the
+//! last panes along each axis, as padding right of and below their text.
 
 use crate::geometry::{Axis, Point, Rect, offset};
 use crate::tree::{Node, Split, SplitId};
@@ -42,16 +47,30 @@ pub struct LayoutParams {
     /// The smallest size a pane is given while there is room for it, and
     /// the limit for keyboard and mouse resizing.
     pub min_pane: Size,
+    /// The terminal cell size. When set, splits snap to the cell grid and
+    /// each pane's [`content`](PaneLayout::content) is a whole number of
+    /// cells. A zero width or height disables snapping along that axis.
+    pub cell: Option<Size>,
+    /// Space between a pane's edges and its content, on every side.
+    pub padding: u32,
 }
 
 impl LayoutParams {
-    /// Parameters for `area` with no dividers and no minimum size.
+    /// Parameters for `area` with no dividers, no minimum size, no cell
+    /// grid and no padding.
     pub fn new(area: Rect) -> Self {
         Self {
             area,
             divider: 0,
             min_pane: Size::default(),
+            cell: None,
+            padding: 0,
         }
+    }
+
+    /// The cell extent along `axis`, if snapping applies to it.
+    fn cell_along(&self, axis: Axis) -> Option<u32> {
+        self.cell.map(|cell| cell.along(axis)).filter(|&c| c > 0)
     }
 }
 
@@ -60,8 +79,53 @@ impl LayoutParams {
 pub struct PaneLayout<P> {
     /// The pane.
     pub pane: P,
-    /// The pane's tile.
+    /// The pane's tile: the area it owns, padding included. Fill it with
+    /// the pane's background.
     pub rect: Rect,
+    /// Where the text goes: the tile minus padding, cut to whole cells at
+    /// its top-left when there is a cell size (the rest is padding too).
+    pub content: Rect,
+    /// Columns that fit in `content`, 0 without a cell size.
+    pub cols: u16,
+    /// Rows that fit in `content`, 0 without a cell size.
+    pub rows: u16,
+}
+
+impl<P> PaneLayout<P> {
+    fn new(pane: P, rect: Rect, params: &LayoutParams) -> Self {
+        let inner = rect.deflate(params.padding);
+        let Some(cell) = params.cell else {
+            return Self {
+                pane,
+                rect,
+                content: inner,
+                cols: 0,
+                rows: 0,
+            };
+        };
+        let fit = |len: u32, cell: u32| -> u32 { len.checked_div(cell).unwrap_or(0) };
+        let cols = fit(inner.width, cell.width);
+        let rows = fit(inner.height, cell.height);
+        Self {
+            pane,
+            rect,
+            content: Rect {
+                width: if cell.width == 0 {
+                    inner.width
+                } else {
+                    cols * cell.width
+                },
+                height: if cell.height == 0 {
+                    inner.height
+                } else {
+                    rows * cell.height
+                },
+                ..inner
+            },
+            cols: u16::try_from(cols).unwrap_or(u16::MAX),
+            rows: u16::try_from(rows).unwrap_or(u16::MAX),
+        }
+    }
 }
 
 /// A divider between the two children of a split: drawn as a line and
@@ -143,7 +207,7 @@ pub(crate) fn compute<P: Copy + Eq>(root: &Node<P>, params: &LayoutParams) -> La
 
 fn place<P: Copy + Eq>(node: &Node<P>, rect: Rect, params: &LayoutParams, out: &mut Layout<P>) {
     match node {
-        Node::Leaf(pane) => out.panes.push(PaneLayout { pane: *pane, rect }),
+        Node::Leaf(pane) => out.panes.push(PaneLayout::new(*pane, rect, params)),
         Node::Split(split) => {
             let parts = divide(split, rect, params);
             out.dividers.push(Divider {
@@ -173,12 +237,49 @@ pub(crate) fn divide<P: Copy + Eq>(split: &Split<P>, rect: Rect, params: &Layout
     let available = extent - divider;
     let first_range = first_range(split, available, params);
     let ideal = ideal_extent(available, split.ratio);
-    let first_len = ideal.clamp(first_range.0, first_range.1);
+    let mut first_len = ideal.clamp(first_range.0, first_range.1);
+    if let Some(cell) = params.cell_along(axis) {
+        let overhead = grid_overhead(&split.first, axis, params);
+        first_len = snap(first_len, cell, overhead, first_range).unwrap_or(first_len);
+    }
     let second_len = available - first_len;
     Parts {
         first: rect.with_span(axis, start, first_len),
         divider: rect.with_span(axis, offset(start, first_len), divider),
         second: rect.with_span(axis, offset(start, first_len + divider), second_len),
+    }
+}
+
+/// The extent closest to `len` that is `overhead` plus a whole number of
+/// cells and lies in `range`; `None` if no such extent is in `range`.
+fn snap(len: u32, cell: u32, overhead: u32, range: (u32, u32)) -> Option<u32> {
+    let (lo, hi) = range;
+    if hi < overhead {
+        return None;
+    }
+    // Whole cells k with lo <= overhead + k·cell <= hi.
+    let k_min = lo.saturating_sub(overhead).div_ceil(cell);
+    let k_max = (hi - overhead) / cell;
+    if k_min > k_max {
+        return None;
+    }
+    let k = (u64::from(len.saturating_sub(overhead)) * 2 + u64::from(cell)) / (2 * u64::from(cell));
+    let k = u32::try_from(k).unwrap_or(u32::MAX).clamp(k_min, k_max);
+    Some(overhead + k * cell)
+}
+
+/// The pixels along `axis` under `node` that are not cells, if every pane
+/// on the way holds whole cells: padding on both sides of each pane plus
+/// the dividers between them. Across a perpendicular split, the first
+/// child's overhead is used (both children span the same extent, so only
+/// one of them can be exact).
+fn grid_overhead<P: Copy + Eq>(node: &Node<P>, axis: Axis, params: &LayoutParams) -> u32 {
+    match node {
+        Node::Leaf(_) => params.padding.saturating_mul(2),
+        Node::Split(split) if split.axis == axis => grid_overhead(&split.first, axis, params)
+            .saturating_add(params.divider)
+            .saturating_add(grid_overhead(&split.second, axis, params)),
+        Node::Split(split) => grid_overhead(&split.first, axis, params),
     }
 }
 
@@ -287,7 +388,10 @@ pub(crate) mod tests {
             layout.panes,
             [PaneLayout {
                 pane: 1,
-                rect: area
+                rect: area,
+                content: area,
+                cols: 0,
+                rows: 0,
             }]
         );
         assert!(layout.dividers.is_empty());
@@ -417,6 +521,127 @@ pub(crate) mod tests {
         }
     }
 
+    fn snapped(width: u32, height: u32, divider: u32, padding: u32) -> LayoutParams {
+        LayoutParams {
+            cell: Some(Size::new(9, 18)),
+            padding,
+            ..params(width, height, divider)
+        }
+    }
+
+    #[test]
+    fn content_without_cells_is_the_tile_minus_padding() {
+        let p = LayoutParams {
+            padding: 3,
+            ..params(100, 50, 1)
+        };
+        let layout = compute(&leaf(1), &p);
+        let pane = &layout.panes[0];
+        assert_eq!(pane.content, Rect::new(3, 3, 94, 44));
+        assert_eq!((pane.cols, pane.rows), (0, 0));
+    }
+
+    #[test]
+    fn content_is_whole_cells_at_the_top_left() {
+        let p = snapped(100, 50, 1, 2);
+        let layout = compute(&leaf(1), &p);
+        let pane = &layout.panes[0];
+        // 96 x 46 inside the padding: 10 columns, 2 rows.
+        assert_eq!((pane.cols, pane.rows), (10, 2));
+        assert_eq!(pane.content, Rect::new(2, 2, 90, 36));
+        assert_eq!(pane.rect, p.area);
+    }
+
+    #[test]
+    fn first_child_snaps_to_whole_cells() {
+        let tree = split(0, Axis::Horizontal, 0.5, leaf(1), leaf(2));
+        let p = snapped(1000, 600, 1, 0);
+        let layout = compute(&tree, &p);
+        // Half of 999 is 500; the nearest whole number of 9 px cells is 56.
+        assert_eq!(layout.panes[0].rect.width, 504);
+        assert_eq!(layout.panes[0].cols, 56);
+        assert_eq!(layout.panes[0].content.width, 504);
+        assert_eq!(layout.panes[1].rect.width, 495);
+        assert_tiles(&layout, p.area);
+    }
+
+    #[test]
+    fn snapping_accounts_for_padding() {
+        let tree = split(0, Axis::Vertical, 0.5, leaf(1), leaf(2));
+        let p = snapped(200, 601, 1, 3);
+        let layout = compute(&tree, &p);
+        let top = &layout.panes[0];
+        // 300 is the ideal; 6 + 16 rows of 18 = 294 is the nearest fit.
+        assert_eq!(top.rect.height, 294);
+        assert_eq!(top.rows, 16);
+        assert_eq!(top.content.height + 6, top.rect.height);
+        assert_tiles(&layout, p.area);
+    }
+
+    #[test]
+    fn nested_first_children_have_no_remainder() {
+        // (1 | 2) | 3: the left subtree is snapped as a whole, then split
+        // again, so only pane 3 gets leftover pixels.
+        let tree = split(
+            0,
+            Axis::Horizontal,
+            0.66,
+            split(1, Axis::Horizontal, 0.5, leaf(1), leaf(2)),
+            leaf(3),
+        );
+        let p = snapped(1234, 100, 1, 2);
+        let layout = compute(&tree, &p);
+        for pane in &layout.panes[..2] {
+            assert_eq!(pane.content.width + 4, pane.rect.width, "{pane:?}");
+        }
+        assert_ne!((layout.panes[2].rect.width - 4) % 9, 0);
+        assert_tiles(&layout, p.area);
+    }
+
+    #[test]
+    fn snapping_respects_minimum_sizes() {
+        let tree = split(0, Axis::Horizontal, 0.0, leaf(1), leaf(2));
+        let p = LayoutParams {
+            min_pane: Size::new(40, 0),
+            ..snapped(300, 100, 1, 0)
+        };
+        let layout = compute(&tree, &p);
+        // The first multiple of 9 that is at least 40.
+        assert_eq!(layout.panes[0].rect.width, 45);
+        // No grid position between 40 and 44: snapping gives up.
+        let p = LayoutParams {
+            min_pane: Size::new(40, 0),
+            ..snapped(85, 100, 1, 0)
+        };
+        let layout = compute(&tree, &p);
+        assert_eq!(layout.panes[0].rect.width, 40);
+        assert_tiles(&layout, p.area);
+    }
+
+    #[test]
+    fn zero_cell_extent_disables_snapping_on_that_axis() {
+        let tree = split(0, Axis::Horizontal, 0.5, leaf(1), leaf(2));
+        let p = LayoutParams {
+            cell: Some(Size::new(0, 18)),
+            ..params(1000, 100, 1)
+        };
+        let layout = compute(&tree, &p);
+        assert_eq!(layout.panes[0].rect.width, 500);
+        assert_eq!(layout.panes[0].cols, 0);
+        assert_eq!(layout.panes[0].content.width, 500);
+        assert_eq!(layout.panes[0].rows, 5);
+    }
+
+    #[test]
+    fn snap_picks_the_nearest_grid_position() {
+        assert_eq!(snap(500, 9, 0, (0, 999)), Some(504));
+        assert_eq!(snap(499, 9, 0, (0, 999)), Some(495));
+        assert_eq!(snap(500, 9, 4, (0, 999)), Some(499));
+        assert_eq!(snap(3, 9, 4, (0, 999)), Some(4));
+        assert_eq!(snap(500, 9, 0, (500, 502)), None);
+        assert_eq!(snap(500, 9, 600, (0, 599)), None);
+    }
+
     #[test]
     fn hit_testing() {
         // 1 | (2 / 3)
@@ -509,6 +734,9 @@ pub(crate) mod tests {
                 ),
                 divider: rng.below(6) as u32,
                 min_pane: Size::new(rng.below(200) as u32, rng.below(120) as u32),
+                cell: (rng.below(2) == 0)
+                    .then(|| Size::new(rng.below(20) as u32, rng.below(40) as u32)),
+                padding: rng.below(5) as u32,
             };
             let layout = compute(&tree, &p);
             assert_eq!(layout.panes.len(), leaves as usize);
@@ -522,6 +750,13 @@ pub(crate) mod tests {
                     assert!(pane.rect.width >= p.min_pane.width, "{pane:?} {p:?}");
                     assert!(pane.rect.height >= p.min_pane.height, "{pane:?} {p:?}");
                 }
+            }
+            for pane in &layout.panes {
+                let c = pane.content;
+                let r = pane.rect;
+                assert!(
+                    c.x >= r.x && c.y >= r.y && c.right() <= r.right() && c.bottom() <= r.bottom()
+                );
             }
         }
     }
