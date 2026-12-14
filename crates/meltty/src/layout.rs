@@ -1,15 +1,26 @@
-//! Window geometry: where a tab's panes go in a window, in physical
-//! pixels, and how mux rectangles become render rectangles and terminal
-//! sizes.
+//! Window geometry and the window's split and tab model.
+//!
+//! - Where a tab's panes go in a window, in physical pixels, and how mux
+//!   rectangles become render rectangles and terminal sizes.
+//! - [`LayoutCommand`]s (split, focus, resize, zoom, tabs …) applied to a
+//!   window's [`meltty_mux::Window`] by [`apply`], which only changes the
+//!   model and says what the window must do about it ([`Outcome`]):
+//!   start a pane, close panes, lay out again.
 //!
 //! Everything here is pure, so the window and the headless snapshot mode
-//! lay panes out the same way.
+//! lay panes out the same way, and the commands are tested without a
+//! window system.
 
 use meltty_config::Config;
 use meltty_font::CellMetrics;
-use meltty_mux::{LayoutParams, PaneLayout, Size};
+use meltty_mux::{Axis, Direction, LayoutParams, PaneLayout, Size, Tab};
 use meltty_render::Rect;
 use meltty_term::TermSize;
+
+use crate::pane::PaneId;
+
+/// A window's tabs and splits, keyed by pane.
+pub type Mux = meltty_mux::Window<PaneId>;
 
 /// The mux layout parameters of a window `size` physical pixels big at
 /// display `scale`: the window minus its padding, dividers of the
@@ -81,9 +92,331 @@ pub fn tile(r: meltty_mux::Rect, area: meltty_mux::Rect, width: u32, height: u32
     )
 }
 
+/// A change to a window's tabs and splits. Commands act on the focused
+/// pane and the active tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutCommand {
+    /// Split the focused pane; the new pane goes on that side and gets
+    /// the focus.
+    Split(Direction),
+    /// Close the focused pane.
+    ClosePane,
+    /// Open a tab after the last one and activate it.
+    NewTab,
+    /// Close the active tab with all its panes.
+    CloseTab,
+    /// Focus the neighbour of the focused pane in a direction.
+    Focus(Direction),
+    /// Focus the next pane of the tab (wrapping).
+    FocusNext,
+    /// Focus the previous pane of the tab (wrapping).
+    FocusPrevious,
+    /// Move the focused pane's nearest divider on that axis one cell in
+    /// that direction.
+    Resize(Direction),
+    /// Maximize the focused pane in its tab, or restore the layout.
+    ToggleZoom,
+    /// Give all panes of the tab equal space.
+    Equalize,
+    /// Send input to every pane of the tab, or only the focused one.
+    ToggleBroadcast,
+    /// Activate the next tab (wrapping).
+    NextTab,
+    /// Activate the previous tab (wrapping).
+    PreviousTab,
+    /// Activate tab N, counting from 1; past the last tab nothing happens.
+    GotoTab(u16),
+    /// Move the active tab one place left (wrapping).
+    MoveTabLeft,
+    /// Move the active tab one place right (wrapping).
+    MoveTabRight,
+}
+
+/// What the window must do after [`apply`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Nothing changed.
+    Unchanged,
+    /// The focus, the layout or the active tab changed: lay out and draw
+    /// again.
+    Changed,
+    /// A pane was added (split or new tab) and focused: start its program.
+    Spawn(PaneId),
+    /// These panes must be closed (their programs hung up). The model is
+    /// not changed yet: closing a pane removes it.
+    Close(Vec<PaneId>),
+}
+
+/// Apply `command` to `mux` laid out with `params`. New panes get fresh
+/// ids from [`PaneId::next`].
+pub fn apply(mux: &mut Mux, command: LayoutCommand, params: &LayoutParams) -> Outcome {
+    let changed = |c: bool| {
+        if c {
+            Outcome::Changed
+        } else {
+            Outcome::Unchanged
+        }
+    };
+    let focused = mux.focused_pane();
+    match command {
+        LayoutCommand::Split(direction) => {
+            if !mux.active_tab().can_split(focused, direction, params) {
+                log::info!("{focused} is too small to split");
+                return Outcome::Unchanged;
+            }
+            let pane = PaneId::next();
+            match mux.split(focused, direction, pane) {
+                Ok(_) => Outcome::Spawn(pane),
+                Err(e) => {
+                    log::warn!("cannot split {focused}: {e}");
+                    Outcome::Unchanged
+                }
+            }
+        }
+        LayoutCommand::ClosePane => Outcome::Close(vec![focused]),
+        LayoutCommand::NewTab => {
+            let pane = PaneId::next();
+            match mux.add_tab(Tab::new(pane)) {
+                Ok(_) => Outcome::Spawn(pane),
+                Err(e) => {
+                    log::warn!("cannot open a tab: {e}");
+                    Outcome::Unchanged
+                }
+            }
+        }
+        LayoutCommand::CloseTab => Outcome::Close(mux.active_tab().panes()),
+        LayoutCommand::Focus(direction) => changed(
+            mux.active_tab_mut()
+                .focus_direction(direction, params)
+                .is_some(),
+        ),
+        LayoutCommand::FocusNext => changed(mux.active_tab_mut().focus_next() != focused),
+        LayoutCommand::FocusPrevious => changed(mux.active_tab_mut().focus_previous() != focused),
+        LayoutCommand::Resize(direction) => {
+            let cell = params.cell.unwrap_or(Size::new(1, 1));
+            let amount = match direction.axis() {
+                Axis::Horizontal => cell.width,
+                Axis::Vertical => cell.height,
+            };
+            changed(
+                mux.active_tab_mut()
+                    .resize_focused(direction, amount.max(1), params)
+                    > 0,
+            )
+        }
+        LayoutCommand::ToggleZoom => {
+            let tab = mux.active_tab_mut();
+            if tab.len() > 1 {
+                tab.toggle_zoom();
+            }
+            changed(tab.len() > 1)
+        }
+        LayoutCommand::Equalize => {
+            mux.active_tab_mut().equalize();
+            Outcome::Changed
+        }
+        LayoutCommand::ToggleBroadcast => {
+            let on = mux.active_tab_mut().toggle_broadcast();
+            log::info!("broadcast input {}", if on { "on" } else { "off" });
+            Outcome::Changed
+        }
+        LayoutCommand::NextTab => {
+            let before = mux.active();
+            changed(mux.select_next() != before)
+        }
+        LayoutCommand::PreviousTab => {
+            let before = mux.active();
+            changed(mux.select_previous() != before)
+        }
+        LayoutCommand::GotoTab(n) => {
+            let index = usize::from(n.max(1)) - 1;
+            if index >= mux.len() || index == mux.active() {
+                return Outcome::Unchanged;
+            }
+            changed(mux.select(index).is_ok())
+        }
+        LayoutCommand::MoveTabLeft => {
+            let before = mux.active();
+            changed(mux.move_active_left() != before)
+        }
+        LayoutCommand::MoveTabRight => {
+            let before = mux.active();
+            changed(mux.move_active_right() != before)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 100×50-cell area of 10×20 px cells with 1 px dividers.
+    fn params() -> LayoutParams {
+        LayoutParams {
+            divider: 1,
+            min_pane: Size::new(20, 20),
+            cell: Some(Size::new(10, 20)),
+            ..LayoutParams::new(meltty_mux::Rect::new(0, 0, 1000, 1000))
+        }
+    }
+
+    fn spawned(outcome: Outcome) -> PaneId {
+        match outcome {
+            Outcome::Spawn(pane) => pane,
+            other => panic!("expected a new pane, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn split_adds_a_focused_pane_on_that_side() {
+        let p = params();
+        let first = PaneId::next();
+        let mut mux = Mux::new(Tab::new(first));
+        let right = spawned(apply(&mut mux, LayoutCommand::Split(Direction::Right), &p));
+        assert_eq!(mux.focused_pane(), right);
+        let layout = mux.active_tab().layout(&p);
+        assert!(layout.pane(right).unwrap().rect.x > layout.pane(first).unwrap().rect.x);
+        let below = spawned(apply(&mut mux, LayoutCommand::Split(Direction::Down), &p));
+        let layout = mux.active_tab().layout(&p);
+        assert!(layout.pane(below).unwrap().rect.y > layout.pane(right).unwrap().rect.y);
+        assert_eq!(mux.active_tab().panes(), [first, right, below]);
+    }
+
+    #[test]
+    fn tiny_panes_are_not_split() {
+        let p = LayoutParams {
+            area: meltty_mux::Rect::new(0, 0, 30, 20),
+            ..params()
+        };
+        let mut mux = Mux::new(Tab::new(PaneId::next()));
+        let outcome = apply(&mut mux, LayoutCommand::Split(Direction::Right), &p);
+        assert_eq!(outcome, Outcome::Unchanged);
+        assert_eq!(mux.panes().len(), 1);
+    }
+
+    #[test]
+    fn focus_moves_by_direction_and_order() {
+        let p = params();
+        let left = PaneId::next();
+        let mut mux = Mux::new(Tab::new(left));
+        let right = spawned(apply(&mut mux, LayoutCommand::Split(Direction::Right), &p));
+        let outcome = apply(&mut mux, LayoutCommand::Focus(Direction::Left), &p);
+        assert_eq!((outcome, mux.focused_pane()), (Outcome::Changed, left));
+        let outcome = apply(&mut mux, LayoutCommand::Focus(Direction::Up), &p);
+        assert_eq!(outcome, Outcome::Unchanged, "nothing above");
+        apply(&mut mux, LayoutCommand::FocusNext, &p);
+        assert_eq!(mux.focused_pane(), right);
+        apply(&mut mux, LayoutCommand::FocusNext, &p);
+        assert_eq!(mux.focused_pane(), left, "wraps around");
+        apply(&mut mux, LayoutCommand::FocusPrevious, &p);
+        assert_eq!(mux.focused_pane(), right);
+    }
+
+    #[test]
+    fn resize_moves_the_divider_one_cell() {
+        let p = params();
+        let left = PaneId::next();
+        let mut mux = Mux::new(Tab::new(left));
+        apply(&mut mux, LayoutCommand::Split(Direction::Right), &p);
+        let width = |mux: &Mux| mux.active_tab().layout(&p).pane(left).unwrap().rect.width;
+        let before = width(&mux);
+        let outcome = apply(&mut mux, LayoutCommand::Resize(Direction::Right), &p);
+        assert_eq!(outcome, Outcome::Changed);
+        assert_eq!(width(&mux), before + 10);
+        apply(&mut mux, LayoutCommand::Resize(Direction::Left), &p);
+        apply(&mut mux, LayoutCommand::Resize(Direction::Left), &p);
+        assert_eq!(width(&mux), before - 10);
+        let outcome = apply(&mut mux, LayoutCommand::Resize(Direction::Up), &p);
+        assert_eq!(outcome, Outcome::Unchanged, "no split on that axis");
+    }
+
+    #[test]
+    fn zoom_shows_only_the_focused_pane() {
+        let p = params();
+        let mut mux = Mux::new(Tab::new(PaneId::next()));
+        assert_eq!(
+            apply(&mut mux, LayoutCommand::ToggleZoom, &p),
+            Outcome::Unchanged,
+            "a single pane does not zoom"
+        );
+        let right = spawned(apply(&mut mux, LayoutCommand::Split(Direction::Right), &p));
+        apply(&mut mux, LayoutCommand::ToggleZoom, &p);
+        let layout = mux.active_tab().layout(&p);
+        assert_eq!(layout.panes.len(), 1);
+        assert_eq!(layout.panes[0].pane, right);
+        assert_eq!(layout.panes[0].rect, p.area);
+        apply(&mut mux, LayoutCommand::ToggleZoom, &p);
+        assert_eq!(mux.active_tab().layout(&p).panes.len(), 2);
+    }
+
+    #[test]
+    fn broadcast_sends_to_every_pane_of_the_tab() {
+        let p = params();
+        let first = PaneId::next();
+        let mut mux = Mux::new(Tab::new(first));
+        let second = spawned(apply(&mut mux, LayoutCommand::Split(Direction::Down), &p));
+        assert_eq!(mux.active_tab().input_panes(), [second]);
+        apply(&mut mux, LayoutCommand::ToggleBroadcast, &p);
+        assert_eq!(mux.active_tab().input_panes(), [first, second]);
+        apply(&mut mux, LayoutCommand::ToggleBroadcast, &p);
+        assert_eq!(mux.active_tab().input_panes(), [second]);
+    }
+
+    #[test]
+    fn tabs_open_switch_move_and_close() {
+        let p = params();
+        let first = PaneId::next();
+        let mut mux = Mux::new(Tab::new(first));
+        let second = spawned(apply(&mut mux, LayoutCommand::NewTab, &p));
+        let third = spawned(apply(&mut mux, LayoutCommand::NewTab, &p));
+        assert_eq!((mux.len(), mux.active(), mux.focused_pane()), (3, 2, third));
+        apply(&mut mux, LayoutCommand::NextTab, &p);
+        assert_eq!(mux.focused_pane(), first, "wraps around");
+        apply(&mut mux, LayoutCommand::PreviousTab, &p);
+        assert_eq!(mux.focused_pane(), third);
+        assert_eq!(
+            apply(&mut mux, LayoutCommand::GotoTab(2), &p),
+            Outcome::Changed
+        );
+        assert_eq!(mux.focused_pane(), second);
+        assert_eq!(
+            apply(&mut mux, LayoutCommand::GotoTab(9), &p),
+            Outcome::Unchanged
+        );
+        apply(&mut mux, LayoutCommand::MoveTabLeft, &p);
+        assert_eq!((mux.active(), mux.tab(1).unwrap().focused()), (0, first));
+        apply(&mut mux, LayoutCommand::MoveTabRight, &p);
+        assert_eq!(mux.active(), 1);
+        let split = spawned(apply(&mut mux, LayoutCommand::Split(Direction::Right), &p));
+        assert_eq!(
+            apply(&mut mux, LayoutCommand::CloseTab, &p),
+            Outcome::Close(vec![second, split])
+        );
+        assert_eq!(
+            apply(&mut mux, LayoutCommand::ClosePane, &p),
+            Outcome::Close(vec![split])
+        );
+    }
+
+    #[test]
+    fn a_single_tab_does_not_switch() {
+        let p = params();
+        let mut mux = Mux::new(Tab::new(PaneId::next()));
+        for command in [
+            LayoutCommand::NextTab,
+            LayoutCommand::PreviousTab,
+            LayoutCommand::MoveTabLeft,
+            LayoutCommand::MoveTabRight,
+            LayoutCommand::GotoTab(1),
+            LayoutCommand::FocusNext,
+        ] {
+            assert_eq!(
+                apply(&mut mux, command, &p),
+                Outcome::Unchanged,
+                "{command:?}"
+            );
+        }
+    }
 
     #[test]
     fn tiles_reach_the_window_edges() {

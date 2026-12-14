@@ -1,15 +1,19 @@
-//! Keybinding actions: one dispatch function for every
-//! [`Action`](meltty_config::Action).
+//! Keybinding actions: every [`Action`] goes through one table.
 //!
-//! Actions that concern one window run here against it; those that
-//! concern the application (windows, quitting, the config file) come back
-//! as a [`Request`] for `app.rs`.
+//! [`command`] maps an action to a [`Command`] (pure, tested below);
+//! [`perform`] carries the command out on a window. Commands that concern
+//! the application (windows, quitting, the config file) come back as a
+//! [`Request`] for `app.rs`. Actions waiting for a terminal feature that
+//! does not exist yet all go through [`not_available_yet`], so they are
+//! easy to find.
 
 use meltty_config::Action;
+use meltty_mux::Direction;
 use meltty_term::Scroll;
 
 use crate::app::Shared;
 use crate::clipboard::Selection;
+use crate::layout::LayoutCommand;
 use crate::window::TermWindow;
 
 /// What an action asks of the application.
@@ -17,7 +21,8 @@ use crate::window::TermWindow;
 pub enum Request {
     /// Close the window the action ran in, with all its panes.
     CloseWindow,
-    /// Open a new window.
+    /// Open a new window (in the focused pane's directory, see
+    /// `panes.cwd`).
     NewWindow,
     /// Quit meltty.
     Quit,
@@ -27,26 +32,120 @@ pub enum Request {
     ReloadConfig,
 }
 
+/// Font zoom steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontStep {
+    /// One step bigger.
+    Increase,
+    /// One step smaller.
+    Decrease,
+    /// The configured size.
+    Reset,
+}
+
+/// What an action does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Change the window's tabs and splits.
+    Layout(LayoutCommand),
+    /// Write text to the focused pane (every pane while broadcasting).
+    SendText(String),
+    /// Paste from the clipboard or the primary selection.
+    Paste(Selection),
+    /// Copy the selection to the clipboard.
+    Copy,
+    /// Select everything.
+    SelectAll,
+    /// Scroll the focused pane's view.
+    Scroll(Scroll),
+    /// Drop the focused pane's scrollback.
+    ClearScrollback,
+    /// Soft reset (DECSTR): modes, colours and charsets, but not the text.
+    ResetTerminal,
+    /// Full reset, clear the scrollback and let the program redraw.
+    ResetAndClear,
+    /// Font zoom of the window.
+    FontSize(FontStep),
+    /// Enter or leave fullscreen.
+    ToggleFullscreen,
+    /// Something for the application.
+    App(Request),
+    /// Needs a terminal feature that does not exist yet (named here).
+    Unavailable(&'static str),
+}
+
+/// The command for `action`.
+pub fn command(action: &Action) -> Command {
+    use Command as C;
+    use LayoutCommand as L;
+    match action {
+        Action::SplitRight => C::Layout(L::Split(Direction::Right)),
+        Action::SplitDown => C::Layout(L::Split(Direction::Down)),
+        Action::ClosePane => C::Layout(L::ClosePane),
+        Action::NewTab => C::Layout(L::NewTab),
+        Action::CloseTab => C::Layout(L::CloseTab),
+        Action::NewWindow => C::App(Request::NewWindow),
+        Action::CloseWindow => C::App(Request::CloseWindow),
+        Action::Quit => C::App(Request::Quit),
+        Action::FocusPaneLeft => C::Layout(L::Focus(Direction::Left)),
+        Action::FocusPaneRight => C::Layout(L::Focus(Direction::Right)),
+        Action::FocusPaneUp => C::Layout(L::Focus(Direction::Up)),
+        Action::FocusPaneDown => C::Layout(L::Focus(Direction::Down)),
+        Action::NextPane => C::Layout(L::FocusNext),
+        Action::PreviousPane => C::Layout(L::FocusPrevious),
+        Action::ResizePaneLeft => C::Layout(L::Resize(Direction::Left)),
+        Action::ResizePaneRight => C::Layout(L::Resize(Direction::Right)),
+        Action::ResizePaneUp => C::Layout(L::Resize(Direction::Up)),
+        Action::ResizePaneDown => C::Layout(L::Resize(Direction::Down)),
+        Action::ToggleZoom => C::Layout(L::ToggleZoom),
+        Action::EqualizePanes => C::Layout(L::Equalize),
+        Action::ToggleBroadcastInput => C::Layout(L::ToggleBroadcast),
+        Action::NextTab => C::Layout(L::NextTab),
+        Action::PreviousTab => C::Layout(L::PreviousTab),
+        Action::GotoTab(n) => C::Layout(L::GotoTab(*n)),
+        Action::MoveTabLeft => C::Layout(L::MoveTabLeft),
+        Action::MoveTabRight => C::Layout(L::MoveTabRight),
+        Action::Copy => C::Copy,
+        Action::Paste => C::Paste(Selection::Clipboard),
+        Action::PasteSelection => C::Paste(Selection::Primary),
+        Action::SelectAll => C::SelectAll,
+        Action::ClearScrollback => C::ClearScrollback,
+        Action::ResetTerminal => C::ResetTerminal,
+        Action::ResetAndClear => C::ResetAndClear,
+        Action::ScrollLineUp => C::Scroll(Scroll::Delta(1)),
+        Action::ScrollLineDown => C::Scroll(Scroll::Delta(-1)),
+        Action::ScrollPageUp => C::Scroll(Scroll::PageUp),
+        Action::ScrollPageDown => C::Scroll(Scroll::PageDown),
+        Action::ScrollToTop => C::Scroll(Scroll::Top),
+        Action::ScrollToBottom => C::Scroll(Scroll::Bottom),
+        Action::IncreaseFontSize => C::FontSize(FontStep::Increase),
+        Action::DecreaseFontSize => C::FontSize(FontStep::Decrease),
+        Action::ResetFontSize => C::FontSize(FontStep::Reset),
+        Action::ToggleFullscreen => C::ToggleFullscreen,
+        Action::ReloadConfig => C::App(Request::ReloadConfig),
+        Action::OpenConfigFile => C::App(Request::OpenConfigFile),
+        Action::SendText(text) => C::SendText(text.clone()),
+        // TODO(term): search, prompt marks (OSC 133).
+        Action::Find | Action::FindNext | Action::FindPrevious => C::Unavailable("search"),
+        Action::JumpToPreviousPrompt
+        | Action::JumpToNextPrompt
+        | Action::SelectLastCommandOutput => C::Unavailable("prompt marks"),
+    }
+}
+
 /// Perform `action` in `window`.
 pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) -> Option<Request> {
-    match action {
-        Action::SendText(text) => window.write_input(text.as_bytes()),
-        Action::Paste => window.paste(shared, Selection::Clipboard),
-        Action::PasteSelection => window.paste(shared, Selection::Primary),
-        Action::Copy => {
-            // TODO(term): copy the selection once the terminal has one.
-            log::debug!("copy: nothing is selected");
-        }
-        Action::ScrollLineUp => window.scroll(Scroll::Delta(1)),
-        Action::ScrollLineDown => window.scroll(Scroll::Delta(-1)),
-        Action::ScrollPageUp => window.scroll(Scroll::PageUp),
-        Action::ScrollPageDown => window.scroll(Scroll::PageDown),
-        Action::ScrollToTop => window.scroll(Scroll::Top),
-        Action::ScrollToBottom => window.scroll(Scroll::Bottom),
-        Action::ClearScrollback => window.update_focused(shared, |term| term.clear_scrollback()),
+    match command(action) {
+        Command::Layout(command) => return window.run_layout(command, shared),
+        Command::SendText(text) => window.write_input(text.as_bytes()),
+        Command::Paste(selection) => window.paste(shared, selection),
+        // TODO(term): copy and select once the terminal has a selection.
+        Command::Copy | Command::SelectAll => not_available_yet(action, "selection"),
+        Command::Scroll(scroll) => window.scroll(scroll),
+        Command::ClearScrollback => window.update_focused(shared, |term| term.clear_scrollback()),
         // DECSTR: modes, colours and charsets, but not the text.
-        Action::ResetTerminal => window.update_focused(shared, |term| term.advance(b"\x1b[!p")),
-        Action::ResetAndClear => {
+        Command::ResetTerminal => window.update_focused(shared, |term| term.advance(b"\x1b[!p")),
+        Command::ResetAndClear => {
             window.update_focused(shared, |term| {
                 term.reset();
                 term.clear_scrollback();
@@ -54,26 +153,95 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
             // Form feed: shells and full-screen programs redraw.
             window.write_input(b"\x0c");
         }
-        Action::IncreaseFontSize => window.zoom(1.0),
-        Action::DecreaseFontSize => window.zoom(-1.0),
-        Action::ResetFontSize => {
+        Command::FontSize(FontStep::Increase) => window.zoom(1.0),
+        Command::FontSize(FontStep::Decrease) => window.zoom(-1.0),
+        Command::FontSize(FontStep::Reset) => {
             let size = shared.settings.config.font.size;
             window.set_font_size(size);
         }
-        Action::ToggleFullscreen => window.toggle_fullscreen(),
-        Action::ClosePane => {
-            if window.close_focused_pane() {
-                return Some(Request::CloseWindow);
-            }
-        }
-        Action::CloseWindow => return Some(Request::CloseWindow),
-        Action::NewWindow => return Some(Request::NewWindow),
-        Action::Quit => return Some(Request::Quit),
-        Action::OpenConfigFile => return Some(Request::OpenConfigFile),
-        Action::ReloadConfig => return Some(Request::ReloadConfig),
-        // TODO(app): stage 2: splits, tabs, pane focus and resizing, zoom,
-        // broadcast input, search, selection, prompt jumps.
-        other => log::info!("{other}: not available yet"),
+        Command::ToggleFullscreen => window.toggle_fullscreen(),
+        Command::App(request) => return Some(request),
+        Command::Unavailable(needs) => not_available_yet(action, needs),
     }
     None
+}
+
+/// The one place that reports actions waiting for a terminal feature.
+pub fn not_available_yet(action: &Action, needs: &str) {
+    log::info!("{action}: not available yet (needs {needs} in the terminal)");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every action, the ones with arguments included.
+    fn all_actions() -> Vec<Action> {
+        let mut actions: Vec<Action> = Action::all_names().filter_map(Action::from_name).collect();
+        actions.push(Action::GotoTab(3));
+        actions.push(Action::SendText("x".into()));
+        actions
+    }
+
+    #[test]
+    fn only_actions_waiting_for_the_terminal_are_unavailable() {
+        let waiting = [
+            Action::Find,
+            Action::FindNext,
+            Action::FindPrevious,
+            Action::JumpToPreviousPrompt,
+            Action::JumpToNextPrompt,
+            Action::SelectLastCommandOutput,
+        ];
+        let actions = all_actions();
+        assert!(actions.len() > 50, "{}", actions.len());
+        for action in actions {
+            let unavailable = matches!(command(&action), Command::Unavailable(_));
+            assert_eq!(unavailable, waiting.contains(&action), "{action}");
+        }
+    }
+
+    #[test]
+    fn pane_and_tab_actions_are_layout_commands() {
+        let cases = [
+            (Action::SplitRight, LayoutCommand::Split(Direction::Right)),
+            (Action::SplitDown, LayoutCommand::Split(Direction::Down)),
+            (Action::FocusPaneUp, LayoutCommand::Focus(Direction::Up)),
+            (
+                Action::ResizePaneLeft,
+                LayoutCommand::Resize(Direction::Left),
+            ),
+            (Action::ToggleZoom, LayoutCommand::ToggleZoom),
+            (Action::ToggleBroadcastInput, LayoutCommand::ToggleBroadcast),
+            (Action::GotoTab(4), LayoutCommand::GotoTab(4)),
+            (Action::CloseTab, LayoutCommand::CloseTab),
+        ];
+        for (action, layout) in cases {
+            assert_eq!(command(&action), Command::Layout(layout), "{action}");
+        }
+    }
+
+    #[test]
+    fn application_and_terminal_actions() {
+        let cases = [
+            (Action::NewWindow, Command::App(Request::NewWindow)),
+            (Action::Quit, Command::App(Request::Quit)),
+            (Action::ReloadConfig, Command::App(Request::ReloadConfig)),
+            (
+                Action::OpenConfigFile,
+                Command::App(Request::OpenConfigFile),
+            ),
+            (Action::ScrollLineUp, Command::Scroll(Scroll::Delta(1))),
+            (Action::ScrollPageDown, Command::Scroll(Scroll::PageDown)),
+            (Action::PasteSelection, Command::Paste(Selection::Primary)),
+            (Action::ResetFontSize, Command::FontSize(FontStep::Reset)),
+            (
+                Action::SendText("\x01".into()),
+                Command::SendText("\x01".into()),
+            ),
+        ];
+        for (action, expected) in cases {
+            assert_eq!(command(&action), expected, "{action}");
+        }
+    }
 }

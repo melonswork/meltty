@@ -14,7 +14,7 @@ use anyhow::Context;
 use meltty_config::Config;
 use meltty_config::schema::{Bell, Decorations, StartupMode};
 use meltty_input::{KeyEvent, KeyState, encode_focus, encode_key, encode_paste, encode_text};
-use meltty_mux::{LayoutParams, PaneClosed, Tab};
+use meltty_mux::{LayoutParams, Tab};
 use meltty_pty::ExitStatus;
 use meltty_render::{
     FrameStatus, Rect, RenderError, Renderer, RendererOptions, SurfaceOptions, WindowSurface,
@@ -30,14 +30,15 @@ use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::config;
 use crate::input::keyboard::{self, RawKey, SwallowedKeys};
-use crate::io::Notify;
-use crate::layout;
+use crate::layout::{self, Mux};
 use crate::paint::cursor::Preedit;
 use crate::paint::fonts::Fonts;
 use crate::paint::{FrameParams, Painter, PanePaint};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::platform;
 use crate::snapshot_mode::write_scene_png;
+
+mod panes;
 
 /// Title of windows whose program set none.
 const DEFAULT_TITLE: &str = "meltty";
@@ -86,7 +87,7 @@ impl Blink {
 pub struct TermWindow {
     window: Arc<Window>,
     surface: WindowSurface,
-    mux: meltty_mux::Window<PaneId>,
+    mux: Mux,
     panes: HashMap<PaneId, Pane>,
     fonts: Fonts,
     painter: Painter,
@@ -118,13 +119,10 @@ impl std::fmt::Debug for TermWindow {
 }
 
 impl TermWindow {
-    /// Open a window running `launch` in its first pane `pane`, whose IO
-    /// threads report to `notify`.
+    /// Open a window running `launch` in its first pane.
     pub fn open(
         event_loop: &ActiveEventLoop,
         shared: &mut Shared,
-        pane: PaneId,
-        notify: Arc<dyn Notify>,
         launch: &PaneLaunch,
     ) -> anyhow::Result<TermWindow> {
         let config = &shared.settings.config;
@@ -190,10 +188,11 @@ impl TermWindow {
         window.set_ime_allowed(true);
         platform::configure_window(&window, config);
 
+        let pane = PaneId::next();
         let mut this = TermWindow {
             window,
             surface,
-            mux: meltty_mux::Window::new(Tab::new(pane)),
+            mux: Mux::new(Tab::new(pane)),
             panes: HashMap::new(),
             fonts,
             painter: Painter::new(),
@@ -210,10 +209,7 @@ impl TermWindow {
             events: Vec::new(),
             frames: 0,
         };
-        let size = this.pane_size(config, pane);
-        let new = Pane::spawn(pane, launch, config, size, notify)
-            .with_context(|| format!("starting {}", describe(launch)))?;
-        this.panes.insert(pane, new);
+        this.spawn_pane(pane, launch, shared)?;
         this.window.request_redraw();
         Ok(this)
     }
@@ -368,23 +364,6 @@ impl TermWindow {
     pub fn on_pane_exited(&mut self, pane: PaneId, status: ExitStatus) -> bool {
         log::info!("{pane}: {status}");
         self.close_pane(pane)
-    }
-
-    /// Remove `pane` (its PTY is hung up). Returns whether it was the
-    /// window's last pane.
-    pub fn close_pane(&mut self, pane: PaneId) -> bool {
-        match self.mux.close_pane(pane) {
-            Ok(PaneClosed::Window) => {
-                self.panes.remove(&pane);
-                return true;
-            }
-            Ok(PaneClosed::Pane { .. } | PaneClosed::Tab { .. }) => {}
-            Err(e) => log::debug!("{pane}: {e}"),
-        }
-        self.panes.remove(&pane);
-        self.relayout();
-        self.update_title();
-        false
     }
 
     fn update_title(&mut self) {
@@ -631,13 +610,6 @@ impl TermWindow {
             .set_fullscreen((!fullscreen).then_some(Fullscreen::Borderless(None)));
     }
 
-    /// Close the focused pane. Returns whether the window is now empty.
-    pub fn close_focused_pane(&mut self) -> bool {
-        let pane = self.mux.focused_pane();
-        log::info!("{pane}: closed");
-        self.close_pane(pane)
-    }
-
     // --- timers ---
 
     fn cursor_blinks(&self) -> bool {
@@ -792,16 +764,4 @@ fn initial_size(config: &Config, fonts: &Fonts) -> PhysicalSize<u32> {
         cols * m.cell_width + 2 * layout::px(config.window.padding.x, scale),
         rows * m.cell_height + 2 * layout::px(config.window.padding.y, scale),
     )
-}
-
-/// What a pane runs, for messages.
-fn describe(launch: &PaneLaunch) -> String {
-    match &launch.command {
-        Some(command) => command
-            .iter()
-            .map(|a| a.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join(" "),
-        None => "the shell".to_owned(),
-    }
 }

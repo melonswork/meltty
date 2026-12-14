@@ -168,6 +168,14 @@ impl Pane {
         self.size
     }
 
+    /// The working directory of the pane's foreground program, else its
+    /// shell's, for new panes started from this one.
+    // TODO(term): prefer the directory the shell reports with OSC 7 (it
+    // knows about remote hosts and is exact) once the terminal parses it.
+    pub fn current_dir(&self) -> Option<PathBuf> {
+        self.pty.current_dir()
+    }
+
     /// Send input to the program. Never blocks.
     pub fn write(&self, bytes: impl Into<Vec<u8>>) {
         if !self.pty.write(bytes) {

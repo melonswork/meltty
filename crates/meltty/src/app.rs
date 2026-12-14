@@ -159,9 +159,7 @@ impl App {
         event_loop: &ActiveEventLoop,
         launch: &PaneLaunch,
     ) -> anyhow::Result<()> {
-        let pane = PaneId::next();
-        let notify = self.shared.notify(pane);
-        let window = TermWindow::open(event_loop, &mut self.shared, pane, notify, launch)?;
+        let window = TermWindow::open(event_loop, &mut self.shared, launch)?;
         self.windows.insert(window.id(), window);
         Ok(())
     }
@@ -192,7 +190,12 @@ impl App {
                 event_loop.exit();
             }
             Request::NewWindow => {
-                if let Err(e) = self.open_window(event_loop, &PaneLaunch::default()) {
+                let launch = self
+                    .windows
+                    .get(&window)
+                    .map(|w| w.new_pane_launch(&self.shared.settings.config))
+                    .unwrap_or_default();
+                if let Err(e) = self.open_window(event_loop, &launch) {
                     log::error!("cannot open a window: {e:#}");
                 }
             }
