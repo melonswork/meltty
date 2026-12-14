@@ -18,6 +18,7 @@ mod hyperlink;
 mod kitty_notify;
 mod notify;
 mod pointer;
+mod prompt;
 
 pub(crate) use kitty_notify::PendingNotification;
 
@@ -59,6 +60,7 @@ impl Terminal {
             Some(22) => self.osc_pointer_shape(rest, terminator),
             Some(52) => self.osc_clipboard(rest, terminator),
             Some(99) => self.osc_99(rest, terminator),
+            Some(133) => self.osc_semantic_prompt(rest),
             Some(777) => self.osc_777(rest),
             Some(104) => self.osc_reset_palette(rest),
             Some(code @ 10..=19) => self.osc_dynamic_colors(code, rest, terminator),

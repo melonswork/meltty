@@ -69,6 +69,13 @@ pub enum TermEvent {
     /// The pointer shape the application wants changed (OSC 22, or a
     /// screen switch); `None` hands the choice back to the terminal.
     PointerShapeChanged(Option<PointerShape>),
+    /// The shell reported that a command finished (OSC 133 `D`).
+    /// [`Terminal::last_command`](crate::Terminal::last_command) has the
+    /// details.
+    CommandFinished {
+        /// The exit status, if the shell sent one.
+        exit_code: Option<i32>,
+    },
 }
 
 impl TermEvent {

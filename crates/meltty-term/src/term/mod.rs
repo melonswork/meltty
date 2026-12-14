@@ -34,6 +34,7 @@ use meltty_vt::{Params, Parser, ParserConfig, Perform};
 use crate::cell::{Cell, CellExtra, CellFlags, UnderlineStyle};
 use crate::charset::Charsets;
 use crate::color::{Color, Palette};
+use crate::command::CommandInfo;
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
 use crate::event::{Progress, TermEvent, WorkingDirectory};
@@ -264,6 +265,9 @@ pub struct Terminal {
     /// OSC 22 pointer shape stacks of the primary and alternate screens.
     pointer_primary: Vec<PointerShape>,
     pointer_alt: Vec<PointerShape>,
+    /// The shell command in progress and the last finished one (OSC 133).
+    command: Option<CommandInfo>,
+    last_command: Option<CommandInfo>,
 }
 
 impl Terminal {
@@ -309,6 +313,8 @@ impl Terminal {
             pending_notifications: Vec::new(),
             pointer_primary: Vec::new(),
             pointer_alt: Vec::new(),
+            command: None,
+            last_command: None,
             size,
             config,
         };
@@ -354,6 +360,8 @@ impl Terminal {
         self.pending_notifications.clear();
         self.pointer_primary.clear();
         self.pointer_alt.clear();
+        self.command = None;
+        self.last_command = None;
         self.damage_epoch += 1;
         self.set_generation();
     }
@@ -425,6 +433,7 @@ impl Terminal {
 
     fn resize_grids(&mut self) {
         let (cols, rows) = (self.cols(), self.rows());
+        let cols_changed = cols != self.primary.cols();
         let mut live = self.cursor.grid_cursor();
         if self.alt_active {
             // The primary screen's cursor is the one 1049 saved, if any.
@@ -446,6 +455,17 @@ impl Terminal {
             clamp_saved(&mut self.saved_alt, cols, rows);
         }
         self.cursor.set_grid_cursor(live);
+        if cols_changed {
+            // Reflow renumbered the primary screen's lines.
+            for command in [&mut self.command, &mut self.last_command]
+                .into_iter()
+                .flatten()
+            {
+                for point in command.points_mut() {
+                    *point = None;
+                }
+            }
+        }
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
         self.margin_left = 0;
