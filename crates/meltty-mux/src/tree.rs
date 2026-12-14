@@ -56,6 +56,80 @@ impl<P: Copy + Eq> Node<P> {
         }
     }
 
+    /// The split with id `id`.
+    pub fn split_mut(&mut self, id: SplitId) -> Option<&mut Split<P>> {
+        let Node::Split(split) = self else {
+            return None;
+        };
+        if split.id == id {
+            return Some(split);
+        }
+        split
+            .first
+            .split_mut(id)
+            .or_else(|| split.second.split_mut(id))
+    }
+
+    /// The nearest split above `pane` that lays out along `axis`.
+    pub fn nearest_ancestor(&self, pane: P, axis: Axis) -> Option<SplitId> {
+        let mut found = None;
+        self.walk_to(pane, &mut |split| {
+            if split.axis == axis {
+                found = Some(split.id);
+            }
+        });
+        found
+    }
+
+    /// Calls `visit` with every split on the way from this node down to
+    /// `pane`, top first. Returns whether `pane` was found.
+    fn walk_to(&self, pane: P, visit: &mut dyn FnMut(&Split<P>)) -> bool {
+        match self {
+            Node::Leaf(leaf) => *leaf == pane,
+            Node::Split(split) => {
+                if split.first.contains(pane) {
+                    visit(split);
+                    split.first.walk_to(pane, visit)
+                } else if split.second.contains(pane) {
+                    visit(split);
+                    split.second.walk_to(pane, visit)
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Whether `pane` is a leaf of this subtree.
+    fn contains(&self, pane: P) -> bool {
+        match self {
+            Node::Leaf(leaf) => *leaf == pane,
+            Node::Split(split) => split.first.contains(pane) || split.second.contains(pane),
+        }
+    }
+
+    /// Sets every ratio so that panes side by side get equal widths and
+    /// stacked panes equal heights. Returns how many panes the subtree has
+    /// side by side and stacked at most (its "columns" and "rows").
+    pub fn equalize(&mut self) -> (u32, u32) {
+        match self {
+            Node::Leaf(_) => (1, 1),
+            Node::Split(split) => {
+                let (cols_1, rows_1) = split.first.equalize();
+                let (cols_2, rows_2) = split.second.equalize();
+                let (along_1, along_2) = match split.axis {
+                    Axis::Horizontal => (cols_1, cols_2),
+                    Axis::Vertical => (rows_1, rows_2),
+                };
+                split.ratio = f64::from(along_1) / (f64::from(along_1) + f64::from(along_2));
+                match split.axis {
+                    Axis::Horizontal => (cols_1.saturating_add(cols_2), rows_1.max(rows_2)),
+                    Axis::Vertical => (cols_1.max(cols_2), rows_1.saturating_add(rows_2)),
+                }
+            }
+        }
+    }
+
     /// Removes the leaf `pane`, replacing its parent split with the
     /// sibling. Returns whether it was found. Must not be called on a
     /// lone leaf (the tree cannot become empty).
@@ -134,6 +208,45 @@ mod tests {
         let mut tree = sample();
         assert!(!tree.remove_leaf(9));
         assert_eq!(leaves(&tree), [1, 2, 3]);
+    }
+
+    #[test]
+    fn split_lookup() {
+        let mut tree = sample();
+        assert_eq!(tree.split_mut(SplitId(1)).unwrap().axis, Axis::Vertical);
+        assert_eq!(tree.split_mut(SplitId(0)).unwrap().axis, Axis::Horizontal);
+        assert!(tree.split_mut(SplitId(5)).is_none());
+        assert!(Node::Leaf(1).split_mut(SplitId(0)).is_none());
+    }
+
+    #[test]
+    fn nearest_ancestor_on_an_axis() {
+        let tree = sample();
+        assert_eq!(tree.nearest_ancestor(3, Axis::Vertical), Some(SplitId(1)));
+        assert_eq!(tree.nearest_ancestor(3, Axis::Horizontal), Some(SplitId(0)));
+        assert_eq!(tree.nearest_ancestor(1, Axis::Vertical), None);
+        assert_eq!(tree.nearest_ancestor(9, Axis::Horizontal), None);
+    }
+
+    #[test]
+    fn equalize_weighs_by_panes_along_the_axis() {
+        // 1 | (2 / 3) | 4, as 1 | ((2 / 3) | 4).
+        let mut tree = split(
+            0,
+            Axis::Horizontal,
+            Node::Leaf(1),
+            split(
+                1,
+                Axis::Horizontal,
+                split(2, Axis::Vertical, Node::Leaf(2), Node::Leaf(3)),
+                Node::Leaf(4),
+            ),
+        );
+        assert_eq!(tree.equalize(), (3, 2));
+        let ratio = |tree: &mut Node<u32>, id| tree.split_mut(SplitId(id)).unwrap().ratio;
+        assert!((ratio(&mut tree, 0) - 1.0 / 3.0).abs() < 1e-12);
+        assert!((ratio(&mut tree, 1) - 0.5).abs() < 1e-12);
+        assert!((ratio(&mut tree, 2) - 0.5).abs() < 1e-12);
     }
 
     #[test]

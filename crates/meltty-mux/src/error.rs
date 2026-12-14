@@ -10,4 +10,7 @@ pub enum MuxError {
     /// The new pane's id is already used in the tab.
     #[error("pane id already in use")]
     DuplicatePane,
+    /// The split is not in the tab (one of its children was closed).
+    #[error("no such split")]
+    NoSuchSplit,
 }

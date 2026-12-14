@@ -240,7 +240,8 @@ pub(crate) fn divide<P: Copy + Eq>(split: &Split<P>, rect: Rect, params: &Layout
     let mut first_len = ideal.clamp(first_range.0, first_range.1);
     if let Some(cell) = params.cell_along(axis) {
         let overhead = grid_overhead(&split.first, axis, params);
-        first_len = snap(first_len, cell, overhead, first_range).unwrap_or(first_len);
+        first_len =
+            snap(first_len, cell, overhead, first_range, Rounding::Nearest).unwrap_or(first_len);
     }
     let second_len = available - first_len;
     Parts {
@@ -250,9 +251,21 @@ pub(crate) fn divide<P: Copy + Eq>(split: &Split<P>, rect: Rect, params: &Layout
     }
 }
 
-/// The extent closest to `len` that is `overhead` plus a whole number of
-/// cells and lies in `range`; `None` if no such extent is in `range`.
-fn snap(len: u32, cell: u32, overhead: u32, range: (u32, u32)) -> Option<u32> {
+/// Which grid position [`snap`] picks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rounding {
+    /// The nearest one.
+    Nearest,
+    /// The nearest one at or below the length.
+    Down,
+    /// The nearest one at or above the length.
+    Up,
+}
+
+/// The extent nearest to `len` (in the sense of `rounding`) that is
+/// `overhead` plus a whole number of cells and lies in `range`; `None` if
+/// no such extent is in `range`.
+fn snap(len: u32, cell: u32, overhead: u32, range: (u32, u32), rounding: Rounding) -> Option<u32> {
     let (lo, hi) = range;
     if hi < overhead {
         return None;
@@ -263,9 +276,44 @@ fn snap(len: u32, cell: u32, overhead: u32, range: (u32, u32)) -> Option<u32> {
     if k_min > k_max {
         return None;
     }
-    let k = (u64::from(len.saturating_sub(overhead)) * 2 + u64::from(cell)) / (2 * u64::from(cell));
+    let cells = u64::from(len.saturating_sub(overhead));
+    let cell_64 = u64::from(cell);
+    let k = match rounding {
+        Rounding::Nearest => (cells * 2 + cell_64) / (2 * cell_64),
+        Rounding::Down => cells / cell_64,
+        Rounding::Up => cells.div_ceil(cell_64),
+    };
     let k = u32::try_from(k).unwrap_or(u32::MAX).clamp(k_min, k_max);
     Some(overhead + k * cell)
+}
+
+/// Sets `split`'s ratio so that, laid out in `region`, its first child
+/// gets an extent as close to `target` as the minimum sizes allow, on the
+/// cell grid (picked by `rounding`) when there is one. Returns that
+/// extent; the layout reproduces it exactly.
+pub(crate) fn place_divider<P: Copy + Eq>(
+    split: &mut Split<P>,
+    region: Rect,
+    target: i64,
+    rounding: Rounding,
+    params: &LayoutParams,
+) -> u32 {
+    let axis = split.axis;
+    let (_, extent) = region.span(axis);
+    let available = extent - params.divider.min(extent);
+    let range = first_range(split, available, params);
+    let clamped = target.clamp(i64::from(range.0), i64::from(range.1));
+    // In range by the clamp above.
+    let mut len = u32::try_from(clamped).unwrap_or(range.0);
+    if let Some(cell) = params.cell_along(axis) {
+        let overhead = grid_overhead(&split.first, axis, params);
+        len = snap(len, cell, overhead, range, rounding).unwrap_or(len);
+    }
+    if available > 0 {
+        // `ideal_extent` rounds `available × ratio` back to exactly `len`.
+        split.ratio = f64::from(len) / f64::from(available);
+    }
+    len
 }
 
 /// The pixels along `axis` under `node` that are not cells, if every pane
@@ -634,12 +682,65 @@ pub(crate) mod tests {
 
     #[test]
     fn snap_picks_the_nearest_grid_position() {
-        assert_eq!(snap(500, 9, 0, (0, 999)), Some(504));
-        assert_eq!(snap(499, 9, 0, (0, 999)), Some(495));
-        assert_eq!(snap(500, 9, 4, (0, 999)), Some(499));
-        assert_eq!(snap(3, 9, 4, (0, 999)), Some(4));
-        assert_eq!(snap(500, 9, 0, (500, 502)), None);
-        assert_eq!(snap(500, 9, 600, (0, 599)), None);
+        let nearest = |len, overhead, range| snap(len, 9, overhead, range, Rounding::Nearest);
+        assert_eq!(nearest(500, 0, (0, 999)), Some(504));
+        assert_eq!(nearest(499, 0, (0, 999)), Some(495));
+        assert_eq!(nearest(500, 4, (0, 999)), Some(499));
+        assert_eq!(nearest(3, 4, (0, 999)), Some(4));
+        assert_eq!(nearest(500, 0, (500, 502)), None);
+        assert_eq!(nearest(500, 600, (0, 599)), None);
+    }
+
+    #[test]
+    fn snap_rounds_down_and_up() {
+        assert_eq!(snap(503, 9, 0, (0, 999), Rounding::Down), Some(495));
+        assert_eq!(snap(496, 9, 0, (0, 999), Rounding::Up), Some(504));
+        // Grid positions stay put.
+        assert_eq!(snap(504, 9, 0, (0, 999), Rounding::Down), Some(504));
+        assert_eq!(snap(504, 9, 0, (0, 999), Rounding::Up), Some(504));
+        // The range still wins.
+        assert_eq!(snap(990, 9, 0, (0, 995), Rounding::Up), Some(990));
+        assert_eq!(snap(996, 9, 0, (0, 995), Rounding::Up), Some(990));
+        assert_eq!(snap(10, 9, 0, (17, 995), Rounding::Down), Some(18));
+    }
+
+    #[test]
+    fn placed_dividers_are_reproduced_by_the_layout() {
+        let mut rng = Rng(0x5eed);
+        for _ in 0..500 {
+            let p = LayoutParams {
+                cell: (rng.below(2) == 0)
+                    .then(|| Size::new(1 + rng.below(20) as u32, 1 + rng.below(40) as u32)),
+                padding: rng.below(4) as u32,
+                min_pane: Size::new(rng.below(100) as u32, rng.below(100) as u32),
+                ..params(
+                    rng.below(4000) as u32,
+                    rng.below(3000) as u32,
+                    rng.below(4) as u32,
+                )
+            };
+            let axis = if rng.below(2) == 0 {
+                Axis::Horizontal
+            } else {
+                Axis::Vertical
+            };
+            let mut tree = split(
+                0,
+                axis,
+                0.5,
+                split(1, axis.perpendicular(), 0.3, leaf(1), leaf(2)),
+                leaf(3),
+            );
+            let target = rng.below(5000) as i64 - 500;
+            let rounding = [Rounding::Nearest, Rounding::Down, Rounding::Up][rng.below(3) as usize];
+            let Node::Split(root) = &mut tree else {
+                unreachable!()
+            };
+            let len = place_divider(root, p.area, target, rounding, &p);
+            let layout = compute(&tree, &p);
+            assert_eq!(layout.panes[0].rect.span(axis).1, len, "{p:?} {target}");
+            assert_tiles(&layout, p.area);
+        }
     }
 
     #[test]

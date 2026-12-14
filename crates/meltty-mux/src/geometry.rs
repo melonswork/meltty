@@ -15,6 +15,14 @@ impl Point {
     pub const fn new(x: i32, y: i32) -> Self {
         Self { x, y }
     }
+
+    /// The coordinate along `axis`.
+    pub(crate) fn along(&self, axis: Axis) -> i32 {
+        match axis {
+            Axis::Horizontal => self.x,
+            Axis::Vertical => self.y,
+        }
+    }
 }
 
 /// An axis-aligned rectangle in physical pixels.

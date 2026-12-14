@@ -32,5 +32,5 @@ mod tree;
 pub use error::MuxError;
 pub use geometry::{Axis, Direction, Point, Rect};
 pub use layout::{Divider, Layout, LayoutParams, PaneLayout, Size};
-pub use tab::{Closed, Tab};
+pub use tab::{Closed, DividerDrag, Tab};
 pub use tree::SplitId;

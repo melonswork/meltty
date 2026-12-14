@@ -1,5 +1,9 @@
 //! A tab: a split tree of panes with focus.
 
+mod resize;
+
+pub use resize::DividerDrag;
+
 use crate::error::MuxError;
 use crate::geometry::{Direction, Point};
 use crate::layout::{self, Divider, Layout, LayoutParams};
