@@ -113,8 +113,9 @@ impl FontSystem {
     /// Applies a changed configuration (e.g. after a config reload),
     /// keeping already loaded faces. On error the previous fonts stay.
     ///
-    /// Glyph positions and bitmaps may change: renderers should drop their
-    /// glyph caches afterwards.
+    /// Metrics, glyph choices and positions may change, so cells must be
+    /// shaped again. Every glyph gets a new [`glyph_key`](Self::glyph_key),
+    /// so bitmaps cached under old keys are simply never asked for again.
     pub fn reconfigure(&mut self, spec: &FontSpec) -> Result<(), FontError> {
         let old_spec = std::mem::replace(&mut self.spec, spec.sanitized());
         let old_primary = self.primary;
@@ -128,6 +129,7 @@ impl FontSystem {
         }
         self.fallback.reset();
         self.shaping.clear();
+        self.raster.config_changed();
         Ok(())
     }
 
@@ -232,6 +234,7 @@ impl FontSystem {
         );
         self.fallback.size_changed();
         self.shaping.clear();
+        self.raster.size_changed();
     }
 
     /// Picks the regular face and derives the bold, italic and bold italic

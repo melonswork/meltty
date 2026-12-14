@@ -9,7 +9,7 @@ use crate::builtin;
 use crate::face::FaceId;
 use crate::glyph::GlyphRef;
 use crate::metrics::CellMetrics;
-use crate::system::FontSystem;
+use crate::system::{FastMap, FontSystem};
 
 /// Slant of synthetic italics.
 const SYNTHETIC_ITALIC_DEGREES: f32 = 12.0;
@@ -28,23 +28,89 @@ const KIND_FONT: u64 = 0;
 const KIND_BUILTIN: u64 = 1;
 const KIND_TOFU: u64 = 2;
 
+/// Low bits of a cache key holding the geometry id.
+const GEOMETRY_BITS: u32 = 27;
+
+/// Geometries remembered before the table is emptied (ids keep counting,
+/// so forgotten geometries get new ids when they come back).
+const MAX_GEOMETRIES: usize = 4096;
+
 /// Rasterization state of a [`FontSystem`].
 pub(crate) struct Raster {
     ctx: ScaleContext,
+    geometries: Geometries,
 }
 
 impl Default for Raster {
     fn default() -> Self {
         Raster {
             ctx: ScaleContext::with_max_entries(32),
+            geometries: Geometries::default(),
         }
     }
 }
 
-/// Clamps a text scale factor to something renderable.
+impl Raster {
+    /// The font size or scale factor changed.
+    pub fn size_changed(&mut self) {
+        self.geometries.base = None;
+    }
+
+    /// The configuration changed: bitmaps at every size may differ now.
+    pub fn config_changed(&mut self) {
+        self.geometries.config = self.geometries.config.wrapping_add(1);
+        self.geometries.base = None;
+    }
+}
+
+/// Dense ids for the geometries glyphs are drawn at. A geometry is a
+/// configuration, a pixel size and a text scale: everything besides the
+/// glyph itself that a bitmap depends on (cell size, baseline, stroke
+/// widths, thickening …), so keys made of a glyph and a geometry id are
+/// exact.
+#[derive(Default)]
+struct Geometries {
+    /// (configuration, pixel size bits, text scale bits) → id.
+    ids: FastMap<(u32, u32, u32), u32>,
+    next: u32,
+    /// Counts reconfigurations.
+    config: u32,
+    /// The id of the current size at text scale 1, the common case.
+    base: Option<u32>,
+}
+
+impl Geometries {
+    fn id(&mut self, pixel_size: f32, scale: f32) -> u32 {
+        if scale == 1.0
+            && let Some(id) = self.base
+        {
+            return id;
+        }
+        if self.ids.len() >= MAX_GEOMETRIES {
+            self.ids.clear();
+        }
+        let next = &mut self.next;
+        let key = (self.config, pixel_size.to_bits(), scale.to_bits());
+        let id = *self.ids.entry(key).or_insert_with(|| {
+            let id = *next;
+            // Wraps after 2^27 distinct geometries, which no session
+            // comes near.
+            *next = (*next + 1) & ((1 << GEOMETRY_BITS) - 1);
+            id
+        });
+        if scale == 1.0 {
+            self.base = Some(id);
+        }
+        id
+    }
+}
+
+/// Clamps a text scale factor to something renderable and rounds it to
+/// 1/1024, so that every scale with the same key draws the same bitmap.
+/// (Text sizing fractions n/d with d ≤ 15 differ by far more.)
 pub(crate) fn sanitize_scale(scale: f32) -> f32 {
     if scale.is_finite() && scale > 0.0 {
-        scale.clamp(1.0 / 16.0, 16.0)
+        (scale.clamp(1.0 / 16.0, 16.0) * 1024.0).round() / 1024.0
     } else {
         1.0
     }
@@ -54,52 +120,40 @@ fn sanitize_cells(cells: u8) -> u8 {
     cells.clamp(1, 8)
 }
 
-/// Packs `value` into `bits` bits (saturating).
-pub(crate) fn field(value: u64, bits: u32) -> u64 {
-    value.min((1 << bits) - 1)
-}
-
 impl FontSystem {
     /// A key identifying the bitmap [`rasterize`](Self::rasterize) returns
     /// for these arguments, for the renderer's glyph atlas.
     ///
-    /// Equal keys mean equal bitmaps for the lifetime of this font system,
-    /// across size and scale factor changes (the size is part of the key).
-    /// After [`reconfigure`](Self::reconfigure) bitmaps may differ for the
-    /// same key (other thickening, line height …): drop cached glyphs.
-    pub fn glyph_key(&self, glyph: GlyphRef, cells: u8, scale: f32) -> u64 {
-        let scale = sanitize_scale(scale);
-        let cells = sanitize_cells(cells) as u64 - 1;
-        let m = self.metrics.scaled(scale);
-        match glyph {
+    /// Keys are exact: equal keys mean equal bitmaps for the lifetime of
+    /// this font system. They stay valid across size and scale factor
+    /// changes (going back to a size finds the same keys again); after
+    /// [`reconfigure`](Self::reconfigure) every glyph gets a new key, so
+    /// stale atlas entries are never hit and can simply age out. Keys of
+    /// different font systems are unrelated.
+    ///
+    /// Takes `&mut self` because the first key at a new size or text scale
+    /// registers that geometry (one hash lookup per call at other scales;
+    /// scale 1.0 at the current size needs none).
+    pub fn glyph_key(&mut self, glyph: GlyphRef, cells: u8, scale: f32) -> u64 {
+        let payload = match glyph {
             GlyphRef::Font { face, id } => {
-                // 1/16 px steps: finer than any visible difference.
-                let size = (self.pixel_size() * scale * 16.0).round() as u64;
-                (KIND_FONT << 62)
-                    | (face.index() as u64 & 0xFFFF) << 46
-                    | (id as u64) << 30
-                    | cells << 27
-                    | field(size, 27)
+                (KIND_FONT << 62) | (face.index() as u64 & 0xFFFF) << 46 | (id as u64) << 30
             }
             GlyphRef::Builtin(ch) => {
                 let index = builtin::index(ch).unwrap_or(1023) as u64;
-                (KIND_BUILTIN << 62)
-                    | field(index, 10) << 51
-                    | cells << 48
-                    | field(m.cell_width as u64, 12) << 36
-                    | field(m.cell_height as u64, 13) << 23
-                    | field(m.baseline as u64, 13) << 10
-                    | field(m.box_thickness as u64, 10)
+                (KIND_BUILTIN << 62) | (index & 0x3FF) << 30
             }
-            GlyphRef::Tofu => {
-                (KIND_TOFU << 62)
-                    | cells << 59
-                    | field(m.cell_width as u64, 14) << 45
-                    | field(m.cell_height as u64, 15) << 30
-                    | field(m.baseline as u64, 15) << 15
-                    | field(m.box_thickness as u64, 15)
-            }
-        }
+            GlyphRef::Tofu => KIND_TOFU << 62,
+        };
+        payload | self.geometry_key(cells, scale)
+    }
+
+    /// The low 30 bits of a cache key: cells and geometry id.
+    pub(crate) fn geometry_key(&mut self, cells: u8, scale: f32) -> u64 {
+        let cells = sanitize_cells(cells) as u64 - 1;
+        let scale = sanitize_scale(scale);
+        let id = self.raster.geometries.id(self.pixel_size(), scale);
+        cells << GEOMETRY_BITS | id as u64
     }
 
     /// Rasterizes a glyph for text `cells` cells wide (1, or 2 for wide
@@ -544,13 +598,68 @@ mod tests {
         assert_eq!(unique.len(), keys.len(), "{keys:x?}");
         // Stable, and part of the key changes with the font size.
         assert_eq!(fs.glyph_key(a, 1, 1.0), keys[0]);
-        fs.set_size(fs.size() + 1.0);
+        let size = fs.size();
+        fs.set_size(size + 1.0);
         assert_ne!(fs.glyph_key(a, 1, 1.0), keys[0]);
         assert_ne!(fs.glyph_key(GlyphRef::Tofu, 1, 1.0), keys[6]);
+        // Back at the old size, the old keys are valid again.
+        fs.set_size(size);
+        assert_eq!(fs.glyph_key(a, 1, 1.0), keys[0]);
+        assert_eq!(fs.glyph_key(a, 1, 3.5), keys[5]);
+        assert_eq!(fs.glyph_key(GlyphRef::Builtin('─'), 1, 2.0), keys[10]);
         // Absurd inputs are clamped, not panics.
         let _ = fs.glyph_key(a, 0, f32::NAN);
         let _ = fs.rasterize(a, 255, f32::INFINITY);
         let _ = fs.rasterize(a, 0, -1.0);
+    }
+
+    #[test]
+    fn equal_keys_mean_equal_bitmaps() {
+        let Some(mut fs) = system(&FontSpec::default(), 1.0) else {
+            return;
+        };
+        let glyphs = [
+            fs.glyph_for_char('a', Style::Regular).glyph,
+            fs.resolve_char('中', Style::Regular),
+            GlyphRef::Builtin('┼'),
+            GlyphRef::Tofu,
+        ];
+        let mut seen: std::collections::HashMap<u64, GlyphBitmap> = Default::default();
+        let mut check = |fs: &mut FontSystem, scale: f32| {
+            for glyph in glyphs {
+                let key = fs.glyph_key(glyph, 2, scale);
+                let Some(bitmap) = fs.rasterize(glyph, 2, scale) else {
+                    continue;
+                };
+                if let Some(old) = seen.insert(key, bitmap.clone()) {
+                    assert_eq!(old, bitmap, "{glyph:?} at {} pt × {scale}", fs.size());
+                }
+            }
+        };
+        // The same pixel size reached through the font size and through
+        // text scaling rounds cells differently: the keys must differ.
+        for (size, scale) in [
+            (11.0, 2.0),
+            (22.0, 1.0),
+            (11.0, 2.0),
+            (13.0, 2.0),
+            (26.0, 1.0),
+        ] {
+            fs.set_size(size);
+            check(&mut fs, scale);
+        }
+        // Scales that round to the same 1/1024 share keys and bitmaps.
+        check(&mut fs, 2.0 / 3.0);
+        check(&mut fs, 0.666_667);
+        // A reconfiguration renews every key.
+        let before = fs.glyph_key(glyphs[0], 1, 1.0);
+        let spec = FontSpec {
+            thicken: 1.0,
+            ..fs.spec().clone()
+        };
+        fs.reconfigure(&spec).unwrap();
+        assert_ne!(fs.glyph_key(glyphs[0], 1, 1.0), before);
+        check(&mut fs, 1.0);
     }
 
     #[test]
