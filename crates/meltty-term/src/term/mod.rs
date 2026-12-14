@@ -37,7 +37,7 @@ use crate::color::{Color, Palette};
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
 use crate::event::TermEvent;
-use crate::grid::{Grid, Scroll};
+use crate::grid::{Grid, GridCursor, Scroll};
 use crate::modes::{ColorScheme, TermModes};
 use crate::tabs::TabStops;
 use keyboard::KittyFlagStack;
@@ -133,6 +133,33 @@ pub(crate) struct Cursor {
     pub pending_wrap: bool,
     pub pen: Pen,
     pub charsets: Charsets,
+}
+
+impl Cursor {
+    fn grid_cursor(&self) -> GridCursor {
+        GridCursor {
+            x: self.x,
+            y: self.y,
+            pending_wrap: self.pending_wrap,
+        }
+    }
+
+    fn set_grid_cursor(&mut self, c: GridCursor) {
+        self.x = c.x;
+        self.y = c.y;
+        self.pending_wrap = c.pending_wrap;
+    }
+}
+
+/// Keep a saved cursor inside a `cols` × `rows` screen.
+fn clamp_saved(saved: &mut Option<SavedCursor>, cols: usize, rows: usize) {
+    if let Some(s) = saved {
+        if s.cursor.x >= cols {
+            s.cursor.x = cols - 1;
+            s.cursor.pending_wrap = false;
+        }
+        s.cursor.y = s.cursor.y.min(rows - 1);
+    }
 }
 
 /// What DECSC saves (per screen).
@@ -337,6 +364,61 @@ impl Terminal {
         if style != self.cursor_style {
             self.push_event(TermEvent::CursorStyleChanged(self.cursor_style));
         }
+    }
+
+    /// Resize the terminal (and tell it the cell size in pixels, used for
+    /// size reports and graphics).
+    ///
+    /// The primary screen is reflowed: soft-wrapped lines rejoin and wrap
+    /// at the new width, and the cursor stays on the same text. The
+    /// alternate screen is truncated or extended. The scroll region and
+    /// margins are reset. With mode 2048 enabled, the application gets an
+    /// in-band size report.
+    pub fn resize(&mut self, size: TermSize) {
+        let size = size.clamped();
+        if size == self.size {
+            return;
+        }
+        self.begin_update();
+        let old = self.size;
+        self.size = size;
+        if (size.cols, size.rows) != (old.cols, old.rows) {
+            self.resize_grids();
+        }
+        if self.modes.contains(TermModes::IN_BAND_RESIZE) {
+            self.report_in_band_size();
+        }
+    }
+
+    fn resize_grids(&mut self) {
+        let (cols, rows) = (self.cols(), self.rows());
+        let mut live = self.cursor.grid_cursor();
+        if self.alt_active {
+            // The primary screen's cursor is the one 1049 saved, if any.
+            let mut primary = self
+                .saved_primary
+                .as_ref()
+                .map_or(live, |s| s.cursor.grid_cursor());
+            self.primary.resize(cols, rows, true, &mut primary);
+            if let Some(saved) = &mut self.saved_primary {
+                saved.cursor.set_grid_cursor(primary);
+            }
+            self.alternate.resize(cols, rows, false, &mut live);
+            clamp_saved(&mut self.saved_alt, cols, rows);
+        } else {
+            self.primary.resize(cols, rows, true, &mut live);
+            let mut alt = GridCursor::default();
+            self.alternate.resize(cols, rows, false, &mut alt);
+            clamp_saved(&mut self.saved_primary, cols, rows);
+            clamp_saved(&mut self.saved_alt, cols, rows);
+        }
+        self.cursor.set_grid_cursor(live);
+        self.scroll_top = 0;
+        self.scroll_bottom = rows - 1;
+        self.margin_left = 0;
+        self.margin_right = cols - 1;
+        self.tabs.resize(cols);
+        self.damage_epoch += 1;
     }
 
     /// Drop the primary screen's scrollback (like `CSI 3 J`).

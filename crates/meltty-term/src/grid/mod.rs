@@ -15,10 +15,14 @@
 //! line whose index is below `first_line` is gone. Reflow on resize is the
 //! only operation that renumbers lines.
 
+mod resize;
+
 use std::collections::VecDeque;
 
 use crate::cell::Cell;
 use crate::row::Row;
+
+pub(crate) use resize::GridCursor;
 
 /// A request to move the viewport through history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -344,7 +348,7 @@ impl Grid {
         let dst_row = self.row_mut(dst);
         dst_row.split_wide_at(left);
         dst_row.split_wide_at(end);
-        dst_row.cells_mut()[left..end].clone_from_slice(&cells);
+        dst_row.cells_mut_range(left..end).clone_from_slice(&cells);
     }
 
     /// Drop all history lines.

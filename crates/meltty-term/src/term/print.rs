@@ -7,7 +7,7 @@
 //! [`LEADING_WIDE_SPACER`](CellFlags::LEADING_WIDE_SPACER) behind.
 
 use super::{Terminal, grid_mut, wide_spacer};
-use crate::cell::{CellFlags, MAX_GRAPHEME_TAIL};
+use crate::cell::{Cell, CellFlags, MAX_GRAPHEME_TAIL};
 use crate::modes::TermModes;
 use crate::row::RowFlags;
 use crate::unicode::{self, VS15, VS16};
@@ -16,12 +16,13 @@ impl Terminal {
     /// Print a run of text (no C0 controls).
     pub(crate) fn print_text(&mut self, s: &str) {
         let bytes = s.as_bytes();
+        if bytes.is_ascii() {
+            self.print_ascii(bytes);
+            return;
+        }
         let mut i = 0;
         while i < bytes.len() {
-            let ascii = bytes[i..]
-                .iter()
-                .position(|&b| !b.is_ascii())
-                .unwrap_or(bytes.len() - i);
+            let ascii = ascii_prefix_len(&bytes[i..]);
             if ascii > 0 {
                 self.print_ascii(&bytes[i..i + ascii]);
                 i += ascii;
@@ -85,8 +86,24 @@ impl Terminal {
         let end = x + chunk.len();
         row.split_wide_at(x);
         row.split_wide_at(end);
-        for (cell, &b) in row.cells_mut()[x..end].iter_mut().zip(chunk) {
-            *cell = pen.cell(char::from(b));
+        let cells = row.cells_mut_range(x..end);
+        if pen.extra.is_none() {
+            // The common case, without reference counting per cell.
+            let (fg, bg, flags, underline) = (pen.fg, pen.bg, pen.flags, pen.underline);
+            for (cell, &b) in cells.iter_mut().zip(chunk) {
+                *cell = Cell {
+                    c: char::from(b),
+                    fg,
+                    bg,
+                    flags,
+                    underline,
+                    extra: None,
+                };
+            }
+        } else {
+            for (cell, &b) in cells.iter_mut().zip(chunk) {
+                *cell = pen.cell(char::from(b));
+            }
         }
     }
 
@@ -157,7 +174,7 @@ impl Terminal {
             }
             let row = grid_mut!(self).row_mut(y);
             row.split_wide_at(x);
-            row.cells_mut()[x] = spacer;
+            *row.cell_mut(x) = spacer;
             self.wrap_line();
             limit = self.right_limit();
         }
@@ -173,9 +190,9 @@ impl Terminal {
         let mut cell = pen.cell(c);
         if width == 2 {
             cell.flags.insert(CellFlags::WIDE);
-            row.cells_mut()[x + 1] = wide_spacer(&cell);
+            *row.cell_mut(x + 1) = wide_spacer(&cell);
         }
-        row.cells_mut()[x] = cell;
+        *row.cell_mut(x) = cell;
         if x + width >= limit {
             self.cursor.x = limit - 1;
             self.cursor.pending_wrap = true;
@@ -189,7 +206,7 @@ impl Terminal {
     fn append_to_cell(&mut self, x: usize, c: char, clustering: bool) {
         let y = self.cursor.y;
         let row = grid_mut!(self).row_mut(y);
-        let cell = &mut row.cells_mut()[x];
+        let cell = row.cell_mut(x);
         let tail_len = cell.grapheme_tail().len();
         if tail_len + c.len_utf8() > MAX_GRAPHEME_TAIL {
             return;
@@ -228,7 +245,7 @@ impl Terminal {
                 spacer.flags = CellFlags::LEADING_WIDE_SPACER;
             }
             let row = grid_mut!(self).row_mut(y);
-            let mut cell = std::mem::replace(&mut row.cells_mut()[x], spacer);
+            let mut cell = std::mem::replace(row.cell_mut(x), spacer);
             self.cursor.x = x;
             self.cursor.pending_wrap = true;
             self.wrap_line();
@@ -238,8 +255,8 @@ impl Terminal {
             row.split_wide_at(x);
             row.split_wide_at(x + 2);
             cell.flags.insert(CellFlags::WIDE);
-            row.cells_mut()[x + 1] = wide_spacer(&cell);
-            row.cells_mut()[x] = cell;
+            *row.cell_mut(x + 1) = wide_spacer(&cell);
+            *row.cell_mut(x) = cell;
             self.advance_after_wide(x, limit);
             return;
         }
@@ -304,6 +321,39 @@ impl Terminal {
             for _ in 0..n {
                 self.print_char(c);
             }
+        }
+    }
+}
+
+/// Length of the ASCII prefix of `bytes`, checked eight bytes at a time.
+#[inline]
+fn ascii_prefix_len(bytes: &[u8]) -> usize {
+    let (words, _) = bytes.as_chunks::<8>();
+    let mut n = 0;
+    for word in words {
+        if u64::from_ne_bytes(*word) & 0x8080_8080_8080_8080 != 0 {
+            break;
+        }
+        n += 8;
+    }
+    n + bytes[n..]
+        .iter()
+        .position(|b| !b.is_ascii())
+        .unwrap_or(bytes.len() - n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ascii_prefix_len;
+
+    #[test]
+    fn ascii_prefix() {
+        assert_eq!(ascii_prefix_len(b""), 0);
+        assert_eq!(ascii_prefix_len(b"abc"), 3);
+        for pos in 0..20 {
+            let mut v = vec![b'x'; 20];
+            v[pos] = 0xC3;
+            assert_eq!(ascii_prefix_len(&v), pos);
         }
     }
 }

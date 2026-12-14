@@ -17,6 +17,15 @@ impl TabStops {
         }
     }
 
+    /// Change the width, keeping the stops that still fit; new columns get
+    /// the default stops.
+    pub fn resize(&mut self, cols: usize) {
+        let old = self.stops.len();
+        self.stops.truncate(cols);
+        self.stops
+            .extend((old..cols).map(|x| x % TAB_WIDTH == 0 && x > 0));
+    }
+
     /// Restore the default stops.
     pub fn reset(&mut self) {
         *self = TabStops::new(self.stops.len());
@@ -86,6 +95,18 @@ mod tests {
         assert_eq!(t.next(0, 29), 29);
         t.reset();
         assert_eq!(t.next(0, 29), 8);
+    }
+
+    #[test]
+    fn resize_keeps_custom_stops() {
+        let mut t = TabStops::new(10);
+        t.clear_all();
+        t.set(3);
+        t.resize(30);
+        assert_eq!(t.next(0, 29), 3);
+        assert_eq!(t.next(3, 29), 16, "new columns get default stops");
+        t.resize(2);
+        assert_eq!(t.next(0, 1), 1);
     }
 
     #[test]

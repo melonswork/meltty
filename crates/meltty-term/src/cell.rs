@@ -184,6 +184,17 @@ impl Cell {
             )
     }
 
+    /// `true` if the cell equals [`Cell::default()`] (cheaper than `==`).
+    #[inline]
+    pub fn is_default(&self) -> bool {
+        self.c == ' '
+            && self.fg == Color::Default
+            && self.bg == Color::Default
+            && self.flags.is_empty()
+            && self.underline == UnderlineStyle::None
+            && self.extra.is_none()
+    }
+
     /// The grapheme cluster tail (empty for most cells).
     pub fn grapheme_tail(&self) -> &str {
         self.extra
