@@ -6,6 +6,7 @@ use meltty_input::MouseModes;
 
 use crate::cursor::CursorStyle;
 use crate::notification::Notification;
+use crate::pointer::PointerShape;
 
 /// Something the owner of a [`Terminal`](crate::Terminal) must act on.
 /// Drain them with [`Terminal::drain_events`](crate::Terminal::drain_events)
@@ -65,6 +66,9 @@ pub enum TermEvent {
     /// An application asked which of its notifications are still shown
     /// (OSC 99 `p=alive`); answer with [`NotificationQuery::response`].
     NotificationQuery(NotificationQuery),
+    /// The pointer shape the application wants changed (OSC 22, or a
+    /// screen switch); `None` hands the choice back to the terminal.
+    PointerShapeChanged(Option<PointerShape>),
 }
 
 impl TermEvent {
@@ -81,6 +85,7 @@ impl TermEvent {
                 | TermEvent::ColorsChanged
                 | TermEvent::CwdChanged(_)
                 | TermEvent::ProgressChanged(_)
+                | TermEvent::PointerShapeChanged(_)
         )
     }
 }

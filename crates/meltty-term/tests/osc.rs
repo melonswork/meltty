@@ -9,8 +9,8 @@ use std::time::Duration;
 use common::*;
 use meltty_term::{
     ClipboardKind, Hyperlink, NamedColor, Notification, NotificationTimeout, NotifyWhen, Palette,
-    Progress, ProgressState, Rgb, TermConfig, TermEvent, Terminal, Terminator, Urgency,
-    WorkingDirectory,
+    PointerShape, Progress, ProgressState, Rgb, TermConfig, TermEvent, Terminal, Terminator,
+    Urgency, WorkingDirectory,
 };
 
 /// The events of `input` other than replies.
@@ -1046,4 +1046,114 @@ fn osc_99_pending_notifications_are_bounded() {
     };
     assert_eq!(a.title, "fresh");
     assert_eq!(b.title.len(), 4096, "text capped");
+}
+
+// ----- pointer shapes (OSC 22) ------------------------------------------------------------
+
+#[test]
+fn osc_22_sets_the_pointer_shape() {
+    let (t, events) = feed(20, 4, b"\x1b]22;pointer\x1b\\");
+    assert_eq!(t.pointer_shape(), Some(PointerShape::Pointer));
+    assert_eq!(
+        events,
+        [TermEvent::PointerShapeChanged(Some(PointerShape::Pointer))]
+    );
+    let t = term(20, 4, b"\x1b]22;=crosshair\x07");
+    assert_eq!(t.pointer_shape(), Some(PointerShape::Crosshair));
+}
+
+#[test]
+fn osc_22_accepts_x11_names() {
+    let t = term(20, 4, b"\x1b]22;hand2\x07");
+    assert_eq!(t.pointer_shape(), Some(PointerShape::Pointer));
+}
+
+#[test]
+fn osc_22_set_replaces_the_top_and_empty_resets() {
+    let t = term(20, 4, b"\x1b]22;>wait\x07\x1b]22;text\x07\x1b]22;<\x07");
+    assert_eq!(t.pointer_shape(), None, "set replaced the pushed shape");
+    let (t, events) = feed(20, 4, b"\x1b]22;>wait,help\x07\x1b]22;\x07");
+    assert_eq!(t.pointer_shape(), None);
+    assert_eq!(events.last(), Some(&TermEvent::PointerShapeChanged(None)));
+}
+
+#[test]
+fn osc_22_push_and_pop() {
+    let mut t = term(20, 4, b"\x1b]22;>wait,help\x07");
+    assert_eq!(t.pointer_shape(), Some(PointerShape::Help));
+    t.advance(b"\x1b]22;<\x07");
+    assert_eq!(t.pointer_shape(), Some(PointerShape::Wait));
+    t.advance(b"\x1b]22;<\x07\x1b]22;<\x07");
+    assert_eq!(
+        t.pointer_shape(),
+        None,
+        "popping an empty stack is harmless"
+    );
+}
+
+#[test]
+fn osc_22_stack_is_bounded() {
+    let mut t = new_term(20, 4);
+    for _ in 0..100 {
+        t.advance(b"\x1b]22;>wait,help\x07");
+    }
+    for _ in 0..15 {
+        t.advance(b"\x1b]22;<\x07");
+    }
+    assert_eq!(t.pointer_shape(), Some(PointerShape::Wait));
+    t.advance(b"\x1b]22;<\x07");
+    assert_eq!(t.pointer_shape(), None);
+}
+
+#[test]
+fn osc_22_unknown_names_are_ignored() {
+    let (t, events) = feed(20, 4, b"\x1b]22;bogus\x07\x1b]22;>nope,wait\x07");
+    assert_eq!(t.pointer_shape(), Some(PointerShape::Wait));
+    assert_eq!(
+        events,
+        [TermEvent::PointerShapeChanged(Some(PointerShape::Wait))]
+    );
+}
+
+#[test]
+fn osc_22_queries() {
+    assert_eq!(
+        reply_to(b"\x1b]22;?pointer,crosshair,no-such-name,wait\x1b\\"),
+        "\x1b]22;1,1,0,1\x1b\\"
+    );
+    assert_eq!(reply_to(b"\x1b]22;?__current__\x07"), "\x1b]22;0\x07");
+    assert_eq!(
+        reply_to(b"\x1b]22;>wait\x07\x1b]22;?__current__,__default__,__grabbed__\x07"),
+        "\x1b]22;wait,text,default\x07"
+    );
+}
+
+#[test]
+fn osc_22_stacks_are_per_screen() {
+    let mut t = term(20, 4, b"\x1b]22;wait\x07");
+    t.drain_events().for_each(drop);
+    t.advance(b"\x1b[?1049h");
+    assert_eq!(t.pointer_shape(), None);
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(events.last(), Some(&TermEvent::PointerShapeChanged(None)));
+    t.advance(b"\x1b]22;pointer\x07");
+    t.advance(b"\x1b[?1049l");
+    assert_eq!(t.pointer_shape(), Some(PointerShape::Wait));
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(
+        events.last(),
+        Some(&TermEvent::PointerShapeChanged(Some(PointerShape::Wait)))
+    );
+    t.advance(b"\x1b[?1049h");
+    assert_eq!(t.pointer_shape(), None, "the alternate stack starts empty");
+}
+
+#[test]
+fn reset_clears_pointer_shapes() {
+    let mut t = term(20, 4, b"\x1b]22;wait\x07");
+    t.drain_events().for_each(drop);
+    t.advance(b"\x1bc");
+    assert_eq!(t.pointer_shape(), None);
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(events, [TermEvent::PointerShapeChanged(None)]);
 }

@@ -40,6 +40,7 @@ use crate::event::{Progress, TermEvent, WorkingDirectory};
 use crate::grid::{Grid, GridCursor, Scroll};
 use crate::hyperlink::HyperlinkTable;
 use crate::modes::{ColorScheme, TermModes};
+use crate::pointer::PointerShape;
 use crate::tabs::TabStops;
 use keyboard::KittyFlagStack;
 
@@ -260,6 +261,9 @@ pub struct Terminal {
     progress: Option<Progress>,
     /// OSC 99 notifications still arriving in chunks.
     pending_notifications: Vec<osc::PendingNotification>,
+    /// OSC 22 pointer shape stacks of the primary and alternate screens.
+    pointer_primary: Vec<PointerShape>,
+    pointer_alt: Vec<PointerShape>,
 }
 
 impl Terminal {
@@ -303,6 +307,8 @@ impl Terminal {
             hyperlinks: HyperlinkTable::default(),
             progress: None,
             pending_notifications: Vec::new(),
+            pointer_primary: Vec::new(),
+            pointer_alt: Vec::new(),
             size,
             config,
         };
@@ -346,6 +352,8 @@ impl Terminal {
         self.icon_stack.clear();
         self.hyperlinks.clear();
         self.pending_notifications.clear();
+        self.pointer_primary.clear();
+        self.pointer_alt.clear();
         self.damage_epoch += 1;
         self.set_generation();
     }
@@ -376,8 +384,10 @@ impl Terminal {
         let was_alt = self.alt_active;
         let mouse = self.mouse;
         let style = self.cursor_style;
+        let pointer = self.pointer_shape();
         self.reset_state();
         self.set_progress(None);
+        self.pointer_shape_maybe_changed(pointer);
         if was_alt {
             self.push_event(TermEvent::AlternateScreen(false));
         }

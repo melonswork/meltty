@@ -17,6 +17,7 @@ mod cwd;
 mod hyperlink;
 mod kitty_notify;
 mod notify;
+mod pointer;
 
 pub(crate) use kitty_notify::PendingNotification;
 
@@ -55,6 +56,7 @@ impl Terminal {
             Some(7) => self.osc_cwd(rest),
             Some(8) => self.osc_hyperlink(rest),
             Some(9) => self.osc_9(rest),
+            Some(22) => self.osc_pointer_shape(rest, terminator),
             Some(52) => self.osc_clipboard(rest, terminator),
             Some(99) => self.osc_99(rest, terminator),
             Some(777) => self.osc_777(rest),
