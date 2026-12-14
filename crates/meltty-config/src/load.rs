@@ -218,7 +218,7 @@ impl ConfigError {
         }
     }
 
-    fn with_path(self, file: &Path) -> ConfigError {
+    pub(crate) fn with_path(self, file: &Path) -> ConfigError {
         match self {
             ConfigError::Syntax { diagnostic, .. } => ConfigError::Syntax {
                 path: Some(file.to_owned()),

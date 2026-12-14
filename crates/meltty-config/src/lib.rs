@@ -13,6 +13,7 @@ pub mod platform;
 pub mod schema;
 pub mod theme;
 mod util;
+pub mod watch;
 
 pub use action::Action;
 pub use color::{ParseColorError, Rgb};
@@ -29,3 +30,4 @@ pub use schema::{
     TabsConfig, TerminalConfig, UnfocusedCursor, WindowConfig,
 };
 pub use theme::{DEFAULT_THEME, builtin_theme, builtin_theme_names};
+pub use watch::{ConfigUpdate, ConfigWatcher, WatchError};
