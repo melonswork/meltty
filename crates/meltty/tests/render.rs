@@ -269,3 +269,69 @@ fn colour_emoji_keep_their_colours() {
         eprintln!("no colour emoji font; nothing to check");
     }
 }
+
+/// A renderer with a glyph atlas of at most `side × side` pixels.
+fn small_atlas_renderer(side: u32) -> Option<Renderer> {
+    let mut options = RendererOptions::default();
+    options.atlas = meltty_render::AtlasOptions {
+        initial_size: side,
+        max_mask_size: side,
+        max_color_size: side,
+    };
+    match Renderer::new_headless(options) {
+        Ok(r) => Some(r),
+        Err(RenderError::NoAdapter(e)) => {
+            eprintln!("skipping: no GPU adapter ({e})");
+            None
+        }
+        Err(e) => panic!("creating the renderer failed: {e}"),
+    }
+}
+
+#[test]
+fn atlas_reset_rebuilds_cached_rows() {
+    let Some(mut small) = small_atlas_renderer(144) else {
+        return;
+    };
+    let config = LoadedConfig::defaults(Platform::current()).config;
+    let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+    let m = *fonts.metrics();
+    let size = TermSize {
+        cols: 40,
+        rows: 3,
+        cell_width: m.cell_width as u16,
+        cell_height: m.cell_height as u16,
+    };
+    let mut term = Terminal::new(size, config::term_config(&config));
+    // Row 0 stays the same in both frames; row 1 changes completely.
+    feed(
+        &mut term,
+        b"\x1b[?25lab\r\ncdefghijklmnopqrstuvwxyz0123456789\x1b[1m!?",
+    );
+    let term = FairMutex::new(term);
+    let mut render = PaneRender::default();
+    render_terminal(&mut small, &mut fonts, &term, &mut render, &config).expect("render");
+    let generation = small.atlas_stats().generation;
+    feed(
+        &mut term.lock(),
+        b"\x1b[2;1H\x1b[2K\x1b[3mABCDEFGHIJKLMNOPQRSTUVWXYZ@#$%&*+=",
+    );
+    let (image, stats) =
+        render_terminal(&mut small, &mut fonts, &term, &mut render, &config).expect("render");
+    if small.atlas_stats().generation == generation {
+        // Other fonts (other platforms) may fit; the frame must still match.
+        eprintln!("note: the atlas was not reset; make the test atlas smaller");
+    } else {
+        assert!(stats.attempts >= 2, "{stats:?}");
+    }
+
+    // The same terminal drawn from scratch with a roomy atlas.
+    let mut big = Renderer::new_headless(RendererOptions::default()).expect("renderer");
+    let mut fresh = PaneRender::default();
+    let (expected, _) =
+        render_terminal(&mut big, &mut fonts, &term, &mut fresh, &config).expect("render");
+    assert!(
+        image.pixels == expected.pixels,
+        "frame after an atlas reset differs from a fresh frame"
+    );
+}
