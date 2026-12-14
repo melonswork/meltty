@@ -32,3 +32,4 @@ log.workspace = true
 anyhow.workspace = true
 # No regex filters: plain `RUST_LOG=meltty=debug` style directives only.
 env_logger = { version = "0.11.13", default-features = false, features = ["auto-color", "humantime"] }
+parking_lot.workspace = true
