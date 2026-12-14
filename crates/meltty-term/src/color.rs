@@ -203,6 +203,12 @@ pub struct Palette {
     /// Colour of the text under a block cursor; `None` uses the background
     /// colour of the cell.
     pub cursor_text: Option<Rgb>,
+    /// Background of selected text (OSC 17); `None` lets the painter
+    /// choose (for example the cell colours swapped).
+    pub selection_background: Option<Rgb>,
+    /// Foreground of selected text (OSC 19); `None` keeps the text
+    /// colour.
+    pub selection_foreground: Option<Rgb>,
 }
 
 /// meltty's default 16 colours (dark theme).
@@ -228,6 +234,8 @@ impl Palette {
             background,
             cursor: None,
             cursor_text: None,
+            selection_background: None,
+            selection_foreground: None,
         }
     }
 

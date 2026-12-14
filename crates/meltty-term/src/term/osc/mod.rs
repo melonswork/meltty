@@ -46,6 +46,8 @@ impl Terminal {
             Some(2) => self.osc_title(TitleTarget::Window, rest),
             Some(4) => self.osc_palette(rest, terminator),
             Some(104) => self.osc_reset_palette(rest),
+            Some(code @ 10..=19) => self.osc_dynamic_colors(code, rest, terminator),
+            Some(code @ 110..=119) => self.osc_reset_dynamic_color(code),
             _ => log::trace!(
                 "unhandled OSC {:?} ({terminator:?})",
                 String::from_utf8_lossy(&payload[..payload.len().min(64)])

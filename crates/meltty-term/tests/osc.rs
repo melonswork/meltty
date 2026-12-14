@@ -221,3 +221,116 @@ fn osc_104_resets_to_the_configured_palette() {
     let (t, _) = feed_into(make, b"\x1b]4;1;#ffffff\x07\x1b]104;1\x07");
     assert_eq!(t.palette().color(1), Rgb::new(1, 2, 3));
 }
+
+// ----- dynamic colours (OSC 10–19, 110–119) ----------------------------------------------
+
+#[test]
+fn osc_10_11_12_set_default_and_cursor_colours() {
+    let (t, events) = feed(
+        20,
+        4,
+        b"\x1b]10;#102030\x07\x1b]11;rgb:40/50/60\x1b\\\x1b]12;#708090\x07",
+    );
+    let p = t.palette();
+    assert_eq!(p.foreground, Rgb::new(0x10, 0x20, 0x30));
+    assert_eq!(p.background, Rgb::new(0x40, 0x50, 0x60));
+    assert_eq!(p.cursor, Some(Rgb::new(0x70, 0x80, 0x90)));
+    assert_eq!(events, [TermEvent::ColorsChanged]);
+}
+
+#[test]
+fn osc_10_queries() {
+    let t = new_term(20, 4);
+    let p = t.palette();
+    let expected = format!(
+        "\x1b]10;{}\x07\x1b]11;{}\x07\x1b]12;{}\x07",
+        p.foreground.to_x11_spec(),
+        p.background.to_x11_spec(),
+        p.foreground.to_x11_spec(),
+    );
+    assert_eq!(
+        reply_to(b"\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07"),
+        expected,
+        "an unset cursor colour reports the foreground"
+    );
+}
+
+#[test]
+fn osc_11_query_with_st() {
+    let reply = reply_to(b"\x1b]11;#000000\x07\x1b]11;?\x1b\\");
+    assert_eq!(reply, "\x1b]11;rgb:0000/0000/0000\x1b\\");
+}
+
+#[test]
+fn osc_10_multiple_values_continue_with_the_next_colour() {
+    let (t, _) = feed(20, 4, b"\x1b]10;#010101;#020202;#030303\x07");
+    let p = t.palette();
+    assert_eq!(p.foreground, Rgb::new(1, 1, 1));
+    assert_eq!(p.background, Rgb::new(2, 2, 2));
+    assert_eq!(p.cursor, Some(Rgb::new(3, 3, 3)));
+    let reply = reply_to(b"\x1b]10;#010101;?\x07");
+    let bg = Palette::default().background.to_x11_spec();
+    assert_eq!(reply, format!("\x1b]11;{bg}\x07"));
+}
+
+#[test]
+fn osc_17_19_selection_colours() {
+    let (t, _) = feed(20, 4, b"\x1b]17;#112233\x07\x1b]19;#445566\x07");
+    assert_eq!(
+        t.palette().selection_background,
+        Some(Rgb::new(0x11, 0x22, 0x33))
+    );
+    assert_eq!(
+        t.palette().selection_foreground,
+        Some(Rgb::new(0x44, 0x55, 0x66))
+    );
+    let reply = reply_to(b"\x1b]17;#112233\x07\x1b]17;?\x07");
+    assert_eq!(reply, "\x1b]17;rgb:1111/2222/3333\x07");
+}
+
+#[test]
+fn unsupported_dynamic_colours_are_ignored() {
+    let (t, events) = feed(20, 4, b"\x1b]13;#ffffff\x07\x1b]14;?\x07\x1b]18;?\x07");
+    assert!(events.is_empty());
+    assert_eq!(*t.palette(), Palette::default());
+}
+
+#[test]
+fn osc_11_bad_spec_is_ignored() {
+    let (t, events) = feed(20, 4, b"\x1b]11;notacolour\x07\x1b]11;\x07");
+    assert!(events.is_empty());
+    assert_eq!(*t.palette(), Palette::default());
+}
+
+#[test]
+fn osc_110_111_112_reset() {
+    let set = b"\x1b]10;#010101\x07\x1b]11;#020202\x07\x1b]12;#030303\x07";
+    let input = [&set[..], b"\x1b]110\x07\x1b]111\x07\x1b]112\x07"].concat();
+    let (t, events) = feed(20, 4, &input);
+    assert_eq!(*t.palette(), Palette::default());
+    assert_eq!(events, [TermEvent::ColorsChanged]);
+}
+
+#[test]
+fn osc_117_119_reset_selection_colours() {
+    let input = b"\x1b]17;#010101\x07\x1b]19;#020202\x07\x1b]117\x07\x1b]119\x07";
+    let t = term(20, 4, input);
+    assert_eq!(*t.palette(), Palette::default());
+}
+
+#[test]
+fn osc_reset_uses_the_configured_colours() {
+    let mut config = TermConfig::default();
+    config.palette.background = Rgb::new(9, 9, 9);
+    config.palette.cursor = Some(Rgb::new(8, 8, 8));
+    let make = || new_term_with(20, 4, config.clone());
+    let input = b"\x1b]11;#ffffff\x07\x1b]12;#ffffff\x07\x1b]111\x07\x1b]112\x07";
+    let (t, _) = feed_into(make, input);
+    assert_eq!(t.palette().background, Rgb::new(9, 9, 9));
+    assert_eq!(t.palette().cursor, Some(Rgb::new(8, 8, 8)));
+}
+
+#[test]
+fn reset_without_change_sends_no_event() {
+    assert!(events_of(b"\x1b]110\x07\x1b]112\x07\x1b]119\x07").is_empty());
+}
