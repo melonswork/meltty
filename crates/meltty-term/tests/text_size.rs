@@ -570,3 +570,172 @@ fn insert_mode_shifts_characters() {
     let t = run(8, 2, &format!("{}\r\x1b[4hz", osc66("w=2", "ab")));
     assert_eq!(show(&t)[0], "z");
 }
+
+// ----- scrolling ----------------------------------------------------------------------
+
+/// A 3×3 character `X` at the top left of a 6×5 screen and `then`.
+fn big_then(then: &str) -> Terminal {
+    run(6, 5, &format!("{}{then}", osc66("s=3", "X")))
+}
+
+#[test]
+fn scrolling_into_the_scrollback_keeps_characters() {
+    let t = big_then("\x1b[2S");
+    assert_eq!(show(&t), ["+++", "", "", "", ""]);
+    let h = common::history(&t);
+    assert_eq!(h.len(), 2);
+    assert_eq!(h[0], "X", "the text is in the first row");
+    let b = t.grid().multicell_block(t.grid().screen_top_line(), 1);
+    let b = b.expect("block");
+    assert_eq!(
+        (b.top_line, b.first_row, b.rows),
+        (t.grid().screen_top_line() - 2, 0, 3)
+    );
+    // Line feeds at the bottom too.
+    let t = big_then("\x1b[5;1H\n\n");
+    assert_eq!(show(&t)[0], "+++");
+}
+
+#[test]
+fn scrolling_the_alternate_screen_cuts_characters_off() {
+    let t = run(6, 5, &format!("\x1b[?1049h{}\x1b[2S", osc66("s=3", "X")));
+    assert_eq!(show(&t)[0], "+++");
+    let t = run(6, 5, &format!("\x1b[?1049h{}\x1b[3S", osc66("s=3", "X")));
+    assert_eq!(show(&t)[0], "");
+}
+
+#[test]
+fn scrolling_below_the_region_top_tears_characters() {
+    // A character crossing the top margin.
+    let t = big_then("\x1b[2;5r\x1b[S");
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+    // A character inside the region scrolled off its top.
+    let t = run(
+        6,
+        5,
+        &format!("\x1b[2;5r\x1b[2;1H{}\x1b[S", osc66("s=2", "X")),
+    );
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+    // Moved up whole.
+    let t = run(
+        6,
+        5,
+        &format!("\x1b[2;5r\x1b[3;1H{}\x1b[S", osc66("s=2", "X")),
+    );
+    assert_eq!(show(&t), ["", "X+", "++", "", ""]);
+}
+
+#[test]
+fn scrolling_up_tears_characters_crossing_the_region_bottom() {
+    let t = run(
+        6,
+        5,
+        &format!("\x1b[3;1H{}\x1b[1;3r\x1b[S", osc66("s=2", "X")),
+    );
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+}
+
+#[test]
+fn scrolling_down_cuts_characters_off_the_screen_bottom() {
+    let t = big_then("\x1b[3T");
+    assert_eq!(show(&t), ["", "", "", "X++", "+++"]);
+    // Scrolling back up again tears them: what comes in below is not
+    // their missing row.
+    let t = big_then("\x1b[3T\x1b[S");
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+    // Reverse index at the top.
+    let t = big_then("\x1bM\x1bM");
+    assert_eq!(show(&t), ["", "", "X++", "+++", "+++"]);
+}
+
+#[test]
+fn scrolling_down_tears_characters_crossing_the_region_bottom() {
+    let t = big_then("\x1b[1;4r\x1b[2T");
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+    let t = big_then("\x1b[1;3r\x1b[T");
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+}
+
+#[test]
+fn scrolling_down_tears_characters_crossing_the_region_top() {
+    let t = big_then("\x1b[2;5r\x1b[T");
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+    // From the scrollback.
+    let t = big_then("\x1b[S\x1b[T");
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+    assert_eq!(common::history(&t), [""]);
+}
+
+#[test]
+fn il_keeps_characters_cut_off_at_the_screen_bottom() {
+    let t = big_then("\x1b[2L");
+    assert_eq!(show(&t), ["", "", "X++", "+++", "+++"]);
+    let t = big_then("\x1b[3L");
+    assert_eq!(show(&t), ["", "", "", "X++", "+++"]);
+}
+
+#[test]
+fn il_tears_characters_split_by_the_cursor_line_or_the_region_bottom() {
+    let t = big_then("\x1b[2;1H\x1b[L");
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+    let t = big_then("\x1b[1;3r\x1b[L");
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+    let t = big_then("\x1b[1;4r\x1b[L");
+    assert_eq!(
+        show(&t),
+        ["", "X++", "+++", "+++", ""],
+        "still in the region"
+    );
+    // Below the character nothing changes.
+    let t = big_then("\x1b[4;1H\x1b[L");
+    assert_eq!(show(&t)[..3], ["X++", "+++", "+++"]);
+}
+
+#[test]
+fn dl_erases_characters_intersecting_the_deleted_lines() {
+    let t = big_then("\x1b[3;1H\x1b[M");
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+    let t = big_then("\x1b[M");
+    assert_eq!(show(&t), ["", "", "", "", ""]);
+    // A character below the deleted lines moves up.
+    let t = run(
+        6,
+        5,
+        &format!("\x1b[3;1H{}\x1b[1;1H\x1b[2M", osc66("s=2", "X")),
+    );
+    assert_eq!(show(&t), ["X+", "++", "", "", ""]);
+}
+
+#[test]
+fn rectangle_scrolls_erase_characters_in_the_rectangle() {
+    let input = format!(
+        "{}\x1b[?69h\x1b[2;5s\x1b[S",
+        osc66("s=2", "X") + &osc66("s=2", "Y")
+    );
+    // The margins cover part of X and all of Y.
+    assert_eq!(show(&run(8, 4, &input))[..2], ["", ""]);
+    let input = format!("{}\x1b[?69h\x1b[5;8s\x1b[S", osc66("s=2", "X"));
+    assert_eq!(show(&run(8, 4, &input))[..2], ["X+", "++"]);
+}
+
+#[test]
+fn history_limit_drops_the_top_of_characters() {
+    let t = run(6, 3, &format!("{}\x1b[3;1H\n\n", osc66("s=3", "X")));
+    assert_eq!(show(&t)[0], "+++");
+    let mut t = common::new_term_with(
+        6,
+        3,
+        meltty_term::TermConfig {
+            scrollback_lines: 1,
+            ..Default::default()
+        },
+    );
+    t.advance(format!("{}\x1b[3;1H\n\n", osc66("s=3", "X")).as_bytes());
+    assert_eq!(show(&t)[0], "+++", "the bottom rows are still drawn");
+    let b = t
+        .grid()
+        .multicell_block(t.grid().screen_top_line(), 0)
+        .expect("block");
+    assert_eq!((b.first_row, b.rows), (1, 2));
+    check_blocks(&t);
+}

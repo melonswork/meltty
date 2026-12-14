@@ -13,6 +13,10 @@
 //! - Inserting and deleting characters (ICH, DCH, insert mode) remove
 //!   the multi-row characters right of the cursor and the characters
 //!   split by the shift.
+//! - Scrolling (and IL, DL) keeps characters that are only cut by the
+//!   edge of the screen (partially scrolled off the bottom, or continued
+//!   in the scrollback) and removes those that would be torn: rows of
+//!   one character ending up next to unrelated lines.
 //!
 //! All hooks cost one flag check until a multicell character has been
 //! written to the active screen.
@@ -256,6 +260,73 @@ impl Terminal {
         if self.primary.may_have_multicell() {
             let cols = self.cols();
             self.primary.nuke_multicell_in(0, 0..cols, lower_row);
+        }
+    }
+
+    /// Before scrolling screen rows `top..=bottom` up by `n` (full
+    /// width). `top_is_edge`: the lines leaving the top go into the
+    /// scrollback (or, on the alternate screen, off its edge), where they
+    /// stay next to the rest of their characters.
+    pub(crate) fn multicell_before_scroll_up(
+        &mut self,
+        top: usize,
+        bottom: usize,
+        n: usize,
+        top_is_edge: bool,
+    ) {
+        if !self.multicell_active() || top > bottom {
+            return;
+        }
+        let n = n.min(bottom + 1 - top);
+        let cols = self.cols();
+        let grid = grid_mut!(self);
+        if !top_is_edge {
+            // Characters crossing into the removed lines are torn.
+            grid.nuke_multicell_in(top, 0..cols, multi_row);
+            if top + n <= bottom {
+                grid.nuke_multicell_in(top + n, 0..cols, lower_row);
+            }
+        }
+        // New lines come in at the bottom, below characters extending
+        // past it.
+        grid.nuke_multicell_in(bottom, 0..cols, extends_below);
+    }
+
+    /// Before scrolling screen rows `top..=bottom` down by `n` (full
+    /// width).
+    pub(crate) fn multicell_before_scroll_down(&mut self, top: usize, bottom: usize, n: usize) {
+        if !self.multicell_active() || top > bottom {
+            return;
+        }
+        let n = n.min(bottom + 1 - top);
+        let cols = self.cols();
+        let rows = self.rows();
+        let grid = grid_mut!(self);
+        // Lines leaving the bottom of the screen cut characters off, which
+        // are drawn partially; above it they tear them.
+        if bottom + 1 < rows {
+            grid.nuke_multicell_in(bottom, 0..cols, multi_row);
+            grid.nuke_multicell_in(bottom + 1 - n, 0..cols, multi_row);
+        }
+        // New lines come in at the top, below characters extending above
+        // it (from the scrollback, too).
+        grid.nuke_multicell_in(top, 0..cols, lower_row);
+    }
+
+    /// Before scrolling the rectangle `top..=bottom` × `cols` (left/right
+    /// margins set): remove every character intersecting it.
+    pub(crate) fn multicell_before_scroll_rect(
+        &mut self,
+        top: usize,
+        bottom: usize,
+        cols: Range<usize>,
+    ) {
+        if !self.multicell_active() {
+            return;
+        }
+        let grid = grid_mut!(self);
+        for y in top..=bottom.min(grid.rows() - 1) {
+            grid.nuke_multicell_in(y, cols.clone(), any);
         }
     }
 }

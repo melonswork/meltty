@@ -378,6 +378,11 @@ impl Terminal {
         let (y, bottom) = (self.cursor.y, self.scroll_bottom);
         let (left, right) = (self.margin_left, self.margin_right);
         let full = self.full_width();
+        if full {
+            self.multicell_before_scroll_down(y, bottom, n);
+        } else {
+            self.multicell_before_scroll_rect(y, bottom, left..right + 1);
+        }
         let grid = grid_mut!(self);
         if full {
             grid.scroll_down(y, bottom, n, &blank);
@@ -397,6 +402,11 @@ impl Terminal {
         let (y, bottom) = (self.cursor.y, self.scroll_bottom);
         let (left, right) = (self.margin_left, self.margin_right);
         let full = self.full_width();
+        if full {
+            self.multicell_before_scroll_up(y, bottom, n, false);
+        } else {
+            self.multicell_before_scroll_rect(y, bottom, left..right + 1);
+        }
         let grid = grid_mut!(self);
         if full {
             grid.scroll_up(y, bottom, n, &blank, false);
@@ -417,6 +427,13 @@ impl Terminal {
         let (left, right) = (self.margin_left, self.margin_right);
         let full = self.full_width();
         let history = !self.alt_active;
+        if full {
+            // At the top, lines go into the scrollback or off the edge of
+            // the alternate screen.
+            self.multicell_before_scroll_up(top, bottom, n, top == 0);
+        } else {
+            self.multicell_before_scroll_rect(top, bottom, left..right + 1);
+        }
         let grid = grid_mut!(self);
         if full {
             grid.scroll_up(top, bottom, n, &blank, history);
@@ -432,6 +449,11 @@ impl Terminal {
         let (top, bottom) = (self.scroll_top, self.scroll_bottom);
         let (left, right) = (self.margin_left, self.margin_right);
         let full = self.full_width();
+        if full {
+            self.multicell_before_scroll_down(top, bottom, n);
+        } else {
+            self.multicell_before_scroll_rect(top, bottom, left..right + 1);
+        }
         let grid = grid_mut!(self);
         if full {
             grid.scroll_down(top, bottom, n, &blank);
