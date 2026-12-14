@@ -1,0 +1,70 @@
+//! macOS: process information through `libproc` (`proc_pidinfo`).
+
+use std::ffi::{OsStr, c_char, c_int};
+use std::mem::{MaybeUninit, size_of};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+/// Calls `proc_pidinfo` for a fixed-size `flavor` struct. `None` unless the
+/// kernel filled the whole struct (dead process, no permission …).
+fn pidinfo<T>(pid: libc::pid_t, flavor: c_int) -> Option<T> {
+    let size = c_int::try_from(size_of::<T>()).ok()?;
+    let mut info = MaybeUninit::<T>::zeroed();
+    // SAFETY: the buffer is valid for writes of `size` bytes and the kernel
+    // writes at most `size` bytes into it.
+    let written = unsafe { libc::proc_pidinfo(pid, flavor, 0, info.as_mut_ptr().cast(), size) };
+    if written != size {
+        return None;
+    }
+    // SAFETY: the kernel filled all `size` bytes, and the libproc structs
+    // requested here are plain C data valid for any bit pattern.
+    Some(unsafe { info.assume_init() })
+}
+
+/// Turns a NUL terminated C char buffer into bytes (without the NUL).
+fn c_bytes(buf: &[c_char]) -> Vec<u8> {
+    buf.iter()
+        .take_while(|&&c| c != 0)
+        .map(|&c| c.to_ne_bytes()[0])
+        .collect()
+}
+
+pub(crate) fn process_cwd(pid: libc::pid_t) -> Option<PathBuf> {
+    let info: libc::proc_vnodepathinfo = pidinfo(pid, libc::PROC_PIDVNODEPATHINFO)?;
+    let path = c_bytes(info.pvi_cdir.vip_path.as_flattened());
+    (!path.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(&path)))
+}
+
+pub(crate) fn process_name(pid: libc::pid_t) -> Option<String> {
+    // `proc_name` returns the executable's name (up to 2 × MAXCOMLEN
+    // bytes), what Activity Monitor and `ps -c` show.
+    let mut buf = [0u8; 2 * libc::MAXCOMLEN + 1];
+    let len = u32::try_from(buf.len()).ok()?;
+    // SAFETY: `buf` is valid for writes of `len` bytes.
+    let n = unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), len) };
+    if let Ok(n @ 1..) = usize::try_from(n) {
+        let name = &buf[..n.min(buf.len())];
+        let name = name.split(|&b| b == 0).next().unwrap_or(name);
+        if !name.is_empty() {
+            return Some(String::from_utf8_lossy(name).into_owned());
+        }
+    }
+    // Fall back to the last component of the executable path.
+    let path = process_path(pid)?;
+    Some(path.file_name()?.to_string_lossy().into_owned())
+}
+
+fn process_path(pid: libc::pid_t) -> Option<PathBuf> {
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let len = u32::try_from(buf.len()).ok()?;
+    // SAFETY: `buf` is valid for writes of `len` bytes.
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), len) };
+    let n = usize::try_from(n).ok().filter(|&n| n > 0)?;
+    buf.truncate(n.min(buf.len()));
+    Some(Path::new(OsStr::from_bytes(&buf)).to_path_buf())
+}
+
+pub(crate) fn parent_pid(pid: libc::pid_t) -> Option<libc::pid_t> {
+    let info: libc::proc_bsdshortinfo = pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO)?;
+    libc::pid_t::try_from(info.pbsi_ppid).ok()
+}
