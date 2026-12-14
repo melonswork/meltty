@@ -148,7 +148,10 @@ main thread ── winit event loop (App)
   modifyOtherKeys-style CSI for modified keys) and the full kitty keyboard
   protocol (all five progressive enhancement flags).
 - Mouse reporting: X10/normal/button/any-event tracking with default,
-  UTF-8, SGR (1006) and SGR-pixel (1016) encodings.
+  UTF-8 (1005), SGR (1006), URXVT (1015) and SGR-pixel (1016) encodings,
+  plus alternate scroll (1007).
+- Paste encoding (bracketed paste with control-character sanitising,
+  "dangerous paste" detection) and focus in/out reports.
 
 ## Configuration (meltty-config)
 
