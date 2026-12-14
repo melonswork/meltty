@@ -11,6 +11,8 @@
 //!
 //! [`TermConfig::max_osc_bytes`]: crate::TermConfig::max_osc_bytes
 
+mod color;
+
 use super::Terminal;
 use crate::event::Terminator;
 
@@ -42,6 +44,8 @@ impl Terminal {
             Some(0) => self.osc_title(TitleTarget::Both, rest),
             Some(1) => self.osc_title(TitleTarget::Icon, rest),
             Some(2) => self.osc_title(TitleTarget::Window, rest),
+            Some(4) => self.osc_palette(rest, terminator),
+            Some(104) => self.osc_reset_palette(rest),
             _ => log::trace!(
                 "unhandled OSC {:?} ({terminator:?})",
                 String::from_utf8_lossy(&payload[..payload.len().min(64)])

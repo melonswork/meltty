@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use meltty_term::TermEvent;
+use meltty_term::{Palette, Rgb, TermConfig, TermEvent};
 
 /// The events of `input` other than replies.
 fn events_of(input: &[u8]) -> Vec<TermEvent> {
@@ -119,4 +119,105 @@ fn unknown_osc_is_ignored() {
     assert!(events.is_empty());
     assert_eq!(screen_str(&t), "ok");
     assert_eq!(reply_to(b"\x1b]9999;?\x07"), "");
+}
+
+// ----- palette (OSC 4, 104) ----------------------------------------------------------------
+
+#[test]
+fn osc_4_sets_palette_entries() {
+    let (t, events) = feed(20, 4, b"\x1b]4;1;rgb:ff/00/00;200;#00ff00\x07");
+    assert_eq!(t.palette().color(1), Rgb::new(255, 0, 0));
+    assert_eq!(t.palette().color(200), Rgb::new(0, 255, 0));
+    assert_eq!(events, [TermEvent::ColorsChanged]);
+}
+
+#[test]
+fn osc_4_query_replies_with_the_same_terminator() {
+    let input = b"\x1b]4;1;rgb:12/34/56\x07";
+    let (mut t, _) = feed(20, 4, input);
+    t.advance(b"\x1b]4;1;?\x07");
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(replies(&events), "\x1b]4;1;rgb:1212/3434/5656\x07");
+    t.advance(b"\x1b]4;1;?\x1b\\");
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(replies(&events), "\x1b]4;1;rgb:1212/3434/5656\x1b\\");
+}
+
+#[test]
+fn osc_4_query_of_default_entries() {
+    let t = new_term(20, 4);
+    let expected = format!(
+        "\x1b]4;0;{}\x1b\\\x1b]4;255;{}\x1b\\",
+        t.palette().color(0).to_x11_spec(),
+        t.palette().color(255).to_x11_spec()
+    );
+    assert_eq!(reply_to(b"\x1b]4;0;?;255;?\x1b\\"), expected);
+}
+
+#[test]
+fn osc_4_mixed_set_and_query() {
+    let reply = reply_to(b"\x1b]4;3;#010203;3;?\x07");
+    assert_eq!(reply, "\x1b]4;3;rgb:0101/0202/0303\x07");
+}
+
+#[test]
+fn osc_4_skips_malformed_pairs() {
+    let (t, events) = feed(
+        20,
+        4,
+        b"\x1b]4;256;#ffffff;x;#ffffff;2;nonsense;5;#ffffff;7\x07",
+    );
+    assert_eq!(t.palette().color(5), Rgb::new(255, 255, 255));
+    assert_eq!(*t.palette(), {
+        let mut p = Palette::default();
+        p.colors[5] = Rgb::new(255, 255, 255);
+        p
+    });
+    assert_eq!(events, [TermEvent::ColorsChanged]);
+}
+
+#[test]
+fn osc_4_without_change_sends_no_event() {
+    let p = Palette::default();
+    let input = format!("\x1b]4;1;{}\x07", p.color(1).to_x11_spec());
+    assert!(events_of(input.as_bytes()).is_empty());
+}
+
+#[test]
+fn osc_4_damages_everything() {
+    let mut t = term(20, 4, b"x");
+    let epoch = t.damage_epoch();
+    t.advance(b"\x1b]4;1;#000000\x07");
+    assert_ne!(t.damage_epoch(), epoch);
+}
+
+#[test]
+fn osc_104_resets_entries() {
+    let t = term(
+        20,
+        4,
+        b"\x1b]4;1;#000001;2;#000002;3;#000003\x07\x1b]104;1;3\x07",
+    );
+    let p = Palette::default();
+    assert_eq!(t.palette().color(1), p.color(1));
+    assert_eq!(t.palette().color(2), Rgb::new(0, 0, 2));
+    assert_eq!(t.palette().color(3), p.color(3));
+}
+
+#[test]
+fn osc_104_without_list_resets_all() {
+    let (t, events) = feed(20, 4, b"\x1b]4;1;#000001;255;#000002\x07\x1b]104\x07");
+    assert_eq!(*t.palette(), Palette::default());
+    assert_eq!(events, [TermEvent::ColorsChanged]);
+    let t = term(20, 4, b"\x1b]4;9;#000001\x07\x1b]104;\x07");
+    assert_eq!(*t.palette(), Palette::default(), "trailing semicolon");
+}
+
+#[test]
+fn osc_104_resets_to_the_configured_palette() {
+    let mut config = TermConfig::default();
+    config.palette.colors[1] = Rgb::new(1, 2, 3);
+    let make = || new_term_with(20, 4, config.clone());
+    let (t, _) = feed_into(make, b"\x1b]4;1;#ffffff\x07\x1b]104;1\x07");
+    assert_eq!(t.palette().color(1), Rgb::new(1, 2, 3));
 }

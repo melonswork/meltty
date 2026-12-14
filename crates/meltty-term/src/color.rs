@@ -44,6 +44,73 @@ impl Rgb {
     }
 }
 
+impl Rgb {
+    /// Parse an X11 colour specification, as used by xterm's colour
+    /// OSCs (`XParseColor`):
+    ///
+    /// - `rgb:R/G/B` with 1–4 hex digits per component, scaled to the
+    ///   full range (`rgb:f/8/0` is `#ff8800`),
+    /// - `#RGB`, `#RRGGBB`, `#RRRGGGBBB` and `#RRRRGGGGBBBB`, where the
+    ///   digits are the most significant bits (`#f80` is `#f08000`),
+    /// - `rgbi:R/G/B` with floating point intensities from 0 to 1.
+    ///
+    /// Colour names are not supported.
+    pub fn from_x11_spec(spec: &str) -> Option<Rgb> {
+        let spec = spec.trim();
+        if let Some(hex) = spec.strip_prefix('#') {
+            return parse_sharp(hex);
+        }
+        let (kind, rest) = spec.split_once(':')?;
+        let mut parts = rest.split('/');
+        let (r, g, b) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        match kind.to_ascii_lowercase().as_str() {
+            "rgb" => Some(Rgb::new(scaled_hex(r)?, scaled_hex(g)?, scaled_hex(b)?)),
+            "rgbi" => Some(Rgb::new(intensity(r)?, intensity(g)?, intensity(b)?)),
+            _ => None,
+        }
+    }
+
+    /// The colour as `rgb:rrrr/gggg/bbbb` with 16-bit components, the
+    /// form xterm uses in colour query replies.
+    pub fn to_x11_spec(self) -> String {
+        let c = |v: u8| u16::from(v) * 0x101;
+        format!("rgb:{:04x}/{:04x}/{:04x}", c(self.r), c(self.g), c(self.b))
+    }
+}
+
+/// `R/G/B` component of 1–4 hex digits, scaled to 0–255 with rounding.
+fn scaled_hex(digits: &str) -> Option<u8> {
+    if digits.is_empty() || digits.len() > 4 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let v = u32::from_str_radix(digits, 16).ok()?;
+    let max = (1u32 << (4 * digits.len())) - 1;
+    u8::try_from((v * 255 + max / 2) / max).ok()
+}
+
+/// `#` form: equal-length hex groups whose digits are the high bits.
+fn parse_sharp(hex: &str) -> Option<Rgb> {
+    let n = hex.len() / 3;
+    if !(1..=4).contains(&n) || hex.len() != n * 3 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let group = |i: usize| -> Option<u8> {
+        let v = u32::from_str_radix(&hex[i * n..(i + 1) * n], 16).ok()?;
+        // Left-align to 16 bits and keep the high byte.
+        u8::try_from((v << (16 - 4 * n)) >> 8).ok()
+    };
+    Some(Rgb::new(group(0)?, group(1)?, group(2)?))
+}
+
+/// `rgbi:` component: a float from 0 to 1.
+fn intensity(s: &str) -> Option<u8> {
+    let v: f32 = s.parse().ok()?;
+    (0.0..=1.0).contains(&v).then(|| (v * 255.0).round() as u8)
+}
+
 impl fmt::Debug for Rgb {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
@@ -298,6 +365,57 @@ mod tests {
     fn hex_roundtrip() {
         assert_eq!(Rgb::from_hex(0x123456), Rgb::new(0x12, 0x34, 0x56));
         assert_eq!(format!("{:?}", Rgb::new(1, 2, 255)), "#0102ff");
+    }
+
+    #[test]
+    fn x11_rgb_specs() {
+        let spec = |s: &str| Rgb::from_x11_spec(s);
+        assert_eq!(spec("rgb:ff/80/00"), Some(Rgb::new(255, 128, 0)));
+        assert_eq!(spec("rgb:f/8/0"), Some(Rgb::new(255, 136, 0)));
+        assert_eq!(spec("rgb:fff/800/000"), Some(Rgb::new(255, 128, 0)));
+        assert_eq!(spec("rgb:ffff/8000/0000"), Some(Rgb::new(255, 128, 0)));
+        assert_eq!(spec("RGB:FF/80/00"), Some(Rgb::new(255, 128, 0)));
+        assert_eq!(spec("rgb:1/22/333"), Some(Rgb::new(17, 34, 51)));
+        assert_eq!(spec("rgb:ff/80"), None);
+        assert_eq!(spec("rgb:ff/80/00/00"), None);
+        assert_eq!(spec("rgb:fffff/0/0"), None);
+        assert_eq!(spec("rgb:/0/0"), None);
+        assert_eq!(spec("rgb:gg/0/0"), None);
+        assert_eq!(spec("rgb:-1/0/0"), None);
+        assert_eq!(spec("rgb:+1/0/0"), None);
+    }
+
+    #[test]
+    fn x11_sharp_specs() {
+        let spec = |s: &str| Rgb::from_x11_spec(s);
+        assert_eq!(spec("#f80"), Some(Rgb::new(0xf0, 0x80, 0x00)));
+        assert_eq!(spec("#ff8000"), Some(Rgb::new(255, 128, 0)));
+        assert_eq!(spec("#fff888000"), Some(Rgb::new(255, 136, 0)));
+        assert_eq!(spec("#ffff88880000"), Some(Rgb::new(255, 136, 0)));
+        assert_eq!(spec("#ff800"), None);
+        assert_eq!(spec("#"), None);
+        assert_eq!(spec("#ggg"), None);
+        assert_eq!(spec("#+f+f+f"), None);
+    }
+
+    #[test]
+    fn x11_rgbi_and_garbage() {
+        let spec = |s: &str| Rgb::from_x11_spec(s);
+        assert_eq!(spec("rgbi:1/0.5/0"), Some(Rgb::new(255, 128, 0)));
+        assert_eq!(spec("rgbi:2/0/0"), None);
+        assert_eq!(spec("rgbi:nan/0/0"), None);
+        assert_eq!(spec("red"), None);
+        assert_eq!(spec(""), None);
+        assert_eq!(spec("cmyk:0/0/0"), None);
+    }
+
+    #[test]
+    fn x11_reply_form() {
+        assert_eq!(Rgb::new(255, 128, 0).to_x11_spec(), "rgb:ffff/8080/0000");
+        for v in [0u8, 1, 127, 128, 254, 255] {
+            let c = Rgb::new(v, v, v);
+            assert_eq!(Rgb::from_x11_spec(&c.to_x11_spec()), Some(c));
+        }
     }
 
     #[test]

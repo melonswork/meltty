@@ -29,6 +29,12 @@ pub enum TermEvent {
     AlternateScreen(bool),
     /// Cursor shape or blinking changed (restart the blink timer).
     CursorStyleChanged(CursorStyle),
+    /// An application changed the palette or the default colours (OSC 4,
+    /// 10, 11, 12, …); [`Terminal::palette`](crate::Terminal::palette)
+    /// has the new colours. The screen is already marked for a full
+    /// redraw; window-level colours (background, title bar) may need
+    /// updating.
+    ColorsChanged,
 }
 
 /// How a string sequence (OSC, DCS) was terminated. Replies to a query
