@@ -1,0 +1,6 @@
+/target
+**/*.rs.bk
+.DS_Store
+*.swp
+/.claude/settings.local.json
+/snapshots/*.actual.png
