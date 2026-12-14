@@ -1,6 +1,6 @@
 //! The configuration schema: every option, its type, range and default.
 //!
-//! Build a [`Config`] with [`crate::load`] or [`crate::parse`]; those merge
+//! Build a [`Config`] with [`crate::load()`] or [`crate::parse()`]; those merge
 //! the user's file over [`Config::default_for`], report problems and
 //! resolve keybindings. Deserializing these types directly skips all of
 //! that.
