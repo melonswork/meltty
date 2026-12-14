@@ -5,7 +5,9 @@
 mod common;
 
 use common::*;
-use meltty_term::{Palette, Rgb, TermConfig, TermEvent, WorkingDirectory};
+use meltty_term::{
+    Hyperlink, NamedColor, Palette, Rgb, TermConfig, TermEvent, Terminal, WorkingDirectory,
+};
 
 /// The events of `input` other than replies.
 fn events_of(input: &[u8]) -> Vec<TermEvent> {
@@ -390,4 +392,150 @@ fn osc_7_rejects_garbage() {
 fn osc_7_survives_reset() {
     let t = term(20, 4, b"\x1b]7;file:///a\x07\x1bc");
     assert_eq!(t.working_directory(), Some(&cwd(None, "/a")));
+}
+
+// ----- hyperlinks (OSC 8) -----------------------------------------------------------------
+
+/// The URI of the link on screen cell `(col, row)`.
+fn link_at(t: &Terminal, col: usize, row: usize) -> Option<Hyperlink> {
+    let id = cell(t, col, row).hyperlink()?;
+    t.hyperlink(id).cloned()
+}
+
+fn link(uri: &str, id: Option<&str>) -> Hyperlink {
+    Hyperlink {
+        uri: uri.into(),
+        id: id.map(Into::into),
+    }
+}
+
+#[test]
+fn osc_8_links_the_printed_text() {
+    let t = term(
+        20,
+        4,
+        b"a\x1b]8;;http://example.com\x1b\\link\x1b]8;;\x1b\\b",
+    );
+    assert_eq!(link_at(&t, 0, 0), None);
+    for col in 1..5 {
+        assert_eq!(link_at(&t, col, 0), Some(link("http://example.com", None)));
+    }
+    assert_eq!(link_at(&t, 5, 0), None);
+    assert_eq!(screen_str(&t), "alinkb");
+}
+
+#[test]
+fn osc_8_with_bel_terminator() {
+    let t = term(20, 4, b"\x1b]8;;file:///etc\x07x\x1b]8;;\x07y");
+    assert_eq!(link_at(&t, 0, 0), Some(link("file:///etc", None)));
+    assert_eq!(link_at(&t, 1, 0), None);
+}
+
+#[test]
+fn osc_8_id_joins_pieces() {
+    let t = term(
+        20,
+        4,
+        b"\x1b]8;id=1;http://a\x1b\\ab\x1b]8;;\x1b\\ \x1b]8;id=1;http://a\x1b\\cd\x1b]8;;\x1b\\",
+    );
+    let first = cell(&t, 0, 0).hyperlink();
+    assert!(first.is_some());
+    assert_eq!(cell(&t, 3, 0).hyperlink(), first);
+    assert_eq!(link_at(&t, 3, 0), Some(link("http://a", Some("1"))));
+}
+
+#[test]
+fn osc_8_without_id_is_never_joined() {
+    let t = term(
+        20,
+        4,
+        b"\x1b]8;;http://a\x1b\\a\x1b]8;;http://a\x1b\\b\x1b]8;;\x1b\\",
+    );
+    assert_ne!(cell(&t, 0, 0).hyperlink(), cell(&t, 1, 0).hyperlink());
+    assert_eq!(link_at(&t, 1, 0), Some(link("http://a", None)));
+}
+
+#[test]
+fn osc_8_different_ids_or_uris_differ() {
+    let t = term(
+        20,
+        4,
+        b"\x1b]8;id=1;http://a\x1b\\a\x1b]8;id=2;http://a\x1b\\b\x1b]8;id=1;http://b\x1b\\c",
+    );
+    let ids: Vec<_> = (0..3).map(|x| cell(&t, x, 0).hyperlink()).collect();
+    assert_ne!(ids[0], ids[1]);
+    assert_ne!(ids[0], ids[2]);
+}
+
+#[test]
+fn osc_8_new_link_replaces_the_open_one() {
+    let t = term(20, 4, b"\x1b]8;;http://a\x1b\\a\x1b]8;;http://b\x1b\\b");
+    assert_eq!(link_at(&t, 1, 0), Some(link("http://b", None)));
+}
+
+#[test]
+fn osc_8_ignores_other_params() {
+    let t = term(20, 4, b"\x1b]8;x=y:id=z:w;http://a\x1b\\a");
+    assert_eq!(link_at(&t, 0, 0), Some(link("http://a", Some("z"))));
+}
+
+#[test]
+fn osc_8_uri_may_contain_semicolons() {
+    let t = term(20, 4, b"\x1b]8;;http://a/?x=1;y=2\x1b\\a");
+    assert_eq!(link_at(&t, 0, 0), Some(link("http://a/?x=1;y=2", None)));
+}
+
+#[test]
+fn osc_8_survives_sgr_reset_and_keeps_colours() {
+    let t = term(
+        20,
+        4,
+        b"\x1b]8;;http://a\x1b\\\x1b[31ma\x1b[0mb\x1b[4:3;58:5:2mc",
+    );
+    assert_eq!(link_at(&t, 1, 0), Some(link("http://a", None)));
+    let c = cell(&t, 2, 0);
+    assert_eq!(c.underline_color(), Some(meltty_term::Color::Indexed(2)));
+    assert_eq!(link_at(&t, 2, 0), Some(link("http://a", None)));
+    assert_eq!(
+        cell(&t, 0, 0).fg,
+        meltty_term::Color::Named(NamedColor::Red)
+    );
+}
+
+#[test]
+fn osc_8_link_on_wide_characters_and_wraps() {
+    let t = term(
+        4,
+        4,
+        "\x1b]8;;http://a\x1b\\漢字abc\x1b]8;;\x1b\\".as_bytes(),
+    );
+    assert_eq!(link_at(&t, 0, 0), Some(link("http://a", None)));
+    assert_eq!(link_at(&t, 2, 0), Some(link("http://a", None)));
+    assert_eq!(link_at(&t, 2, 1), Some(link("http://a", None)));
+    assert_eq!(link_at(&t, 3, 1), None);
+}
+
+#[test]
+fn osc_8_overlong_or_malformed_links_are_plain_text() {
+    let mut input = b"\x1b]8;;http://a\x1b\\a\x1b]8;;".to_vec();
+    input.extend(std::iter::repeat_n(b'x', 9000));
+    input.extend_from_slice(b"\x1b\\b");
+    let t = term(20, 4, &input);
+    assert_eq!(link_at(&t, 1, 0), None, "overlong URI closes the link");
+    let t = term(20, 4, b"\x1b]8;http://a\x1b\\a\x1b]8;;\x01\x1b\\b");
+    assert_eq!(link_at(&t, 0, 0), None, "no parameter section");
+    assert_eq!(link_at(&t, 1, 0), None);
+}
+
+#[test]
+fn erased_cells_lose_their_link() {
+    let t = term(20, 4, b"\x1b]8;;http://a\x1b\\abc\x1b[1;2H\x1b[K");
+    assert_eq!(link_at(&t, 0, 0), Some(link("http://a", None)));
+    assert_eq!(link_at(&t, 1, 0), None);
+}
+
+#[test]
+fn reset_drops_links() {
+    let t = term(20, 4, b"\x1b]8;;http://a\x1b\\a\x1bcb");
+    assert_eq!(link_at(&t, 0, 0), None);
 }

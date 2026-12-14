@@ -38,6 +38,7 @@ use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
 use crate::event::{TermEvent, WorkingDirectory};
 use crate::grid::{Grid, GridCursor, Scroll};
+use crate::hyperlink::HyperlinkTable;
 use crate::modes::{ColorScheme, TermModes};
 use crate::tabs::TabStops;
 use keyboard::KittyFlagStack;
@@ -253,6 +254,8 @@ pub struct Terminal {
     icon_stack: Vec<Option<String>>,
     /// The shell's working directory (OSC 7).
     cwd: Option<WorkingDirectory>,
+    /// OSC 8 hyperlinks referred to by cells.
+    hyperlinks: HyperlinkTable,
 }
 
 impl Terminal {
@@ -293,6 +296,7 @@ impl Terminal {
             title_stack: Vec::new(),
             icon_stack: Vec::new(),
             cwd: None,
+            hyperlinks: HyperlinkTable::default(),
             size,
             config,
         };
@@ -334,6 +338,7 @@ impl Terminal {
         self.sync_since = None;
         self.title_stack.clear();
         self.icon_stack.clear();
+        self.hyperlinks.clear();
         self.damage_epoch += 1;
         self.set_generation();
     }
