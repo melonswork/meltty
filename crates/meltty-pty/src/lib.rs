@@ -64,7 +64,7 @@ pub use env::{SCRUBBED_PREFIXES, SCRUBBED_VARS};
 pub use exit::ExitStatus;
 pub use options::{CommandLine, Program, SpawnOptions, default_shell};
 pub use process::{parent_pid, process_cwd, process_name};
-pub use pty::{Pty, SpawnError};
+pub use pty::{DEFAULT_KILL_GRACE, Pty, SpawnError};
 pub use reader::{PtyReader, READ_BUFFER_SIZE, ReadEnd};
 pub use size::PtySize;
 pub use writer::PtyWriter;

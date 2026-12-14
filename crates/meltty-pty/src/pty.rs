@@ -23,6 +23,10 @@ use crate::{ExitStatus, PtySize, SpawnOptions, process, sys};
 /// exited (a background job), or when the reader is slow.
 const EXIT_OUTPUT_GRACE: Duration = Duration::from_millis(100);
 
+/// How long a closed [`Pty`]'s child gets to exit after `SIGHUP` before it
+/// is killed with `SIGKILL`.
+pub const DEFAULT_KILL_GRACE: Duration = Duration::from_secs(3);
+
 /// Why spawning a PTY failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SpawnError {
@@ -89,25 +93,59 @@ impl Shared {
         self.changed.notify_all();
     }
 
-    /// Hangs up: sends `SIGHUP` and `SIGCONT` to the child's process group
-    /// (like the kernel does when a terminal goes away) and wakes the IO
-    /// threads so they end. Idempotent.
-    fn shut_down(&self) {
+    /// Hangs up, like the kernel does when a terminal goes away: `SIGHUP`
+    /// then `SIGCONT` (so stopped processes act on it) to the child's
+    /// process group, the `foreground` process group and the `shell` behind
+    /// `login`. Then wakes the IO threads so they end.
+    ///
+    /// Returns whether the child was still running. Idempotent: later calls
+    /// do nothing and return `false`.
+    fn shut_down(&self, foreground: Option<libc::pid_t>, shell: Option<libc::pid_t>) -> bool {
         let mut state = self.state.lock();
         if state.closed {
-            return;
+            return false;
         }
         state.closed = true;
         // Signal under the lock: while the child is not reaped its pid (and
-        // so its process group id) cannot be reused.
-        if state.exit.is_none() {
-            sys::signal_group(self.pid, libc::SIGHUP);
-            sys::signal_group(self.pid, libc::SIGCONT);
+        // so its process group id) cannot be reused. The foreground group
+        // was just read from the terminal; the shell is checked to still be
+        // the child's child.
+        let running = state.exit.is_none();
+        if running {
+            let foreground = foreground.filter(|&pgrp| pgrp != self.pid);
+            let shell =
+                shell.filter(|&pid| pid != self.pid && sys::parent_pid(pid) == Some(self.pid));
+            for signal in [libc::SIGHUP, libc::SIGCONT] {
+                sys::signal_group(self.pid, signal);
+                if let Some(pgrp) = foreground {
+                    sys::signal_group(pgrp, signal);
+                }
+                if let Some(pid) = shell {
+                    sys::signal_process(pid, signal);
+                }
+            }
         }
         drop(state);
         self.changed.notify_all();
         // Dropping the write end makes the read end readable for every poller.
         self.shutdown_tx.lock().take();
+        running
+    }
+
+    /// Kills the child's process group with `SIGKILL` unless the child
+    /// exits within `grace`.
+    fn kill_after(&self, grace: Duration) {
+        let deadline = Instant::now() + grace;
+        let mut state = self.state.lock();
+        while state.exit.is_none() {
+            if self.changed.wait_until(&mut state, deadline).timed_out() {
+                if state.exit.is_none() {
+                    log::debug!("pid {} ignored SIGHUP, killing it", self.pid);
+                    sys::signal_group(self.pid, libc::SIGKILL);
+                }
+                return;
+            }
+        }
     }
 }
 
@@ -120,8 +158,10 @@ impl Shared {
 ///
 /// Dropping the handle (or [`Pty::close`]) hangs up the terminal like
 /// closing a terminal window does: `SIGHUP` goes to the child's process
-/// group, the reader and writer stop, and the master side is closed once
-/// they are gone. Dropping never blocks on the child.
+/// group, the foreground job and the shell, the reader and writer stop, and
+/// the master side is closed once they are gone. A child still running
+/// [`DEFAULT_KILL_GRACE`] later is killed with `SIGKILL`. Dropping never
+/// blocks on the child.
 pub struct Pty {
     master: Arc<OwnedFd>,
     shared: Arc<Shared>,
@@ -236,7 +276,7 @@ impl Pty {
             Ok(thread) => thread,
             Err(err) => {
                 // The waiter reaps the child once the hangup killed it.
-                shared.shut_down();
+                shared.shut_down(None, None);
                 return Err(SpawnError::Thread(err));
             }
         };
@@ -369,17 +409,43 @@ impl Pty {
     pub fn close(self) {
         drop(self);
     }
-}
 
-impl Drop for Pty {
-    fn drop(&mut self) {
-        self.shared.shut_down();
+    /// Like [`Pty::close`], with `grace` instead of [`DEFAULT_KILL_GRACE`]
+    /// before a child that ignores `SIGHUP` is killed.
+    pub fn close_with_grace(mut self, grace: Duration) {
+        self.hang_up(grace);
+    }
+
+    fn hang_up(&mut self, kill_grace: Duration) {
+        let foreground = sys::foreground_pgrp(&self.master);
+        let shell = if self.via_login {
+            self.shell_pid()
+                .and_then(|pid| libc::pid_t::try_from(pid).ok())
+        } else {
+            None
+        };
+        let running = self.shared.shut_down(foreground, shell);
         self.writer.wake();
         // Quick: the writer is either waiting for the queue (just woken) or
         // polling the shutdown pipe (just closed).
         if let Some(thread) = self.writer_thread.take() {
             let _ = thread.join();
         }
+        if running {
+            let shared = Arc::clone(&self.shared);
+            let killer = thread::Builder::new()
+                .name("meltty-pty-kill".into())
+                .spawn(move || shared.kill_after(kill_grace));
+            if let Err(err) = killer {
+                log::warn!("cannot start the SIGKILL timer: {err}");
+            }
+        }
+    }
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        self.hang_up(DEFAULT_KILL_GRACE);
     }
 }
 

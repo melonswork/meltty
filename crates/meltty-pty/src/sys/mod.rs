@@ -201,6 +201,14 @@ pub(crate) fn signal_group(pgrp: libc::pid_t, signal: c_int) {
     }
 }
 
+/// Sends `signal` to process `pid`, ignoring errors (it may be gone).
+pub(crate) fn signal_process(pid: libc::pid_t, signal: c_int) {
+    if pid > 0 {
+        // SAFETY: kill has no memory safety preconditions.
+        unsafe { libc::kill(pid, signal) };
+    }
+}
+
 pub(crate) fn pollfd(fd: RawFd, events: libc::c_short) -> libc::pollfd {
     libc::pollfd {
         fd,
