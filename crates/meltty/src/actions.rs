@@ -54,15 +54,15 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
             // Form feed: shells and full-screen programs redraw.
             window.write_input(b"\x0c");
         }
-        Action::IncreaseFontSize => window.zoom(1.0, shared),
-        Action::DecreaseFontSize => window.zoom(-1.0, shared),
+        Action::IncreaseFontSize => window.zoom(1.0),
+        Action::DecreaseFontSize => window.zoom(-1.0),
         Action::ResetFontSize => {
             let size = shared.settings.config.font.size;
-            window.set_font_size(size, shared);
+            window.set_font_size(size);
         }
         Action::ToggleFullscreen => window.toggle_fullscreen(),
         Action::ClosePane => {
-            if window.close_focused_pane(shared) {
+            if window.close_focused_pane() {
                 return Some(Request::CloseWindow);
             }
         }

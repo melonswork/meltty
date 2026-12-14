@@ -299,7 +299,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let Some(window) = self.windows.get_mut(&id) else {
                     return;
                 };
-                if window.on_pane_exited(pane, status, &mut self.shared) {
+                if window.on_pane_exited(pane, status) {
                     self.close_window(event_loop, id);
                 }
             }

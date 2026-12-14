@@ -96,6 +96,8 @@ pub struct TermWindow {
     blink: Blink,
     /// A synchronized update holds drawing until then.
     sync_deadline: Option<Instant>,
+    /// The terminals must be resized to the layout before drawing.
+    layout_dirty: bool,
     title: String,
     ime_area: Option<(i32, i32)>,
     /// Scratch buffer for encoded input.
@@ -202,6 +204,7 @@ impl TermWindow {
             swallowed: SwallowedKeys::default(),
             blink: Blink::new(config),
             sync_deadline: None,
+            layout_dirty: false,
             title: DEFAULT_TITLE.to_owned(),
             ime_area: None,
             input: Vec::new(),
@@ -298,8 +301,18 @@ impl TermWindow {
         }
     }
 
+    /// The layout changed (window size, scale, font size, panes): resize
+    /// the terminals before the next frame. Coalesces the bursts of resize
+    /// events a window manager sends while animating, so terminals reflow
+    /// and programs get `SIGWINCH` once per frame at most.
+    fn relayout(&mut self) {
+        self.layout_dirty = true;
+        self.window.request_redraw();
+    }
+
     /// Resize every pane's terminal and PTY to the current layout.
     fn resize_panes(&mut self, shared: &mut Shared) {
+        self.layout_dirty = false;
         let config = &shared.settings.config;
         let params = self.layout_params(config);
         let m = *self.fonts.metrics();
@@ -375,19 +388,14 @@ impl TermWindow {
 
     /// The program in `pane` exited. Returns whether the window has no
     /// panes left and must close.
-    pub fn on_pane_exited(
-        &mut self,
-        pane: PaneId,
-        status: ExitStatus,
-        shared: &mut Shared,
-    ) -> bool {
+    pub fn on_pane_exited(&mut self, pane: PaneId, status: ExitStatus) -> bool {
         log::info!("{pane}: {status}");
-        self.close_pane(pane, shared)
+        self.close_pane(pane)
     }
 
     /// Remove `pane` (its PTY is hung up). Returns whether it was the
     /// window's last pane.
-    pub fn close_pane(&mut self, pane: PaneId, shared: &mut Shared) -> bool {
+    pub fn close_pane(&mut self, pane: PaneId) -> bool {
         self.closed.push(pane);
         match self.mux.close_pane(pane) {
             Ok(PaneClosed::Window) => {
@@ -398,7 +406,7 @@ impl TermWindow {
             Err(e) => log::debug!("{pane}: {e}"),
         }
         self.panes.remove(&pane);
-        self.resize_panes(shared);
+        self.relayout();
         self.update_title();
         false
     }
@@ -432,12 +440,12 @@ impl TermWindow {
             WindowEvent::CloseRequested => return Some(Request::CloseWindow),
             WindowEvent::Resized(size) => {
                 self.surface.resize(size.width, size.height);
-                self.resize_panes(shared);
+                self.relayout();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if self.fonts.set_scale_factor(scale_factor as f32) {
                     log::debug!("scale factor {scale_factor}");
-                    self.resize_panes(shared);
+                    self.relayout();
                 }
             }
             WindowEvent::Focused(focused) => self.set_focus(focused),
@@ -626,18 +634,18 @@ impl TermWindow {
 
     /// Change the font size of this window (font zoom), keeping the window
     /// size: the panes get more or fewer cells.
-    pub fn set_font_size(&mut self, points: f32, shared: &mut Shared) {
+    pub fn set_font_size(&mut self, points: f32) {
         let points = points.clamp(FONT_MIN, FONT_MAX);
         if self.fonts.set_size(points) {
             log::debug!("font size {points} pt");
-            self.resize_panes(shared);
+            self.relayout();
         }
     }
 
     /// Make the font one step bigger (`steps` > 0) or smaller.
-    pub fn zoom(&mut self, steps: f32, shared: &mut Shared) {
+    pub fn zoom(&mut self, steps: f32) {
         let size = self.fonts.system().size() + steps * FONT_STEP;
-        self.set_font_size(size, shared);
+        self.set_font_size(size);
     }
 
     /// Enter or leave fullscreen.
@@ -648,10 +656,10 @@ impl TermWindow {
     }
 
     /// Close the focused pane. Returns whether the window is now empty.
-    pub fn close_focused_pane(&mut self, shared: &mut Shared) -> bool {
+    pub fn close_focused_pane(&mut self) -> bool {
         let pane = self.mux.focused_pane();
         log::info!("{pane}: closed");
-        self.close_pane(pane, shared)
+        self.close_pane(pane)
     }
 
     // --- timers ---
@@ -702,6 +710,9 @@ impl TermWindow {
 
     /// Draw a frame.
     pub fn redraw(&mut self, shared: &mut Shared) -> Result<FrameStatus, RenderError> {
+        if self.layout_dirty {
+            self.resize_panes(shared);
+        }
         let config = &shared.settings.config;
         let Some(renderer) = shared.renderer.as_mut() else {
             return Ok(FrameStatus::Skipped);
