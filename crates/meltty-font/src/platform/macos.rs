@@ -23,6 +23,10 @@ pub(super) const EMOJI_FAMILIES: &[&str] = &["Apple Color Emoji"];
 /// Monospace symbols first (Nerd Font icons, Menlo's wide Unicode
 /// coverage), then general symbols, then CJK in locale order, then the
 /// wide-coverage system fonts.
+///
+/// The system's own PingFang (in FontServices' reserved directory) uses
+/// Apple's `hvgl` outline format, which swash cannot draw, so it is not
+/// scanned; PingFang only helps when installed as a regular font.
 pub(super) fn fallback_families(cjk: CjkLocale) -> Vec<&'static str> {
     let mut families = vec![
         "Symbols Nerd Font Mono",
@@ -61,16 +65,11 @@ fn dedup(mut families: Vec<&'static str>) -> Vec<&'static str> {
     families
 }
 
-/// The PingFang CJK fonts live outside the public font directories.
-const RESERVED_FONTS: &str =
-    "/System/Library/PrivateFrameworks/FontServices.framework/Versions/A/Resources/Reserved";
-
 pub(super) fn font_roots() -> Vec<PathBuf> {
     let mut roots = vec![
         PathBuf::from("/System/Library/Fonts"),
         PathBuf::from("/Library/Fonts"),
         PathBuf::from("/Network/Library/Fonts"),
-        PathBuf::from(RESERVED_FONTS),
     ];
     if let Some(home) = super::home_dir() {
         roots.push(home.join("Library/Fonts"));

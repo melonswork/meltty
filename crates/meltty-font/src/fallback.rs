@@ -15,7 +15,7 @@ use swash::{CacheKey, FontRef};
 
 use crate::discovery::FaceDescriptor;
 use crate::emoji;
-use crate::face::{FaceId, FontData};
+use crate::face::{self, FaceId, FontData};
 use crate::glyph::{GlyphRef, ShapedGlyph};
 use crate::platform;
 use crate::spec::Style;
@@ -266,6 +266,9 @@ impl Scanner {
             let font = candidate.font.get_or_insert_with(|| {
                 let data = fs.data.get(&candidate.desc.path)?;
                 let font = FontRef::from_index(&data, candidate.desc.index as usize)?;
+                if !face::is_drawable(&font) {
+                    return None;
+                }
                 let (offset, key) = (font.offset, font.key);
                 let charmap = CharmapProxy::from_font(&font);
                 Some(MappedFace {

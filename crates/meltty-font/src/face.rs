@@ -109,17 +109,37 @@ pub(crate) struct Variant {
     pub synthetic_italic: bool,
 }
 
+const GLYF: u32 = tag_from_bytes(b"glyf");
+const CFF: u32 = tag_from_bytes(b"CFF ");
+const CFF2: u32 = tag_from_bytes(b"CFF2");
+const EBDT: u32 = tag_from_bytes(b"EBDT");
 const COLR: u32 = tag_from_bytes(b"COLR");
 const CPAL: u32 = tag_from_bytes(b"CPAL");
 const SBIX: u32 = tag_from_bytes(b"sbix");
 const CBDT: u32 = tag_from_bytes(b"CBDT");
 const OS2: u32 = tag_from_bytes(b"OS/2");
 
+/// Whether swash can draw the glyphs of `font`: it has outlines (glyf,
+/// CFF, CFF2) or embedded bitmaps (sbix, CBDT, EBDT). Apple's `hvgl`
+/// format (PingFang on macOS 26) is not supported.
+pub(crate) fn is_drawable(font: &FontRef<'_>) -> bool {
+    [GLYF, CFF, CFF2, SBIX, CBDT, EBDT]
+        .iter()
+        .any(|&tag| font.table(tag).is_some())
+}
+
 impl Face {
     /// Parses face `index` of `data`. Returns `None` for data that is not a
     /// usable font.
     pub fn new(data: Arc<FontData>, desc: FaceDescriptor, variant: Variant) -> Option<Face> {
         let font = FontRef::from_index(&data, desc.index as usize)?;
+        if !is_drawable(&font) {
+            log::debug!(
+                "font: {} has no glyph format we can draw, skipping",
+                desc.postscript_name
+            );
+            return None;
+        }
         let (offset, key) = (font.offset, font.key);
         let color = (font.table(COLR).is_some() && font.table(CPAL).is_some())
             || font.table(SBIX).is_some()
@@ -237,4 +257,36 @@ fn read_metrics(font: &FontRef<'_>, coords: &[i16]) -> Option<FaceMetrics> {
         strikeout_position: m.strikeout_offset,
         strikeout_thickness,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drawable(path: &str) -> Option<bool> {
+        let data = map_file(Path::new(path))?;
+        let font = FontRef::from_index(&data, 0)?;
+        Some(is_drawable(&font))
+    }
+
+    #[test]
+    fn hvgl_faces_are_not_drawable() {
+        // PingFang on macOS 26 has only `hvgl` outlines.
+        let pingfang = "/System/Library/PrivateFrameworks/FontServices.framework/\
+                        Versions/A/Resources/Reserved/PingFangUI.ttc";
+        match drawable(pingfang) {
+            Some(drawable) => {
+                let data = map_file(Path::new(pingfang)).unwrap();
+                let hvgl = FontRef::from_index(&data, 0)
+                    .and_then(|f| f.table(tag_from_bytes(b"hvgl")))
+                    .is_some();
+                assert_eq!(drawable, !hvgl);
+            }
+            None => eprintln!("skipping: PingFangUI.ttc not present"),
+        }
+        let some = crate::discovery::tests::some_small_font().map(|p| p.display().to_string());
+        if let Some(path) = some {
+            assert_eq!(drawable(&path), Some(true), "{path}");
+        }
+    }
 }
