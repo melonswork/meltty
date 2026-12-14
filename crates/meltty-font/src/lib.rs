@@ -3,6 +3,7 @@
 //! See `docs/ARCHITECTURE.md` for this crate's responsibilities.
 
 mod bitmap;
+mod builtin;
 mod discovery;
 mod emoji;
 mod face;

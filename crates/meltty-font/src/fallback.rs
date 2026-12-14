@@ -13,6 +13,7 @@ use std::sync::Arc;
 use swash::proxy::CharmapProxy;
 use swash::{CacheKey, FontRef};
 
+use crate::builtin;
 use crate::discovery::FaceDescriptor;
 use crate::emoji;
 use crate::face::{self, FaceId, FontData};
@@ -92,6 +93,9 @@ impl FontSystem {
     }
 
     fn resolve_char_uncached(&mut self, ch: char, style: Style) -> GlyphRef {
+        if self.spec.builtin_glyphs && builtin::is_builtin(ch) {
+            return GlyphRef::Builtin(ch);
+        }
         let chain = self.chain(style, emoji::char_wants_emoji(ch));
         for &face in chain.iter() {
             let id = self.face(face).glyph_id(ch);
@@ -305,6 +309,43 @@ mod tests {
     fn family_of(fs: &FontSystem, glyph: GlyphRef) -> String {
         let face = glyph.face().expect("a font glyph");
         fs.face_descriptor(face).unwrap().family.clone()
+    }
+
+    #[test]
+    fn builtin_glyphs_win_unless_disabled() {
+        let Some(mut fs) = system(&FontSpec::default(), 2.0) else {
+            return;
+        };
+        for style in Style::ALL {
+            assert_eq!(fs.resolve_char('┼', style), GlyphRef::Builtin('┼'));
+        }
+        let run = fs.shape_run("─┼─", Style::Regular);
+        let glyphs: Vec<_> = run.iter().map(|g| (g.glyph, g.cluster)).collect();
+        assert_eq!(
+            glyphs,
+            [
+                (GlyphRef::Builtin('─'), 0),
+                (GlyphRef::Builtin('┼'), 3),
+                (GlyphRef::Builtin('─'), 6)
+            ]
+        );
+        let m = *fs.metrics();
+        let b = fs.rasterize(GlyphRef::Builtin('┼'), 1, 1.0).unwrap();
+        assert_eq!(
+            (b.width, b.height, b.left, b.top),
+            (m.cell_width, m.cell_height, 0, m.baseline as i32)
+        );
+
+        let spec = FontSpec {
+            builtin_glyphs: false,
+            ..fs.spec().clone()
+        };
+        fs.reconfigure(&spec).unwrap();
+        // Menlo and most monospace fonts have box drawing glyphs.
+        assert!(matches!(
+            fs.resolve_char('┼', Style::Regular),
+            GlyphRef::Font { .. }
+        ));
     }
 
     #[test]

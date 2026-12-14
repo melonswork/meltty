@@ -5,6 +5,7 @@ use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
 
 use crate::bitmap::{self, BitmapKind, GlyphBitmap};
+use crate::builtin;
 use crate::face::FaceId;
 use crate::glyph::GlyphRef;
 use crate::metrics::CellMetrics;
@@ -72,12 +73,14 @@ impl FontSystem {
                     | field(size, 27)
             }
             GlyphRef::Builtin(ch) => {
+                let index = builtin::index(ch).unwrap_or(1023) as u64;
                 (KIND_BUILTIN << 62)
-                    | (ch as u64) << 41
-                    | cells << 38
-                    | field(m.cell_width as u64, 12) << 26
-                    | field(m.cell_height as u64, 13) << 13
-                    | field(m.box_thickness as u64, 13)
+                    | field(index, 10) << 51
+                    | cells << 48
+                    | field(m.cell_width as u64, 12) << 36
+                    | field(m.cell_height as u64, 13) << 23
+                    | field(m.baseline as u64, 13) << 10
+                    | field(m.box_thickness as u64, 10)
             }
             GlyphRef::Tofu => {
                 (KIND_TOFU << 62)
@@ -105,7 +108,7 @@ impl FontSystem {
         let m = self.metrics.scaled(scale);
         match glyph {
             GlyphRef::Font { face, id } => self.rasterize_font(face, id, cells, scale, &m),
-            GlyphRef::Builtin(_) => None,
+            GlyphRef::Builtin(ch) => builtin::draw(ch, &m, cells),
             GlyphRef::Tofu => Some(tofu(&m, cells)),
         }
     }
