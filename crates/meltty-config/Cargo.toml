@@ -13,3 +13,4 @@ workspace = true
 meltty-input.workspace = true
 log.workspace = true
 thiserror.workspace = true
+serde = { version = "1.0.230", features = ["derive"] }
