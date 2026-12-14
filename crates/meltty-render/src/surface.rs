@@ -275,9 +275,20 @@ impl WindowSurface {
         self.view_format
     }
 
+    /// Configures the surface for the current size, which must not be zero.
+    /// Windows larger than the GPU's texture limit are drawn at the limit;
+    /// the rest of the window stays undefined (stretched by the platform).
     fn configure(&mut self, device: &wgpu::Device) {
-        self.config.width = self.width;
-        self.config.height = self.height;
+        let max = device.limits().max_texture_dimension_2d;
+        if self.width > max || self.height > max {
+            log::warn!(
+                "window size {}x{} exceeds the GPU limit {max}",
+                self.width,
+                self.height
+            );
+        }
+        self.config.width = self.width.min(max);
+        self.config.height = self.height.min(max);
         self.surface.configure(device, &self.config);
         self.needs_configure = false;
     }
