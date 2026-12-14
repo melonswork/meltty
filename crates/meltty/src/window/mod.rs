@@ -105,8 +105,6 @@ pub struct TermWindow {
     input: Vec<u8>,
     /// Scratch buffer for terminal events produced on the main thread.
     events: Vec<TermEvent>,
-    /// Panes closed since [`TermWindow::take_closed`] was last called.
-    closed: Vec<PaneId>,
     frames: u64,
 }
 
@@ -210,7 +208,6 @@ impl TermWindow {
             ime_area: None,
             input: Vec::new(),
             events: Vec::new(),
-            closed: Vec::new(),
             frames: 0,
         };
         let size = this.pane_size(config, pane);
@@ -226,15 +223,9 @@ impl TermWindow {
         self.window.id()
     }
 
-    /// The panes in this window.
-    pub fn pane_ids(&self) -> impl Iterator<Item = PaneId> + '_ {
-        self.panes.keys().copied()
-    }
-
-    /// Panes closed since the last call (by actions; exits are reported
-    /// by the application itself).
-    pub fn take_closed(&mut self) -> std::vec::Drain<'_, PaneId> {
-        self.closed.drain(..)
+    /// Whether `pane` is in this window (in any tab).
+    pub fn has_pane(&self, pane: PaneId) -> bool {
+        self.panes.contains_key(&pane)
     }
 
     /// Frames drawn so far.
@@ -382,7 +373,6 @@ impl TermWindow {
     /// Remove `pane` (its PTY is hung up). Returns whether it was the
     /// window's last pane.
     pub fn close_pane(&mut self, pane: PaneId) -> bool {
-        self.closed.push(pane);
         match self.mux.close_pane(pane) {
             Ok(PaneClosed::Window) => {
                 self.panes.remove(&pane);

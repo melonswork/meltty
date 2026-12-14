@@ -111,7 +111,6 @@ impl Shared {
 pub struct App {
     shared: Shared,
     windows: HashMap<WindowId, TermWindow>,
-    pane_windows: HashMap<PaneId, WindowId>,
     /// What the first window runs (`-e`, `--working-directory`).
     first_launch: Option<PaneLaunch>,
     started: Instant,
@@ -142,7 +141,6 @@ pub fn run(cli: &Cli, settings: Settings, started: Instant) -> anyhow::Result<()
             proxy: event_loop.create_proxy(),
         },
         windows: HashMap::new(),
-        pane_windows: HashMap::new(),
         first_launch: Some(launch),
         started,
         first_frame: false,
@@ -164,17 +162,12 @@ impl App {
         let pane = PaneId::next();
         let notify = self.shared.notify(pane);
         let window = TermWindow::open(event_loop, &mut self.shared, pane, notify, launch)?;
-        let id = window.id();
-        for pane in window.pane_ids() {
-            self.pane_windows.insert(pane, id);
-        }
-        self.windows.insert(id, window);
+        self.windows.insert(window.id(), window);
         Ok(())
     }
 
     fn close_window(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
         if let Some(window) = self.windows.remove(&id) {
-            self.pane_windows.retain(|_, w| *w != id);
             log::debug!("window closed after {} frames", window.frames());
             // Dropping the panes hangs up their programs.
             drop(window);
@@ -184,9 +177,11 @@ impl App {
         }
     }
 
+    /// The window showing `pane`. There are few windows, and pane events
+    /// are coalesced, so a search is cheaper than keeping a registry in
+    /// sync with every split and close.
     fn window_of(&mut self, pane: PaneId) -> Option<&mut TermWindow> {
-        let id = self.pane_windows.get(&pane)?;
-        self.windows.get_mut(id)
+        self.windows.values_mut().find(|w| w.has_pane(pane))
     }
 
     fn request(&mut self, event_loop: &ActiveEventLoop, window: WindowId, request: Request) {
@@ -194,7 +189,6 @@ impl App {
             Request::CloseWindow => self.close_window(event_loop, window),
             Request::Quit => {
                 self.windows.clear();
-                self.pane_windows.clear();
                 event_loop.exit();
             }
             Request::NewWindow => {
@@ -280,10 +274,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Term(pane, events) => {
-                if let Some(&id) = self.pane_windows.get(&pane)
-                    && let Some(window) = self.windows.get_mut(&id)
-                {
-                    window.on_term_events(pane, events, &mut self.shared);
+                let shared = &mut self.shared;
+                if let Some(window) = self.windows.values_mut().find(|w| w.has_pane(pane)) {
+                    window.on_term_events(pane, events, shared);
                 }
             }
             UserEvent::SyncHold(pane, deadline) => {
@@ -292,14 +285,11 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Exited(pane, status) => {
-                let Some(&id) = self.pane_windows.get(&pane) else {
-                    return;
-                };
-                self.pane_windows.remove(&pane);
-                let Some(window) = self.windows.get_mut(&id) else {
+                let Some(window) = self.window_of(pane) else {
                     return;
                 };
                 if window.on_pane_exited(pane, status) {
+                    let id = window.id();
                     self.close_window(event_loop, id);
                 }
             }
@@ -316,12 +306,6 @@ impl ApplicationHandler<UserEvent> for App {
         };
         if let Some(request) = window.handle_event(event, &mut self.shared) {
             self.request(event_loop, id, request);
-        }
-        // Panes closed by an action.
-        if let Some(window) = self.windows.get_mut(&id) {
-            for pane in window.take_closed() {
-                self.pane_windows.remove(&pane);
-            }
         }
     }
 
