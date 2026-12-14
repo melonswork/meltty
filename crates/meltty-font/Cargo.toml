@@ -10,5 +10,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+fontdb = { version = "0.24.0", default-features = false, features = ["std", "fs", "memmap"] }
 log.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+fontconfig-parser = { version = "0.5", default-features = false }
