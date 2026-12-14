@@ -234,6 +234,7 @@ impl Parser {
                 State::Ground => self.advance_ground(performer, rest),
                 State::OscString | State::SosPmApcString => self.advance_string(performer, rest),
                 State::DcsPassthrough => self.advance_dcs(performer, rest),
+                State::CsiEntry | State::CsiParam => self.advance_csi_params(performer, rest),
                 _ => self.advance_byte(performer, rest[0]),
             };
         }
@@ -249,6 +250,13 @@ impl Parser {
         let b = bytes[0];
         if is_control(b) {
             match b {
+                // `ESC [` (CSI) is by far the most common sequence: skip the
+                // escape state.
+                0x1B if bytes.get(1) == Some(&b'[') => {
+                    self.clear_sequence();
+                    self.state = State::CsiEntry;
+                    return 2;
+                }
                 0x1B => self.enter_escape(),
                 0x7F => {}
                 _ => p.execute(b),
@@ -445,6 +453,28 @@ impl Parser {
             _ => {}
         }
         end + 1
+    }
+
+    // ----- CSI parameters ----------------------------------------------------
+
+    /// Handle bytes in the CSI entry or parameter state: parameter bytes
+    /// and the final byte in a tight loop, everything else through
+    /// [`advance_byte`](Parser::advance_byte). Returns bytes consumed.
+    fn advance_csi_params<P: Perform>(&mut self, p: &mut P, bytes: &[u8]) -> usize {
+        for (i, &b) in bytes.iter().enumerate() {
+            match b {
+                b'0'..=b'9' => self.params.digit(b - b'0'),
+                b':' => self.params.colon(),
+                b';' => self.params.semicolon(),
+                0x40..=0x7E => {
+                    self.csi_dispatch(p, b);
+                    return i + 1;
+                }
+                _ => return i + self.advance_byte(p, b),
+            }
+            self.state = State::CsiParam;
+        }
+        bytes.len()
     }
 
     // ----- everything else, byte by byte ------------------------------------

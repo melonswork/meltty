@@ -145,15 +145,8 @@ impl Row {
         self.debug_check_occupancy();
         let default = template.is_default();
         if self.cells.len() == cols {
-            if default {
-                for cell in &mut self.cells[..self.occ.min(cols)] {
-                    *cell = Cell::default();
-                }
-            } else {
-                for cell in &mut self.cells {
-                    cell.clone_from(template);
-                }
-            }
+            let end = if default { self.occ.min(cols) } else { cols };
+            fill(&mut self.cells[..end], template);
         } else {
             self.cells.clear();
             self.cells.resize(cols, template.clone());
@@ -188,10 +181,10 @@ impl Row {
             // Nothing to do past the occupied part.
             let occ_end = end.min(self.occ);
             if start < occ_end {
-                self.cells[start..occ_end].fill(template.clone());
+                fill(&mut self.cells[start..occ_end], template);
             }
         } else {
-            self.cells[start..end].fill(template.clone());
+            fill(&mut self.cells[start..end], template);
             self.occ = self.occ.max(end);
         }
     }
@@ -214,7 +207,7 @@ impl Row {
             self.occ = self.occ.max(x + n);
         }
         self.cells[x..end].rotate_right(n);
-        self.cells[x..x + n].fill(template.clone());
+        fill(&mut self.cells[x..x + n], template);
         // A wide character shifted against `end` lost its spacer.
         if self.cells[end - 1].flags.contains(CellFlags::WIDE) {
             self.cells[end - 1].clear_text();
@@ -233,7 +226,7 @@ impl Row {
         self.split_wide_at(x + n);
         self.split_wide_at(end);
         self.cells[x..end].rotate_left(n);
-        self.cells[end - n..end].fill(template.clone());
+        fill(&mut self.cells[end - n..end], template);
         if !template.is_default() {
             self.occ = self.occ.max(end);
         }
@@ -269,6 +262,36 @@ impl Row {
             if !template.is_default() {
                 self.occ = cols;
             }
+        }
+    }
+}
+
+/// Set every cell of `cells` to `template`. Without extra data (the
+/// usual erase template) the cells are written field by field, without
+/// reference counting.
+#[inline]
+fn fill(cells: &mut [Cell], template: &Cell) {
+    if template.extra.is_none() {
+        let (c, fg, bg, flags, underline) = (
+            template.c,
+            template.fg,
+            template.bg,
+            template.flags,
+            template.underline,
+        );
+        for cell in cells {
+            *cell = Cell {
+                c,
+                fg,
+                bg,
+                flags,
+                underline,
+                extra: None,
+            };
+        }
+    } else {
+        for cell in cells {
+            cell.clone_from(template);
         }
     }
 }
