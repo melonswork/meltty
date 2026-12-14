@@ -37,3 +37,8 @@ unicode-segmentation = "1.14.0"
 unicode-width = "0.2.3"
 png = "0.18.1"
 winit = "0.30.13"
+arboard = { version = "3.7.0", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Wayland clipboard (X11 works without it).
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
