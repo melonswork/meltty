@@ -83,6 +83,19 @@ pub(crate) fn current_user() -> Option<User> {
     }
 }
 
+/// This machine's host name (`gethostname`).
+pub(crate) fn host_name() -> Option<String> {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer is valid for `len - 1` bytes, keeping a final NUL
+    // even when the name is truncated (POSIX does not promise one then).
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast::<c_char>(), buf.len() - 1) };
+    if rc != 0 {
+        return None;
+    }
+    let name = CStr::from_bytes_until_nul(&buf).ok()?.to_str().ok()?;
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 /// Whether `path` is an absolute path to an executable regular file.
 pub(crate) fn is_executable(path: &Path) -> bool {
     path.is_absolute()
