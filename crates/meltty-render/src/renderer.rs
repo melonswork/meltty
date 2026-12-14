@@ -97,6 +97,9 @@ pub enum FrameStatus {
     /// The frame was drawn without its glyphs: the scene holds glyphs from
     /// before a glyph atlas reset. Build the scene again and draw it.
     StaleGlyphs,
+    /// Nothing was drawn: the window has no area or is occluded, or the GPU
+    /// did not provide a frame in time. Draw again on the next redraw.
+    Skipped,
 }
 
 /// Error and device-loss reports from wgpu callbacks.
@@ -114,6 +117,7 @@ struct DeviceHealth {
 /// take `&mut self` or `&self` on one thread (the event loop's); wgpu
 /// itself is thread-safe, but the renderer's caches are not shared.
 pub struct Renderer {
+    pub(crate) instance: wgpu::Instance,
     pub(crate) adapter: wgpu::Adapter,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
@@ -195,7 +199,7 @@ impl Renderer {
                 }));
             match adapter {
                 Ok(adapter) => {
-                    let renderer = Renderer::with_adapter(adapter, options)?;
+                    let renderer = Renderer::with_adapter(instance, adapter, options)?;
                     return Ok((renderer, surface));
                 }
                 Err(e) => {
@@ -211,6 +215,7 @@ impl Renderer {
     }
 
     fn with_adapter(
+        instance: wgpu::Instance,
         adapter: wgpu::Adapter,
         options: &RendererOptions,
     ) -> Result<Renderer, RenderError> {
@@ -266,6 +271,7 @@ impl Renderer {
             options.max_image_size,
         );
         Ok(Renderer {
+            instance,
             adapter,
             device,
             queue,

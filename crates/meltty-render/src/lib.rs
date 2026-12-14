@@ -2,7 +2,8 @@
 //!
 //! The renderer knows nothing about terminals or fonts: callers describe a
 //! frame as a [`Scene`] of primitives in physical pixels, and the renderer
-//! draws it into an offscreen texture ([`OffscreenTarget`]).
+//! draws it into a window ([`WindowSurface`]) or an offscreen texture
+//! ([`OffscreenTarget`]).
 //!
 //! - [`Renderer`] is the GPU context shared by all windows: instance,
 //!   adapter, device, queue and pipelines. Create one per process.
@@ -34,6 +35,7 @@ mod offscreen;
 mod pipelines;
 mod renderer;
 pub mod scene;
+mod surface;
 mod text;
 
 pub use atlas::{AtlasGlyph, AtlasOptions, AtlasReset, AtlasStats, GlyphBitmap, GlyphFormat};
@@ -44,6 +46,7 @@ pub use images::{ImageData, ImageInfo};
 pub use offscreen::{OffscreenTarget, RgbaImage};
 pub use renderer::{FrameStatus, GpuPreference, Renderer, RendererOptions};
 pub use scene::{ImageQuad, Layer, Quad, Scene};
+pub use surface::{PresentMode, SurfaceOptions, WindowSurface};
 pub use text::TextRendering;
 
 /// The wgpu version the renderer is built on, for callers that need to name
