@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use meltty_config::schema::{Bell, Decorations, StartupMode};
 use meltty_config::{Action, Config};
-use meltty_input::{KeyEvent, KeyState, encode_focus, encode_key, encode_paste, encode_text};
+use meltty_input::{KeyEvent, KeyState, encode_key, encode_paste, encode_text};
 use meltty_mux::{LayoutParams, Tab};
 use meltty_pty::ExitStatus;
 use meltty_render::{
@@ -96,6 +96,9 @@ pub struct TermWindow {
     modifiers: Modifiers,
     swallowed: SwallowedKeys,
     blink: Blink,
+    /// The window focus and focused pane last brought up to date by
+    /// [`TermWindow::sync_focus`].
+    synced_focus: (bool, PaneId),
     /// A synchronized update holds drawing until then.
     sync_deadline: Option<Instant>,
     /// The terminals must be resized to the layout before drawing.
@@ -201,6 +204,7 @@ impl TermWindow {
             modifiers: Modifiers::default(),
             swallowed: SwallowedKeys::default(),
             blink: Blink::new(config),
+            synced_focus: (false, pane),
             sync_deadline: None,
             layout_dirty: false,
             title: DEFAULT_TITLE.to_owned(),
@@ -363,10 +367,12 @@ impl TermWindow {
     /// panes left and must close.
     pub fn on_pane_exited(&mut self, pane: PaneId, status: ExitStatus) -> bool {
         log::info!("{pane}: {status}");
-        self.close_pane(pane)
+        let last = self.close_pane(pane);
+        self.sync_focus();
+        last
     }
 
-    fn update_title(&mut self) {
+    pub(super) fn update_title(&mut self) {
         let title = self
             .focused_pane()
             .and_then(|p| p.title.as_deref())
@@ -391,6 +397,12 @@ impl TermWindow {
 
     /// Handle a window event other than redraws.
     pub fn handle_event(&mut self, event: WindowEvent, shared: &mut Shared) -> Option<Request> {
+        let request = self.dispatch(event, shared);
+        self.sync_focus();
+        request
+    }
+
+    fn dispatch(&mut self, event: WindowEvent, shared: &mut Shared) -> Option<Request> {
         match event {
             WindowEvent::CloseRequested => return Some(Request::CloseWindow),
             WindowEvent::Resized(size) => {
@@ -427,19 +439,7 @@ impl TermWindow {
         if !focused {
             self.swallowed.clear();
         }
-        self.blink.reset(Instant::now());
-        if let Some(pane) = self.panes.get(&self.mux.focused_pane()) {
-            let reporting = pane
-                .term()
-                .lock()
-                .modes()
-                .contains(TermModes::FOCUS_REPORTING);
-            self.input.clear();
-            if encode_focus(focused, reporting, &mut self.input) {
-                pane.write(self.input.as_slice());
-            }
-        }
-        self.window.request_redraw();
+        self.sync_focus();
     }
 
     fn keyboard_input(
@@ -518,7 +518,9 @@ impl TermWindow {
 
     /// Perform a keybinding action in this window.
     pub fn perform(&mut self, action: &Action, shared: &mut Shared) -> Option<Request> {
-        actions::perform(action, self, shared)
+        let request = actions::perform(action, self, shared);
+        self.sync_focus();
+        request
     }
 
     /// Send typed input to the focused pane (every pane of the tab while
