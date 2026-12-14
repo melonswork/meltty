@@ -445,6 +445,46 @@ mod tests {
         assert_eq!(ev.state, KeyState::Repeat);
     }
 
+    /// The bytes a key sends to a terminal that received `setup`.
+    fn encoded(setup: &[u8], raw: &RawKey<'_>, mods: ModifiersState) -> Vec<u8> {
+        let mut term = meltty_term::Terminal::new(
+            meltty_term::TermSize::new(20, 2),
+            meltty_term::TermConfig::default(),
+        );
+        term.advance(setup);
+        let key = convert(raw, mods, true).unwrap();
+        let mut out = Vec::new();
+        meltty_input::encode_key(&key, &term.keyboard_modes(), &mut out);
+        out
+    }
+
+    #[test]
+    fn keys_follow_the_terminal_keyboard_modes() {
+        let (logical, unmodified) = (ch("c"), ch("c"));
+        let mut ctrl_c = press(&logical, &unmodified, KeyCode::KeyC);
+        ctrl_c.text = Some("c");
+        assert_eq!(encoded(b"", &ctrl_c, ModifiersState::CONTROL), b"\x03");
+        // Kitty keyboard protocol, disambiguate (CSI > 1 u).
+        assert_eq!(
+            encoded(b"\x1b[>1u", &ctrl_c, ModifiersState::CONTROL),
+            b"\x1b[99;5u"
+        );
+        let escape = WinitKey::Named(WinitNamed::Escape);
+        let esc = press(&escape, &escape, KeyCode::Escape);
+        assert_eq!(encoded(b"", &esc, ModifiersState::empty()), b"\x1b");
+        assert_eq!(
+            encoded(b"\x1b[>1u", &esc, ModifiersState::empty()),
+            b"\x1b[27u"
+        );
+        // Application cursor keys (DECCKM).
+        let up = WinitKey::Named(WinitNamed::ArrowUp);
+        let up = press(&up, &up, KeyCode::ArrowUp);
+        assert_eq!(
+            encoded(b"\x1b[?1h", &up, ModifiersState::empty()),
+            b"\x1bOA"
+        );
+    }
+
     #[test]
     fn swallowed_releases() {
         let mut keys = SwallowedKeys::default();
