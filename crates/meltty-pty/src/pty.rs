@@ -1,11 +1,13 @@
 //! The PTY handle: spawning, the child waiter and shutdown.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, PipeReader, PipeWriter};
 use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -13,7 +15,7 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::reader::PtyReader;
 use crate::writer::{self, PtyWriter};
-use crate::{ExitStatus, PtySize, SpawnOptions, sys};
+use crate::{ExitStatus, PtySize, SpawnOptions, process, sys};
 
 /// How long the exit notification waits for the reader to deliver the
 /// child's last output, so that "process exited" is reported after it. Only
@@ -117,6 +119,10 @@ pub struct Pty {
     shared: Arc<Shared>,
     writer: PtyWriter,
     writer_thread: Option<JoinHandle<()>>,
+    /// The child is `login(1)`, which forks the shell and waits for it.
+    via_login: bool,
+    /// The shell's pid once known (with `login`, its child).
+    shell_pid: OnceLock<libc::pid_t>,
 }
 
 impl fmt::Debug for Pty {
@@ -150,6 +156,7 @@ impl Pty {
         on_exit: impl FnOnce(ExitStatus) + Send + 'static,
     ) -> Result<(Pty, PtyReader), SpawnError> {
         let command = options.command_line();
+        let via_login = Path::new(&command.program).file_name() == Some(OsStr::new("login"));
         let cwd = options.working_directory();
         let env = options.environment_from(std::env::vars_os(), &cwd);
         log::debug!("spawning {command} in {}", cwd.display());
@@ -230,6 +237,8 @@ impl Pty {
             shared,
             writer,
             writer_thread: Some(writer_thread),
+            via_login,
+            shell_pid: OnceLock::new(),
         };
         Ok((pty, reader))
     }
@@ -249,6 +258,62 @@ impl Pty {
     /// session and process group.
     pub fn child_pid(&self) -> u32 {
         u32::try_from(self.shared.pid).expect("pids are positive")
+    }
+
+    /// The process group in the foreground of the terminal (`tcgetpgrp` on
+    /// the master), identified by its leader's pid: the shell while it waits
+    /// at the prompt, otherwise the job it runs (`vim`, or the first process
+    /// of a pipeline). `None` once the session has ended.
+    ///
+    /// Pass it to [`process_name`](crate::process_name) for tab titles and
+    /// to [`process_cwd`](crate::process_cwd) for its working directory.
+    pub fn foreground_pid(&self) -> Option<u32> {
+        sys::foreground_pgrp(&self.shared.master).and_then(|pgrp| u32::try_from(pgrp).ok())
+    }
+
+    /// The shell's pid: the child itself, or, when the child is `login(1)`
+    /// (macOS login shells), the shell `login` started. `None` while `login`
+    /// has not started it yet.
+    pub fn shell_pid(&self) -> Option<u32> {
+        let pid = if self.via_login {
+            match self.shell_pid.get() {
+                Some(&pid) => pid,
+                None => {
+                    let pid = sys::first_child(self.shared.pid)?;
+                    *self.shell_pid.get_or_init(|| pid)
+                }
+            }
+        } else {
+            self.shared.pid
+        };
+        u32::try_from(pid).ok()
+    }
+
+    /// The foreground job when it is not the shell: what to name in an "a
+    /// process is still running, close anyway?" prompt. `None` while the
+    /// shell (or `login` before it) has the foreground, and once the session
+    /// has ended.
+    ///
+    /// Shells only move jobs into the foreground when job control is on,
+    /// which it is for interactive shells. A
+    /// [`Program::Command`](crate::Program::Command) is the child itself, so
+    /// this is `None` for it unless it runs jobs of its own.
+    pub fn foreground_job(&self) -> Option<u32> {
+        let foreground = self.foreground_pid()?;
+        if foreground == self.child_pid() || Some(foreground) == self.shell_pid() {
+            return None;
+        }
+        Some(foreground)
+    }
+
+    /// The working directory for a new pane or tab "in the same directory":
+    /// the foreground process's, else the shell's. Prefer the directory the
+    /// shell reports with OSC 7 when there is one: it keeps symlinks and
+    /// works over ssh.
+    pub fn current_dir(&self) -> Option<PathBuf> {
+        self.foreground_pid()
+            .and_then(process::process_cwd)
+            .or_else(|| self.shell_pid().and_then(process::process_cwd))
     }
 
     /// Changes the terminal size. The kernel sends `SIGWINCH` to the

@@ -28,6 +28,17 @@ pub(crate) fn parent_pid(pid: libc::pid_t) -> Option<libc::pid_t> {
     parse_stat_ppid(&stat)
 }
 
+/// The lowest pid among the children of `pid`, from
+/// `/proc/<pid>/task/<pid>/children` (needs `CONFIG_PROC_CHILDREN`, which
+/// common distribution kernels enable).
+pub(crate) fn first_child(pid: libc::pid_t) -> Option<libc::pid_t> {
+    let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).ok()?;
+    children
+        .split_ascii_whitespace()
+        .filter_map(|child| child.parse().ok())
+        .min()
+}
+
 /// Extracts the parent pid from `/proc/<pid>/stat`: `pid (comm) state ppid …`.
 /// `comm` may contain spaces and parentheses, so fields are counted from
 /// the last `)`.

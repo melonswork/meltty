@@ -22,6 +22,10 @@ pub(crate) fn parent_pid(_pid: libc::pid_t) -> Option<libc::pid_t> {
     None
 }
 
+pub(crate) fn first_child(_pid: libc::pid_t) -> Option<libc::pid_t> {
+    None
+}
+
 /// Marks every inherited descriptor above 2 close-on-exec in the forked
 /// child, by sweeping the whole descriptor range.
 pub(crate) struct FdSweep {

@@ -2,7 +2,7 @@
 //! login shells through `login(1)`.
 
 use std::ffi::{OsStr, OsString, c_char, c_int};
-use std::mem::{MaybeUninit, size_of};
+use std::mem::{MaybeUninit, size_of, size_of_val};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -101,6 +101,16 @@ fn process_path(pid: libc::pid_t) -> Option<PathBuf> {
 pub(crate) fn parent_pid(pid: libc::pid_t) -> Option<libc::pid_t> {
     let info: libc::proc_bsdshortinfo = pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO)?;
     libc::pid_t::try_from(info.pbsi_ppid).ok()
+}
+
+/// The lowest pid among the children of `pid` (`proc_listchildpids`).
+pub(crate) fn first_child(pid: libc::pid_t) -> Option<libc::pid_t> {
+    let mut pids = [0 as libc::pid_t; 16];
+    let size = c_int::try_from(size_of_val(&pids)).ok()?;
+    // SAFETY: the buffer is valid for writes of `size` bytes.
+    let count = unsafe { libc::proc_listchildpids(pid, pids.as_mut_ptr().cast(), size) };
+    let count = usize::try_from(count).ok()?.min(pids.len());
+    pids[..count].iter().copied().filter(|&p| p > 0).min()
 }
 
 /// Marks every inherited descriptor above 2 close-on-exec in the forked

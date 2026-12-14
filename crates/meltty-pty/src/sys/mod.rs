@@ -183,6 +183,15 @@ pub(crate) fn get_winsize(fd: &OwnedFd) -> io::Result<PtySize> {
     })
 }
 
+/// The foreground process group of the terminal (`tcgetpgrp` on the
+/// master, which macOS and Linux answer without the master being anyone's
+/// controlling terminal). `None` if there is none (the session is gone).
+pub(crate) fn foreground_pgrp(fd: &OwnedFd) -> Option<libc::pid_t> {
+    // SAFETY: tcgetpgrp only reads the descriptor's terminal state.
+    let pgrp = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
+    (pgrp > 0).then_some(pgrp)
+}
+
 /// Sends `signal` to process group `pgrp`, ignoring errors (the group may
 /// be gone already).
 pub(crate) fn signal_group(pgrp: libc::pid_t, signal: c_int) {
