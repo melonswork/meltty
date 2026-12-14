@@ -7,6 +7,15 @@ pub(super) const DEFAULT_SIZE_PT: f32 = 13.0;
 /// One point is one logical pixel on macOS.
 pub(super) const PIXELS_PER_POINT: f32 = 1.0;
 
+pub(super) const DEFAULT_FAMILIES: &[&str] = &[
+    "JetBrains Mono",
+    "JetBrainsMono Nerd Font Mono",
+    "JetBrainsMono Nerd Font",
+    "SF Mono",
+    "Menlo",
+    "Monaco",
+];
+
 pub(super) fn font_roots() -> Vec<PathBuf> {
     let mut roots = vec![
         PathBuf::from("/System/Library/Fonts"),

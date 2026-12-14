@@ -7,6 +7,21 @@ pub(super) const DEFAULT_SIZE_PT: f32 = 11.0;
 /// Linux follows the 96 DPI convention: one point is 96/72 pixels at scale 1.
 pub(super) const PIXELS_PER_POINT: f32 = 96.0 / 72.0;
 
+pub(super) const DEFAULT_FAMILIES: &[&str] = &[
+    "JetBrains Mono",
+    "JetBrainsMono Nerd Font Mono",
+    "JetBrainsMono Nerd Font",
+    "DejaVu Sans Mono",
+    "Noto Sans Mono",
+    "Liberation Mono",
+    "Ubuntu Mono",
+    "Hack",
+    "Source Code Pro",
+    "Cascadia Mono",
+    "Fira Mono",
+    "Inconsolata",
+];
+
 /// The XDG font directories. fontconfig usually lists exactly these; any
 /// extra `<dir>` entries come from [`system_font_config`].
 pub(super) fn font_roots() -> Vec<PathBuf> {

@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 fontdb = { version = "0.24.0", default-features = false, features = ["std", "fs", "memmap"] }
 log.workspace = true
+memmap2 = "0.9"
+swash = "0.2.11"
 thiserror.workspace = true
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

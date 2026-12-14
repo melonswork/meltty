@@ -245,6 +245,11 @@ impl FontIndex {
         self.db.face(id)
     }
 
+    /// Every face, in discovery order.
+    pub(crate) fn faces(&self) -> impl Iterator<Item = &FaceInfo> {
+        self.db.faces()
+    }
+
     /// The face that would be used for a family and style, if the family
     /// is installed. The face may not really be bold or italic; the font
     /// system synthesizes what is missing.

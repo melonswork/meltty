@@ -28,6 +28,12 @@ pub fn points_to_pixels(points: f32, scale_factor: f32) -> f32 {
     points * scale_factor * imp::PIXELS_PER_POINT
 }
 
+/// Primary families tried in order when none is configured or the
+/// configured one is not installed.
+pub(crate) fn default_families() -> &'static [&'static str] {
+    imp::DEFAULT_FAMILIES
+}
+
 /// System font directories, scanned recursively.
 pub(crate) fn font_roots() -> Vec<PathBuf> {
     imp::font_roots()
@@ -76,6 +82,11 @@ mod tests {
             assert_eq!(px, 32.0);
         }
         assert_eq!(points_to_pixels(10.0, 1.5), points_to_pixels(15.0, 1.0));
+    }
+
+    #[test]
+    fn default_families_are_listed() {
+        assert!(default_families().contains(&"JetBrains Mono"));
     }
 
     #[test]
