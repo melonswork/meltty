@@ -22,6 +22,9 @@ pub struct CellMetrics {
     pub strikeout_position: u32,
     /// Thickness of the strikethrough stroke (at least 1).
     pub strikeout_thickness: u32,
+    /// Thickness of light box-drawing lines (at least 1); heavy lines are
+    /// twice as thick. Also a good width for cursors and split borders.
+    pub box_thickness: u32,
     /// Font size: pixels per em.
     pub font_size: f32,
     /// The primary font's ascent above the baseline, unrounded.
@@ -101,6 +104,11 @@ impl CellMetrics {
             .clamp(0.0, cell_h.saturating_sub(strikeout_thickness) as f32)
             as u32;
 
+        // About the stem width of a regular monospace face; never more than
+        // a third of the cell so double lines keep their gap.
+        let box_thickness =
+            ((font_size / 13.0).round() as u32).clamp(1, (cell_w.min(cell_h) / 5).max(1));
+
         CellMetrics {
             cell_width: cell_w,
             cell_height: cell_h,
@@ -109,6 +117,7 @@ impl CellMetrics {
             underline_thickness,
             strikeout_position,
             strikeout_thickness,
+            box_thickness,
             font_size,
             ascent,
             descent,
@@ -138,6 +147,7 @@ impl CellMetrics {
             underline_thickness: thickness(self.underline_thickness),
             strikeout_position: px(self.strikeout_position),
             strikeout_thickness: thickness(self.strikeout_thickness),
+            box_thickness: thickness(self.box_thickness),
             font_size: self.font_size * scale,
             ascent: self.ascent * scale,
             descent: self.descent * scale,
@@ -176,6 +186,11 @@ mod tests {
         assert!(m.underline_position + m.underline_thickness <= m.cell_height);
         assert!(m.strikeout_position < m.baseline);
         assert!(m.underline_thickness >= 1 && m.strikeout_thickness >= 1);
+        assert_eq!(m.box_thickness, 2);
+        assert_eq!(
+            CellMetrics::compute(&menlo(), 1233.0, 13.0, 1.0, 1.0).box_thickness,
+            1
+        );
     }
 
     #[test]
@@ -201,6 +216,7 @@ mod tests {
         assert!(m.baseline >= 1 && m.baseline <= m.cell_height);
         assert!(m.underline_position + m.underline_thickness <= m.cell_height);
         assert!(m.strikeout_position + m.strikeout_thickness <= m.cell_height);
+        assert!(m.box_thickness >= 1);
     }
 
     #[test]
@@ -220,6 +236,7 @@ mod tests {
         assert_eq!(m2.cell_height, 60);
         assert_eq!(m2.baseline, 48);
         assert_eq!(m2.font_size, 52.0);
+        assert_eq!(m2.box_thickness, 4);
         assert_eq!(m.scaled(1.0), m);
         assert_eq!(m.scaled(f32::NAN), m);
         let half = m.scaled(0.5);

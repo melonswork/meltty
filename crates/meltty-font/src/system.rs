@@ -9,6 +9,7 @@ use crate::face::{DataCache, Face, FaceId, Variant};
 use crate::fallback::Fallback;
 use crate::metrics::CellMetrics;
 use crate::platform;
+use crate::raster::Raster;
 use crate::shape::Shaping;
 use crate::spec::{FontSpec, Style};
 
@@ -57,6 +58,7 @@ pub struct FontSystem {
     primary_advance: f32,
     pub(crate) fallback: Fallback,
     pub(crate) shaping: Shaping,
+    pub(crate) raster: Raster,
 }
 
 impl std::fmt::Debug for FontSystem {
@@ -102,6 +104,7 @@ impl FontSystem {
             primary_advance: 0.0,
             fallback: Fallback::default(),
             shaping: Shaping::default(),
+            raster: Raster::default(),
         };
         system.load_primary()?;
         Ok(system)

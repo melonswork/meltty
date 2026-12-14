@@ -2,6 +2,7 @@
 //!
 //! See `docs/ARCHITECTURE.md` for this crate's responsibilities.
 
+mod bitmap;
 mod discovery;
 mod emoji;
 mod face;
@@ -9,10 +10,12 @@ mod fallback;
 mod glyph;
 mod metrics;
 mod platform;
+mod raster;
 mod shape;
 mod spec;
 mod system;
 
+pub use bitmap::{BitmapKind, GlyphBitmap};
 pub use discovery::{DiscoveryOptions, FaceDescriptor, FontIndex, INDEX_FILE_NAME, IndexStats};
 pub use face::FaceId;
 pub use glyph::{GlyphRef, ShapedGlyph, ShapedRun};
