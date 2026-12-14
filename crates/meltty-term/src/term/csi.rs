@@ -57,6 +57,9 @@ impl Terminal {
                 self.cursor.pending_wrap = false;
             }
             ([], b'b') => self.repeat_last(count(params, 0)),
+            ([], b'c') => self.primary_device_attributes(params),
+            ([b'>'], b'c') => self.secondary_device_attributes(params),
+            ([b'='], b'c') => self.tertiary_device_attributes(params),
             ([], b'd') => self.set_row(pos(params, 0)),
             ([], b'e') => {
                 let bottom = self.origin_bottom();
@@ -75,6 +78,9 @@ impl Terminal {
             ([b'$'], b'p') => self.report_ansi_mode(params),
             ([b'?', b'$'], b'p') => self.report_dec_mode(params),
             ([], b'm') => self.sgr(params),
+            ([], b'n') => self.device_status_report(params),
+            ([b'?'], b'n') => self.dec_device_status_report(params),
+            ([b'>'], b'q') => self.report_version(params),
             ([], b'r') => self.set_scroll_region(params),
             ([], b's') => {
                 if self.modes.contains(TermModes::LEFT_RIGHT_MARGINS) {
@@ -84,6 +90,7 @@ impl Terminal {
                     self.save_cursor();
                 }
             }
+            ([], b't') => self.window_ops(params),
             // SCORC (kitty keyboard sequences carry a private marker).
             ([], b'u') if params.is_empty() => self.restore_cursor(),
             // DECST8C: tab stops every 8 columns.

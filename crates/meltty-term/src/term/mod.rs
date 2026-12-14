@@ -9,6 +9,7 @@
 //! - `csi`: control sequences (cursor, editing, scrolling, margins).
 //! - `sgr`: graphic rendition (colours and attributes of new text).
 //! - `mode`: SM/RM, DECSET/DECRST, DECRQM and the alternate screen.
+//! - `report`: queries answered with replies (DA, DSR, XTVERSION, XTWINOPS).
 //! - `osc`, `dcs`, `apc`: string sequences (extension points).
 
 mod apc;
@@ -18,6 +19,7 @@ mod dcs;
 mod mode;
 mod osc;
 mod print;
+mod report;
 mod sgr;
 
 use std::fmt;
@@ -208,6 +210,10 @@ pub struct Terminal {
     sync_since: Option<Instant>,
     /// Desktop colour scheme, for mode 2031 reports.
     color_scheme: ColorScheme,
+    /// Window title (set by OSC 0/2); `None` is the default title.
+    title: Option<String>,
+    /// Titles saved by XTWINOPS 22.
+    title_stack: Vec<Option<String>>,
 }
 
 impl Terminal {
@@ -241,6 +247,8 @@ impl Terminal {
             last_char: None,
             sync_since: None,
             color_scheme: ColorScheme::default(),
+            title: None,
+            title_stack: Vec::new(),
             size,
             config,
         };
@@ -278,6 +286,7 @@ impl Terminal {
         self.palette = self.config.palette.clone();
         self.last_char = None;
         self.sync_since = None;
+        self.title_stack.clear();
         self.damage_epoch += 1;
         self.set_generation();
     }
@@ -417,6 +426,12 @@ impl Terminal {
         self.mouse
     }
 
+    /// The window title set by the application; `None` means the
+    /// default title.
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
     /// The effective palette (config colours plus application changes).
     pub fn palette(&self) -> &Palette {
         &self.palette
@@ -458,6 +473,14 @@ impl Terminal {
     /// `true` if events are pending.
     pub fn has_events(&self) -> bool {
         !self.events.is_empty()
+    }
+
+    /// Change the window title, notifying the owner if it changed.
+    pub(crate) fn set_title(&mut self, title: Option<String>) {
+        if title != self.title {
+            self.title.clone_from(&title);
+            self.push_event(TermEvent::TitleChanged(title));
+        }
     }
 
     /// Queue bytes to write back to the PTY.
