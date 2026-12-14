@@ -1,0 +1,190 @@
+# meltty architecture
+
+meltty is a GPU-accelerated terminal emulator for macOS and Linux. It draws
+everything itself with `wgpu` into a `winit` window: there is no UI toolkit.
+This document is the contract between crates. Change it in the same commit as
+any change to a crate boundary.
+
+## Goals, in priority order
+
+1. **Correct and robust** terminal emulation (xterm-compatible, modern
+   extensions), never crashing on hostile input.
+2. **Fast**: low input latency, high throughput (`cat` of a 100 MB file must
+   not be the bottleneck), idle CPU ≈ 0, frames only when something changed.
+3. **The feature set nobody else has in one place**: Terminator-style splits
+   and shortcuts, minimal chrome, kitty graphics + iTerm2 images + sixel,
+   kitty text sizing, tab progress bars, rebindable keys, sane macOS text
+   navigation, TOML config with live reload.
+4. **Opinionated**: where iTerm2 has a preference with five values, meltty
+   picks one good behaviour and maybe offers a toggle.
+
+## Crate map
+
+```
+crates/
+  meltty-vt       VT/ANSI parser state machine (bytes → actions). No deps.
+  meltty-term     Terminal state: grid, scrollback, modes, SGR, OSC, graphics
+                  state, text sizing, selection, search. Depends on vt, input.
+  meltty-input    Key/mouse event model + encoding to bytes (legacy xterm,
+                  kitty keyboard protocol, SGR mouse). Key combo parsing.
+  meltty-font     Font discovery, fallback, shaping, rasterization, metrics,
+                  built-in box-drawing/powerline glyphs. fontdb + swash.
+  meltty-render   wgpu renderer: glyph atlas, image textures, instanced quad
+                  pipelines, offscreen render + readback. Knows nothing about
+                  terminals or fonts: it draws a `Scene`.
+  meltty-config   TOML schema, defaults (per platform), loading, validation,
+                  keybinding table, actions, live-reload watcher.
+  meltty-pty      PTY spawn/resize/IO threads, child exit, foreground process
+                  cwd/name lookup.
+  meltty-mux      Window/tab/pane model: split layout tree, geometry,
+                  directional focus, resize, zoom. Pure data, no IO.
+  meltty          The binary: winit event loop, wires everything, painter
+                  (terminal snapshot + font → Scene), clipboard, IME,
+                  notifications, platform glue.
+```
+
+Allowed dependency direction (arrow = "may depend on"):
+
+```
+meltty ──► mux, config, pty, render, font, term, input, vt
+config ──► input
+term   ──► vt, input
+vt, input, font, render, pty, mux ──► (no meltty crates)
+```
+
+`term` must never depend on `winit`, `wgpu`, a font library or the PTY.
+`render` must never depend on `term` or `font`: the binary translates.
+
+## Threading model
+
+```
+main thread ── winit event loop (App)
+  │   windows → tabs → mux layout tree → panes
+  │   input handling, keybinding dispatch, painting, GPU submit
+  │
+  ├── per pane: PTY reader thread
+  │     read(pty, 1 MiB buf) → lock Terminal → term.advance(bytes) → unlock
+  │     drain term events → replies go to the writer channel,
+  │     UI events go to the main thread via EventLoopProxy
+  │     wake-ups are coalesced with an AtomicBool "dirty" flag; during
+  │     synchronized output (mode 2026) wake-ups are held until the update
+  │     ends or a 150 ms timeout passes
+  ├── per pane: PTY writer thread (channel of byte buffers → write_all)
+  └── per pane: child waiter (reports exit → PaneExited)
+```
+
+- `Terminal` lives in `Arc<FairMutex<Terminal>>`. The reader parses in bounded
+  chunks (≤ 64 KiB per lock hold) so the renderer is never starved.
+- The renderer holds the lock only to copy the visible region into a reusable
+  snapshot buffer, then builds instances without the lock.
+- Frames are drawn on `RedrawRequested` only, at most once per vsync. Idle
+  windows draw nothing. Cursor blink uses a timer, not continuous redraw.
+
+## Terminal core (meltty-vt, meltty-term)
+
+- `meltty-vt` is a DEC ANSI parser (https://vt100.net/emu/dec_ansi_parser)
+  with: colon sub-parameters (`38:2::r:g:b`, `4:3`), OSC (BEL or ST
+  terminated, large payloads up to a configurable cap for OSC 1337 images),
+  DCS hook/put/unhook (sixel, XTGETTCAP, DECRQSS), **APC dispatch** (kitty
+  graphics `ESC _ G … ESC \`), and a fast path that hands runs of printable
+  ASCII/UTF-8 to the performer as `&str` without per-byte dispatch.
+- `meltty-term::Terminal` owns the parser and implements its `Perform` trait.
+  Public surface (shape, not exact signatures):
+  `advance(&[u8])`, `resize(cols, rows, cell_px)`, `drain_events()`,
+  viewport/scrollback access, `modes()`, `cursor()`, selection API, regex
+  search, hyperlink lookup, prompt marks, graphics state, dynamic colors.
+- Grid: rows of cells, scrollback as a ring buffer with a configurable line
+  limit. Every line has a stable **absolute line index** (monotonic counter of
+  lines ever scrolled off + row) so images, marks, selections and search hits
+  can be anchored to text and survive scrolling.
+- Cells are small (target ≤ 24 bytes) and rare data lives in an optional
+  boxed extra: grapheme cluster tail (combining marks, ZWJ sequences, VS16),
+  underline style and colour, hyperlink id, kitty unicode-placeholder data and
+  text-sizing multicell data.
+- Reflow on resize (wrapped lines rejoin and rewrap), like kitty and iTerm2.
+- Terminal → app communication is an event queue (`TermEvent`): replies to
+  write back (DA, DSR, XTVERSION, kitty graphics responses …), title, bell,
+  clipboard store/load (OSC 52), notification, progress (OSC 9;4), cwd
+  (OSC 7), color change, prompt marks, user vars (OSC 1337 SetUserVar).
+
+## Rendering (meltty-render + painter in meltty)
+
+- `wgpu` (Metal on macOS, Vulkan or GL on Linux). Non-sRGB surface, blending
+  in gamma space like native text rendering. Present mode Fifo by default.
+- Pipelines, all instanced quads: solid rects (backgrounds, selection,
+  cursor, underlines, borders, progress bars, tab bar), glyphs (mask atlas
+  tinted by colour + colour atlas for emoji), images (one texture per image).
+- Draw order per pane, each pane scissored to its rect: background →
+  images with z < 0 → text → images with z ≥ 0 → cursor/selection overlays.
+  Then window-level UI (split borders, tab bar, progress, search box).
+- Glyph atlas keyed by an opaque `u64` chosen by the painter; the atlas packs,
+  grows and evicts. Images keyed by an opaque `u64`.
+- Headless: the renderer can draw a `Scene` into an offscreen texture and read
+  it back as RGBA. `meltty --snapshot out.png` feeds bytes into a terminal
+  and writes a PNG, used by tests and agents to check rendering.
+
+## Fonts (meltty-font)
+
+- Discovery with `fontdb` (system fonts + config paths), rasterization and
+  shaping with `swash`. Fallback chain: configured family → configured
+  fallbacks → platform emoji/symbol/CJK families → scan of all faces by
+  coverage (cached per codepoint).
+- Cell metrics from the primary font (advance of `M`/`0`, ascent+descent+gap
+  × line-height factor), all values in physical pixels.
+- Box drawing (U+2500–U+259F), block/legacy computing symbols
+  (U+1FB00–U+1FBFF), braille and powerline (U+E0B0–U+E0BF) are drawn
+  procedurally at exact cell size so lines connect seamlessly.
+- Underline styles (single, double, curly, dotted, dashed) are produced as
+  cell-sized sprites.
+- Text sizing (kitty OSC 66) only needs glyphs at a scaled pixel size; the
+  font crate rasterizes any size.
+
+## Input (meltty-input)
+
+- Own `KeyEvent` model (logical key, unshifted key, base-layout key, text,
+  modifiers, press/repeat/release). The binary converts from winit.
+- Encoders: legacy xterm (incl. application cursor/keypad modes,
+  modifyOtherKeys-style CSI for modified keys) and the full kitty keyboard
+  protocol (all five progressive enhancement flags).
+- Mouse reporting: X10/normal/button/any-event tracking with default,
+  UTF-8, SGR (1006) and SGR-pixel (1016) encodings.
+
+## Configuration (meltty-config)
+
+- File: `$XDG_CONFIG_HOME/meltty/meltty.toml`, falling back to
+  `~/.config/meltty/meltty.toml` on both macOS and Linux. `--config PATH`
+  overrides. Missing file = defaults. Unknown keys warn, never fail.
+- Live reload: a file watcher re-reads the file; changes apply to running
+  windows (colors, fonts, keybindings, opacity …).
+- Keybindings map key combos (`"cmd+shift+d"`, `"ctrl+shift+o"`) to actions
+  or `{ send_text = "…" }`. Defaults are per platform (see ADR 0005);
+  every default is rebindable or unbindable (`"none"`).
+
+## Multiplexing (meltty-mux)
+
+- A window has tabs; a tab has a binary split tree of panes with ratios.
+- Operations: split (right/down), close, directional focus by geometry,
+  next/previous, resize by keyboard or mouse drag on dividers, zoom (maximize
+  one pane, Terminator's "toggle zoom"), equalize, broadcast input.
+- New panes/tabs start in the focused pane's working directory (OSC 7, else
+  the foreground process's cwd).
+
+## Protocol support matrix
+
+| Protocol | Spec |
+| --- | --- |
+| xterm control sequences | https://invisible-island.net/xterm/ctlseqs/ctlseqs.html |
+| kitty graphics (incl. unicode placeholders) | https://sw.kovidgoyal.net/kitty/graphics-protocol/ |
+| iTerm2 inline images (OSC 1337 File=, multipart) | https://iterm2.com/documentation-images.html |
+| sixel (DCS q) | https://vt100.net/docs/vt3xx-gp/chapter14.html |
+| kitty text sizing (OSC 66) | https://sw.kovidgoyal.net/kitty/text-sizing-protocol/ |
+| kitty keyboard protocol | https://sw.kovidgoyal.net/kitty/keyboard-protocol/ |
+| progress (OSC 9;4, ConEmu/Windows Terminal/iTerm2) | https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences |
+| hyperlinks (OSC 8) | https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda |
+| semantic prompts (OSC 133) | https://gitlab.freedesktop.org/Per_Bothner/specifications/blob/master/proposals/semantic-prompts.md |
+| synchronized output (mode 2026) | https://gist.github.com/christianparpart/d8a62cc1ab659194337d73e399004036 |
+| styled/colored underlines (SGR 4:x, 58/59) | https://sw.kovidgoyal.net/kitty/underlines/ |
+| desktop notifications (OSC 9, OSC 777, OSC 99) | https://sw.kovidgoyal.net/kitty/desktop-notifications/ |
+| clipboard (OSC 52) | xterm ctlseqs |
+| iTerm2 extras (OSC 1337 SetUserVar, CurrentDir, …) | https://iterm2.com/documentation-escape-codes.html |
+| in-band resize (mode 2048), color scheme reports (mode 2031) | https://gist.github.com/rockorager/e695fb2924d36b2bcf1fff4a3704bd83 |
