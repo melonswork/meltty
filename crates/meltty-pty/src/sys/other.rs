@@ -1,12 +1,16 @@
 //! Other Unix systems: process information is not available.
 
-use std::ffi::c_int;
+use std::ffi::{OsString, c_int};
 use std::path::{Path, PathBuf};
 
 use crate::options::CommandLine;
 
 /// Login shells need no wrapper here: the shell runs with argv[0] `-<name>`.
 pub(crate) fn login_shell_command(_shell: &Path) -> Option<CommandLine> {
+    None
+}
+
+pub(crate) fn locale_fallback() -> Option<(&'static str, OsString)> {
     None
 }
 

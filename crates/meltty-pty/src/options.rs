@@ -161,7 +161,10 @@ impl SpawnOptions {
     }
 
     /// The complete environment the child starts with, see
-    /// [`SCRUBBED_VARS`](crate::SCRUBBED_VARS) for what is removed.
+    /// [`SCRUBBED_VARS`](crate::SCRUBBED_VARS) for what is removed. On
+    /// macOS, when no locale variable is inherited, `LANG` is set from the
+    /// system's language and region (or `LC_CTYPE=UTF-8`), as Terminal.app
+    /// does.
     pub fn environment(&self) -> Vec<(OsString, OsString)> {
         let cwd = self.working_directory();
         self.environment_from(std::env::vars_os(), &cwd)
@@ -174,6 +177,7 @@ impl SpawnOptions {
         inherited: impl IntoIterator<Item = (OsString, OsString)>,
         cwd: &Path,
     ) -> Vec<(OsString, OsString)> {
+        let locale = sys::locale_fallback();
         build_env(
             inherited,
             &EnvSpec {
@@ -182,7 +186,9 @@ impl SpawnOptions {
                 cwd: Some(cwd),
                 extra: &self.env,
                 remove: &self.env_remove,
-                locale_fallback: None,
+                locale_fallback: locale
+                    .as_ref()
+                    .map(|(name, value)| (*name, value.as_os_str())),
             },
         )
     }
@@ -336,6 +342,17 @@ mod tests {
             get("TERM_PROGRAM_VERSION"),
             Some(env!("CARGO_PKG_VERSION").into())
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_environment_gets_a_locale_when_none_is_inherited() {
+        let options = SpawnOptions::default();
+        let has = |env: &[(OsString, OsString)], name: &str| env.iter().any(|(k, _)| k == name);
+        let env = options.environment_from([("PATH".into(), "/bin".into())], Path::new("/"));
+        assert!(has(&env, "LANG") || has(&env, "LC_CTYPE"), "{env:?}");
+        let env = options.environment_from([("LC_ALL".into(), "C".into())], Path::new("/"));
+        assert!(!has(&env, "LANG") && !has(&env, "LC_CTYPE"), "{env:?}");
     }
 
     #[test]

@@ -180,3 +180,130 @@ impl FdSweep {
         }
     }
 }
+
+/// The locale variable for children when meltty's own environment sets
+/// none: apps started from Finder or the Dock get no `LANG`, and without
+/// one shells mangle non-ASCII input. Like Terminal.app's "Set locale
+/// environment variables on startup": `LANG` from the system's language
+/// and region (`pl_PL.UTF-8`) if macOS has that locale, else
+/// `LC_CTYPE=UTF-8` (for combinations such as English in Poland).
+pub(crate) fn locale_fallback() -> Option<(&'static str, OsString)> {
+    static FALLBACK: std::sync::OnceLock<(&'static str, OsString)> = std::sync::OnceLock::new();
+    let fallback = FALLBACK.get_or_init(|| match system_locale() {
+        Some(locale) if Path::new("/usr/share/locale").join(&locale).is_dir() => {
+            ("LANG", locale.into())
+        }
+        _ => ("LC_CTYPE", "UTF-8".into()),
+    });
+    Some(fallback.clone())
+}
+
+/// `<language>_<region>.UTF-8` from the user's current CoreFoundation
+/// locale.
+fn system_locale() -> Option<String> {
+    let language = cf::current_locale_value(cf::LocaleKey::Language)?;
+    let country = cf::current_locale_value(cf::LocaleKey::Country)?;
+    let valid = |code: &str| !code.is_empty() && code.bytes().all(|b| b.is_ascii_alphanumeric());
+    (valid(&language) && valid(&country)).then(|| format!("{language}_{country}.UTF-8"))
+}
+
+/// The few CoreFoundation calls needed to read the current locale.
+mod cf {
+    use std::ffi::{c_char, c_void};
+
+    type CFTypeRef = *const c_void;
+    type CFStringRef = *const c_void;
+    type CFIndex = isize;
+    type CFTypeID = usize;
+    const UTF8: u32 = 0x0800_0100; // kCFStringEncodingUTF8
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFLocaleLanguageCode: CFStringRef;
+        static kCFLocaleCountryCode: CFStringRef;
+        fn CFLocaleCopyCurrent() -> CFTypeRef;
+        fn CFLocaleGetValue(locale: CFTypeRef, key: CFStringRef) -> CFTypeRef;
+        fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
+        fn CFStringGetTypeID() -> CFTypeID;
+        fn CFStringGetCString(
+            string: CFStringRef,
+            buffer: *mut c_char,
+            size: CFIndex,
+            encoding: u32,
+        ) -> u8;
+        fn CFRelease(cf: CFTypeRef);
+    }
+
+    pub(super) enum LocaleKey {
+        Language,
+        Country,
+    }
+
+    /// A string component of `CFLocaleCopyCurrent()`.
+    pub(super) fn current_locale_value(key: LocaleKey) -> Option<String> {
+        // SAFETY: CFLocaleCopyCurrent has no preconditions and returns an
+        // owned (+1) reference, released below.
+        let locale = unsafe { CFLocaleCopyCurrent() };
+        if locale.is_null() {
+            return None;
+        }
+        // SAFETY: the keys are immutable framework constants.
+        let key = unsafe {
+            match key {
+                LocaleKey::Language => kCFLocaleLanguageCode,
+                LocaleKey::Country => kCFLocaleCountryCode,
+            }
+        };
+        // SAFETY: `locale` is a valid CFLocale; the value follows the get
+        // rule (not owned) and lives as long as `locale`.
+        let value = unsafe { CFLocaleGetValue(locale, key) };
+        let mut buf = [0 as c_char; 64];
+        // SAFETY: `value` is checked to be a CFString before it is read;
+        // `buf` is valid for writes of its length.
+        let ok = !value.is_null()
+            && unsafe { CFGetTypeID(value) == CFStringGetTypeID() }
+            && unsafe { CFStringGetCString(value, buf.as_mut_ptr(), buf.len() as CFIndex, UTF8) }
+                != 0;
+        // SAFETY: releases the reference returned by CFLocaleCopyCurrent;
+        // `value` is not used after this.
+        unsafe { CFRelease(locale) };
+        if !ok {
+            return None;
+        }
+        let bytes: Vec<u8> = buf
+            .iter()
+            .take_while(|&&c| c != 0)
+            .map(|&c| c.to_ne_bytes()[0])
+            .collect();
+        String::from_utf8(bytes).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locale_fallback_names_an_existing_locale() {
+        let (name, value) = locale_fallback().unwrap();
+        match name {
+            "LANG" => {
+                let value = value.to_str().unwrap();
+                assert!(value.ends_with(".UTF-8"), "{value}");
+                assert!(Path::new("/usr/share/locale").join(value).is_dir());
+            }
+            "LC_CTYPE" => assert_eq!(value, "UTF-8"),
+            other => panic!("unexpected variable {other}"),
+        }
+    }
+
+    #[test]
+    fn system_locale_looks_like_a_posix_locale() {
+        // Every Mac has a language and a region configured.
+        let locale = system_locale().unwrap();
+        let (base, codeset) = locale.split_once('.').unwrap();
+        assert_eq!(codeset, "UTF-8");
+        let (language, region) = base.split_once('_').unwrap();
+        assert!(!language.is_empty() && !region.is_empty(), "{locale}");
+    }
+}
