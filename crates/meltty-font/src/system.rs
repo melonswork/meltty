@@ -9,6 +9,7 @@ use crate::face::{DataCache, Face, FaceId, Variant};
 use crate::fallback::Fallback;
 use crate::metrics::CellMetrics;
 use crate::platform;
+use crate::shape::Shaping;
 use crate::spec::{FontSpec, Style};
 
 /// Errors building a [`FontSystem`].
@@ -55,6 +56,7 @@ pub struct FontSystem {
     /// Advance of the primary face used for the cell width, font units.
     primary_advance: f32,
     pub(crate) fallback: Fallback,
+    pub(crate) shaping: Shaping,
 }
 
 impl std::fmt::Debug for FontSystem {
@@ -99,6 +101,7 @@ impl FontSystem {
             primary: [FaceId(0); 4],
             primary_advance: 0.0,
             fallback: Fallback::default(),
+            shaping: Shaping::default(),
         };
         system.load_primary()?;
         Ok(system)
@@ -121,6 +124,7 @@ impl FontSystem {
             return Err(e);
         }
         self.fallback.reset();
+        self.shaping.clear();
         Ok(())
     }
 
@@ -224,6 +228,7 @@ impl FontSystem {
             self.spec.cell_width,
         );
         self.fallback.size_changed();
+        self.shaping.clear();
     }
 
     /// Picks the regular face and derives the bold, italic and bold italic

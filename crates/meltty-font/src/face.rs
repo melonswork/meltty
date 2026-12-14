@@ -97,6 +97,8 @@ pub(crate) struct Face {
     /// The face has colour glyphs (COLR, sbix or CBDT tables).
     pub color: bool,
     pub metrics: FaceMetrics,
+    /// Glyph of U+0020, which never has ink.
+    pub space_glyph: u16,
 }
 
 /// Synthesis and variation applied on top of a face's file data.
@@ -124,6 +126,7 @@ impl Face {
             || font.table(CBDT).is_some();
         let metrics = read_metrics(&font, &variant.coords)?;
         let charmap = CharmapProxy::from_font(&font);
+        let space_glyph = charmap.materialize(&font).map(' ');
         let glyph_metrics = MetricsProxy::from_font(&font);
         Some(Face {
             data,
@@ -131,6 +134,7 @@ impl Face {
             key,
             charmap,
             glyph_metrics,
+            space_glyph,
             desc,
             coords: variant.coords,
             synthetic_bold: variant.synthetic_bold,

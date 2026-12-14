@@ -9,6 +9,7 @@ mod fallback;
 mod glyph;
 mod metrics;
 mod platform;
+mod shape;
 mod spec;
 mod system;
 
