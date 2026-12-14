@@ -7,7 +7,10 @@
 //! - an action name: `split_right`, `next_tab`, `increase_font_size` …
 //! - `goto_tab=N` and `send_text=TEXT` for the actions with an argument;
 //!   in the text `\r`, `\n`, `\t`, `\e` (Esc) and `\\` are escapes;
-//! - `sleep=MS` waits before the next step.
+//! - `sleep=MS` waits before the next step;
+//! - simulated mouse input in physical pixels: `move=XxY`,
+//!   `press=left|middle|right`, `release=…`, `wheel=LINES` (positive is
+//!   up) and `pixels=PX` (a trackpad scroll).
 //!
 //! Steps are [`STEP_GAP`] apart so each one is drawn. With
 //! `MELTTY_DEBUG_FRAME_PNG` this makes splits, tabs and font zoom
@@ -28,12 +31,29 @@ pub const STEP_GAP: Duration = Duration::from_millis(100);
 const MAX_SLEEP: Duration = Duration::from_secs(600);
 
 /// One step of a script.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     /// Run an action.
     Action(Action),
+    /// Simulate mouse input.
+    Mouse(MouseStep),
     /// Wait this long before the next step.
     Sleep(Duration),
+}
+
+/// Simulated mouse input.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MouseStep {
+    /// Move the pointer to a physical pixel position.
+    Move(f64, f64),
+    /// Press a button.
+    Press(winit::event::MouseButton),
+    /// Release a button.
+    Release(winit::event::MouseButton),
+    /// Turn the wheel by lines (positive is up).
+    Wheel(f32),
+    /// Scroll a trackpad by pixels (positive is up).
+    Pixels(f64),
 }
 
 /// A script being run.
@@ -65,8 +85,8 @@ impl Script {
         self.next
     }
 
-    /// The action due at `now`, if any. Sleeps are taken care of here.
-    pub fn due(&mut self, now: Instant) -> Option<Action> {
+    /// The step due at `now`, if any. Sleeps are taken care of here.
+    pub fn due(&mut self, now: Instant) -> Option<Step> {
         loop {
             let next = self.next?;
             if next > now {
@@ -78,9 +98,9 @@ impl Script {
                     return None;
                 }
                 Some(Step::Sleep(pause)) => self.next = Some(now + pause),
-                Some(Step::Action(action)) => {
+                Some(step) => {
                     self.next = (!self.steps.is_empty()).then(|| now + STEP_GAP);
-                    return Some(action);
+                    return Some(step);
                 }
             }
         }
@@ -101,6 +121,23 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 Step::Action(Action::GotoTab(n))
             }
             Some(("send_text", text)) => Step::Action(Action::SendText(unescape(text))),
+            Some(("move", at)) => {
+                let bad = || format!("bad position {at:?}");
+                let (x, y) = at.split_once('x').ok_or_else(bad)?;
+                let x: f64 = x.trim().parse().map_err(|_| bad())?;
+                let y: f64 = y.trim().parse().map_err(|_| bad())?;
+                Step::Mouse(MouseStep::Move(x, y))
+            }
+            Some(("press", b)) => Step::Mouse(MouseStep::Press(mouse_button(b)?)),
+            Some(("release", b)) => Step::Mouse(MouseStep::Release(mouse_button(b)?)),
+            Some(("wheel", n)) => {
+                let lines: f32 = n.trim().parse().map_err(|_| format!("bad wheel {n:?}"))?;
+                Step::Mouse(MouseStep::Wheel(lines))
+            }
+            Some(("pixels", n)) => {
+                let px: f64 = n.trim().parse().map_err(|_| format!("bad pixels {n:?}"))?;
+                Step::Mouse(MouseStep::Pixels(px))
+            }
             _ => Step::Action(
                 Action::from_name(part).ok_or_else(|| format!("unknown action {part:?}"))?,
             ),
@@ -108,6 +145,16 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
         steps.push(step);
     }
     Ok(steps)
+}
+
+fn mouse_button(name: &str) -> Result<winit::event::MouseButton, String> {
+    use winit::event::MouseButton as B;
+    Ok(match name.trim() {
+        "left" => B::Left,
+        "middle" => B::Middle,
+        "right" => B::Right,
+        other => return Err(format!("unknown mouse button {other:?}")),
+    })
 }
 
 fn unescape(text: &str) -> String {
@@ -147,6 +194,18 @@ mod tests {
                 Step::Action(Action::Quit),
             ]
         );
+        assert_eq!(
+            parse("move=10x20.5,press=left,release=left,wheel=-3,pixels=40").unwrap(),
+            [
+                Step::Mouse(MouseStep::Move(10.0, 20.5)),
+                Step::Mouse(MouseStep::Press(winit::event::MouseButton::Left)),
+                Step::Mouse(MouseStep::Release(winit::event::MouseButton::Left)),
+                Step::Mouse(MouseStep::Wheel(-3.0)),
+                Step::Mouse(MouseStep::Pixels(40.0)),
+            ]
+        );
+        assert!(parse("move=10").is_err());
+        assert!(parse("press=thumb").is_err());
         assert!(parse("split_sideways").is_err());
         assert!(parse("sleep=soon").is_err());
         assert_eq!(parse(" , ").unwrap(), []);
@@ -160,11 +219,14 @@ mod tests {
         script.start(t0);
         assert_eq!(script.due(t0), None, "first step after a gap");
         let t1 = t0 + STEP_GAP;
-        assert_eq!(script.due(t1), Some(Action::NextTab));
+        assert_eq!(script.due(t1), Some(Step::Action(Action::NextTab)));
         let t2 = t1 + STEP_GAP;
         assert_eq!(script.due(t2), None, "sleeping");
         assert_eq!(script.deadline(), Some(t2 + Duration::from_secs(1)));
-        assert_eq!(script.due(t2 + Duration::from_secs(1)), Some(Action::Quit));
+        assert_eq!(
+            script.due(t2 + Duration::from_secs(1)),
+            Some(Step::Action(Action::Quit))
+        );
         assert_eq!(script.deadline(), None, "done");
     }
 }

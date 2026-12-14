@@ -23,6 +23,7 @@ use crate::input::mouse::{
     wheel_target,
 };
 use crate::pane::PaneId;
+use crate::script::MouseStep;
 
 /// Most wheel steps reported to a program for one event, so a flick on a
 /// trackpad does not flood it.
@@ -329,6 +330,26 @@ impl TermWindow {
             self.pointer.hidden = true;
             self.window.set_cursor_visible(false);
         }
+    }
+
+    /// Simulated mouse input from `MELTTY_DEBUG_ACTIONS`.
+    pub fn simulate_mouse(&mut self, step: MouseStep, shared: &mut Shared) {
+        match step {
+            MouseStep::Move(x, y) => self.cursor_moved(PhysicalPosition::new(x, y), shared),
+            MouseStep::Press(button) => self.mouse_input(ElementState::Pressed, button, shared),
+            MouseStep::Release(button) => {
+                self.mouse_input(ElementState::Released, button, shared);
+            }
+            MouseStep::Wheel(lines) => {
+                let delta = MouseScrollDelta::LineDelta(0.0, lines);
+                self.mouse_wheel(delta, TouchPhase::Moved, shared);
+            }
+            MouseStep::Pixels(px) => {
+                let delta = MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, px));
+                self.mouse_wheel(delta, TouchPhase::Moved, shared);
+            }
+        }
+        self.sync_focus();
     }
 
     /// Encode `event` for `pane`'s program and send it there (mouse

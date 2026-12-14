@@ -31,7 +31,7 @@ use crate::config::Settings;
 use crate::io::Notify;
 use crate::pane::{PaneId, PaneLaunch};
 use crate::platform;
-use crate::script::{self, Script};
+use crate::script::{self, Script, Step};
 use crate::window::TermWindow;
 
 /// Environment variable naming a PNG file that receives every frame
@@ -236,7 +236,7 @@ impl App {
     /// Run the `MELTTY_DEBUG_ACTIONS` steps that are due in the active
     /// window.
     fn run_script(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
-        while let Some(action) = self.script.due(now) {
+        while let Some(step) = self.script.due(now) {
             let id = self
                 .active_window
                 .filter(|id| self.windows.contains_key(id))
@@ -244,11 +244,19 @@ impl App {
             let Some(id) = id else {
                 return;
             };
-            log::info!("{}: {action}", script::DEBUG_ACTIONS_ENV);
+            log::info!("{}: {step:?}", script::DEBUG_ACTIONS_ENV);
             let Some(window) = self.windows.get_mut(&id) else {
                 return;
             };
-            if let Some(request) = window.perform(&action, &mut self.shared) {
+            let request = match step {
+                Step::Action(action) => window.perform(&action, &mut self.shared),
+                Step::Mouse(mouse) => {
+                    window.simulate_mouse(mouse, &mut self.shared);
+                    None
+                }
+                Step::Sleep(_) => None,
+            };
+            if let Some(request) = request {
                 self.request(event_loop, id, request);
             }
         }
