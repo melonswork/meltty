@@ -1,0 +1,565 @@
+//! The terminal: grids, cursor, modes and the escape sequence handlers.
+//!
+//! [`Terminal`] owns a [`Parser`] and implements [`Perform`]: bytes from
+//! the PTY go into [`Terminal::advance`], and the handlers in the
+//! submodules update the grid. Handler modules by sequence family:
+//!
+//! - `print`: text, wrapping, wide characters, grapheme clusters.
+//! - `control`: C0 controls and `ESC` sequences.
+//! - `csi`: control sequences (cursor, editing, scrolling, margins).
+//! - `osc`, `dcs`, `apc`: string sequences (extension points).
+
+mod apc;
+mod control;
+mod csi;
+mod dcs;
+mod osc;
+mod print;
+
+use std::fmt;
+use std::sync::Arc;
+
+use meltty_input::{KeyboardModes, MouseModes};
+use meltty_vt::{Params, Parser, ParserConfig, Perform};
+
+use crate::cell::{Cell, CellExtra, CellFlags, UnderlineStyle};
+use crate::charset::Charsets;
+use crate::color::{Color, Palette};
+use crate::config::TermConfig;
+use crate::cursor::{CursorState, CursorStyle};
+use crate::event::TermEvent;
+use crate::grid::{Grid, Scroll};
+use crate::modes::TermModes;
+use crate::tabs::TabStops;
+
+/// Terminal dimensions: cells, and the pixel size of one cell (needed for
+/// pixel-based size reports and graphics; 0 if unknown).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TermSize {
+    /// Columns (at least 2).
+    pub cols: u16,
+    /// Rows (at least 1).
+    pub rows: u16,
+    /// Width of a cell in physical pixels.
+    pub cell_width: u16,
+    /// Height of a cell in physical pixels.
+    pub cell_height: u16,
+}
+
+impl TermSize {
+    /// A size with unknown cell pixel dimensions.
+    pub fn new(cols: u16, rows: u16) -> TermSize {
+        TermSize {
+            cols,
+            rows,
+            cell_width: 0,
+            cell_height: 0,
+        }
+    }
+
+    /// The size with `cols >= 2` and `rows >= 1`.
+    fn clamped(self) -> TermSize {
+        TermSize {
+            cols: self.cols.max(2),
+            rows: self.rows.max(1),
+            ..self
+        }
+    }
+}
+
+/// The attributes new text is written with (SGR state).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Pen {
+    pub fg: Color,
+    pub bg: Color,
+    pub flags: CellFlags,
+    pub underline: UnderlineStyle,
+    /// Underline colour and hyperlink, shared with every cell written.
+    pub extra: Option<Arc<CellExtra>>,
+}
+
+impl Pen {
+    /// A cell showing `c` with this pen.
+    #[inline]
+    pub fn cell(&self, c: char) -> Cell {
+        Cell {
+            c,
+            fg: self.fg,
+            bg: self.bg,
+            flags: self.flags,
+            underline: self.underline,
+            extra: self.extra.clone(),
+        }
+    }
+
+    /// An erased cell: only the background colour is kept (background
+    /// colour erase, like xterm and kitty).
+    #[inline]
+    pub fn blank(&self) -> Cell {
+        Cell::blank(self.bg)
+    }
+}
+
+/// The right half of the wide character `cell`.
+pub(crate) fn wide_spacer(cell: &Cell) -> Cell {
+    Cell {
+        c: ' ',
+        fg: cell.fg,
+        bg: cell.bg,
+        flags: (cell.flags - CellFlags::WIDE) | CellFlags::WIDE_SPACER,
+        underline: cell.underline,
+        extra: None,
+    }
+}
+
+/// Cursor position and the state DECSC saves.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Cursor {
+    pub x: usize,
+    /// Screen row.
+    pub y: usize,
+    /// The last column was written; the next printable character wraps
+    /// first (if DECAWM is set).
+    pub pending_wrap: bool,
+    pub pen: Pen,
+    pub charsets: Charsets,
+}
+
+/// What DECSC saves (per screen).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SavedCursor {
+    pub cursor: Cursor,
+    pub origin: bool,
+}
+
+/// Most events kept in the queue; further events are dropped (the owner
+/// is expected to drain after every `advance`).
+const MAX_EVENTS: usize = 4096;
+/// Most reply bytes kept in one `PtyWrite`.
+const MAX_REPLY_BYTES: usize = 1 << 20;
+
+/// The active grid, as a mutable place expression on disjoint fields (so
+/// the pen and cursor can be borrowed at the same time).
+macro_rules! grid_mut {
+    ($t:expr) => {
+        if $t.alt_active {
+            &mut $t.alternate
+        } else {
+            &mut $t.primary
+        }
+    };
+}
+pub(crate) use grid_mut;
+
+/// A terminal emulator: feed it PTY output, read its grid.
+///
+/// Typical use from a PTY reader thread:
+///
+/// ```
+/// use meltty_term::{TermConfig, TermEvent, TermSize, Terminal};
+///
+/// let mut term = Terminal::new(TermSize::new(80, 24), TermConfig::default());
+/// term.advance(b"\x1b[1;32mhello\x1b[0m\r\n");
+/// for event in term.drain_events() {
+///     if let TermEvent::PtyWrite(bytes) = event {
+///         // write `bytes` back to the PTY
+///         let _ = bytes;
+///     }
+/// }
+/// assert_eq!(term.grid().screen_row(0).unwrap().text(), "hello");
+/// ```
+pub struct Terminal {
+    parser: Parser,
+    config: TermConfig,
+    size: TermSize,
+    primary: Grid,
+    alternate: Grid,
+    alt_active: bool,
+    cursor: Cursor,
+    /// DECSC state of the primary and alternate screens.
+    saved_primary: Option<SavedCursor>,
+    saved_alt: Option<SavedCursor>,
+    modes: TermModes,
+    keyboard: KeyboardModes,
+    mouse: MouseModes,
+    cursor_style: CursorStyle,
+    /// Scroll region, inclusive screen rows.
+    scroll_top: usize,
+    scroll_bottom: usize,
+    /// Left/right margins, inclusive columns.
+    margin_left: usize,
+    margin_right: usize,
+    tabs: TabStops,
+    palette: Palette,
+    events: Vec<TermEvent>,
+    /// Incremented by every mutating call; stamped on modified rows.
+    generation: u64,
+    /// Incremented when everything must be redrawn (resize, screen switch,
+    /// palette or reverse video change, reset).
+    damage_epoch: u64,
+    /// The last printed graphic character (for REP).
+    last_char: Option<char>,
+}
+
+impl Terminal {
+    /// A terminal of `size` with `config`.
+    pub fn new(size: TermSize, config: TermConfig) -> Terminal {
+        let size = size.clamped();
+        let cols = usize::from(size.cols);
+        let rows = usize::from(size.rows);
+        let parser = Parser::with_config(parser_config(&config));
+        let mut term = Terminal {
+            parser,
+            primary: Grid::new(cols, rows, config.scrollback_lines),
+            alternate: Grid::new(cols, rows, 0),
+            alt_active: false,
+            cursor: Cursor::default(),
+            saved_primary: None,
+            saved_alt: None,
+            modes: TermModes::empty(),
+            keyboard: KeyboardModes::default(),
+            mouse: MouseModes::default(),
+            cursor_style: config.cursor_style,
+            scroll_top: 0,
+            scroll_bottom: rows - 1,
+            margin_left: 0,
+            margin_right: cols - 1,
+            tabs: TabStops::new(cols),
+            palette: config.palette.clone(),
+            events: Vec::new(),
+            generation: 0,
+            damage_epoch: 0,
+            last_char: None,
+            size,
+            config,
+        };
+        term.reset_state();
+        term
+    }
+
+    /// Reset everything except the size, the config and the event queue
+    /// to the power-on state.
+    fn reset_state(&mut self) {
+        let cols = self.cols();
+        let rows = self.rows();
+        self.primary = Grid::new(cols, rows, self.config.scrollback_lines);
+        self.alternate = Grid::new(cols, rows, 0);
+        self.alt_active = false;
+        self.cursor = Cursor::default();
+        self.saved_primary = None;
+        self.saved_alt = None;
+        self.modes = TermModes::AUTOWRAP | TermModes::SHOW_CURSOR;
+        self.modes.set(
+            TermModes::GRAPHEME_CLUSTERING,
+            self.config.grapheme_clustering,
+        );
+        self.keyboard = KeyboardModes::default();
+        self.mouse = MouseModes {
+            alternate_scroll: self.config.alternate_scroll,
+            ..MouseModes::default()
+        };
+        self.cursor_style = self.config.cursor_style;
+        self.scroll_top = 0;
+        self.scroll_bottom = rows - 1;
+        self.margin_left = 0;
+        self.margin_right = cols - 1;
+        self.tabs = TabStops::new(cols);
+        self.palette = self.config.palette.clone();
+        self.last_char = None;
+        self.damage_epoch += 1;
+        self.set_generation();
+    }
+
+    /// Process bytes read from the PTY.
+    pub fn advance(&mut self, bytes: &[u8]) {
+        self.begin_update();
+        let mut parser = std::mem::take(&mut self.parser);
+        parser.advance(self, bytes);
+        self.parser = parser;
+    }
+
+    /// Start a mutation: bump the generation stamped on modified rows.
+    fn begin_update(&mut self) {
+        self.generation += 1;
+        self.set_generation();
+    }
+
+    fn set_generation(&mut self) {
+        self.primary.set_generation(self.generation);
+        self.alternate.set_generation(self.generation);
+    }
+
+    /// Full reset (RIS), as if the terminal was just created. Pending
+    /// events are kept.
+    pub fn reset(&mut self) {
+        self.begin_update();
+        let was_alt = self.alt_active;
+        let mouse = self.mouse;
+        let style = self.cursor_style;
+        self.reset_state();
+        if was_alt {
+            self.push_event(TermEvent::AlternateScreen(false));
+        }
+        if mouse != self.mouse {
+            self.push_event(TermEvent::MouseModesChanged(self.mouse));
+        }
+        if style != self.cursor_style {
+            self.push_event(TermEvent::CursorStyleChanged(self.cursor_style));
+        }
+    }
+
+    /// Drop the primary screen's scrollback (like `CSI 3 J`).
+    pub fn clear_scrollback(&mut self) {
+        self.begin_update();
+        self.primary.clear_history();
+        self.damage_epoch += 1;
+    }
+
+    // ----- configuration ------------------------------------------------------
+
+    /// The current configuration.
+    pub fn config(&self) -> &TermConfig {
+        &self.config
+    }
+
+    /// Apply a new configuration (live reload). The palette is replaced
+    /// (dropping colours set by applications), the scrollback limit and
+    /// payload caps take effect immediately, and the cursor style changes
+    /// unless an application has set its own.
+    pub fn set_config(&mut self, config: TermConfig) {
+        self.begin_update();
+        if self.cursor_style == self.config.cursor_style && self.cursor_style != config.cursor_style
+        {
+            self.cursor_style = config.cursor_style;
+            self.push_event(TermEvent::CursorStyleChanged(self.cursor_style));
+        }
+        self.primary.set_max_history(config.scrollback_lines);
+        self.parser.set_config(parser_config(&config));
+        self.palette = config.palette.clone();
+        self.config = config;
+        self.damage_epoch += 1;
+    }
+
+    // ----- state accessors ------------------------------------------------------
+
+    /// The current size.
+    pub fn size(&self) -> TermSize {
+        self.size
+    }
+
+    /// Number of columns.
+    pub fn cols(&self) -> usize {
+        usize::from(self.size.cols)
+    }
+
+    /// Number of screen rows.
+    pub fn rows(&self) -> usize {
+        usize::from(self.size.rows)
+    }
+
+    /// The active grid (primary or alternate screen).
+    pub fn grid(&self) -> &Grid {
+        if self.alt_active {
+            &self.alternate
+        } else {
+            &self.primary
+        }
+    }
+
+    /// The primary screen's grid (with scrollback), even while the
+    /// alternate screen is active.
+    pub fn primary_grid(&self) -> &Grid {
+        &self.primary
+    }
+
+    /// `true` while the alternate screen is active.
+    pub fn is_alt_screen(&self) -> bool {
+        self.alt_active
+    }
+
+    /// Cursor position and appearance.
+    pub fn cursor(&self) -> CursorState {
+        CursorState {
+            col: self.cursor.x,
+            row: self.cursor.y,
+            pending_wrap: self.cursor.pending_wrap,
+            visible: self.modes.contains(TermModes::SHOW_CURSOR),
+            style: self.cursor_style,
+        }
+    }
+
+    /// Boolean modes.
+    pub fn modes(&self) -> TermModes {
+        let mut modes = self.modes;
+        modes.set(TermModes::ALTERNATE_SCREEN, self.alt_active);
+        modes
+    }
+
+    /// Keyboard modes, for the key encoder.
+    pub fn keyboard_modes(&self) -> KeyboardModes {
+        self.keyboard
+    }
+
+    /// Mouse modes, for the mouse encoder.
+    pub fn mouse_modes(&self) -> MouseModes {
+        self.mouse
+    }
+
+    /// The effective palette (config colours plus application changes).
+    pub fn palette(&self) -> &Palette {
+        &self.palette
+    }
+
+    /// A counter that changes whenever the terminal content may have
+    /// changed. Rows record the value of their last change
+    /// ([`Row::generation`](crate::Row::generation)).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// A counter that changes when everything must be redrawn (resize,
+    /// screen switch, palette change, reverse video, reset).
+    pub fn damage_epoch(&self) -> u64 {
+        self.damage_epoch
+    }
+
+    // ----- viewport ---------------------------------------------------------------
+
+    /// Lines the viewport is scrolled up into history (0 = live screen).
+    pub fn display_offset(&self) -> usize {
+        self.grid().display_offset()
+    }
+
+    /// Scroll the viewport. Returns `true` if it moved. The alternate
+    /// screen has no history, so this does nothing there.
+    pub fn scroll_display(&mut self, scroll: Scroll) -> bool {
+        grid_mut!(self).scroll_display(scroll)
+    }
+
+    // ----- events -------------------------------------------------------------------
+
+    /// Take the pending events.
+    pub fn drain_events(&mut self) -> std::vec::Drain<'_, TermEvent> {
+        self.events.drain(..)
+    }
+
+    /// `true` if events are pending.
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
+    /// Queue an event, coalescing it with the previous one of the same
+    /// kind.
+    pub(crate) fn push_event(&mut self, event: TermEvent) {
+        if let Some(last) = self.events.last_mut()
+            && std::mem::discriminant(last) == std::mem::discriminant(&event)
+        {
+            match (last, event) {
+                (TermEvent::PtyWrite(buf), TermEvent::PtyWrite(more)) => {
+                    if buf.len() + more.len() <= MAX_REPLY_BYTES {
+                        buf.extend_from_slice(&more);
+                    }
+                }
+                (last, event) => *last = event,
+            }
+            return;
+        }
+        if self.events.len() < MAX_EVENTS {
+            self.events.push(event);
+        } else {
+            log::warn!("terminal event queue full, dropping {event:?}");
+        }
+    }
+
+    // ----- geometry helpers ------------------------------------------------------
+
+    /// One past the last column printing may use at the cursor: the right
+    /// margin if the cursor is inside it, else the screen edge.
+    pub(crate) fn right_limit(&self) -> usize {
+        if self.cursor.x <= self.margin_right {
+            self.margin_right + 1
+        } else {
+            self.cols()
+        }
+    }
+
+    /// `true` if left/right margins cover the full width.
+    pub(crate) fn full_width(&self) -> bool {
+        self.margin_left == 0 && self.margin_right + 1 == self.cols()
+    }
+
+    /// `true` if column `x` is within the left/right margins.
+    pub(crate) fn in_lr_margins(&self, x: usize) -> bool {
+        x >= self.margin_left && x <= self.margin_right
+    }
+}
+
+fn parser_config(config: &TermConfig) -> ParserConfig {
+    ParserConfig {
+        max_osc_len: config.max_osc_bytes,
+        max_apc_len: config.max_apc_bytes,
+    }
+}
+
+impl Default for Terminal {
+    /// An 80×24 terminal with the default configuration.
+    fn default() -> Terminal {
+        Terminal::new(TermSize::new(80, 24), TermConfig::default())
+    }
+}
+
+impl fmt::Debug for Terminal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Terminal")
+            .field("size", &self.size)
+            .field("cursor", &self.cursor())
+            .field("modes", &self.modes())
+            .field("alt_screen", &self.alt_active)
+            .field("history", &self.primary.history_len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Perform for Terminal {
+    #[inline]
+    fn print(&mut self, c: char) {
+        self.print_char(c);
+    }
+
+    #[inline]
+    fn print_str(&mut self, s: &str) {
+        self.print_text(s);
+    }
+
+    fn execute(&mut self, byte: u8) {
+        self.execute_c0(byte);
+    }
+
+    fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
+        self.esc(intermediates, byte);
+    }
+
+    fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], action: u8) {
+        self.csi(params, intermediates, action);
+    }
+
+    fn osc_dispatch(&mut self, payload: &[u8], bell_terminated: bool) {
+        self.osc(payload, bell_terminated);
+    }
+
+    fn hook(&mut self, params: &Params, intermediates: &[u8], action: u8) {
+        self.dcs_hook(params, intermediates, action);
+    }
+
+    fn put(&mut self, data: &[u8]) {
+        self.dcs_put(data);
+    }
+
+    fn unhook(&mut self, aborted: bool) {
+        self.dcs_unhook(aborted);
+    }
+
+    fn apc_dispatch(&mut self, payload: &[u8]) {
+        self.apc(payload);
+    }
+}

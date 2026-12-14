@@ -14,3 +14,5 @@ meltty-vt.workspace = true
 meltty-input.workspace = true
 log.workspace = true
 bitflags.workspace = true
+unicode-width = "0.2.3"
+unicode-segmentation = "1.14.0"
