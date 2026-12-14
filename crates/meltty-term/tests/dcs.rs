@@ -115,3 +115,111 @@ fn other_dcs_are_ignored() {
     assert!(events.is_empty());
     assert_eq!(screen_str(&t), "ok");
 }
+
+// ----- XTGETTCAP --------------------------------------------------------------------------
+
+fn hex(s: &str) -> String {
+    s.bytes().map(|b| format!("{b:02X}")).collect()
+}
+
+fn xtgettcap(names: &[&str]) -> String {
+    let names: Vec<String> = names.iter().map(|n| hex(n)).collect();
+    reply_to(format!("\x1bP+q{}\x1b\\", names.join(";")).as_bytes())
+}
+
+#[test]
+fn xtgettcap_terminal_name() {
+    assert_eq!(
+        xtgettcap(&["TN"]),
+        format!("\x1bP1+r{}={}\x1b\\", hex("TN"), hex("xterm-256color"))
+    );
+}
+
+#[test]
+fn xtgettcap_colors() {
+    for name in ["Co", "colors"] {
+        assert_eq!(
+            xtgettcap(&[name]),
+            format!("\x1bP1+r{}={}\x1b\\", hex(name), hex("256"))
+        );
+    }
+}
+
+#[test]
+fn xtgettcap_booleans_have_no_value() {
+    assert_eq!(xtgettcap(&["RGB"]), format!("\x1bP1+r{}\x1b\\", hex("RGB")));
+    assert_eq!(xtgettcap(&["Tc"]), format!("\x1bP1+r{}\x1b\\", hex("Tc")));
+}
+
+#[test]
+fn xtgettcap_underline_and_sync() {
+    assert_eq!(
+        xtgettcap(&["Smulx"]),
+        format!("\x1bP1+r{}={}\x1b\\", hex("Smulx"), hex("\x1b[4:%p1%dm"))
+    );
+    let reply = xtgettcap(&["Setulc"]);
+    assert!(
+        reply.starts_with(&format!("\x1bP1+r{}=", hex("Setulc"))),
+        "{reply:?}"
+    );
+    assert_eq!(
+        xtgettcap(&["Sync"]),
+        format!(
+            "\x1bP1+r{}={}\x1b\\",
+            hex("Sync"),
+            hex("\x1b[?2026%?%p1%{1}%-%tl%eh%;")
+        )
+    );
+}
+
+#[test]
+fn xtgettcap_unknown_names_fail() {
+    assert_eq!(
+        xtgettcap(&["nope"]),
+        format!("\x1bP0+r{}\x1b\\", hex("nope"))
+    );
+}
+
+#[test]
+fn xtgettcap_several_names_one_reply_each() {
+    assert_eq!(
+        xtgettcap(&["Co", "nope", "RGB"]),
+        format!(
+            "\x1bP1+r{}={}\x1b\\\x1bP0+r{}\x1b\\\x1bP1+r{}\x1b\\",
+            hex("Co"),
+            hex("256"),
+            hex("nope"),
+            hex("RGB")
+        )
+    );
+}
+
+#[test]
+fn xtgettcap_accepts_lower_case_hex() {
+    assert_eq!(
+        reply_to(b"\x1bP+q436f\x1b\\"),
+        format!("\x1bP1+r436F={}\x1b\\", hex("256"))
+    );
+}
+
+#[test]
+fn xtgettcap_malformed_names_fail() {
+    assert_eq!(reply_to(b"\x1bP+q4\x1b\\"), "\x1bP0+r4\x1b\\");
+    assert_eq!(reply_to(b"\x1bP+qZZ\x1b\\"), "\x1bP0+rZZ\x1b\\");
+    assert_eq!(reply_to(b"\x1bP+q\x1b\\"), "\x1bP0+r\x1b\\");
+}
+
+#[test]
+fn xtgettcap_huge_requests_are_ignored() {
+    let names = vec![hex("Co"); 2000].join(";");
+    let (t, events) = feed(80, 24, format!("\x1bP+q{names}\x1b\\ok").as_bytes());
+    assert_eq!(replies(&events), "");
+    assert_eq!(screen_str(&t), "ok");
+}
+
+#[test]
+fn xtgettcap_answers_at_most_64_names() {
+    let names = vec![hex("Co"); 100].join(";");
+    let reply = reply_to(format!("\x1bP+q{names}\x1b\\").as_bytes());
+    assert_eq!(reply.matches("\x1bP1+r").count(), 64);
+}
