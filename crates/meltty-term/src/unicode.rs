@@ -16,10 +16,8 @@
 //! new cell and zero-width ones are combined into the previous cell
 //! (traditional xterm behaviour).
 
-use unicode_segmentation::GraphemeCursor;
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-
-use crate::cell::MAX_GRAPHEME_TAIL;
 
 /// VARIATION SELECTOR-15 (text presentation).
 pub(crate) const VS15: char = '\u{FE0E}';
@@ -41,11 +39,13 @@ fn is_regional_indicator(c: char) -> bool {
     ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
 }
 
-/// Code points that certainly have `Grapheme_Cluster_Break` `Other` or
-/// `Control`, are not `Extended_Pictographic`, not `Prepend` and not an
-/// Indic conjunct consonant: there is always a cluster boundary between
-/// two of them, so the full segmentation can be skipped. Covers Latin,
-/// Greek, Cyrillic, CJK, kana, box drawing and the private use area.
+/// Code points between any two of which there is always a cluster
+/// boundary, so the full segmentation can be skipped: ones that certainly
+/// have `Grapheme_Cluster_Break` `Other` or `Control`, are not
+/// `Extended_Pictographic`, not `Prepend` and not an Indic conjunct
+/// consonant, plus precomposed Hangul syllables (LV/LVT, which only join
+/// following V/T jamo). Covers Latin, Greek, Cyrillic, CJK, kana, Hangul,
+/// box drawing and the private use area.
 #[inline]
 fn is_simple(c: char) -> bool {
     matches!(c as u32,
@@ -68,6 +68,7 @@ fn is_simple(c: char) -> bool {
         | 0x31F0..=0x31FF
         | 0x3400..=0x4DBF
         | 0x4E00..=0x9FFF
+        | 0xAC00..=0xD7A3
         | 0xE000..=0xF8FF
         | 0xF900..=0xFAFF
         | 0xFF01..=0xFF9D
@@ -82,24 +83,29 @@ pub(crate) fn extends_cluster(base: char, tail: &str, c: char) -> bool {
     if is_simple(c) && is_simple(last) {
         return false;
     }
-    // Context: the whole cluster if it fits, else just its last code point
-    // (the cluster is at its length cap anyway).
-    let mut buf = [0u8; MAX_GRAPHEME_TAIL + 12];
-    let mut len = 0;
-    if base.len_utf8() + tail.len() + c.len_utf8() <= buf.len() {
-        len += base.encode_utf8(&mut buf[len..]).len();
-        buf[len..len + tail.len()].copy_from_slice(tail.as_bytes());
-        len += tail.len();
-    } else {
-        len += last.encode_utf8(&mut buf[len..]).len();
+    // Segment the virtual text `base tail c` in chunks, handing the
+    // cursor the tail and then the base only if it asks for context.
+    let mut base_buf = [0u8; 4];
+    let base = &*base.encode_utf8(&mut base_buf);
+    let mut c_buf = [0u8; 4];
+    let c = &*c.encode_utf8(&mut c_buf);
+    let tail_start = base.len();
+    let pos = tail_start + tail.len();
+    let mut cursor = GraphemeCursor::new(pos, pos + c.len(), true);
+    // At most two context requests: the tail, then the base.
+    for _ in 0..3 {
+        match cursor.is_boundary(c, pos) {
+            Ok(boundary) => return !boundary,
+            Err(GraphemeIncomplete::PreContext(end)) if end == pos && !tail.is_empty() => {
+                cursor.provide_context(tail, tail_start);
+            }
+            Err(GraphemeIncomplete::PreContext(end)) if end == tail_start => {
+                cursor.provide_context(base, 0);
+            }
+            Err(_) => return false,
+        }
     }
-    let prev_len = len;
-    len += c.encode_utf8(&mut buf[len..]).len();
-    let Ok(text) = std::str::from_utf8(&buf[..len]) else {
-        return false;
-    };
-    let mut cursor = GraphemeCursor::new(prev_len, len, true);
-    matches!(cursor.is_boundary(text, 0), Ok(false))
+    false
 }
 
 /// Width of `base` followed by variation selector `vs`, per Unicode emoji
@@ -178,6 +184,12 @@ mod tests {
         assert!(joins("\u{1100}", '\u{1161}'));
         assert!(joins("\u{1100}\u{1161}", '\u{11A8}'));
         assert!(!joins("가", '나'));
+        assert!(!joins("a", '가'));
+        assert!(!joins("가", 'a'));
+        // Syllable LV + T jamo.
+        assert!(joins("가", '\u{11A8}'));
+        // L jamo + syllable.
+        assert!(joins("\u{1100}", '가'));
     }
 
     #[test]
@@ -191,6 +203,29 @@ mod tests {
         assert!(joins("\u{10EEEE}", '\u{305}'));
         assert!(joins("\u{10EEEE}\u{305}", '\u{30D}'));
         assert!(!joins("\u{10EEEE}\u{305}", '\u{10EEEE}'));
+    }
+
+    #[test]
+    fn regional_indicators_count_through_the_tail() {
+        // The cursor needs the whole run of indicators to pair them.
+        let p = '\u{1F1F5}';
+        let pair: String = [p, p].into_iter().collect();
+        assert!(!joins(&pair, p));
+        let one: String = [p].into_iter().collect();
+        assert!(joins(&one, p));
+    }
+
+    #[test]
+    fn emoji_zwj_sequence_with_modifiers() {
+        // 👩🏽‍💻: modifier, ZWJ, then the second pictograph joins.
+        assert!(joins("👩\u{1F3FD}\u{200D}", '💻'));
+        assert!(!joins("👩\u{1F3FD}", '💻'));
+    }
+
+    #[test]
+    fn indic_conjunct_joins() {
+        // Devanagari KA + VIRAMA + SSA (conjunct क्ष).
+        assert!(joins("क\u{94D}", 'ष'));
     }
 
     #[test]
