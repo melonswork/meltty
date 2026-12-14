@@ -127,6 +127,11 @@ pub fn run(cli: &Cli, settings: Settings, started: Instant) -> anyhow::Result<()
     let debug_frame = std::env::var_os(DEBUG_FRAME_ENV)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
+    let launch = PaneLaunch::from_cli(
+        cli.command.clone(),
+        cli.working_directory.clone(),
+        &settings.config,
+    );
     let mut app = App {
         shared: Shared {
             settings,
@@ -138,10 +143,7 @@ pub fn run(cli: &Cli, settings: Settings, started: Instant) -> anyhow::Result<()
         },
         windows: HashMap::new(),
         pane_windows: HashMap::new(),
-        first_launch: Some(PaneLaunch {
-            command: cli.command.clone(),
-            cwd: cli.working_directory.clone(),
-        }),
+        first_launch: Some(launch),
         started,
         first_frame: false,
         error: None,

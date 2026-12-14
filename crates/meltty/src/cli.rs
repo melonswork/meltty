@@ -16,7 +16,8 @@ usage: meltty [OPTIONS] [-e COMMAND [ARGS...]]
 Options:
   -e, --command COMMAND [ARGS...]  Run COMMAND instead of the shell (takes
                                    all remaining arguments)
-  -d, --working-directory DIR      Start in DIR
+  -d, --working-directory DIR      Start in DIR (default: the current
+                                   directory)
       --config PATH                Read the configuration from PATH
       --print-default-config       Print the default configuration and exit
   -V, --version                    Print the version and exit

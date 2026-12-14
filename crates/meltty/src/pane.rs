@@ -47,6 +47,28 @@ pub struct PaneLaunch {
     pub cwd: Option<PathBuf>,
 }
 
+impl PaneLaunch {
+    /// What the command line asks for: `-e COMMAND`, started in
+    /// `--working-directory`, else in the directory meltty was started in
+    /// (as a shell would) unless `terminal.working_directory` is set or
+    /// that is the root directory, as when started from the desktop.
+    pub fn from_cli(
+        command: Option<Vec<OsString>>,
+        working_directory: Option<PathBuf>,
+        config: &Config,
+    ) -> PaneLaunch {
+        let cwd = working_directory.or_else(|| {
+            if config.terminal.working_directory.is_some() {
+                return None;
+            }
+            std::env::current_dir()
+                .ok()
+                .filter(|dir| dir.parent().is_some())
+        });
+        PaneLaunch { command, cwd }
+    }
+}
+
 /// One terminal with its PTY.
 pub struct Pane {
     id: PaneId,
@@ -308,6 +330,18 @@ mod tests {
         let term = pane.term().lock();
         assert_eq!(term.grid().screen_row(0).unwrap().text(), "hi there");
         assert!(pane.io().take_wake());
+    }
+
+    #[test]
+    fn command_line_launches_start_in_the_current_directory() {
+        let mut config = Config::default();
+        let here = std::env::current_dir().unwrap();
+        let launch = PaneLaunch::from_cli(None, None, &config);
+        assert_eq!(launch.cwd.as_deref(), Some(here.as_path()));
+        let explicit = PaneLaunch::from_cli(None, Some("/tmp".into()), &config);
+        assert_eq!(explicit.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
+        config.terminal.working_directory = Some("/var".into());
+        assert_eq!(PaneLaunch::from_cli(None, None, &config).cwd, None);
     }
 
     #[test]

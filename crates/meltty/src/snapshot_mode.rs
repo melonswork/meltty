@@ -192,10 +192,11 @@ fn run_command(
     wait: Duration,
 ) -> anyhow::Result<Arc<FairMutex<Terminal>>> {
     let exit = Arc::new(ExitWait::default());
-    let launch = PaneLaunch {
-        command: Some(command.to_vec()),
-        cwd: cli.working_directory.clone(),
-    };
+    let launch = PaneLaunch::from_cli(
+        Some(command.to_vec()),
+        cli.working_directory.clone(),
+        config,
+    );
     let mut pane = Pane::spawn(PaneId::next(), &launch, config, size, exit.clone())
         .context("starting the command")?;
     match exit.wait(wait) {
