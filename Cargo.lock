@@ -1021,6 +1021,8 @@ dependencies = [
  "meltty-term",
  "meltty-vt",
  "parking_lot 0.13.0",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
