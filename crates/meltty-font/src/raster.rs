@@ -161,9 +161,12 @@ impl FontSystem {
             .hint(self.spec.hinting)
             .normalized_coords(&face.coords)
             .build();
+        // Whole pixels go into the placement, the rest (in 0..1, also for
+        // negative shifts) into the outline.
+        let whole = shift.floor();
         let image = Render::new(&[Source::Outline, Source::Bitmap(StrikeWith::BestFit)])
             .format(Format::Alpha)
-            .offset(Vector::new(shift.fract(), 0.0))
+            .offset(Vector::new(shift - whole, 0.0))
             .embolden(embolden)
             .transform(skew)
             .render(&mut scaler, id)?;
@@ -183,7 +186,7 @@ impl FontSystem {
             kind,
             width: p.width,
             height: p.height,
-            left: p.left + shift.floor() as i32,
+            left: p.left + whole as i32,
             top: p.top,
             data,
         };
@@ -433,6 +436,46 @@ mod tests {
         let right_gap = span - (b.left + b.width as i32);
         assert!(b.left >= 0 && right_gap >= 0, "{b:?}");
         assert!((b.left - right_gap).abs() <= 3, "{b:?}");
+    }
+
+    #[test]
+    fn primary_glyphs_are_centred_in_the_cell() {
+        let Some(mut fs) = system(&FontSpec::default(), 1.0) else {
+            return;
+        };
+        // Sizes whose cell width rounds down as well as up, and a cell
+        // narrower than the advance.
+        for (size, cell_width) in [
+            (11.0, 1.0),
+            (12.0, 1.0),
+            (13.0, 1.0),
+            (15.0, 1.0),
+            (13.0, 0.9),
+        ] {
+            let spec = FontSpec {
+                size,
+                cell_width,
+                ..FontSpec::default()
+            };
+            fs.reconfigure(&spec).unwrap();
+            let m = *fs.metrics();
+            let g = fs.glyph_for_char('H', Style::Regular).glyph;
+            let b = fs.rasterize(g, 1, 1.0).unwrap();
+            let (mut sum, mut weight) = (0.0, 0.0);
+            for y in 0..b.height {
+                for x in 0..b.width {
+                    let a = b.alpha(x, y) as f32;
+                    sum += (b.left as f32 + x as f32 + 0.5) * a;
+                    weight += a;
+                }
+            }
+            let centre = sum / weight;
+            let error = centre - m.cell_width as f32 / 2.0;
+            assert!(
+                error.abs() < 0.6,
+                "{size} pt × {cell_width}: off by {error} px, {m:?}"
+            );
+        }
     }
 
     #[test]
