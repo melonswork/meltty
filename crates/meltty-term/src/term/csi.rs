@@ -8,6 +8,9 @@ use meltty_vt::Params;
 
 use super::{Terminal, grid_mut};
 use crate::cell::Cell;
+use crate::charset::Charsets;
+use crate::cursor::{CursorShape, CursorStyle};
+use crate::event::TermEvent;
 use crate::modes::TermModes;
 use crate::row::RowFlags;
 
@@ -80,7 +83,9 @@ impl Terminal {
             ([], b'm') => self.sgr(params),
             ([], b'n') => self.device_status_report(params),
             ([b'?'], b'n') => self.dec_device_status_report(params),
+            ([b'!'], b'p') => self.soft_reset(),
             ([b'>'], b'q') => self.report_version(params),
+            ([b' '], b'q') => self.set_cursor_style(params),
             ([], b'r') => self.set_scroll_region(params),
             ([], b's') => {
                 if self.modes.contains(TermModes::LEFT_RIGHT_MARGINS) {
@@ -101,6 +106,51 @@ impl Terminal {
                 String::from_utf8_lossy(intermediates),
                 char::from(action)
             ),
+        }
+    }
+
+    // ----- cursor style and soft reset ------------------------------------------------
+
+    /// DECSCUSR (`CSI Ps SP q`): 0 restores the configured style, 1–6
+    /// select blinking/steady block, underline and bar.
+    fn set_cursor_style(&mut self, params: &Params) {
+        let style = |shape, blinking| CursorStyle { shape, blinking };
+        let new = match params.value_or(0, 0) {
+            0 => self.config.cursor_style,
+            1 => style(CursorShape::Block, true),
+            2 => style(CursorShape::Block, false),
+            3 => style(CursorShape::Underline, true),
+            4 => style(CursorShape::Underline, false),
+            5 => style(CursorShape::Bar, true),
+            6 => style(CursorShape::Bar, false),
+            _ => return,
+        };
+        if new != self.cursor_style {
+            self.cursor_style = new;
+            self.push_event(TermEvent::CursorStyleChanged(new));
+        }
+    }
+
+    /// DECSTR (`CSI ! p`): soft reset. Restores the modes, margins, pen,
+    /// charsets and saved cursor to their defaults without touching the
+    /// screen contents or the cursor position.
+    fn soft_reset(&mut self) {
+        self.modes
+            .insert(TermModes::SHOW_CURSOR | TermModes::AUTOWRAP);
+        self.modes.remove(TermModes::INSERT | TermModes::ORIGIN);
+        self.keyboard.app_cursor = false;
+        self.keyboard.app_keypad = false;
+        self.scroll_top = 0;
+        self.scroll_bottom = self.rows() - 1;
+        self.margin_left = 0;
+        self.margin_right = self.cols() - 1;
+        self.cursor.pen = Default::default();
+        self.cursor.charsets = Charsets::default();
+        self.cursor.pending_wrap = false;
+        if self.alt_active {
+            self.saved_alt = None;
+        } else {
+            self.saved_primary = None;
         }
     }
 

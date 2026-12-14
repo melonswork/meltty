@@ -1,8 +1,10 @@
-//! Queries and replies (DA, DSR/CPR, XTVERSION, XTWINOPS).
+//! Queries and replies (DA, DSR/CPR, XTVERSION, XTWINOPS), DECSCUSR and
+//! DECSTR.
 
 mod common;
 
 use common::*;
+use meltty_term::{CellFlags, Color, CursorShape, CursorStyle, TermConfig, TermEvent, TermModes};
 
 fn reply_to(input: &[u8]) -> String {
     let (_, events) = feed(80, 24, input);
@@ -112,4 +114,94 @@ fn title_stack_without_title_changes_nothing() {
     let (t, events) = feed(80, 24, b"\x1b[22;0t\x1b[23;0t\x1b[23;0t");
     assert_eq!(t.title(), None);
     assert!(events.is_empty());
+}
+
+// ----- DECSCUSR ------------------------------------------------------------------------------
+
+fn style(input: &[u8]) -> CursorStyle {
+    term(10, 3, input).cursor().style
+}
+
+#[test]
+fn decscusr_shapes() {
+    let cases: [(&[u8], CursorShape, bool); 6] = [
+        (b"\x1b[1 q", CursorShape::Block, true),
+        (b"\x1b[2 q", CursorShape::Block, false),
+        (b"\x1b[3 q", CursorShape::Underline, true),
+        (b"\x1b[4 q", CursorShape::Underline, false),
+        (b"\x1b[5 q", CursorShape::Bar, true),
+        (b"\x1b[6 q", CursorShape::Bar, false),
+    ];
+    for (input, shape, blinking) in cases {
+        assert_eq!(style(input), CursorStyle { shape, blinking });
+    }
+}
+
+#[test]
+fn decscusr_zero_restores_configured_style() {
+    let config = TermConfig {
+        cursor_style: CursorStyle {
+            shape: CursorShape::Bar,
+            blinking: true,
+        },
+        ..TermConfig::default()
+    };
+    let t = feed_into(|| new_term_with(10, 3, config.clone()), b"\x1b[2 q\x1b[0 q").0;
+    assert_eq!(t.cursor().style, config.cursor_style);
+    let t = feed_into(|| new_term_with(10, 3, config.clone()), b"\x1b[2 q\x1b[ q").0;
+    assert_eq!(t.cursor().style, config.cursor_style);
+}
+
+#[test]
+fn decscusr_emits_event_on_change() {
+    let (t, events) = feed(10, 3, b"\x1b[5 q");
+    assert_eq!(events, [TermEvent::CursorStyleChanged(t.cursor().style)]);
+    let (_, events) = feed(10, 3, b"\x1b[2 q");
+    assert!(events.is_empty(), "the default style is a steady block");
+}
+
+#[test]
+fn decscusr_invalid_is_ignored() {
+    assert_eq!(style(b"\x1b[5 q\x1b[7 q").shape, CursorShape::Bar);
+}
+
+// ----- DECSTR --------------------------------------------------------------------------------
+
+#[test]
+fn decstr_resets_modes() {
+    let t = term(
+        10,
+        5,
+        b"\x1b[?25l\x1b[4h\x1b[?6h\x1b[?7l\x1b[?1h\x1b=\x1b[!p",
+    );
+    let m = t.modes();
+    assert!(m.contains(TermModes::SHOW_CURSOR | TermModes::AUTOWRAP));
+    assert!(!m.intersects(TermModes::INSERT | TermModes::ORIGIN));
+    assert!(!t.keyboard_modes().app_cursor);
+    assert!(!t.keyboard_modes().app_keypad);
+}
+
+#[test]
+fn decstr_keeps_screen_and_cursor() {
+    let t = term(10, 5, b"hello\x1b[3;4H\x1b[!p");
+    assert_eq!(screen_str(&t), "hello");
+    assert_eq!(cursor(&t), (3, 2));
+}
+
+#[test]
+fn decstr_resets_pen_charsets_and_margins() {
+    let t = term(10, 5, b"\x1b[1;31m\x1b(0\x1b[2;3r\x1b[!pq");
+    let c = cell(&t, 0, 0);
+    assert_eq!(c.c, 'q', "ASCII again");
+    assert_eq!(c.fg, Color::Default);
+    assert_eq!(c.flags, CellFlags::empty());
+    // The full screen is the scroll region again.
+    let t = term(10, 5, b"\x1b[2;3r\x1b[!pq\x1b[5;1H\n");
+    assert_eq!(history(&t), ["q"]);
+}
+
+#[test]
+fn decstr_resets_saved_cursor() {
+    let t = term(10, 5, b"\x1b[3;3H\x1b7\x1b[!p\x1b[5;5H\x1b8");
+    assert_eq!(cursor(&t), (0, 0));
 }
