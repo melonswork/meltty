@@ -1,9 +1,43 @@
-//! macOS: process information through `libproc` (`proc_pidinfo`).
+//! macOS: process information through `libproc` (`proc_pidinfo`) and
+//! login shells through `login(1)`.
 
-use std::ffi::{OsStr, c_char, c_int};
+use std::ffi::{OsStr, OsString, c_char, c_int};
 use std::mem::{MaybeUninit, size_of};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+
+use crate::options::CommandLine;
+
+const LOGIN: &str = "/usr/bin/login";
+const ZSH: &str = "/bin/zsh";
+
+/// `login -flpq <user> /bin/zsh -fc 'exec -a "$1" "$2"' meltty -<name> <shell>`,
+/// see `SpawnOptions::command_line` for why. `None` if `login` or `zsh` is
+/// missing or the user is unknown.
+pub(crate) fn login_shell_command(shell: &Path) -> Option<CommandLine> {
+    if !super::is_executable(Path::new(LOGIN)) || !super::is_executable(Path::new(ZSH)) {
+        return None;
+    }
+    let user = super::current_user()?.name;
+    let mut arg0 = OsString::from("-");
+    arg0.push(shell.file_name()?);
+    Some(CommandLine {
+        program: LOGIN.into(),
+        args: vec![
+            "-flpq".into(),
+            user,
+            ZSH.into(),
+            "-fc".into(),
+            // `$0` is the placeholder "meltty", `$1` the login argv[0], `$2`
+            // the shell: passing them as arguments avoids quoting the path.
+            r#"exec -a "$1" "$2""#.into(),
+            "meltty".into(),
+            arg0,
+            shell.into(),
+        ],
+        arg0: None,
+    })
+}
 
 /// Calls `proc_pidinfo` for a fixed-size `flavor` struct. `None` unless the
 /// kernel filled the whole struct (dead process, no permission …).

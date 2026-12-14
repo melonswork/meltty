@@ -1,7 +1,14 @@
 //! Linux: process information through `/proc`.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use crate::options::CommandLine;
+
+/// Login shells need no wrapper here: the shell runs with argv[0] `-<name>`.
+pub(crate) fn login_shell_command(_shell: &Path) -> Option<CommandLine> {
+    None
+}
 
 pub(crate) fn process_cwd(pid: libc::pid_t) -> Option<PathBuf> {
     fs::read_link(format!("/proc/{pid}/cwd")).ok()
