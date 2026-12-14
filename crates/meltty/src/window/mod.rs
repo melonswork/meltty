@@ -150,6 +150,9 @@ pub struct TermWindow {
     titlebar: f32,
     /// The window is fullscreen (where title bars hide).
     fullscreen: bool,
+    /// When the font size last changed, until the frame showing it (for
+    /// the zoom latency log line).
+    zoomed: Option<Instant>,
     title: String,
     ime_area: Option<(i32, i32)>,
     /// Scratch buffer for encoded input.
@@ -261,6 +264,7 @@ impl TermWindow {
             layout_dirty: false,
             titlebar,
             fullscreen: false,
+            zoomed: None,
             title: DEFAULT_TITLE.to_owned(),
             ime_area: None,
             input: Vec::new(),
@@ -697,7 +701,7 @@ impl TermWindow {
     pub fn set_font_size(&mut self, points: f32) {
         let points = points.clamp(FONT_MIN, FONT_MAX);
         if self.fonts.set_size(points) {
-            log::debug!("font size {points} pt");
+            self.zoomed = Some(Instant::now());
             self.relayout();
         }
     }
@@ -827,6 +831,13 @@ impl TermWindow {
         match status {
             FrameStatus::Drawn => {
                 self.frames += 1;
+                if let Some(zoomed) = self.zoomed.take() {
+                    log::debug!(
+                        "font size {} pt drawn after {:.2} ms",
+                        self.fonts.system().size(),
+                        zoomed.elapsed().as_secs_f64() * 1000.0
+                    );
+                }
                 if let Some(path) = &shared.debug_frame
                     && let Err(e) =
                         write_scene_png(renderer, self.painter.scene(), width, height, path)
