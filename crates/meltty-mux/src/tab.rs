@@ -32,12 +32,19 @@ pub enum Closed<P> {
 ///
 /// A tab is never empty: it starts with one pane and refuses to close the
 /// last one (see [`Closed::LastPane`]).
+///
+/// The focused pane can be zoomed (Terminator's "toggle zoom"): it then
+/// fills the whole tab while the other panes are hidden but stay alive.
+/// Splitting, closing the zoomed pane and moving the focus to another pane
+/// end the zoom.
 #[derive(Clone, Debug)]
 pub struct Tab<P> {
     root: Node<P>,
     /// Every pane, most recently focused first: `history[0]` is focused.
     history: Vec<P>,
     next_split: u32,
+    /// The focused pane is zoomed. Never set while there is a single pane.
+    zoomed: bool,
 }
 
 impl<P: Copy + Eq> Tab<P> {
@@ -47,6 +54,7 @@ impl<P: Copy + Eq> Tab<P> {
             root: Node::Leaf(pane),
             history: vec![pane],
             next_split: 0,
+            zoomed: false,
         }
     }
 
@@ -80,7 +88,8 @@ impl<P: Copy + Eq> Tab<P> {
 
     /// Splits `target` in `direction`: the new pane `new` appears on that
     /// side of it (`Right`: `target | new`, `Down`: `target` above `new`)
-    /// and each gets half of `target`'s space. The new pane is focused.
+    /// and each gets half of `target`'s space. The new pane is focused and
+    /// the tab unzoomed.
     pub fn split(&mut self, target: P, direction: Direction, new: P) -> Result<SplitId, MuxError> {
         self.split_with_ratio(target, direction, new, 0.5)
     }
@@ -124,12 +133,14 @@ impl<P: Copy + Eq> Tab<P> {
         });
         debug_assert!(found, "target is in the history, so it is in the tree");
         self.history.insert(0, new);
+        self.zoomed = false;
         Ok(id)
     }
 
     /// Closes `pane`. Its sibling takes over the space of their parent
     /// split. If `pane` was focused, focus returns to the most recently
-    /// focused remaining pane.
+    /// focused remaining pane and the tab is unzoomed; closing a hidden
+    /// pane keeps the zoom.
     pub fn close(&mut self, pane: P) -> Result<Closed<P>, MuxError> {
         if !self.contains(pane) {
             return Err(MuxError::NoSuchPane);
@@ -139,27 +150,56 @@ impl<P: Copy + Eq> Tab<P> {
         }
         let removed = self.root.remove_leaf(pane);
         debug_assert!(removed, "pane is in the history, so it is in the tree");
+        if pane == self.focused() || self.history.len() == 2 {
+            self.zoomed = false;
+        }
         self.history.retain(|&p| p != pane);
         Ok(Closed::Pane {
             focus: self.focused(),
         })
     }
 
-    /// Focuses `pane`.
+    /// Focuses `pane`. Focusing another pane than the zoomed one unzooms
+    /// the tab.
     pub fn focus(&mut self, pane: P) -> Result<(), MuxError> {
         let index = self
             .history
             .iter()
             .position(|&p| p == pane)
             .ok_or(MuxError::NoSuchPane)?;
-        let pane = self.history.remove(index);
-        self.history.insert(0, pane);
+        if index != 0 {
+            self.zoomed = false;
+            let pane = self.history.remove(index);
+            self.history.insert(0, pane);
+        }
         Ok(())
     }
 
-    /// The geometry of every pane and divider in `params.area`.
+    /// The zoomed pane (always the focused one), if the tab is zoomed.
+    pub fn zoomed(&self) -> Option<P> {
+        self.zoomed.then(|| self.focused())
+    }
+
+    /// Zooms the focused pane, or ends the zoom. Returns whether the tab
+    /// is zoomed now; a tab with a single pane never is.
+    pub fn toggle_zoom(&mut self) -> bool {
+        self.zoomed = !self.zoomed && self.len() > 1;
+        self.zoomed
+    }
+
+    /// Ends the zoom, if any.
+    pub fn unzoom(&mut self) {
+        self.zoomed = false;
+    }
+
+    /// The geometry of every visible pane and divider in `params.area`.
+    /// While zoomed that is only the zoomed pane, filling the area.
     pub fn layout(&self, params: &LayoutParams) -> Layout<P> {
-        layout::compute(&self.root, params)
+        if self.zoomed {
+            layout::compute(&Node::Leaf(self.focused()), params)
+        } else {
+            layout::compute(&self.root, params)
+        }
     }
 
     /// The pane under `point`, see [`Layout::pane_at`].
@@ -336,5 +376,94 @@ mod tests {
             tab.divider_at(Point::new(99, 10), 1, &p).unwrap().split,
             split
         );
+    }
+
+    /// 1 | (2 / 3), focus on 3.
+    fn three() -> Tab<u32> {
+        let mut tab = Tab::new(1);
+        tab.split(1, Direction::Right, 2).unwrap();
+        tab.split(2, Direction::Down, 3).unwrap();
+        tab
+    }
+
+    #[test]
+    fn zoom_fills_the_tab_with_the_focused_pane() {
+        let p = params(201, 101);
+        let mut tab = three();
+        assert_eq!(tab.zoomed(), None);
+        assert!(tab.toggle_zoom());
+        assert_eq!(tab.zoomed(), Some(3));
+        let layout = tab.layout(&p);
+        assert_eq!(layout.panes.len(), 1);
+        assert_eq!(layout.panes[0].pane, 3);
+        assert_eq!(layout.panes[0].rect, p.area);
+        assert!(layout.dividers.is_empty());
+        assert_eq!(tab.pane_at(Point::new(5, 5), &p), Some(3));
+        assert_eq!(tab.divider_at(Point::new(100, 5), 2, &p), None);
+        // Hidden panes are still in the tab.
+        assert_eq!(tab.panes(), [1, 2, 3]);
+        assert!(!tab.toggle_zoom());
+        assert_eq!(tab.zoomed(), None);
+        assert_eq!(tab.layout(&p).panes.len(), 3);
+    }
+
+    #[test]
+    fn single_pane_does_not_zoom() {
+        let mut tab = Tab::new(1);
+        assert!(!tab.toggle_zoom());
+        assert_eq!(tab.zoomed(), None);
+    }
+
+    #[test]
+    fn split_and_focus_elsewhere_unzoom() {
+        let mut tab = three();
+        tab.toggle_zoom();
+        tab.split(3, Direction::Right, 4).unwrap();
+        assert_eq!(tab.zoomed(), None);
+
+        tab.toggle_zoom();
+        // Focusing the zoomed pane itself keeps the zoom.
+        tab.focus(4).unwrap();
+        assert_eq!(tab.zoomed(), Some(4));
+        tab.focus(1).unwrap();
+        assert_eq!(tab.zoomed(), None);
+        assert_eq!(tab.focused(), 1);
+        tab.toggle_zoom();
+        tab.unzoom();
+        assert_eq!(tab.zoomed(), None);
+    }
+
+    #[test]
+    fn closing_the_zoomed_pane_unzooms() {
+        let mut tab = three();
+        tab.focus(1).unwrap();
+        tab.focus(3).unwrap();
+        tab.toggle_zoom();
+        assert_eq!(tab.close(3), Ok(Closed::Pane { focus: 1 }));
+        assert_eq!(tab.zoomed(), None);
+    }
+
+    #[test]
+    fn closing_a_hidden_pane_keeps_the_zoom() {
+        let mut tab = three();
+        tab.toggle_zoom();
+        assert_eq!(tab.close(1), Ok(Closed::Pane { focus: 3 }));
+        assert_eq!(tab.zoomed(), Some(3));
+        // Down to a single pane, there is nothing left to zoom.
+        assert_eq!(tab.close(2), Ok(Closed::Pane { focus: 3 }));
+        assert_eq!(tab.zoomed(), None);
+    }
+
+    #[test]
+    fn resizing_while_zoomed_does_nothing() {
+        let p = params(201, 101);
+        let mut tab = three();
+        let drag = tab.begin_drag(Point::new(150, 50), 0, &p).unwrap();
+        tab.toggle_zoom();
+        assert!(!tab.drag(&drag, Point::new(150, 20), &p));
+        assert_eq!(tab.resize_focused(Direction::Up, 10, &p), 0);
+        assert_eq!(tab.begin_drag(Point::new(150, 50), 2, &p), None);
+        tab.unzoom();
+        assert_eq!(rect(&tab, 3, &p), Rect::new(101, 51, 100, 50));
     }
 }

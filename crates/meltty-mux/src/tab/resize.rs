@@ -47,8 +47,12 @@ impl<P: Copy + Eq> Tab<P> {
     /// Moves the dragged divider to follow the pointer at `point`, on mouse
     /// move: to the nearest position the minimum pane sizes and the cell
     /// grid allow. Returns whether the layout changed (`false` also when
-    /// the split has disappeared since the drag began).
+    /// the split has disappeared since the drag began or the tab is
+    /// zoomed).
     pub fn drag(&mut self, drag: &DividerDrag, point: Point, params: &LayoutParams) -> bool {
+        if self.zoomed {
+            return false;
+        }
         let Some(divider) = self.divider_geometry(drag.split, params) else {
             return false;
         };
@@ -65,6 +69,7 @@ impl<P: Copy + Eq> Tab<P> {
     /// lost to rounding.
     ///
     /// Returns how far it actually moved, in pixels (negative: left or up).
+    /// Works on hidden dividers of a zoomed tab too.
     pub fn move_divider(
         &mut self,
         split: SplitId,
@@ -99,7 +104,8 @@ impl<P: Copy + Eq> Tab<P> {
     /// [`LayoutParams::min_pane`].
     ///
     /// Returns how many pixels the divider moved: 0 if the pane has no
-    /// split on that axis or the divider is already at its limit.
+    /// split on that axis, the divider is already at its limit, or the tab
+    /// is zoomed.
     pub fn resize_pane(
         &mut self,
         pane: P,
@@ -109,6 +115,9 @@ impl<P: Copy + Eq> Tab<P> {
     ) -> Result<u32, MuxError> {
         if !self.contains(pane) {
             return Err(MuxError::NoSuchPane);
+        }
+        if self.zoomed {
+            return Ok(0);
         }
         let Some(split) = self.root.nearest_ancestor(pane, direction.axis()) else {
             return Ok(0);
