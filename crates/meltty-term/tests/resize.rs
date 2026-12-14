@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use meltty_term::{CellFlags, Grid, RowFlags, Scroll, TermConfig, Terminal};
+use meltty_term::{CellFlags, RowFlags, Scroll, TermConfig, Terminal};
 
 /// Feed `input` into a `cols`×`rows` terminal, then resize it.
 fn resized(cols: u16, rows: u16, input: &[u8], new_cols: u16, new_rows: u16) -> Terminal {
@@ -26,45 +26,6 @@ fn wrapped_screen(t: &Terminal) -> Vec<String> {
             s
         })
         .collect()
-}
-
-/// Structural invariants every grid must keep, whatever happened to it.
-fn check_grid(g: &Grid) {
-    assert!(g.history_len() <= g.max_history(), "history over its limit");
-    assert!(
-        g.display_offset() <= g.history_len(),
-        "viewport past history"
-    );
-    assert_eq!(g.viewport().len(), g.rows());
-    assert_eq!(g.screen().len(), g.rows());
-    for (line, row) in g.lines() {
-        assert_eq!(row.len(), g.cols(), "line {line} has the wrong width");
-        let cells = row.cells();
-        for (x, cell) in cells.iter().enumerate() {
-            if cell.flags.contains(CellFlags::WIDE) {
-                assert!(
-                    cells
-                        .get(x + 1)
-                        .is_some_and(|c| c.flags.contains(CellFlags::WIDE_SPACER)),
-                    "line {line}: wide cell {x} without spacer"
-                );
-            }
-            if cell.flags.contains(CellFlags::WIDE_SPACER) {
-                assert!(
-                    x > 0 && cells[x - 1].flags.contains(CellFlags::WIDE),
-                    "line {line}: spacer {x} without wide cell"
-                );
-            }
-        }
-    }
-}
-
-fn check_invariants(t: &Terminal) {
-    check_grid(t.primary_grid());
-    check_grid(t.grid());
-    let c = t.cursor();
-    assert!(c.col < t.cols(), "cursor column out of range");
-    assert!(c.row < t.rows(), "cursor row out of range");
 }
 
 // ----- width changes: reflow ---------------------------------------------------------
@@ -595,22 +556,6 @@ fn wrapped_row_flags_other_than_wrap_are_kept() {
 }
 
 // ----- robustness -----------------------------------------------------------------------
-
-/// xorshift64
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
 
 const PIECES: &[&str] = &[
     "a",

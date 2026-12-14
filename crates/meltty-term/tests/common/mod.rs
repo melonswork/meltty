@@ -9,7 +9,7 @@
 
 use std::fmt::Write;
 
-use meltty_term::{Cell, Grid, TermConfig, TermEvent, TermSize, Terminal};
+use meltty_term::{Cell, CellFlags, Grid, TermConfig, TermEvent, TermSize, Terminal};
 
 /// Cell pixel size used by test terminals.
 pub const CELL_W: u16 = 10;
@@ -159,4 +159,59 @@ pub fn dump(t: &Terminal) -> String {
     let _ = writeln!(out, "mouse {:?}", t.mouse_modes());
     let _ = writeln!(out, "palette {:?}", t.palette());
     out
+}
+
+/// Structural invariants every grid must keep, whatever happened to it.
+pub fn check_grid(g: &Grid) {
+    assert!(g.history_len() <= g.max_history(), "history over its limit");
+    assert!(
+        g.display_offset() <= g.history_len(),
+        "viewport past history"
+    );
+    assert_eq!(g.viewport().len(), g.rows());
+    assert_eq!(g.screen().len(), g.rows());
+    for (line, row) in g.lines() {
+        assert_eq!(row.len(), g.cols(), "line {line} has the wrong width");
+        let cells = row.cells();
+        for (x, cell) in cells.iter().enumerate() {
+            if cell.flags.contains(CellFlags::WIDE) {
+                assert!(
+                    cells
+                        .get(x + 1)
+                        .is_some_and(|c| c.flags.contains(CellFlags::WIDE_SPACER)),
+                    "line {line}: wide cell {x} without spacer"
+                );
+            }
+            if cell.flags.contains(CellFlags::WIDE_SPACER) {
+                assert!(
+                    x > 0 && cells[x - 1].flags.contains(CellFlags::WIDE),
+                    "line {line}: spacer {x} without wide cell"
+                );
+            }
+        }
+    }
+}
+
+pub fn check_invariants(t: &Terminal) {
+    check_grid(t.primary_grid());
+    check_grid(t.grid());
+    let c = t.cursor();
+    assert!(c.col < t.cols(), "cursor column out of range");
+    assert!(c.row < t.rows(), "cursor row out of range");
+}
+
+/// xorshift64
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    pub fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
 }
