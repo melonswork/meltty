@@ -196,6 +196,9 @@ fn sheet() -> Vec<Line> {
             "████████ ▀▀▀▀▄▄▄▄ 🮂🮃▀🮄🮅🮆█ 🭰🭱🭲🭳🭴🭵 🭶🭷🭸🭹🭺🭻 🭼🭽🭾🭿🮀🮁 🮇🮈▐🮉🮊🮋 🮌🮍🮎🮏 🬠🬡🬢🬣🬤🬥🬦🬧🬨🬩🬪🬫🬬🬭🬮🬯🬰🬱🬲🬳🬴🬵🬶🬷🬸🬹🬺🬻",
         ),
         line("Braille: ⠁⠂⠄⡀⠈⠐⠠⢀ ⣿⣿⣿ ⡇⢸ ⣀⣤⣶⣿⣿⣶⣤⣀ ⢀⣠⣴⣾⣿⣷⣦⣄⡀ ⠉⠛⠿⣿ ⠊⠑⠔⠢ ⢎⡱ ⣏⣹"),
+        line(
+            "Powerline: \u{E0B0}\u{E0B1}\u{E0B2}\u{E0B3} \u{E0B4}\u{E0B5}\u{E0B6}\u{E0B7} \u{E0B8}\u{E0B9}\u{E0BA}\u{E0BB}\u{E0BC}\u{E0BD}\u{E0BE}\u{E0BF} █\u{E0B0} \u{E0B2}█\u{E0B0} \u{E0B6}██\u{E0B4}",
+        ),
         styled("Emoji and CJK", Style::Bold, [0x81, 0xa2, 0xbe]),
         line("😀🚀🎉👍🏽 🇵🇱🇯🇵 👨\u{200D}👩\u{200D}👧 ❤\u{FE0F} ❤ 1\u{FE0F}\u{20E3} ✅ ⚡"),
         line("中文字符 日本語のテキスト 한국어 텍스트 | 漢字 かな カナ"),

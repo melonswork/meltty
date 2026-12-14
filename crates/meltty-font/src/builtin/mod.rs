@@ -1,6 +1,5 @@
 //! Glyphs drawn in code instead of taken from a font: box drawing, block
-//! elements, legacy computing mosaics and braille (and later powerline
-//! symbols).
+//! elements, legacy computing mosaics, braille and powerline separators.
 //!
 //! Fonts draw these with their own idea of the cell, so lines leave gaps
 //! or overlap between cells, and many fonts lack them. Drawn here they
@@ -9,6 +8,7 @@
 mod blocks;
 mod boxes;
 mod braille;
+mod powerline;
 
 use swash::zeno::{Command, Fill, Mask, Stroke};
 
@@ -27,6 +27,7 @@ pub(crate) fn index(ch: char) -> Option<u32> {
         0x2500..=0x259F => Some(c - 0x2500),
         0x1FB00..=0x1FBFF if blocks::covers(c) => Some(0x100 + c - 0x1FB00),
         0x2800..=0x28FF => Some(0x200 + c - 0x2800),
+        0xE0B0..=0xE0BF => Some(0x300 + c - 0xE0B0),
         _ => None,
     }
 }
@@ -42,6 +43,7 @@ pub(crate) fn draw(ch: char, m: &CellMetrics, cells: u8) -> Option<GlyphBitmap> 
     let drawn = match ch as u32 {
         0x2500..=0x257F => boxes::draw(ch, &mut canvas, m.box_thickness.max(1)),
         0x2800..=0x28FF => braille::draw(ch, &mut canvas),
+        0xE0B0..=0xE0BF => powerline::draw(ch, &mut canvas, m.box_thickness.max(1)),
         _ => blocks::draw(ch, &mut canvas),
     };
     (drawn && canvas.data.iter().any(|&a| a != 0)).then(|| canvas.into_bitmap(m.baseline))
@@ -90,6 +92,13 @@ impl Canvas {
             .size(self.width, self.height)
             .render();
         self.merge(&mask);
+    }
+
+    /// Flips the canvas left to right.
+    pub fn mirror(&mut self) {
+        for row in self.data.chunks_mut(self.width as usize) {
+            row.reverse();
+        }
     }
 
     fn merge(&mut self, mask: &[u8]) {
