@@ -20,18 +20,19 @@ impl Terminal {
             self.print_ascii(bytes);
             return;
         }
-        let mut i = 0;
-        while i < bytes.len() {
-            let ascii = ascii_prefix_len(&bytes[i..]);
-            if ascii > 0 {
-                self.print_ascii(&bytes[i..i + ascii]);
-                i += ascii;
-            }
-            // `i` is on a char boundary: only whole ASCII bytes and whole
-            // chars are skipped.
-            if let Some(c) = s.get(i..).and_then(|rest| rest.chars().next()) {
-                self.print_char(c);
-                i += c.len_utf8();
+        let mut rest = s;
+        while let Some(&b) = rest.as_bytes().first() {
+            if b.is_ascii() {
+                let n = ascii_prefix_len(rest.as_bytes());
+                let (ascii, tail) = rest.split_at(n);
+                self.print_ascii(ascii.as_bytes());
+                rest = tail;
+            } else {
+                let mut chars = rest.chars();
+                if let Some(c) = chars.next() {
+                    self.print_char(c);
+                }
+                rest = chars.as_str();
             }
         }
     }
