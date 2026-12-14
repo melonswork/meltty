@@ -14,6 +14,15 @@ use crate::system::FontSystem;
 /// Slant of synthetic italics.
 const SYNTHETIC_ITALIC_DEGREES: f32 = 12.0;
 
+/// Largest font size glyphs are rasterized at, in pixels per em. Real use
+/// stays far below (72 pt text on a Retina display scaled 7× by the text
+/// sizing protocol is 1008 px); the cap bounds the memory one bitmap takes.
+pub(crate) const MAX_EM_PX: f32 = 2048.0;
+
+/// Largest width or height, in pixels, of the cell box a glyph is drawn
+/// or fitted into.
+pub(crate) const MAX_BOX_PX: u32 = 4096;
+
 /// Cache key kinds, in the top two bits.
 const KIND_FONT: u64 = 0;
 const KIND_BUILTIN: u64 = 1;
@@ -101,11 +110,16 @@ impl FontSystem {
     /// [`BitmapKind::Color`] bitmaps scaled to fit `cells` cells and centred
     /// in them. Fallback glyphs wider than `cells` cells are shrunk to fit
     /// and narrower ones centred. Returns `None` when there is nothing to
-    /// draw (e.g. an empty glyph).
+    /// draw (e.g. an empty glyph) or the glyph would be absurdly large
+    /// (over 2048 px per em or a cell box over 4096 px).
     pub fn rasterize(&mut self, glyph: GlyphRef, cells: u8, scale: f32) -> Option<GlyphBitmap> {
         let scale = sanitize_scale(scale);
         let cells = sanitize_cells(cells);
         let m = self.metrics.scaled(scale);
+        if !within_limits(&m, cells, self.pixel_size() * scale) {
+            log::debug!("font: not rasterizing {glyph:?} at {scale}x: too large");
+            return None;
+        }
         match glyph {
             GlyphRef::Font { face, id } => self.rasterize_font(face, id, cells, scale, &m),
             GlyphRef::Builtin(ch) => builtin::draw(ch, &m, cells),
@@ -270,6 +284,14 @@ impl FontSystem {
         }
         None
     }
+}
+
+/// Whether a glyph at `em_px` in a box of `cells` cells of `m` stays
+/// within the bitmap size limits.
+pub(crate) fn within_limits(m: &CellMetrics, cells: u8, em_px: f32) -> bool {
+    em_px <= MAX_EM_PX
+        && m.cell_height <= MAX_BOX_PX
+        && m.cell_width.saturating_mul(cells as u32) <= MAX_BOX_PX
 }
 
 /// Scales a premultiplied RGBA image to fit a `box_w × box_h` box keeping
@@ -529,5 +551,32 @@ mod tests {
         let _ = fs.glyph_key(a, 0, f32::NAN);
         let _ = fs.rasterize(a, 255, f32::INFINITY);
         let _ = fs.rasterize(a, 0, -1.0);
+    }
+
+    #[test]
+    fn huge_glyphs_are_refused_not_allocated() {
+        let spec = FontSpec {
+            size: 512.0,
+            ..FontSpec::default()
+        };
+        let Some(mut fs) = system(&spec, 16.0) else {
+            return;
+        };
+        let h = fs.glyph_for_char('H', Style::Regular).glyph;
+        let emoji = fs.resolve_char('😀', Style::Regular);
+        for glyph in [h, emoji, GlyphRef::Builtin('█'), GlyphRef::Tofu] {
+            assert!(fs.rasterize(glyph, 8, 16.0).is_none(), "{glyph:?}");
+        }
+        // Large but sane text still renders: 72 pt, Retina, 7× text size.
+        let spec = FontSpec {
+            size: 72.0,
+            ..FontSpec::default()
+        };
+        fs.reconfigure(&spec).unwrap();
+        fs.set_scale_factor(2.0);
+        let h = fs.glyph_for_char('H', Style::Regular).glyph;
+        for glyph in [h, GlyphRef::Builtin('█'), GlyphRef::Tofu] {
+            assert!(fs.rasterize(glyph, 2, 7.0).is_some(), "{glyph:?}");
+        }
     }
 }
