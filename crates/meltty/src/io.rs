@@ -1,0 +1,242 @@
+//! The PTY reader thread: child output → [`Terminal`], replies back to the
+//! PTY, wake-ups to the main thread.
+//!
+//! Per pane (see `docs/ARCHITECTURE.md`, threading model):
+//!
+//! - The reader thread runs [`PtyReader::run`] (1 MiB reads) and parses
+//!   each chunk in slices of at most [`MAX_PARSE_CHUNK`] bytes, taking the
+//!   terminal lock once per slice so the painter is never starved.
+//! - Terminal replies ([`TermEvent::PtyWrite`]: DA, DSR, …) go straight to
+//!   the PTY writer thread; other terminal events go to the main thread.
+//! - Wake-ups are coalesced with an atomic "dirty" flag: one wake-up is in
+//!   flight until the main thread has taken it ([`IoShared::take_wake`]).
+//! - During a synchronized update (mode 2026) wake-ups are held until the
+//!   update ends or [`SYNC_TIMEOUT`] passes; the main thread gets the
+//!   deadline so it can draw whatever is there by then.
+//! - The child waiter (in `meltty-pty`) reports the exit status.
+
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use meltty_pty::{ExitStatus, PtyReader, ReadEnd};
+use meltty_term::{TermEvent, Terminal};
+use parking_lot::FairMutex;
+
+/// Most bytes parsed per terminal lock hold.
+pub const MAX_PARSE_CHUNK: usize = 64 * 1024;
+
+/// Longest time a synchronized update (mode 2026) may hold back drawing.
+pub const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
+
+/// What a pane's IO threads tell the rest of the program. Implemented by
+/// the event loop proxy in the GUI and by a recorder in snapshot mode.
+pub trait Notify: Send + Sync + 'static {
+    /// The terminal content changed. Called at most once until
+    /// [`IoShared::take_wake`] resets the flag.
+    fn wake(&self);
+    /// Terminal events other than replies, in order.
+    fn term_events(&self, events: Vec<TermEvent>);
+    /// A synchronized update is holding back wake-ups: draw at `deadline`
+    /// if it has not ended by then.
+    fn sync_hold(&self, deadline: Instant);
+    /// The child exited (called once, after its last output was parsed).
+    fn exited(&self, status: ExitStatus);
+}
+
+/// State shared between a pane's reader thread and the main thread.
+#[derive(Debug, Default)]
+pub struct IoShared {
+    /// A wake-up was sent and not yet taken.
+    dirty: AtomicBool,
+}
+
+impl IoShared {
+    /// Take the pending wake-up (called by the main thread before it draws).
+    /// Returns whether one was pending.
+    pub fn take_wake(&self) -> bool {
+        self.dirty.swap(false, Ordering::AcqRel)
+    }
+
+    /// Mark the pane dirty; returns `true` if the caller must send the
+    /// wake-up (none was in flight).
+    fn mark_dirty(&self) -> bool {
+        !self.dirty.swap(true, Ordering::AcqRel)
+    }
+}
+
+/// Feeds child output into the terminal. Owned by the reader thread.
+pub struct OutputHandler {
+    term: Arc<FairMutex<Terminal>>,
+    shared: Arc<IoShared>,
+    notify: Arc<dyn Notify>,
+    reply: Box<dyn FnMut(Vec<u8>) + Send>,
+    /// Terminal events collected while parsing one read.
+    events: Vec<TermEvent>,
+    /// The start of the synchronized update already announced.
+    announced_sync: Option<Instant>,
+}
+
+impl OutputHandler {
+    /// A handler writing replies with `reply`.
+    pub fn new(
+        term: Arc<FairMutex<Terminal>>,
+        shared: Arc<IoShared>,
+        notify: Arc<dyn Notify>,
+        reply: Box<dyn FnMut(Vec<u8>) + Send>,
+    ) -> OutputHandler {
+        OutputHandler {
+            term,
+            shared,
+            notify,
+            reply,
+            events: Vec::new(),
+            announced_sync: None,
+        }
+    }
+
+    /// Parse one chunk of child output.
+    pub fn handle(&mut self, bytes: &[u8]) {
+        let mut sync_since = None;
+        for slice in bytes.chunks(MAX_PARSE_CHUNK) {
+            let mut term = self.term.lock();
+            term.advance(slice);
+            for event in term.drain_events() {
+                match event {
+                    TermEvent::PtyWrite(reply) => (self.reply)(reply),
+                    other => self.events.push(other),
+                }
+            }
+            sync_since = term.synchronized_update_since();
+        }
+        if !self.events.is_empty() {
+            self.notify.term_events(std::mem::take(&mut self.events));
+        }
+        if let Some(since) = sync_since
+            && since.elapsed() < SYNC_TIMEOUT
+        {
+            if self.announced_sync != Some(since) {
+                self.announced_sync = Some(since);
+                self.notify.sync_hold(since + SYNC_TIMEOUT);
+            }
+            return;
+        }
+        if self.shared.mark_dirty() {
+            self.notify.wake();
+        }
+    }
+}
+
+/// Start the reader thread of a pane.
+pub fn spawn_reader(reader: PtyReader, mut handler: OutputHandler) -> io::Result<JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("meltty-pty-read".into())
+        .spawn(move || match reader.run(|bytes| handler.handle(bytes)) {
+            Ok(ReadEnd::Eof) => log::debug!("pty: end of output"),
+            Ok(ReadEnd::Closed) => log::debug!("pty: closed"),
+            Err(e) => log::warn!("pty: read failed: {e}"),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meltty_term::{TermConfig, TermSize};
+    use parking_lot::Mutex;
+
+    #[derive(Default)]
+    struct Recorder {
+        wakes: Mutex<usize>,
+        events: Mutex<Vec<TermEvent>>,
+        holds: Mutex<Vec<Instant>>,
+    }
+
+    impl Notify for Recorder {
+        fn wake(&self) {
+            *self.wakes.lock() += 1;
+        }
+        fn term_events(&self, events: Vec<TermEvent>) {
+            self.events.lock().extend(events);
+        }
+        fn sync_hold(&self, deadline: Instant) {
+            self.holds.lock().push(deadline);
+        }
+        fn exited(&self, _: ExitStatus) {}
+    }
+
+    struct Fixture {
+        handler: OutputHandler,
+        recorder: Arc<Recorder>,
+        replies: Arc<Mutex<Vec<u8>>>,
+        shared: Arc<IoShared>,
+    }
+
+    fn fixture() -> Fixture {
+        let term = Arc::new(FairMutex::new(Terminal::new(
+            TermSize::new(20, 5),
+            TermConfig::default(),
+        )));
+        let recorder = Arc::new(Recorder::default());
+        let replies = Arc::new(Mutex::new(Vec::new()));
+        let shared = Arc::new(IoShared::default());
+        let sink = replies.clone();
+        let handler = OutputHandler::new(
+            term,
+            shared.clone(),
+            recorder.clone(),
+            Box::new(move |b| sink.lock().extend(b)),
+        );
+        Fixture {
+            handler,
+            recorder,
+            replies,
+            shared,
+        }
+    }
+
+    #[test]
+    fn wake_ups_are_coalesced() {
+        let mut f = fixture();
+        f.handler.handle(b"a");
+        f.handler.handle(b"b");
+        assert_eq!(*f.recorder.wakes.lock(), 1);
+        assert!(f.shared.take_wake());
+        assert!(!f.shared.take_wake());
+        f.handler.handle(b"c");
+        assert_eq!(*f.recorder.wakes.lock(), 2);
+        let term = f.handler.term.lock();
+        assert_eq!(term.grid().screen_row(0).unwrap().text(), "abc");
+    }
+
+    #[test]
+    fn replies_go_back_and_events_forward() {
+        let mut f = fixture();
+        f.handler.handle(b"\x1b[c\x07");
+        assert!(f.replies.lock().starts_with(b"\x1b[?"), "DA reply");
+        assert!(f.recorder.events.lock().contains(&TermEvent::Bell));
+    }
+
+    #[test]
+    fn synchronized_update_holds_wake_ups() {
+        let mut f = fixture();
+        f.handler.handle(b"\x1b[?2026hpartial");
+        f.handler.handle(b" more");
+        assert_eq!(*f.recorder.wakes.lock(), 0);
+        assert_eq!(f.recorder.holds.lock().len(), 1, "announced once");
+        f.handler.handle(b"\x1b[?2026l");
+        assert_eq!(*f.recorder.wakes.lock(), 1);
+    }
+
+    #[test]
+    fn large_chunks_are_parsed_in_slices() {
+        let mut f = fixture();
+        let mut data = b"x\r\n".repeat(MAX_PARSE_CHUNK);
+        data.extend_from_slice(b"end");
+        f.handler.handle(&data);
+        let term = f.handler.term.lock();
+        assert_eq!(term.grid().screen_row(4).unwrap().text(), "end");
+        assert_eq!(term.grid().screen_row(3).unwrap().text(), "x");
+    }
+}

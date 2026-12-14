@@ -1,0 +1,18 @@
+//! The meltty application: everything the `meltty` binary runs, as a
+//! library so integration tests can drive the painter and the terminal
+//! plumbing directly.
+//!
+//! See `docs/ARCHITECTURE.md` for the crate map and threading model.
+
+pub mod actions;
+pub mod app;
+pub mod cli;
+pub mod clipboard;
+pub mod config;
+pub mod input;
+pub mod io;
+pub mod paint;
+pub mod pane;
+pub mod platform;
+pub mod snapshot_mode;
+pub mod window;

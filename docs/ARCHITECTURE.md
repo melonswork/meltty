@@ -182,6 +182,31 @@ main thread ── winit event loop (App)
 - `meltty-pty` talks to the OS through `libc` directly rather than
   `portable-pty` (reasons in `crates/meltty-pty/src/lib.rs`).
 
+## The application (meltty)
+
+The binary is a thin `main.rs` over the `meltty_app` library (so
+integration tests can drive the painter and panes directly):
+
+- `app.rs`: the winit `ApplicationHandler`, `UserEvent`s from pane threads,
+  the window registry and the state windows share (`Shared`: config,
+  renderer and its glyph atlas, font index, clipboard).
+- `window.rs`: one OS window (`TermWindow`): surface, `meltty_mux::Window`,
+  the panes it owns, its own `FontSystem` (scale and font zoom are per
+  window), layout, keyboard/IME state, cursor blink and redraw scheduling.
+- `pane.rs` (terminal + PTY + painter state), `io.rs` (reader thread,
+  wake-up coalescing, synchronized output hold), `actions.rs` (one
+  dispatch function for keybinding actions), `input/` (winit → input model),
+  `clipboard.rs`, `platform/{macos,linux}.rs`.
+- `paint/`: `snapshot.rs` copies changed rows (keyed by absolute line and
+  row generation) with resolved colours under the lock; `cells.rs` builds
+  and caches per-row instances (merged backgrounds, glyphs, decorations);
+  `cursor.rs` the cursor and IME preedit; `ui.rs` window-level drawing;
+  `fonts.rs` salts each window's glyph keys so windows share one atlas.
+- `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
+  [--input FILE | -e CMD …] [--wait-ms N] [--scale F]` renders headlessly
+  with the real painter. In the GUI, `MELTTY_DEBUG_FRAME_PNG=/path.png`
+  writes every drawn frame to that file.
+
 ## Protocol support matrix
 
 | Protocol | Spec |

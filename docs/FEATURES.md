@@ -9,7 +9,7 @@ not done (with the reason).
 1. **Fast, GPU accelerated**
    - [ ] wgpu renderer (Metal on macOS, Vulkan/GL on Linux), instanced quads
    - [ ] Own VT parser with a printable fast path; throughput benchmark
-   - [ ] Frames only on change, no busy loop when idle
+   - [x] Frames only on change, no busy loop when idle
 2. **UI stack decision** (gpui vs none): [x] winit + wgpu, no framework — ADR 0001
 3. **Sane macOS navigation**
    - [ ] cmd+left/right → line start/end, alt+left/right → word back/forward
@@ -54,10 +54,10 @@ not done (with the reason).
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [ ] |
 | New tab/pane in the same directory | [ ] |
 | Clipboard escape (OSC 52) with a read/write policy | [ ] |
-| Option as Meta (left/right/both/none) | [ ] |
-| 24-bit color, colored/styled underlines, ligatures, emoji | [ ] |
+| Option as Meta (left/right/both/none) | [x] |
+| 24-bit color, colored/styled underlines, ligatures, emoji | [x] |
 | Transparency and blur | [ ] |
-| Fullscreen | [ ] |
+| Fullscreen | [x] |
 | Drag and drop files → quoted path | [ ] |
 | Secure keyboard entry (macOS) | [ ] |
 | Hotkey window (global show/hide) | [ ] |
