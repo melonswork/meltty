@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use meltty_font::{BitmapKind, FontSpec, FontSystem, GlyphBitmap, Style};
+use meltty_font::{BitmapKind, Decoration, FontSpec, FontSystem, GlyphBitmap, Style};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -140,14 +140,12 @@ struct Line {
     text: String,
     style: Style,
     color: [u8; 3],
+    /// Decorations drawn under every cell of the line, with their colour.
+    decorations: Vec<(Decoration, [u8; 3])>,
 }
 
 fn line(text: &str) -> Line {
-    Line {
-        text: text.to_owned(),
-        style: Style::Regular,
-        color: FG,
-    }
+    styled(text, Style::Regular, FG)
 }
 
 fn styled(text: &str, style: Style, color: [u8; 3]) -> Line {
@@ -155,6 +153,14 @@ fn styled(text: &str, style: Style, color: [u8; 3]) -> Line {
         text: text.to_owned(),
         style,
         color,
+        decorations: Vec::new(),
+    }
+}
+
+fn decorated(text: &str, decorations: &[(Decoration, [u8; 3])]) -> Line {
+    Line {
+        decorations: decorations.to_vec(),
+        ..line(text)
     }
 }
 
@@ -203,6 +209,31 @@ fn sheet() -> Vec<Line> {
         line("😀🚀🎉👍🏽 🇵🇱🇯🇵 👨\u{200D}👩\u{200D}👧 ❤\u{FE0F} ❤ 1\u{FE0F}\u{20E3} ✅ ⚡"),
         line("中文字符 日本語のテキスト 한국어 텍스트 | 漢字 かな カナ"),
         styled("中文 bold 日本語", Style::Bold, FG),
+        styled("Decorations", Style::Bold, [0x81, 0xa2, 0xbe]),
+        decorated("single underline gjpqy  ", &[(Decoration::Underline, FG)]),
+        decorated(
+            "double underline gjpqy  ",
+            &[(Decoration::DoubleUnderline, FG)],
+        ),
+        decorated(
+            "curly underline: speling misteak  ",
+            &[(Decoration::CurlyUnderline, [0xcc, 0x66, 0x66])],
+        ),
+        decorated(
+            "dotted underline gjpqy  ",
+            &[(Decoration::DottedUnderline, FG)],
+        ),
+        decorated(
+            "dashed underline gjpqy  ",
+            &[(Decoration::DashedUnderline, FG)],
+        ),
+        decorated(
+            "strikethrough, overline and both: Hxg  ",
+            &[
+                (Decoration::Strikethrough, FG),
+                (Decoration::Overline, [0x81, 0xa2, 0xbe]),
+            ],
+        ),
         styled("Symbols and fallback", Style::Bold, [0x81, 0xa2, 0xbe]),
         line("→ ← ↑ ↓ ⇒ ∀ ∃ ∑ ∫ √ ∞ ≈ ≠ ≤ ≥ ⌘ ⌥ ⇧ ⏎ ★ ☆ ♠ ♥ ✓ ✗ € £ ¥"),
         line(
@@ -248,6 +279,15 @@ fn main() -> Result<(), String> {
             let x = pad as i32 + (col * cw) as i32 + g.x.round() as i32;
             let baseline = y + m.baseline as i32 - g.y.round() as i32;
             canvas.draw(&bitmap, x, baseline, line.color);
+        }
+        for &(decoration, color) in &line.decorations {
+            let Some(bitmap) = fs.rasterize_decoration(decoration, 1, 1.0) else {
+                continue;
+            };
+            for col in 0..col {
+                let x = pad as i32 + (col * cw) as i32;
+                canvas.draw(&bitmap, x, y + m.baseline as i32, color);
+            }
         }
         // Faint cell grid on the left margin to judge alignment.
         canvas.fill(0, y, 2, 1, [0x40, 0x40, 0x40]);

@@ -4,6 +4,7 @@
 
 mod bitmap;
 mod builtin;
+mod decoration;
 mod discovery;
 mod emoji;
 mod face;
@@ -17,6 +18,7 @@ mod spec;
 mod system;
 
 pub use bitmap::{BitmapKind, GlyphBitmap};
+pub use decoration::Decoration;
 pub use discovery::{DiscoveryOptions, FaceDescriptor, FontIndex, INDEX_FILE_NAME, IndexStats};
 pub use face::FaceId;
 pub use glyph::{GlyphRef, ShapedGlyph, ShapedRun};
