@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use meltty_config::schema::{Decorations, StartupMode, TabBarPosition};
 use meltty_config::{Action, Config};
-use meltty_input::{KeyEvent, KeyState, encode_key, encode_paste, encode_text};
+use meltty_input::{KeyEvent, KeyState};
 use meltty_mux::{LayoutParams, Tab};
 use meltty_pty::ExitStatus;
 use meltty_render::{
@@ -32,6 +32,7 @@ use crate::clipboard::Selection;
 use crate::config;
 use crate::input::drop::shell_quoted;
 use crate::input::keyboard::{self, Keystroke, RawKey, SwallowedKeys};
+use crate::input::typed::Typed;
 use crate::layout::{self, Mux};
 use crate::paint::cursor::Preedit;
 use crate::paint::decor::DecorParams;
@@ -80,6 +81,8 @@ const TITLE_INTERVAL: Duration = Duration::from_millis(250);
 const FONT_STEP: f32 = 1.0;
 const FONT_MIN: f32 = 4.0;
 const FONT_MAX: f32 = 200.0;
+/// Capacity the input scratch buffer keeps after a big paste, in bytes.
+const INPUT_BUFFER_KEPT: usize = 4096;
 
 /// Cursor blink state.
 #[derive(Debug)]
@@ -668,7 +671,10 @@ impl TermWindow {
         let unmodified = keyboard::unmodified_key(event);
         let raw = RawKey::from_winit(event, &unmodified);
         let alt = platform::alt_is_alt(config, &self.modifiers);
-        let stroke = Keystroke::new(&raw, self.modifiers.state(), alt)?;
+        let mut stroke = Keystroke::new(&raw, self.modifiers.state(), alt)?;
+        let locks = platform::lock_modifiers(&raw, self.modifiers.state());
+        stroke.key.mods |= locks;
+        stroke.bind.mods |= locks;
         if stroke.key.state == KeyState::Release && self.swallowed.take(event.physical_key) {
             return None;
         }
@@ -729,16 +735,7 @@ impl TermWindow {
     }
 
     fn send_key(&mut self, key: &KeyEvent) {
-        let Some(pane) = self.focused_pane() else {
-            return;
-        };
-        let modes = pane.term().lock().keyboard_modes();
-        let mut input = std::mem::take(&mut self.input);
-        input.clear();
-        if encode_key(key, &modes, &mut input) {
-            self.write_input(&input);
-        }
-        self.input = input;
+        self.write_typed(Typed::Key(key));
     }
 
     fn ime(&mut self, ime: Ime) {
@@ -774,13 +771,7 @@ impl TermWindow {
                     return;
                 };
                 pane.preedit = None;
-                let modes = pane.term().lock().keyboard_modes();
-                let mut input = std::mem::take(&mut self.input);
-                input.clear();
-                if encode_text(&text, &modes, &mut input) {
-                    self.write_input(&input);
-                }
-                self.input = input;
+                self.write_typed(Typed::Text(&text));
                 self.window.request_redraw();
             }
             Ime::Disabled => {
@@ -818,19 +809,38 @@ impl TermWindow {
     /// Send typed input to the focused pane (every pane of the tab while
     /// broadcasting), scrolled to the bottom.
     pub fn write_input(&mut self, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        self.blink.reset(Instant::now());
+        self.write_typed(Typed::Bytes(bytes));
+    }
+
+    /// Send typed input to the focused pane (every pane of the tab while
+    /// broadcasting), each encoded with its own terminal's modes, and
+    /// scroll them to the bottom.
+    fn write_typed(&mut self, typed: Typed<'_>) {
+        let mut input = std::mem::take(&mut self.input);
+        let mut wrote = false;
         let mut scrolled = false;
         for id in self.mux.active_tab().input_panes() {
-            if let Some(pane) = self.panes.get(&id) {
-                pane.write(bytes);
-                let mut term = pane.term().lock();
-                if term.grid().display_offset() != 0 {
-                    scrolled |= term.scroll_display(Scroll::Bottom);
-                }
+            let Some(pane) = self.panes.get(&id) else {
+                continue;
+            };
+            input.clear();
+            let mut term = pane.term().lock();
+            if !typed.encode(&term, &mut input) || input.is_empty() {
+                continue;
             }
+            if term.grid().display_offset() != 0 {
+                scrolled |= term.scroll_display(Scroll::Bottom);
+            }
+            drop(term);
+            pane.write(input.as_slice());
+            wrote = true;
+        }
+        // A big paste does not keep its buffer.
+        input.clear();
+        input.shrink_to(INPUT_BUFFER_KEPT);
+        self.input = input;
+        if wrote {
+            self.blink.reset(Instant::now());
         }
         if scrolled {
             self.window.request_redraw();
@@ -888,15 +898,13 @@ impl TermWindow {
             self.ask_before_paste(text, danger);
             return;
         }
-        self.write_paste(text, bracketed);
+        self.write_typed(Typed::Paste(text));
     }
 
-    /// Paste `text` into the focused pane without asking (the user said
-    /// yes), bracketed if the program asks for it by now.
+    /// Paste `text` without asking (the user said yes), bracketed where
+    /// the program asks for it by now.
     fn paste_unasked(&mut self, text: &str) {
-        if let Some(bracketed) = self.focused_bracketed_paste() {
-            self.write_paste(text, bracketed);
-        }
+        self.write_typed(Typed::Paste(text));
     }
 
     /// Whether the focused pane's program turned on bracketed paste;
@@ -904,13 +912,6 @@ impl TermWindow {
     fn focused_bracketed_paste(&self) -> Option<bool> {
         let modes = self.focused_pane()?.term().lock().modes();
         Some(modes.contains(TermModes::BRACKETED_PASTE))
-    }
-
-    fn write_paste(&mut self, text: &str, bracketed: bool) {
-        let mut input = Vec::with_capacity(text.len() + 12);
-        if encode_paste(text, bracketed, &mut input) {
-            self.write_input(&input);
-        }
     }
 
     /// Change the font size of this window (font zoom), keeping the window

@@ -10,11 +10,17 @@
 //!   US-layout key at the same position when it differs.
 //! - Dead keys are not converted: the input method composes them and the
 //!   result arrives as committed text.
-//! - On macOS, the Alt bit is cleared when the Option key held does not
-//!   act as Alt (`macos.option_as_alt`), so the composed character is sent.
-//!   Keybindings still see Option ([`Keystroke`]): `alt+left` and
-//!   `cmd+alt+i` match whatever `option_as_alt` says.
+//! - On macOS, when the Option key held does not act as Alt
+//!   (`macos.option_as_alt`), the Alt bit is cleared for the keys Option
+//!   composes characters with (character keys without Ctrl or Command),
+//!   so the composed character is sent. With other keys (arrows,
+//!   Backspace, Command or Ctrl chords) Option composes nothing and stays
+//!   Alt. Keybindings see Option on every key ([`Keystroke`]): `alt+left`
+//!   and `cmd+alt+i` match whatever `option_as_alt` says.
 //! - For modifier keys, `mods` is the state after the event.
+//! - winit reports no lock states: the window adds what the platform
+//!   knows of them (`platform::lock_modifiers`), with
+//!   [`num_lock_shown`] and [`caps_lock_shown`] on Linux.
 
 use meltty_input::{Key, KeyEvent, KeyLocation, KeyState, Modifiers, NamedKey};
 use winit::event::ElementState;
@@ -69,8 +75,8 @@ pub fn unmodified_key(event: &winit::event::KeyEvent) -> WinitKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keystroke {
     /// What the program and the overlays get: without Alt when the
-    /// Option key held types characters (macOS), so the composed
-    /// character is sent.
+    /// Option key held composes the key's character (macOS), so the
+    /// composed character is sent.
     pub key: KeyEvent,
     /// What keybindings are matched against: every modifier held, Option
     /// included even when it types characters, so the default
@@ -101,13 +107,11 @@ impl Keystroke {
 }
 
 /// Convert a key event. `alt_is_alt` says whether a held Alt/Option acts
-/// as Alt (see `platform::alt_is_alt`). `None` for dead keys and keys
-/// winit cannot identify.
+/// as Alt (see `platform::alt_is_alt`); when it does not, Alt is only
+/// cleared for keys Option composes characters with. `None` for dead keys
+/// and keys winit cannot identify.
 pub fn convert(raw: &RawKey<'_>, modifiers: ModifiersState, alt_is_alt: bool) -> Option<KeyEvent> {
     let mut mods = convert_modifiers(modifiers);
-    if !alt_is_alt {
-        mods.remove(Modifiers::ALT);
-    }
     let location = match raw.location {
         WinitLocation::Standard => KeyLocation::Standard,
         WinitLocation::Left => KeyLocation::Left,
@@ -130,6 +134,9 @@ pub fn convert(raw: &RawKey<'_>, modifiers: ModifiersState, alt_is_alt: bool) ->
         WinitKey::Dead(_) => return None,
         WinitKey::Unidentified(_) => Key::Char(base?),
     };
+    if !alt_is_alt && option_composes(key, mods) {
+        mods.remove(Modifiers::ALT);
+    }
     // A modifier key's own bit reflects the state after the event.
     if let Key::Named(named) = key
         && let Some(bit) = modifier_bit(named)
@@ -173,6 +180,46 @@ pub fn convert_modifiers(state: ModifiersState) -> Modifiers {
     mods.set(Modifiers::ALT, state.alt_key());
     mods.set(Modifiers::SUPER, state.super_key());
     mods
+}
+
+/// Whether an Option key that does not act as Alt composes the character
+/// of `key`: macOS composes with character keys (space included), but not
+/// with named keys or while Ctrl or Command is held. Elsewhere Option is
+/// Alt, so `alt+left` and `cmd+alt+i` keep working with Option typing
+/// characters.
+fn option_composes(key: Key, mods: Modifiers) -> bool {
+    matches!(key, Key::Char(_)) && !mods.intersects(Modifiers::CTRL | Modifiers::SUPER)
+}
+
+/// Whether a key event shows that Num Lock is on: a keypad key that types
+/// a character. On Linux the keypad digits are navigation keys (End,
+/// Down …) with Num Lock off; macOS keypads always type and have no Num
+/// Lock.
+pub fn num_lock_shown(raw: &RawKey<'_>) -> bool {
+    raw.location == WinitLocation::Numpad && matches!(raw.logical, WinitKey::Character(_))
+}
+
+/// Whether a key event shows that Caps Lock is on: a letter in the case
+/// Shift does not give, upper case without Shift or lower case with it
+/// (Shift undoes Caps Lock on Linux). Other keys do not show it.
+pub fn caps_lock_shown(raw: &RawKey<'_>, modifiers: ModifiersState) -> bool {
+    let (WinitKey::Character(logical), WinitKey::Character(unmodified)) =
+        (raw.logical, raw.unmodified)
+    else {
+        return false;
+    };
+    let (Some(c), Some(lower)) = (single_char(logical), single_char(unmodified)) else {
+        return false;
+    };
+    // The letter of the key itself, not one AltGr typed.
+    if !lower.is_lowercase() || c.to_lowercase().ne(lower.to_lowercase()) {
+        return false;
+    }
+    if modifiers.shift_key() {
+        c.is_lowercase()
+    } else {
+        c.is_uppercase()
+    }
 }
 
 /// Whether `key` is a modifier key on its own (Shift, Ctrl, Alt, Super …).
@@ -377,9 +424,10 @@ impl SwallowedKeys {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use meltty_config::{Action, Keybindings, Platform};
     use winit::keyboard::SmolStr;
+
+    use super::*;
 
     fn ch(s: &str) -> WinitKey {
         WinitKey::Character(SmolStr::new(s))
@@ -470,7 +518,8 @@ mod tests {
             let (logical, code) = named_press(named, code);
             let (action, sent) = macos_binding(&logical, code, None, ModifiersState::ALT);
             assert_eq!(action, want, "alt+{named:?}");
-            assert_eq!(sent, Modifiers::empty(), "the program gets no Alt");
+            // Option composes nothing with named keys: Alt stays.
+            assert_eq!(sent, Modifiers::ALT, "alt+{named:?}");
         }
     }
 
@@ -540,6 +589,36 @@ mod tests {
     }
 
     #[test]
+    fn option_typing_characters_is_alt_for_named_keys_and_chords() {
+        let alt = ModifiersState::ALT;
+        // Unbound keys reach the program with Alt.
+        let up = WinitKey::Named(WinitNamed::ArrowUp);
+        let up = convert(&press(&up, &up, KeyCode::ArrowUp), alt, false).unwrap();
+        assert_eq!(up.mods, Modifiers::ALT);
+        let ctrl_alt_x = convert(
+            &press(&ch("x"), &ch("x"), KeyCode::KeyX),
+            alt | ModifiersState::CONTROL,
+            false,
+        )
+        .unwrap();
+        assert_eq!(ctrl_alt_x.mods, Modifiers::CTRL | Modifiers::ALT);
+        // With Command held macOS reports the key without Option's effect.
+        let i = ch("i");
+        let mut cmd_alt_i = press(&i, &i, KeyCode::KeyI);
+        cmd_alt_i.text = Some("i");
+        let cmd_alt_i = convert(&cmd_alt_i, alt | ModifiersState::SUPER, false).unwrap();
+        assert_eq!(cmd_alt_i.mods, Modifiers::SUPER | Modifiers::ALT);
+        // Option still types characters: no binding, no Alt.
+        let (pi, p) = (ch("π"), ch("p"));
+        let mut option_p = press(&pi, &p, KeyCode::KeyP);
+        option_p.text = Some("π");
+        let stroke = Keystroke::new(&option_p, alt, false).unwrap();
+        assert_eq!(stroke.key.mods, Modifiers::empty());
+        let table = Keybindings::defaults(Platform::MacOs);
+        assert_eq!(table.lookup(&stroke.bind), None);
+    }
+
+    #[test]
     fn named_keys_space_and_function_keys() {
         let space = WinitKey::Named(WinitNamed::Space);
         let ev = convert(
@@ -592,6 +671,81 @@ mod tests {
         assert_eq!(ev.key, Key::Char('5'));
         assert_eq!(ev.location, KeyLocation::Numpad);
         assert_eq!(ev.state, KeyState::Repeat);
+    }
+
+    #[test]
+    fn keypad_keys_that_type_show_num_lock() {
+        let one = ch("1");
+        let mut digit = press(&one, &one, KeyCode::Numpad1);
+        digit.location = WinitLocation::Numpad;
+        assert!(num_lock_shown(&digit));
+        // Num Lock off: the key is End.
+        let end = WinitKey::Named(WinitNamed::End);
+        let mut nav = press(&end, &end, KeyCode::Numpad1);
+        nav.location = WinitLocation::Numpad;
+        assert!(!num_lock_shown(&nav));
+        // The 1 of the main keyboard.
+        assert!(!num_lock_shown(&press(&one, &one, KeyCode::Digit1)));
+        // With Num Lock on, a keypad digit types its digit even after an
+        // application turned the application keypad on (smkx).
+        let mut term = meltty_term::Terminal::new(
+            meltty_term::TermSize::new(20, 2),
+            meltty_term::TermConfig::default(),
+        );
+        term.advance(b"\x1b[?1h\x1b=");
+        let mut key = convert(&digit, ModifiersState::empty(), true).unwrap();
+        key.mods.set(Modifiers::NUM_LOCK, num_lock_shown(&digit));
+        let mut out = Vec::new();
+        meltty_input::encode_key(&key, &term.keyboard_modes(), &mut out);
+        assert_eq!(out, b"1");
+    }
+
+    #[test]
+    fn letters_in_the_other_case_show_caps_lock() {
+        let (upper, lower) = (ch("A"), ch("a"));
+        let caps_a = press(&upper, &lower, KeyCode::KeyA);
+        assert!(caps_lock_shown(&caps_a, ModifiersState::empty()));
+        assert!(caps_lock_shown(&caps_a, ModifiersState::CONTROL));
+        assert!(!caps_lock_shown(&caps_a, ModifiersState::SHIFT));
+        let a = press(&lower, &lower, KeyCode::KeyA);
+        assert!(!caps_lock_shown(&a, ModifiersState::empty()));
+        assert!(caps_lock_shown(&a, ModifiersState::SHIFT));
+        // Not a letter, or a letter AltGr typed.
+        let one = ch("1");
+        assert!(!caps_lock_shown(
+            &press(&one, &one, KeyCode::Digit1),
+            ModifiersState::empty()
+        ));
+        let ogonek = ch("Ą");
+        assert!(!caps_lock_shown(
+            &press(&ogonek, &lower, KeyCode::KeyA),
+            ModifiersState::empty()
+        ));
+        // The kitty keyboard protocol reports the lock: report all keys
+        // (CSI > 8 u) sends Caps Lock a as `CSI 97 ; 65 u`, and ctrl+a with
+        // disambiguate (CSI > 1 u) as `CSI 97 ; 69 u`.
+        let mut caps_a = caps_a;
+        caps_a.text = Some("A");
+        for (setup, mods, want) in [
+            (
+                &b"\x1b[>8u"[..],
+                ModifiersState::empty(),
+                &b"\x1b[97;65u"[..],
+            ),
+            (b"\x1b[>1u", ModifiersState::CONTROL, b"\x1b[97;69u"),
+        ] {
+            let mut term = meltty_term::Terminal::new(
+                meltty_term::TermSize::new(20, 2),
+                meltty_term::TermConfig::default(),
+            );
+            term.advance(setup);
+            let mut key = convert(&caps_a, mods, true).unwrap();
+            key.mods
+                .set(Modifiers::CAPS_LOCK, caps_lock_shown(&caps_a, mods));
+            let mut out = Vec::new();
+            meltty_input::encode_key(&key, &term.keyboard_modes(), &mut out);
+            assert_eq!(out, want);
+        }
     }
 
     /// The bytes a key sends to a terminal that received `setup`.

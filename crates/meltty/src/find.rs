@@ -4,7 +4,8 @@
 //! - Typing (keys, an input method, a paste) edits the query; the search
 //!   is literal and case-smart (case matters only if the query has an
 //!   upper case letter). Alt+R toggles regular expressions, Alt+C cycles
-//!   the case mode (smart, sensitive, insensitive).
+//!   the case mode (smart, sensitive, insensitive); Cmd+Alt+R and
+//!   Cmd+Alt+C do too, for macOS where Option types characters.
 //! - Every change searches again from where the bar was opened (the
 //!   bottom of the view) upwards, so the current match is the nearest
 //!   one above. Enter (and `find_next`) goes to the next match up into
@@ -261,9 +262,16 @@ impl FindBar {
         if key.state == KeyState::Release {
             return FindKey::Swallowed;
         }
+        let raw = raw.bindable();
         let command = raw.intersects(Modifiers::CTRL | Modifiers::SUPER);
         let alt = raw.contains(Modifiers::ALT);
         let shift = raw.contains(Modifiers::SHIFT);
+        // alt+r and alt+c toggle unless Option typed a character with the
+        // key (Option+C is ć on Polish Pro); cmd+alt+r and cmd+alt+c
+        // always do.
+        let toggle = alt
+            && !raw.contains(Modifiers::CTRL)
+            && (raw.contains(Modifiers::SUPER) || !option_typed(key));
         match key.key {
             Key::Named(NamedKey::Escape) => return FindKey::Close,
             Key::Named(NamedKey::Enter) if !command && !alt => {
@@ -292,13 +300,13 @@ impl FindBar {
                 }
                 return FindKey::Edited;
             }
-            Key::Char('r') if alt && !command => {
+            Key::Char('r') if toggle => {
                 self.regex = !self.regex;
                 self.selected = false;
                 self.compile();
                 return FindKey::Edited;
             }
-            Key::Char('c') if alt && !command => {
+            Key::Char('c') if toggle => {
                 self.case = self.case.cycle();
                 self.selected = false;
                 self.compile();
@@ -538,6 +546,21 @@ impl FindBar {
     }
 }
 
+/// Whether Option typed a character with `key`: on macOS, with Option not
+/// acting as Alt, the converted key has no Alt and its text is not the
+/// key's own character (`ć` for Option+C on Polish Pro).
+fn option_typed(key: &KeyEvent) -> bool {
+    let Key::Char(c) = key.key else {
+        return false;
+    };
+    let mut own = [0; 4];
+    !key.mods.contains(Modifiers::ALT)
+        && key
+            .text
+            .as_deref()
+            .is_some_and(|text| !text.eq_ignore_ascii_case(c.encode_utf8(&mut own)))
+}
+
 /// `text` with regex metacharacters escaped, for a literal search.
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -588,6 +611,10 @@ mod tests {
         bar.key(&typed('x'), NONE);
         bar.key(&press(Key::Char('w'), None), Modifiers::CTRL);
         assert_eq!(bar.query(), "foo ");
+        bar.key(&typed('x'), NONE);
+        let caps_ctrl = Modifiers::CTRL | Modifiers::CAPS_LOCK;
+        bar.key(&press(Key::Char('w'), None), caps_ctrl);
+        assert_eq!(bar.query(), "foo ", "Caps Lock does not matter");
         bar.key(&press(Key::Char('u'), None), Modifiers::CTRL);
         assert_eq!(bar.query(), "");
         // Graphemes go whole.
@@ -651,22 +678,39 @@ mod tests {
         let mut bar = FindBar::new("a.c", Point::default());
         assert!(!bar.is_regex());
         assert_eq!(bar.case(), CaseMode::Smart);
-        // Option+R types ® on a Mac: the raw modifiers still say Alt.
-        let r = press(Key::Char('r'), Some("®"));
-        assert_eq!(bar.key(&r, Modifiers::ALT), FindKey::Edited);
+        // Alt+R, where Alt is Alt (Linux, or Option acting as Alt).
+        let alt_r = KeyEvent {
+            mods: Modifiers::ALT,
+            ..press(Key::Char('r'), Some("r"))
+        };
+        assert_eq!(bar.key(&alt_r, Modifiers::ALT), FindKey::Edited);
         assert!(bar.is_regex());
-        assert_eq!(bar.query(), "a.c", "no ® typed");
-        let c = press(Key::Char('c'), Some("ç"));
-        bar.key(&c, Modifiers::ALT);
+        assert_eq!(bar.query(), "a.c", "no r typed");
+        let alt_c = KeyEvent {
+            mods: Modifiers::ALT,
+            ..press(Key::Char('c'), Some("c"))
+        };
+        bar.key(&alt_c, Modifiers::ALT);
         assert_eq!(bar.case(), CaseMode::Sensitive);
-        bar.key(&c, Modifiers::ALT);
+        // Cmd+Alt+C, for Option typing characters on a Mac.
+        let cmd_alt = Modifiers::SUPER | Modifiers::ALT;
+        let cmd_alt_c = KeyEvent {
+            mods: cmd_alt,
+            ..press(Key::Char('c'), Some("c"))
+        };
+        assert_eq!(bar.key(&cmd_alt_c, cmd_alt), FindKey::Edited);
         assert_eq!(bar.case(), CaseMode::Insensitive);
-        bar.key(&c, Modifiers::ALT);
+        bar.key(&cmd_alt_c, cmd_alt);
         assert_eq!(bar.case(), CaseMode::Smart);
-        // Other Option characters are typed.
-        let a = press(Key::Char('a'), Some("ą"));
-        bar.key(&a, Modifiers::ALT);
-        assert_eq!(bar.query(), "a.cą");
+        // Characters Option types are typed: ć (Option+C on Polish Pro),
+        // ® (Option+R on a US Mac), ą.
+        for (key, text) in [('c', "ć"), ('r', "®"), ('a', "ą")] {
+            let option = press(Key::Char(key), Some(text));
+            assert_eq!(bar.key(&option, Modifiers::ALT), FindKey::Edited);
+        }
+        assert_eq!(bar.query(), "a.cć®ą");
+        assert!(bar.is_regex());
+        assert_eq!(bar.case(), CaseMode::Smart);
     }
 
     #[test]

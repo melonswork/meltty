@@ -8,9 +8,12 @@ use arboard::{GetExtLinux, LinuxClipboardKind, SetExtLinux};
 use meltty_config::Config;
 use winit::event::Modifiers;
 use winit::event_loop::EventLoopBuilder;
+use winit::keyboard::ModifiersState;
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::platform::x11::WindowAttributesExtX11;
 use winit::window::{Window, WindowAttributes};
+
+use crate::input::keyboard::{self, RawKey};
 
 /// The application id (Wayland) and WM_CLASS (X11).
 const APP_ID: &str = "meltty";
@@ -35,6 +38,22 @@ pub fn configure_window(_window: &Window, _config: &Config) {}
 /// Alt is always Alt on Linux.
 pub fn alt_is_alt(_config: &Config, _modifiers: &Modifiers) -> bool {
     true
+}
+
+/// Lock states of a key event, as far as the event shows them (winit
+/// reports none): a keypad key that types a character means Num Lock is
+/// on, a letter in the case Shift does not give that Caps Lock is.
+pub fn lock_modifiers(raw: &RawKey<'_>, modifiers: ModifiersState) -> meltty_input::Modifiers {
+    let mut locks = meltty_input::Modifiers::empty();
+    locks.set(
+        meltty_input::Modifiers::NUM_LOCK,
+        keyboard::num_lock_shown(raw),
+    );
+    locks.set(
+        meltty_input::Modifiers::CAPS_LOCK,
+        keyboard::caps_lock_shown(raw, modifiers),
+    );
+    locks
 }
 
 /// Whether a process name is a helper that starts login shells, not a
@@ -63,7 +82,7 @@ pub const OLD_BASH: &[&str] = &[];
 pub fn intercept_quit(_on_quit: Box<dyn Fn() + Send + Sync>) {}
 
 /// The application menu's key equivalents: there is no application menu.
-pub fn sync_menu_keys(_table: &meltty_config::Keybindings) {}
+pub fn sync_menu_keys(_keybindings: &meltty_config::Keybindings) {}
 
 /// The application menu's Secure Keyboard Entry item: there is no
 /// application menu (nor secure keyboard entry).
@@ -170,6 +189,9 @@ pub fn global_hotkeys(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
 pub fn hide_application() -> bool {
     false
 }
+
+/// Other applications are the desktop's business.
+pub fn hide_other_applications() {}
 
 /// Nothing app-wide to unhide.
 pub fn show_application() {}

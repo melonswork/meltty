@@ -326,7 +326,8 @@ To use the integration elsewhere (over ssh, or with `-e`), source
 
 The wheel scrolls the scrollback of the pane under the pointer. Programs
 that turn on mouse reporting (vim, htop, tmux) get clicks, drags, motion
-and the wheel instead; hold Shift to keep the mouse for meltty. Full-screen
+and the wheel instead; hold Shift to keep the mouse for meltty (Shift+wheel
+scrolls up and down, also on macOS, which makes it a sideways scroll). Full-screen
 programs that do not report the mouse (less, man) get the wheel as arrow
 keys (alternate scroll mode). Dragging a divider resizes the panes next to
 it; clicking a pane focuses it.
@@ -353,7 +354,7 @@ Options that only have an effect on macOS.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt (programs get Esc-prefixed keys, as with Alt on Linux) instead of typing special characters. Keep `"none"` for keyboard layouts that type letters with Option, such as Polish Pro. Keybindings see Option either way: the default `alt+left`/`alt+right`/`alt+backspace`/`alt+delete` text navigation and `cmd+alt+arrows` pane focus work with any setting, and an `alt+…` binding of your own takes the key before Option types its character. |
+| `option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt (programs get Esc-prefixed keys, as with Alt on Linux) instead of typing special characters. Keep `"none"` for keyboard layouts that type letters with Option, such as Polish Pro. Keybindings see Option either way: the default `alt+left`/`alt+right`/`alt+backspace`/`alt+delete` text navigation and `cmd+alt+…` bindings work with any setting, and an `alt+…` binding of your own takes the key before Option types its character. Option types nothing with named keys (arrows, Backspace, Delete, Enter, function keys …) or with Ctrl or Cmd held, so there programs get it as Alt too. |
 
 ## `[keybindings]`
 
@@ -428,7 +429,10 @@ table decides, so the result is deterministic):
 2. The character Shift produces, with Shift consumed: Cmd+Shift+= on a US
    layout matches `cmd+plus`.
 3. The key at the same position on the US layout, for non-Latin layouts:
-   Ctrl+Shift+С on a Russian layout matches `ctrl+shift+c`.
+   Ctrl+Shift+С on a Russian layout matches `ctrl+shift+c`. Only keys that
+   type a non-ASCII character, and the number row, match this way, so
+   AZERTY's Cmd+& matches `cmd+1` but its Cmd+A (the US Q key) does not
+   match `cmd+q`.
 
 An explicitly unbound (`"none"`) combo stops the search. Caps Lock and Num
 Lock are ignored. Key releases never trigger bindings. Write shifted
@@ -452,6 +456,7 @@ Terminator's shortcuts.
 | `ctrl+shift+i` | `new_window` | |
 | `ctrl+shift+q` | `close_window` | |
 | `ctrl+shift+x` | `toggle_zoom` | Maximize the pane in its tab |
+| `ctrl+shift+z` | `toggle_zoom` | Terminator's scaled zoom, without scaling the font |
 | `ctrl+shift+c` | `copy` | |
 | `ctrl+shift+v` | `paste` | |
 | `ctrl+shift+f` | `find` | |
@@ -473,6 +478,7 @@ Terminator's shortcuts.
 | `ctrl+0` | `reset_font_size` | |
 | `shift+pageup` | `scroll_page_up` | |
 | `shift+pagedown` | `scroll_page_down` | |
+| `ctrl+shift+r` | `reset_terminal` | |
 | `ctrl+shift+g` | `reset_and_clear` | |
 | `f11` | `toggle_fullscreen` | |
 
@@ -486,7 +492,6 @@ Terminator's shortcuts.
 | `alt+down` | `focus_pane_down` | |
 | `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
 | `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
-| `ctrl+shift+r` | `reset_terminal` | Terminator's reset |
 | `ctrl+shift+a` | `select_all` | |
 | `shift+insert` | `paste_selection` | The primary selection, as in xterm and VTE |
 | `ctrl+shift+k` | `clear_scrollback` | |
@@ -503,7 +508,10 @@ Terminator's shortcuts.
 
 Natural text editing and iTerm2 conventions. Alt+arrows belong to text
 navigation, so pane focus is on Cmd+Alt+arrows. The text editing bindings
-send what shells and readline-style line editors understand.
+send what shells and readline-style line editors understand. The
+application menu's Hide, Hide Others and Quit items show the Cmd combos
+bound to `hide`, `hide_others` and `quit`, and no other keys, so these
+can be rebound and unbound like the rest.
 
 | Keys | Action | |
 | --- | --- | --- |
@@ -567,12 +575,9 @@ send what shells and readline-style line editors understand.
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+m` | `minimize` | |
 | `cmd+,` | `open_config_file` | |
+| `cmd+h` | `hide` | |
+| `cmd+alt+h` | `hide_others` | |
 | `cmd+q` | `quit` | |
-
-The application menu also hides meltty with `cmd+h` and the other apps
-with `cmd+alt+h`. macOS gives menu shortcuts the key before the window, so
-the menu lets go of `cmd+h`, `cmd+alt+h` and `cmd+q` when `[keybindings]`
-binds them to something else or unbinds them (`"none"`).
 
 ### Actions
 
@@ -586,6 +591,8 @@ binds them to something else or unbinds them (`"none"`).
 | `new_window` | Open a new window |
 | `close_window` | Close the current window and all its tabs |
 | `quit` | Quit meltty |
+| `hide` | Hide meltty's windows until it is activated again (macOS) |
+| `hide_others` | Hide the other applications (macOS) |
 | `focus_pane_left` | Focus the pane to the left |
 | `focus_pane_right` | Focus the pane to the right |
 | `focus_pane_up` | Focus the pane above |
@@ -649,10 +656,14 @@ letter. In the bar:
 | typing, pasting, an input method | edit the query; matches in view are highlighted as you type |
 | `enter`, `up` | next match up into the scrollback (`find_next`) |
 | `shift+enter`, `down` | previous match, back down (`find_previous`) |
-| `alt+r` | toggle regular expressions |
-| `alt+c` | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
+| `alt+r`, `cmd+alt+r` | toggle regular expressions |
+| `alt+c`, `cmd+alt+c` | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
 | `backspace`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character, a word, everything |
 | `escape` | close the bar and select the current match |
+
+On macOS, where Option types characters unless `macos.option_as_alt`
+makes it Alt, Option+R and Option+C type their characters (`ć` on Polish
+Pro); use `cmd+alt+r` and `cmd+alt+c` there.
 
 Searches wrap around at both ends. The counter shows which match is
 current, counting from the newest, and how many there are ("3/17").

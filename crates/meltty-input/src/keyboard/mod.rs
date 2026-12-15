@@ -12,8 +12,9 @@
 //!   characters, and no modifier other than Shift (and the lock states) is
 //!   held. Otherwise the key, `shifted` and `base_layout` fields are used.
 //! - `Modifiers::ALT` means a real Alt/Meta key. On macOS, when Option is not
-//!   configured to act as Alt, clear `ALT` before encoding: the character
-//!   Option composed is in `text` and is then sent as is.
+//!   configured to act as Alt and composed the key's character, clear `ALT`
+//!   before encoding: the character Option composed is in `text` and is
+//!   then sent as is.
 //! - Dead-key presses and IME composition must not be encoded; send the
 //!   committed text with [`encode_text`] instead.
 //! - For modifier keys (Shift, Control, …) `mods` is the modifier state

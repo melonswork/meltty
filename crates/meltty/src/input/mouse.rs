@@ -9,7 +9,8 @@
 //! - The wheel: [`Wheel`] turns line and pixel (trackpad) deltas into
 //!   whole lines, and [`wheel_target`] decides whether they are reported to
 //!   the program, become arrow keys (alternate scroll, mode 1007) or
-//!   scroll the scrollback.
+//!   scroll the scrollback ([`vertical_lines`], also for Shift+wheel
+//!   that macOS turned horizontal).
 //! - Buttons and motion are reported with [`meltty_input::encode_mouse`]
 //!   when the program asked ([`reports`]); holding Shift bypasses
 //!   reporting.
@@ -120,6 +121,26 @@ pub fn wheel_target(modes: &MouseModes, alt_screen: bool, shift: bool) -> WheelT
     } else {
         WheelTarget::Scrollback
     }
+}
+
+/// The pane the wheel acts on, and the cell to report it at: the pane
+/// under the pointer, else the focused pane without a cell. Over the tab
+/// bar, a divider or the padding there is no cell to report the wheel
+/// at.
+pub fn wheel_pane(hit: Hit, focused: PaneId) -> (PaneId, Option<CellPos>) {
+    match hit {
+        Hit::Pane(pane, pos) => (pane, Some(pos)),
+        Hit::Divider(_) | Hit::Nothing => (focused, None),
+    }
+}
+
+/// The lines a wheel turn of `dx`, `dy` whole lines scrolls up (into the
+/// scrollback) when it is not reported: `dy`, or with Shift held and no
+/// vertical motion `dx`. macOS turns Shift+wheel into horizontal
+/// scrolling, and Shift is how the wheel reaches the scrollback over a
+/// program that takes the mouse.
+pub fn vertical_lines(dx: i32, dy: i32, shift: bool) -> i32 {
+    if shift && dy == 0 { dx } else { dy }
 }
 
 /// Turns wheel and trackpad deltas into whole lines, keeping the
@@ -335,6 +356,37 @@ mod tests {
             ..off
         };
         assert_eq!(wheel_target(&no_1007, true, false), WheelTarget::Scrollback);
+    }
+
+    #[test]
+    fn the_wheel_off_the_panes_has_no_cell() {
+        let (focused, other) = (PaneId::next(), PaneId::next());
+        let cell = CellPos {
+            col: 4,
+            row: 2,
+            ..CellPos::default()
+        };
+        assert_eq!(
+            wheel_pane(Hit::Pane(other, cell), focused),
+            (other, Some(cell))
+        );
+        assert_eq!(wheel_pane(Hit::Nothing, focused), (focused, None));
+        assert_eq!(
+            wheel_pane(Hit::Divider(Axis::Horizontal), focused),
+            (focused, None)
+        );
+    }
+
+    #[test]
+    fn shift_wheel_turned_horizontal_scrolls_vertically() {
+        assert_eq!(vertical_lines(0, 3, false), 3);
+        assert_eq!(vertical_lines(0, -3, true), -3);
+        // macOS: Shift+wheel up arrives as a turn to the left.
+        assert_eq!(vertical_lines(3, 0, true), 3);
+        assert_eq!(vertical_lines(-2, 0, true), -2);
+        // A horizontal scroll without Shift does not scroll the lines.
+        assert_eq!(vertical_lines(3, 0, false), 0);
+        assert_eq!(vertical_lines(5, 1, true), 1);
     }
 
     #[test]

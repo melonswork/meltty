@@ -194,6 +194,22 @@ pub struct KeyEvent {
     pub state: KeyState,
 }
 
+impl KeyEvent {
+    /// The US-layout key that keybindings may match instead of the key
+    /// itself: only for keys that type a non-ASCII character (`ctrl+с` on
+    /// a Cyrillic layout matches `ctrl+c`, `cmd+é` on AZERTY `cmd+2`) and
+    /// for the number row (AZERTY's `&` matches `cmd+1`). Other ASCII keys
+    /// stand for themselves: AZERTY's A key, at US Q, does not match
+    /// `cmd+q`.
+    pub fn binding_base_layout(&self) -> Option<char> {
+        let base = self.base_layout?;
+        match self.key {
+            Key::Char(c) if c.is_ascii() && !base.is_ascii_digit() => None,
+            _ => Some(base),
+        }
+    }
+}
+
 impl Default for Key {
     fn default() -> Self {
         Key::Named(NamedKey::Escape)
@@ -227,7 +243,8 @@ impl KeyCombo {
     /// Matches, in order: the unshifted key with exactly these modifiers;
     /// the shifted character with Shift consumed (so `cmd+plus` matches
     /// cmd+shift+= on a US layout); and the US-layout key at the same
-    /// physical position (so bindings work on non-Latin layouts).
+    /// physical position (so bindings work on non-Latin layouts; see
+    /// [`KeyEvent::binding_base_layout`]).
     /// Release events never match.
     pub fn matches(&self, ev: &KeyEvent) -> bool {
         if ev.state == KeyState::Release {
@@ -249,7 +266,7 @@ impl KeyCombo {
         {
             return true;
         }
-        if let (Key::Char(want), Some(base)) = (self.key, ev.base_layout)
+        if let (Key::Char(want), Some(base)) = (self.key, ev.binding_base_layout())
             && mods == self.mods
             && lowercase(base) == want
         {
@@ -562,6 +579,25 @@ mod tests {
         let mut ev = press(Key::Char('с'), Modifiers::CTRL | Modifiers::SHIFT);
         ev.base_layout = Some('c');
         assert!(combo("ctrl+shift+c").matches(&ev));
+    }
+
+    #[test]
+    fn ascii_keys_do_not_match_their_base_layout_key() {
+        // The A key of AZERTY is at the US Q.
+        let mut ev = press(Key::Char('a'), Modifiers::SUPER);
+        ev.base_layout = Some('q');
+        assert!(!combo("cmd+q").matches(&ev));
+        assert!(combo("cmd+a").matches(&ev));
+        // Dvorak's ' key, also at the US Q.
+        ev.key = Key::Char('\'');
+        assert!(!combo("cmd+q").matches(&ev));
+        // The number row of AZERTY types & and é without Shift.
+        ev.key = Key::Char('&');
+        ev.base_layout = Some('1');
+        assert!(combo("cmd+1").matches(&ev));
+        ev.key = Key::Char('é');
+        ev.base_layout = Some('2');
+        assert!(combo("cmd+2").matches(&ev));
     }
 
     #[test]

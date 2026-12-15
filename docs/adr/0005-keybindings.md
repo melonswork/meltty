@@ -16,6 +16,7 @@ rebound or removed (`"none"`). Defaults:
 | ctrl+shift+i | new window |
 | ctrl+shift+q | close window |
 | ctrl+shift+x | toggle zoom (maximize pane) |
+| ctrl+shift+z | toggle zoom (Terminator's scaled zoom, the font keeps its size) |
 | ctrl+shift+c / ctrl+shift+v | copy / paste |
 | ctrl+shift+f | find |
 | ctrl+shift+arrows | resize pane |
@@ -24,6 +25,7 @@ rebound or removed (`"none"`). Defaults:
 | ctrl+shift+pagedown / ctrl+shift+pageup | move tab right / left |
 | ctrl+plus or ctrl+= / ctrl+minus / ctrl+0 | font size up / down / reset |
 | shift+pageup / shift+pagedown | scroll a page |
+| ctrl+shift+r | reset |
 | ctrl+shift+g | reset and clear |
 | f11 | fullscreen |
 
@@ -34,7 +36,6 @@ rebound or removed (`"none"`). Defaults:
 | alt+arrows | focus pane in that direction (Terminator) |
 | super+t | toggle broadcast input to all panes in tab (Terminator's group all in tab) |
 | ctrl+alt+a | name the tab (Terminator's edit tab title) |
-| ctrl+shift+r | reset (Terminator) |
 | ctrl+shift+a | select all (GNOME Terminal) |
 | shift+insert | paste the primary selection (xterm, VTE) |
 | ctrl+shift+k | clear scrollback |
@@ -87,14 +88,18 @@ cmd+alt+arrows (iTerm2).
 | cmd+ctrl+f | fullscreen |
 | cmd+m | minimize the window |
 | cmd+, | open config file |
+| cmd+h / cmd+alt+h | hide meltty / hide the other apps |
 | cmd+q | quit |
 
-cmd+h and cmd+alt+h (hide meltty, hide others) come from the application
-menu. The menu sees keys before the window, so it gives up any of its
-key equivalents that the keybinding table binds differently or unbinds.
+The application menu's Hide, Hide Others and Quit items take their key
+equivalents from the Cmd combos bound to hide, hide_others and quit. The
+menu sees keys before the window, so it must not keep a combo that the
+keybinding table binds differently or unbinds.
 
 `macos.option_as_alt` defaults to `"none"` so Option keeps producing
 characters (important for layouts such as Polish Pro that type letters with
-Option); the arrow/backspace bindings above work regardless, because
-keybindings are matched on the modifiers held (Option included) and only
-the key sent to the program loses Alt.
+Option); the arrow/backspace and `cmd+alt+…` bindings above work regardless,
+because keybindings are matched on the modifiers held (Option included).
+Option composes nothing with named keys or with Cmd or Ctrl held, so the
+program gets Alt there too; only the keys Option types a character with
+lose it.

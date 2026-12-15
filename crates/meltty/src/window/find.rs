@@ -124,8 +124,8 @@ impl TermWindow {
     /// A key while the search bar has the keyboard.
     pub(super) fn find_key(&mut self, stroke: &Keystroke, shared: &mut Shared) -> OverlayKey {
         let key = &stroke.key;
-        // Option still counts as Alt for the toggles when it types
-        // characters on macOS.
+        // With Option held even when it types characters on macOS (the
+        // bar tells the two apart for its toggles).
         let raw = self.mouse_mods() | key.mods;
         let Some(find) = &mut self.overlays.find else {
             return OverlayKey::Pass;

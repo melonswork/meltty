@@ -43,7 +43,7 @@ global-hotkey = "0.11.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # objc2 crates at the versions arboard already uses: the Dock tile's progress
-# bar, notifications, the bell and the application menu.
+# bar, notifications, the bell, the application menu and Caps Lock.
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
@@ -75,6 +75,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSColor",
     "NSControl",
     "NSDockTile",
+    "NSEvent",
     "NSGraphics",
     "NSImage",
     "NSImageView",

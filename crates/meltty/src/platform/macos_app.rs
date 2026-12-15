@@ -4,12 +4,13 @@
 use std::sync::OnceLock;
 
 use meltty_config::{Action, Keybindings};
-use meltty_input::KeyCombo;
+use meltty_input::{Key, KeyCombo, Modifiers};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSBeep, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem,
+    NSApplication, NSBeep, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags,
+    NSMenu, NSMenuItem,
 };
 use objc2_foundation::NSString;
 
@@ -163,68 +164,13 @@ pub fn check_secure_input_item(on: bool) {
     }
 }
 
-/// The items of winit's application menu that have a key equivalent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MenuKey {
-    /// Hide meltty: cmd+h.
-    Hide,
-    /// Hide Others: cmd+alt+h.
-    HideOthers,
-    /// Quit meltty: cmd+q.
-    Quit,
-}
-
-impl MenuKey {
-    /// The item an action selector belongs to.
-    fn of(action: Sel) -> Option<MenuKey> {
-        if action == sel!(hide:) {
-            Some(MenuKey::Hide)
-        } else if action == sel!(hideOtherApplications:) {
-            Some(MenuKey::HideOthers)
-        } else if action == sel!(terminate:) || action == sel!(melttyQuit:) {
-            Some(MenuKey::Quit)
-        } else {
-            None
-        }
-    }
-
-    /// The key equivalent winit gives the item (its modifiers stay set).
-    fn key(self) -> &'static str {
-        match self {
-            MenuKey::Hide | MenuKey::HideOthers => "h",
-            MenuKey::Quit => "q",
-        }
-    }
-
-    /// The combo the key equivalent is.
-    fn combo(self) -> KeyCombo {
-        let combo = match self {
-            MenuKey::Hide => "cmd+h",
-            MenuKey::HideOthers => "cmd+alt+h",
-            MenuKey::Quit => "cmd+q",
-        };
-        // Invariant: the literals above parse.
-        combo.parse().expect("menu key combo parses")
-    }
-
-    /// Whether the item keeps its key equivalent with `table`: AppKit
-    /// gives key equivalents to the menu before the window sees the key,
-    /// so the item lets go of a combo the table binds to something else
-    /// or unbinds (`"none"`).
-    fn kept(self, table: &Keybindings) -> bool {
-        let combo = self.combo();
-        match table.get(&combo) {
-            Some(binding) => self == MenuKey::Quit && binding.action == Action::Quit,
-            None => !table.is_unbound(&combo),
-        }
-    }
-}
-
-/// Give the application menu's key equivalents (cmd+h, cmd+alt+h,
-/// cmd+q) to the keybinding table where it binds or unbinds them, and
-/// back where it does not. Call on the main thread once the menu exists
-/// and whenever the keybindings change.
-pub fn sync_menu_keys(table: &Keybindings) {
+/// Give the application menu's Hide, Hide Others and Quit items the key
+/// equivalents of their actions in `keybindings`, or none when the action
+/// has no Command combo. AppKit offers a key to the menu before the window
+/// sees it, so winit's fixed cmd+h, cmd+alt+h and cmd+q would win over
+/// any rebinding or `"none"`. Call on the main thread after
+/// [`intercept_quit`] and whenever the keybindings change.
+pub fn sync_menu_keys(keybindings: &Keybindings) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -236,17 +182,56 @@ pub fn sync_menu_keys(table: &Keybindings) {
             continue;
         };
         for item in submenu.itemArray().iter() {
-            let Some(key) = item.action().and_then(MenuKey::of) else {
+            let Some(action) = item.action().and_then(menu_action) else {
                 continue;
             };
-            let kept = key.kept(table);
-            if !kept {
-                log::debug!("menu: {} left to the keybindings", key.combo());
-            }
-            let equivalent = if kept { key.key() } else { "" };
-            item.setKeyEquivalent(&NSString::from_str(equivalent));
+            let (key, mask) = keybindings
+                .combos_for(&action)
+                .find_map(key_equivalent)
+                .unwrap_or_else(|| (String::new(), NSEventModifierFlags::empty()));
+            log::debug!("menu item {action}: key equivalent {key:?} {mask:?}");
+            item.setKeyEquivalent(&NSString::from_str(&key));
+            item.setKeyEquivalentModifierMask(mask);
         }
     }
+}
+
+/// The action of a menu item winit's application menu has.
+fn menu_action(selector: Sel) -> Option<Action> {
+    if selector == sel!(melttyQuit:) || selector == sel!(terminate:) {
+        Some(Action::Quit)
+    } else if selector == sel!(hide:) {
+        Some(Action::Hide)
+    } else if selector == sel!(hideOtherApplications:) {
+        Some(Action::HideOthers)
+    } else {
+        None
+    }
+}
+
+/// A combo as a menu key equivalent: a character with Command and any of
+/// Shift, Option and Control.
+fn key_equivalent(combo: KeyCombo) -> Option<(String, NSEventModifierFlags)> {
+    let Key::Char(c) = combo.key else {
+        return None;
+    };
+    if c.is_control()
+        || !combo.mods.contains(Modifiers::SUPER)
+        || combo.mods.intersects(Modifiers::HYPER | Modifiers::META)
+    {
+        return None;
+    }
+    let mut mask = NSEventModifierFlags::Command;
+    for (ours, theirs) in [
+        (Modifiers::SHIFT, NSEventModifierFlags::Shift),
+        (Modifiers::ALT, NSEventModifierFlags::Option),
+        (Modifiers::CTRL, NSEventModifierFlags::Control),
+    ] {
+        if combo.mods.contains(ours) {
+            mask |= theirs;
+        }
+    }
+    Some((c.to_string(), mask))
 }
 
 /// Play the system alert sound.
@@ -269,6 +254,14 @@ pub fn hide_application() -> bool {
     true
 }
 
+/// Hide the other applications (cmd+alt+h).
+pub fn hide_other_applications() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    NSApplication::sharedApplication(mtm).hideOtherApplications(None);
+}
+
 /// Unhide the app and make it the active one.
 pub fn show_application() {
     let Some(mtm) = MainThreadMarker::new() else {
@@ -286,41 +279,48 @@ mod tests {
 
     use super::*;
 
-    fn combo(s: &str) -> KeyCombo {
-        s.parse().unwrap()
+    fn menu_key(
+        keybindings: &Keybindings,
+        action: &Action,
+    ) -> Option<(String, NSEventModifierFlags)> {
+        keybindings.combos_for(action).find_map(key_equivalent)
     }
 
     #[test]
-    fn menu_keys_stay_with_the_defaults() {
-        let table = Keybindings::defaults(Platform::MacOs);
-        for key in [MenuKey::Hide, MenuKey::HideOthers, MenuKey::Quit] {
-            assert!(key.kept(&table), "{key:?}");
-        }
-        // Without inherited defaults the menu still hides and quits.
-        assert!(MenuKey::Quit.kept(&Keybindings::empty()));
-    }
-
-    #[test]
-    fn menu_keys_yield_to_bindings_and_unbindings() {
+    fn menu_items_take_their_keys_from_the_keybindings() {
         let mut table = Keybindings::defaults(Platform::MacOs);
-        table.bind(combo("cmd+h"), Action::SplitRight);
-        table.unbind(combo("cmd+q"));
-        table.bind(combo("cmd+alt+h"), Action::Quit);
-        assert!(!MenuKey::Hide.kept(&table));
-        assert!(!MenuKey::Quit.kept(&table));
-        assert!(!MenuKey::HideOthers.kept(&table));
+        let cmd = NSEventModifierFlags::Command;
+        assert_eq!(menu_key(&table, &Action::Quit), Some(("q".into(), cmd)));
+        assert_eq!(menu_key(&table, &Action::Hide), Some(("h".into(), cmd)));
+        assert_eq!(
+            menu_key(&table, &Action::HideOthers),
+            Some(("h".into(), cmd | NSEventModifierFlags::Option))
+        );
+        // Unbound: the menu leaves cmd+q to the keybinding table.
+        table.unbind("cmd+q".parse().unwrap());
+        assert_eq!(menu_key(&table, &Action::Quit), None);
+        // Rebound.
+        table.bind("cmd+shift+q".parse().unwrap(), Action::Quit);
+        assert_eq!(
+            menu_key(&table, &Action::Quit),
+            Some(("q".into(), cmd | NSEventModifierFlags::Shift))
+        );
+        // Only Command combos of character keys make key equivalents.
+        table.bind("ctrl+h".parse().unwrap(), Action::Hide);
+        table.bind("cmd+f1".parse().unwrap(), Action::Hide);
+        table.unbind("cmd+h".parse().unwrap());
+        assert_eq!(menu_key(&table, &Action::Hide), None);
     }
 
     #[test]
-    fn menu_keys_are_known_by_their_selectors() {
-        assert_eq!(MenuKey::of(sel!(hide:)), Some(MenuKey::Hide));
+    fn menu_actions_by_selector() {
+        assert_eq!(menu_action(sel!(terminate:)), Some(Action::Quit));
+        assert_eq!(menu_action(sel!(melttyQuit:)), Some(Action::Quit));
+        assert_eq!(menu_action(sel!(hide:)), Some(Action::Hide));
         assert_eq!(
-            MenuKey::of(sel!(hideOtherApplications:)),
-            Some(MenuKey::HideOthers)
+            menu_action(sel!(hideOtherApplications:)),
+            Some(Action::HideOthers)
         );
-        assert_eq!(MenuKey::of(sel!(terminate:)), Some(MenuKey::Quit));
-        assert_eq!(MenuKey::of(sel!(melttyQuit:)), Some(MenuKey::Quit));
-        assert_eq!(MenuKey::of(sel!(unhideAllApplications:)), None);
-        assert_eq!(MenuKey::Quit.combo(), combo("cmd+q"));
+        assert_eq!(menu_action(sel!(unhideAllApplications:)), None);
     }
 }

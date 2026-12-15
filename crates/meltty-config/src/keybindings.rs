@@ -77,7 +77,9 @@ impl Keybindings {
     ///    (`cmd+shift+=` for Command-Shift-= on a US layout);
     /// 2. the shifted character with Shift consumed (`cmd+plus`);
     /// 3. the US-layout key at the same physical position (`ctrl+shift+c`
-    ///    pressed on a Cyrillic layout).
+    ///    pressed on a Cyrillic layout), for keys that type a non-ASCII
+    ///    character and the number row only
+    ///    ([`KeyEvent::binding_base_layout`]).
     ///
     /// Each candidate is confirmed with [`KeyCombo::matches`]. An unbound
     /// (`"none"`) combo stops the search and yields `None`. Release events
@@ -95,7 +97,9 @@ impl Keybindings {
             }),
             _ => None,
         };
-        let base = ev.base_layout.map(|c| KeyCombo::new(Key::Char(c), mods));
+        let base = ev
+            .binding_base_layout()
+            .map(|c| KeyCombo::new(Key::Char(c), mods));
         for candidate in [exact, shifted, base].into_iter().flatten() {
             if let Some(slot) = self.map.get(&candidate)
                 && candidate.matches(ev)
@@ -214,6 +218,7 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
         ("ctrl+shift+i", NewWindow),
         ("ctrl+shift+q", CloseWindow),
         ("ctrl+shift+x", ToggleZoom),
+        ("ctrl+shift+z", ToggleZoom),
         ("ctrl+shift+c", Copy),
         ("ctrl+shift+v", Paste),
         ("ctrl+shift+f", Find),
@@ -235,6 +240,7 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
         ("ctrl+0", ResetFontSize),
         ("shift+pageup", ScrollPageUp),
         ("shift+pagedown", ScrollPageDown),
+        ("ctrl+shift+r", ResetTerminal),
         ("ctrl+shift+g", ResetAndClear),
         ("f11", ToggleFullscreen),
     ])
@@ -251,7 +257,6 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+down", FocusPaneDown),
         ("super+t", ToggleBroadcastInput),
         ("ctrl+alt+a", RenameTab),
-        ("ctrl+shift+r", ResetTerminal),
         ("ctrl+shift+a", SelectAll),
         ("shift+insert", PasteSelection),
         ("ctrl+shift+k", ClearScrollback),
@@ -331,6 +336,8 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+ctrl+f", ToggleFullscreen),
         ("cmd+m", Minimize),
         ("cmd+,", OpenConfigFile),
+        ("cmd+h", Hide),
+        ("cmd+alt+h", HideOthers),
         ("cmd+q", Quit),
     ])
 }
@@ -395,6 +402,7 @@ mod tests {
             ("ctrl+shift+i", NewWindow),
             ("ctrl+shift+q", CloseWindow),
             ("ctrl+shift+x", ToggleZoom),
+            ("ctrl+shift+z", ToggleZoom),
             ("ctrl+shift+c", Copy),
             ("ctrl+shift+v", Paste),
             ("ctrl+shift+f", Find),
@@ -416,6 +424,7 @@ mod tests {
             ("ctrl+0", ResetFontSize),
             ("shift+pageup", ScrollPageUp),
             ("shift+pagedown", ScrollPageDown),
+            ("ctrl+shift+r", ResetTerminal),
             ("ctrl+shift+g", ResetAndClear),
             ("f11", ToggleFullscreen),
             ("alt+left", FocusPaneLeft),
@@ -439,7 +448,7 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 48);
+        assert_eq!(t.len(), 49);
         // The only Super-key binding on Linux is Terminator's.
         let super_combos: Vec<_> = t
             .iter()
@@ -472,6 +481,8 @@ mod tests {
                         | Action::FindPrevious
                         | Action::OpenConfigFile
                         | Action::Minimize
+                        | Action::Hide
+                        | Action::HideOthers
                         | Action::Quit
                 )
             })
@@ -538,6 +549,8 @@ mod tests {
             ("cmd+ctrl+f", ToggleFullscreen),
             ("cmd+m", Minimize),
             ("cmd+,", OpenConfigFile),
+            ("cmd+h", Hide),
+            ("cmd+alt+h", HideOthers),
             ("cmd+q", Quit),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
@@ -550,7 +563,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 30 + 61);
+        assert_eq!(t.len(), 32 + 63);
     }
 
     #[test]
@@ -639,6 +652,35 @@ mod tests {
         e.shifted = Some('С');
         e.base_layout = Some('c');
         assert_eq!(action(&t, &e), Some(Action::Copy));
+    }
+
+    #[test]
+    fn lookup_base_layout_only_for_keys_that_cannot_stand_for_themselves() {
+        // AZERTY: A is at the US Q, Z at the US W. They match as
+        // themselves (cmd+a selects all), never as cmd+q or cmd+w.
+        let mac = Keybindings::defaults(Platform::MacOs);
+        let mut e = ch('a', CMD);
+        e.base_layout = Some('q');
+        assert_eq!(action(&mac, &e), Some(Action::SelectAll));
+        let mut e = ch('z', CMD);
+        e.base_layout = Some('w');
+        assert_eq!(action(&mac, &e), None);
+        let linux = Keybindings::defaults(Platform::Linux);
+        let mut e = ch('a', CTRL | SHIFT);
+        e.shifted = Some('A');
+        e.base_layout = Some('q');
+        assert_eq!(action(&linux, &e), Some(Action::SelectAll));
+        // Dvorak: J is at the US C.
+        let mut e = ch('j', CMD);
+        e.base_layout = Some('c');
+        assert_eq!(action(&mac, &e), None);
+        // The AZERTY number row still goes to the tabs.
+        let mut e = ch('&', CMD);
+        e.base_layout = Some('1');
+        assert_eq!(action(&mac, &e), Some(Action::GotoTab(1)));
+        let mut e = ch('é', CMD);
+        e.base_layout = Some('2');
+        assert_eq!(action(&mac, &e), Some(Action::GotoTab(2)));
     }
 
     #[test]
