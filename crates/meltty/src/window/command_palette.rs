@@ -85,6 +85,9 @@ impl TermWindow {
             tabs: self.mux.len(),
             active_tab: self.mux.active(),
             can_undo_close: !self.closed.is_empty(),
+            has_selection: self
+                .focused_pane()
+                .is_some_and(|p| p.term().lock().selection_range().is_some()),
             font_size: self.fonts.system().size(),
             configured_font_size: super::font_size(config.font.size),
             font_sizes: (MIN_FONT_SIZE, MAX_FONT_SIZE),

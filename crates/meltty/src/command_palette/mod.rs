@@ -159,6 +159,8 @@ pub struct Situation {
     pub active_tab: usize,
     /// A pane or tab closed recently can come back (`undo_close`).
     pub can_undo_close: bool,
+    /// The focused pane has a selection to copy.
+    pub has_selection: bool,
     /// The window's font size, points.
     pub font_size: f32,
     /// The configured font size, points.
@@ -171,9 +173,9 @@ pub struct Situation {
 }
 
 /// Whether `action` could do anything in `s`: false for moving between
-/// panes or tabs when there is one, undo close with nothing closed, font
-/// sizes already reached, the palette itself and what the platform does
-/// not have.
+/// panes or tabs when there is one, undo close with nothing closed, copy
+/// with nothing selected, font sizes already reached, the palette itself
+/// and what the platform does not have.
 pub fn is_useful(action: &Action, s: &Situation) -> bool {
     use Action as A;
     let panes = s.panes > 1;
@@ -198,6 +200,7 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         A::MoveTabRight => tabs && s.active_tab + 1 < s.tabs,
         A::GotoTab(n) => tabs && usize::from(*n) != s.active_tab + 1,
         A::UndoClose => s.can_undo_close,
+        A::Copy => s.has_selection,
         A::IncreaseFontSize => s.font_size < s.font_sizes.1 - 0.01,
         A::DecreaseFontSize => s.font_size > s.font_sizes.0 + 0.01,
         A::ResetFontSize => !near(s.font_size, s.configured_font_size),
@@ -887,6 +890,7 @@ mod tests {
             tabs: 1,
             active_tab: 0,
             can_undo_close: false,
+            has_selection: false,
             font_size: 13.0,
             configured_font_size: 13.0,
             font_sizes: (4.0, 200.0),
@@ -904,6 +908,7 @@ mod tests {
             Action::MoveTabLeft,
             Action::GotoTab(1),
             Action::UndoClose,
+            Action::Copy,
             Action::ResetFontSize,
             Action::PasteSelection,
             Action::CommandPalette,
@@ -921,12 +926,14 @@ mod tests {
         ] {
             assert!(useful(action.clone(), &alone), "{action}");
         }
-        // Two panes in the second of three tabs, zoomed in, a pane closed.
+        // Two panes in the second of three tabs, zoomed in, a pane closed,
+        // text selected.
         let busy = Situation {
             panes: 2,
             tabs: 3,
             active_tab: 1,
             can_undo_close: true,
+            has_selection: true,
             font_size: 15.0,
             ..alone
         };
@@ -938,6 +945,7 @@ mod tests {
             Action::MoveTabRight,
             Action::GotoTab(3),
             Action::UndoClose,
+            Action::Copy,
             Action::ResetFontSize,
         ] {
             assert!(useful(action.clone(), &busy), "{action}");
