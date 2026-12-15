@@ -50,6 +50,9 @@ pub struct Grid {
     cols: usize,
     rows: usize,
     max_history: usize,
+    /// Most history lines kept now: `max_history`, or more after a reflow
+    /// to a narrower width (see `resize.rs`).
+    history_limit: usize,
     /// Lines dropped from the top of history so far.
     dropped: u64,
     /// How many lines the viewport is scrolled up into history.
@@ -72,6 +75,7 @@ impl Grid {
             cols,
             rows,
             max_history,
+            history_limit: max_history,
             dropped: 0,
             display_offset: 0,
             generation: 0,
@@ -94,9 +98,17 @@ impl Grid {
         self.lines.len() - self.rows
     }
 
-    /// Maximum number of history lines.
+    /// Maximum number of history lines (the configured scrollback).
     pub fn max_history(&self) -> usize {
         self.max_history
+    }
+
+    /// Most history lines kept now: [`max_history`](Grid::max_history),
+    /// or more after a narrower width rewrapped the history into more
+    /// rows, which are all kept (until the width grows again, the history
+    /// is cleared or the limit changes).
+    pub fn history_limit(&self) -> usize {
+        self.history_limit
     }
 
     /// Number of lines dropped from the top of history so far (scrolled
@@ -246,7 +258,7 @@ impl Grid {
             // Rows below the region stay at the end of the buffer.
             let below = self.rows - 1 - bottom;
             for _ in 0..n {
-                let mut row = if self.history_len() >= self.max_history {
+                let mut row = if self.history_len() >= self.history_limit {
                     // At capacity (or no history at all): recycle the
                     // oldest line, which is the top screen row when there
                     // is no history.
@@ -376,17 +388,28 @@ impl Grid {
         self.lines.drain(..n);
         self.dropped += n as u64;
         self.display_offset = 0;
+        self.history_limit = self.max_history;
     }
 
     /// Change the history limit, dropping the oldest lines if needed.
+    /// The same limit again changes nothing (a reflow may have kept more).
     pub(crate) fn set_max_history(&mut self, max_history: usize) {
+        if max_history == self.max_history {
+            return;
+        }
         self.max_history = max_history;
+        self.history_limit = max_history;
         self.trim_history();
     }
 
     /// Drop the oldest history lines beyond the limit.
     pub(crate) fn trim_history(&mut self) {
-        let excess = self.history_len().saturating_sub(self.max_history);
+        self.trim_history_to(self.history_limit);
+    }
+
+    /// Drop the oldest history lines beyond `keep`.
+    fn trim_history_to(&mut self, keep: usize) {
+        let excess = self.history_len().saturating_sub(keep);
         if excess > 0 {
             self.lines.drain(..excess);
             self.dropped += excess as u64;

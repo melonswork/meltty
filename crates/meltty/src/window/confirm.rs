@@ -34,6 +34,16 @@ pub(super) struct Question {
     input: Option<String>,
 }
 
+impl Question {
+    /// Whether the question no longer applies: its pane (which `exists`
+    /// or not) is not the `focused` one. Its yes would act on whatever
+    /// has the focus now (closing the focused pane or tab), not on what
+    /// it asked about.
+    fn is_stale(&self, focused: PaneId, exists: bool) -> bool {
+        !exists || self.pane != focused
+    }
+}
+
 /// What answering yes does.
 #[derive(Debug)]
 enum OnYes {
@@ -311,6 +321,7 @@ impl TermWindow {
         if let Some(old) = self.clear_question() {
             self.dismiss(old);
         }
+        self.hide_notice();
         let Some(target) = self.panes.get_mut(&pane) else {
             return;
         };
@@ -404,13 +415,14 @@ impl TermWindow {
     }
 
     /// A question belongs to the pane that had the focus: when that
-    /// changes (a click) or the pane is gone, the question is dropped.
+    /// changes (a click, the pane's program exiting) or the pane is gone,
+    /// the question is dropped.
     pub(super) fn drop_stale_question(&mut self) {
         let Some(question) = &self.question else {
             return;
         };
-        let gone = !self.panes.contains_key(&question.pane);
-        if (gone || question.pane != self.mux.focused_pane())
+        let exists = self.panes.contains_key(&question.pane);
+        if question.is_stale(self.mux.focused_pane(), exists)
             && let Some(question) = self.clear_question()
         {
             self.dismiss(question);
@@ -511,6 +523,20 @@ mod tests {
             paste_question("a\x1b[31m", PasteDanger::ControlCharacter)
                 .starts_with("Paste text with control characters?")
         );
+    }
+
+    #[test]
+    fn questions_go_stale_with_their_pane() {
+        let (a, b) = (PaneId::next(), PaneId::next());
+        let question = Question {
+            pane: a,
+            on_yes: OnYes::Layout(LayoutCommand::ClosePane),
+            input: None,
+        };
+        assert!(!question.is_stale(a, true));
+        // Its pane exited: another pane got the focus.
+        assert!(question.is_stale(b, true));
+        assert!(question.is_stale(a, false));
     }
 
     #[test]

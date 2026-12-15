@@ -624,3 +624,48 @@ fn reset_drops_an_unfinished_transfer() {
     let (mut t, _) = feed(20, 10, input.as_bytes());
     assert!(draws(&mut t).is_empty());
 }
+
+// ----- decoding outside the parse ----------------------------------------------------
+
+#[test]
+fn advance_until_image_stops_after_the_file() {
+    for (name, input) in [
+        ("legacy", imgcat_legacy("cat.png", &png(35, 50), "")),
+        ("multipart", imgcat("cat.png", &png(35, 50), "")),
+        ("wezterm", wezterm_imgcat(&png(35, 50), "")),
+    ] {
+        let mut t = new_term(20, 10);
+        let (parsed, job) = t.advance_until_image(&input);
+        let job = job.unwrap_or_else(|| panic!("{name}: stopped for the image"));
+        // Right after the sequence; nothing shown yet.
+        let rest = &input[parsed..];
+        assert!(rest.is_empty() || rest == b"\r\n", "{name}: {rest:?}");
+        assert!(draws(&mut t).is_empty(), "{name}");
+        assert_eq!(cursor(&t), (0, 0), "{name}");
+
+        let decoded = job.decode(|room| t.make_image_room(room));
+        t.finish_image(decoded);
+        let d = draws(&mut t);
+        assert_eq!(d.len(), 1, "{name}");
+        assert_eq!(d[0].dst, rect(0.0, 0.0, 35.0, 50.0), "{name}");
+        // The cursor is right of the image's last row before the rest is
+        // parsed.
+        assert_eq!(cursor(&t), (4, 2), "{name}");
+        let (parsed, job) = t.advance_until_image(rest);
+        assert_eq!(parsed, rest.len(), "{name}");
+        assert!(job.is_none(), "{name}");
+        check_invariants(&t);
+    }
+}
+
+#[test]
+fn a_file_that_does_not_decode_is_dropped_when_finished() {
+    let mut t = new_term(20, 10);
+    let (_, job) = t.advance_until_image(&imgcat_legacy("junk", b"not an image", ""));
+    let decoded = job
+        .expect("stopped for the file")
+        .decode(|room| t.make_image_room(room));
+    t.finish_image(decoded);
+    assert!(draws(&mut t).is_empty());
+    assert_eq!(cursor(&t), (0, 0));
+}

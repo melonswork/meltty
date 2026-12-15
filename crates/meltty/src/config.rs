@@ -3,7 +3,9 @@
 //!
 //! The file never stops meltty from starting: read and syntax errors fall
 //! back to the defaults, invalid values to their defaults, and every
-//! problem is logged with its location. On a live reload a broken file
+//! problem is logged with its location. The window shows the first one
+//! too ([`problems_notice`], [`error_notice`]): started from the Dock or
+//! a desktop file, nobody sees the log. On a live reload a broken file
 //! keeps the configuration in effect (see `app.rs`); [`Changes`] says what
 //! the windows must re-apply.
 
@@ -11,7 +13,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use meltty_config::schema::CursorStyle as ConfigCursorStyle;
-use meltty_config::{Config, LoadedConfig, Platform, Severity};
+use meltty_config::{Config, ConfigError, LoadedConfig, Platform, Severity};
 use meltty_font::{FeatureSetting, FontSpec};
 use meltty_pty::Program;
 use meltty_term::{CursorShape, CursorStyle, Palette, TermConfig};
@@ -29,37 +31,76 @@ pub struct Settings {
 /// Load the configuration from `--config PATH` or the default location,
 /// logging every problem.
 pub fn load(explicit: Option<&Path>) -> Settings {
-    load_from(meltty_config::config_path(explicit))
+    load_from(meltty_config::config_path(explicit)).0
 }
 
 /// Load the configuration from `path` (`None`: no home directory),
-/// logging every problem.
-pub fn load_from(path: Option<PathBuf>) -> Settings {
-    let config = match &path {
+/// logging every problem. Also returns what the window shows about them.
+pub fn load_from(path: Option<PathBuf>) -> (Settings, Option<String>) {
+    let (config, notice) = match &path {
         Some(path) => load_file(path),
         None => {
             log::warn!("no home directory: using the default configuration");
-            LoadedConfig::defaults(Platform::current())
+            (LoadedConfig::defaults(Platform::current()), None)
         }
     };
-    Settings {
+    let settings = Settings {
         path,
         config: config.config,
-    }
+    };
+    (settings, notice)
 }
 
-fn load_file(path: &Path) -> LoadedConfig {
+fn load_file(path: &Path) -> (LoadedConfig, Option<String>) {
     match meltty_config::load(path) {
         Ok(loaded) => {
             report(&loaded, path);
             log::debug!("configuration: {}", path.display());
-            loaded
+            let notice = problems_notice(&loaded, path);
+            (loaded, notice)
         }
         Err(e) => {
             log::error!("{e}; using the default configuration");
-            LoadedConfig::defaults(Platform::current())
+            let notice = error_notice(&e, "using the defaults");
+            (LoadedConfig::defaults(Platform::current()), Some(notice))
         }
     }
+}
+
+/// What a window shows about the problems found loading the file at
+/// `path` (all of them are logged): how many there are and the first
+/// error, else the first warning. `None` without problems.
+pub fn problems_notice(loaded: &LoadedConfig, path: &Path) -> Option<String> {
+    let diagnostics = &loaded.diagnostics;
+    let first = diagnostics
+        .iter()
+        .find(|d| d.severity == Severity::Error)
+        .or_else(|| diagnostics.first())?;
+    let name = file_name(path);
+    Some(match diagnostics.len() {
+        1 => format!("{name}: {first}"),
+        n => format!("{name} ({n} problems): {first}"),
+    })
+}
+
+/// What a window shows about a file that could not be loaded at all;
+/// `fallback` says what meltty does instead.
+pub fn error_notice(error: &ConfigError, fallback: &str) -> String {
+    match error {
+        ConfigError::Syntax { path, diagnostic } => {
+            let name = path.as_deref().map_or_else(|| "config".into(), file_name);
+            format!("{name}: {diagnostic}; {fallback}")
+        }
+        other => format!("{other}; {fallback}"),
+    }
+}
+
+/// The file name of `path`, for short messages.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Log the diagnostics of a loaded configuration.
@@ -222,6 +263,52 @@ pub fn program(config: &Config, command: Option<&[OsString]>) -> (Program, bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_show_the_first_problem() {
+        let path = Path::new("/home/u/.config/meltty/meltty.toml");
+        let clean = meltty_config::parse("[font]\nsize = 14\n").unwrap();
+        assert_eq!(problems_notice(&clean, path), None);
+
+        let src = "[font]\nsise = 14\n[window]\nopacity = 1.5\nlines = 1\n";
+        let loaded = meltty_config::parse(src).unwrap();
+        let notice = problems_notice(&loaded, path).unwrap();
+        // The first error goes before the warning about the unknown key.
+        assert!(
+            notice.starts_with(
+                "meltty.toml (3 problems): line 4, column 11: window.opacity: 1.5 is out of range"
+            ),
+            "{notice}"
+        );
+
+        let warning = meltty_config::parse("[font]\nsise = 14\n").unwrap();
+        let notice = problems_notice(&warning, path).unwrap();
+        assert!(
+            notice.starts_with("meltty.toml: line 2, column 1: unknown key"),
+            "{notice}"
+        );
+    }
+
+    #[test]
+    fn notices_show_why_a_file_was_not_loaded() {
+        let path = Path::new("/home/u/.config/meltty/meltty.toml");
+        let Err(e) = meltty_config::parse("[font\n") else {
+            panic!("a syntax error");
+        };
+        let e = ConfigError::Syntax {
+            path: Some(path.to_owned()),
+            diagnostic: match e {
+                ConfigError::Syntax { diagnostic, .. } => diagnostic,
+                other => panic!("{other}"),
+            },
+        };
+        let notice = error_notice(&e, "not applied");
+        assert!(
+            notice.starts_with("meltty.toml: line 1, column "),
+            "{notice}"
+        );
+        assert!(notice.ends_with("; not applied"), "{notice}");
+    }
 
     #[test]
     fn term_config_uses_the_theme() {

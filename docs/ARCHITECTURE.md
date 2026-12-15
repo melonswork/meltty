@@ -63,7 +63,10 @@ main thread ── winit event loop (App)
   │   input handling, keybinding dispatch, painting, GPU submit
   │
   ├── per pane: PTY reader thread
-  │     read(pty, 1 MiB buf) → lock Terminal → term.advance(bytes) → unlock
+  │     read(pty, 1 MiB buf) → lock Terminal → term.advance_until_image
+  │     → unlock; an image is decoded unlocked (locking only for
+  │     make_image_room), then placed (lock → finish_image) before the rest
+  │     is parsed
   │     drain term events → replies go to the writer channel,
   │     UI events go to the main thread via EventLoopProxy
   │     wake-ups are coalesced with an AtomicBool "dirty" flag; during
@@ -93,7 +96,10 @@ main thread ── winit event loop (App)
   terminated, large payloads up to a configurable cap for OSC 1337 images),
   DCS hook/put/unhook (sixel, XTGETTCAP, DECRQSS), **APC dispatch** (kitty
   graphics `ESC _ G … ESC \`), and a fast path that hands runs of printable
-  ASCII/UTF-8 to the performer as `&str` without per-byte dispatch.
+  ASCII/UTF-8 to the performer as `&str` without per-byte dispatch. The
+  performer can stop the parse after an escape sequence or string
+  (`Perform::paused`); `advance_until_paused` returns how many bytes it
+  parsed.
 - `meltty-term::Terminal` owns the parser and implements its `Perform` trait.
   Public surface (shape, not exact signatures):
   `advance(&[u8])` (or `advance_until_image` + `finish_image`),
@@ -101,9 +107,10 @@ main thread ── winit event loop (App)
   viewport/scrollback access, `modes()`, `cursor()`, selection API, regex
   search, hyperlink lookup, prompt marks, graphics state, dynamic colors.
 - Grid: rows of cells, scrollback as a ring buffer with a configurable line
-  limit. Every line has a stable **absolute line index** (monotonic counter of
-  lines ever scrolled off + row) so images, marks, selections and search hits
-  can be anchored to text and survive scrolling.
+  limit (a reflow to a narrower width keeps every line, in more rows, until
+  the width grows again). Every line has a stable **absolute line index**
+  (monotonic counter of lines ever scrolled off + row) so images, marks,
+  selections and search hits can be anchored to text and survive scrolling.
 - Cells are small (target ≤ 24 bytes) and rare data lives in an optional
   copy-on-write extra (`Option<Arc<CellExtra>>`, so one pen can be stamped onto
   many cells without allocating): grapheme cluster tail (combining marks, ZWJ sequences, VS16),
@@ -203,7 +210,10 @@ integration tests can drive the painter and panes directly):
   and the config watcher, the windows and the state they share (`Shared`:
   config, renderer and its glyph atlas, font index, clipboard). It loads
   the config after starting the `ConfigWatcher` and applies reloads to
-  every window; a broken file keeps the config in effect.
+  every window; a broken file keeps the config in effect. Problems in
+  the file are shown in the active window (`window/notice.rs`). When
+  the GPU device is lost it moves every window to a new device
+  (`Renderer::recover`), keeping the panes.
 - `window/`: one OS window (`TermWindow`): surface, `meltty_mux::Window`,
   the panes it owns (in every tab), its own `FontSystem` (scale and font
   zoom are per window), keyboard/IME state, cursor blink and redraw

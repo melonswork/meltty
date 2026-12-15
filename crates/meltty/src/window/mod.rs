@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use meltty_config::schema::{Decorations, StartupMode, TabBarPosition};
+use meltty_config::schema::{
+    Decorations, MAX_FONT_SIZE, MIN_FONT_SIZE, StartupMode, TabBarPosition,
+};
 use meltty_config::{Action, Config};
 use meltty_input::{KeyEvent, KeyState};
 use meltty_mux::{LayoutParams, Tab};
@@ -21,7 +23,7 @@ use meltty_render::{
 };
 use meltty_term::{Attention, Scroll, TermEvent, TermModes, TermSize};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{Ime, Modifiers, WindowEvent};
+use winit::event::{ElementState, Ime, Modifiers, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
 use winit::window::{Fullscreen, UserAttentionType, Window, WindowId};
@@ -55,6 +57,7 @@ mod events;
 mod find;
 mod history;
 mod links;
+mod notice;
 mod notifications;
 mod osc52;
 mod overlays;
@@ -77,12 +80,15 @@ const DEFAULT_TITLE: &str = "meltty";
 const BLINK_IDLE_STOP: Duration = Duration::from_secs(15);
 /// The foreground program is looked up for the title at most this often.
 const TITLE_INTERVAL: Duration = Duration::from_millis(250);
-/// Font zoom step and limits, in points.
+/// Font zoom step, in points.
 const FONT_STEP: f32 = 1.0;
-const FONT_MIN: f32 = 4.0;
-const FONT_MAX: f32 = 200.0;
 /// Capacity the input scratch buffer keeps after a big paste, in bytes.
 const INPUT_BUFFER_KEPT: usize = 4096;
+/// After a frame the GPU could not provide, the first wait before drawing
+/// again; it doubles, up to the maximum, while frames keep failing (each
+/// attempt may block for the GPU's timeout).
+const FRAME_RETRY_MIN: Duration = Duration::from_millis(100);
+const FRAME_RETRY_MAX: Duration = Duration::from_secs(2);
 
 /// Cursor blink state.
 #[derive(Debug)]
@@ -173,6 +179,49 @@ impl ResizePace {
     }
 }
 
+/// Draws again after a frame was not drawn for a reason no event will
+/// report the end of (a GPU timeout, typically while the window is
+/// hidden), so the last output does not stay undrawn.
+#[derive(Debug)]
+struct FrameRetry {
+    /// The wait before the next attempt after another failure.
+    delay: Duration,
+    /// When to draw again.
+    due: Option<Instant>,
+}
+
+impl Default for FrameRetry {
+    fn default() -> FrameRetry {
+        FrameRetry {
+            delay: FRAME_RETRY_MIN,
+            due: None,
+        }
+    }
+}
+
+impl FrameRetry {
+    /// A frame failed at `now`: try again after the current delay, and
+    /// wait longer if that fails too.
+    fn failed(&mut self, now: Instant) {
+        self.due = Some(now + self.delay);
+        self.delay = (self.delay * 2).min(FRAME_RETRY_MAX);
+    }
+
+    /// A frame was drawn.
+    fn drawn(&mut self) {
+        *self = FrameRetry::default();
+    }
+
+    /// Whether an attempt is due at `now`; forgets it.
+    fn take_due(&mut self, now: Instant) -> bool {
+        let due = self.due.is_some_and(|d| d <= now);
+        if due {
+            self.due = None;
+        }
+        due
+    }
+}
+
 /// The earlier of two optional instants.
 fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
     match (a, b) {
@@ -196,6 +245,8 @@ pub struct TermWindow {
     blink: Blink,
     /// When to look up the foreground program for the title.
     title_check: TitleCheck,
+    /// When to draw again after the GPU provided no frame.
+    frame_retry: FrameRetry,
     /// The mouse.
     pointer: Pointer,
     /// The tab bar.
@@ -237,6 +288,8 @@ pub struct TermWindow {
     frames: u64,
     /// The inline question showing, if any (see `confirm.rs`).
     question: Option<confirm::Question>,
+    /// The notice showing, if any (see `notice.rs`).
+    notice: Option<notice::Notice>,
     /// A request the user just said yes to (closing the window, quitting).
     confirmed: Option<Request>,
     /// Whether the program in a pane may read the clipboard (OSC 52), as
@@ -350,6 +403,7 @@ impl TermWindow {
             blink: Blink::new(config),
             synced_focus: (false, pane),
             title_check: TitleCheck::default(),
+            frame_retry: FrameRetry::default(),
             pointer: Pointer::default(),
             tab_bar: TabBarState::default(),
             overlays: Overlays::default(),
@@ -367,6 +421,7 @@ impl TermWindow {
             events: Vec::new(),
             frames: 0,
             question: None,
+            notice: None,
             confirmed: None,
             clipboard_access: HashMap::new(),
             flashes: HashMap::new(),
@@ -395,6 +450,12 @@ impl TermWindow {
     /// The window's fonts.
     pub fn fonts_mut(&mut self) -> &mut Fonts {
         &mut self.fonts
+    }
+
+    /// The surface the window is drawn into (moved to a new GPU device
+    /// after the old one was lost).
+    pub fn surface_mut(&mut self) -> &mut WindowSurface {
+        &mut self.surface
     }
 
     /// Ask for a redraw.
@@ -577,6 +638,8 @@ impl TermWindow {
         log::info!("{pane}: {status}");
         let last = self.close_pane(pane);
         self.sync_focus();
+        // A question the pane showed went with it.
+        self.drop_stale_question();
         last
     }
 
@@ -731,8 +794,15 @@ impl TermWindow {
         event: &winit::event::KeyEvent,
         shared: &mut Shared,
     ) -> Option<Request> {
+        // A question whose pane lost the focus or is gone must not take
+        // (and answer with) keys meant for another pane.
+        self.drop_stale_question();
         if self.has_question() {
             return self.question_key(event, shared);
+        }
+        if event.state == ElementState::Pressed {
+            // Seen: the key goes on to the program.
+            self.hide_notice();
         }
         let config = &shared.settings.config;
         let unmodified = keyboard::unmodified_key(event);
@@ -984,7 +1054,7 @@ impl TermWindow {
     /// Change the font size of this window (font zoom), keeping the window
     /// size: the panes get more or fewer cells.
     pub fn set_font_size(&mut self, points: f32) {
-        let points = points.clamp(FONT_MIN, FONT_MAX);
+        let points = font_size(points);
         if self.fonts.set_size(points) {
             self.zoomed = Some(Instant::now());
             self.config_size = None;
@@ -1028,6 +1098,8 @@ impl TermWindow {
         if self.layout_dirty {
             next = earliest(next, self.resize_pace.next);
         }
+        next = earliest(next, self.frame_retry.due);
+        next = earliest(next, self.notice_deadline());
         next = earliest(next, self.progress_deadline(now));
         next = earliest(next, self.autoscroll_deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
@@ -1066,6 +1138,10 @@ impl TermWindow {
         if self.layout_dirty && self.resize_pace.ready(now) {
             self.window.request_redraw();
         }
+        if self.frame_retry.take_due(now) {
+            self.window.request_redraw();
+        }
+        self.notice_timer(now);
         if let (Some(next), Some(interval)) = (self.blink.next, self.blink.interval)
             && next <= now
         {
@@ -1097,6 +1173,10 @@ impl TermWindow {
         let Some(renderer) = shared.renderer.as_mut() else {
             return Ok(FrameStatus::Skipped);
         };
+        if renderer.is_device_lost() {
+            // Nothing can be built on it until the application replaced it.
+            return Err(RenderError::DeviceLost);
+        }
         let params = self.layout_params(config);
         let bar = self.tab_bar_layout(config);
         self.clear_active_marks();
@@ -1191,6 +1271,7 @@ impl TermWindow {
         match status {
             FrameStatus::Drawn => {
                 self.frames += 1;
+                self.frame_retry.drawn();
                 if let Some(zoomed) = self.zoomed.take() {
                     log::debug!(
                         "font size {} pt drawn after {:.2} ms",
@@ -1207,6 +1288,9 @@ impl TermWindow {
             }
             // The atlas was reset after building: build and draw again.
             FrameStatus::StaleGlyphs => self.window.request_redraw(),
+            // The pane snapshots are already up to date (their wake-ups
+            // taken): nothing else may ask for this frame.
+            FrameStatus::Retry => self.frame_retry.failed(Instant::now()),
             FrameStatus::Skipped => {}
         }
         self.update_ime_area(&layout);
@@ -1233,6 +1317,12 @@ impl TermWindow {
             );
         }
     }
+}
+
+/// A font size within the sizes the configuration accepts, so zooming
+/// never moves away from a configured size and resetting returns to it.
+fn font_size(points: f32) -> f32 {
+    points.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
 }
 
 /// The inner size for `window.columns × window.lines` cells plus padding,
@@ -1295,6 +1385,41 @@ mod tests {
         assert!(!pace.ready(t0 + slow + Duration::from_millis(49)));
         assert!(pace.ready(t0 + 2 * slow), "waits as long as it took");
         assert_eq!(pace.next, Some(t0 + 2 * slow));
+    }
+
+    #[test]
+    fn failed_frames_are_retried_with_backoff() {
+        let t0 = Instant::now();
+        let mut retry = FrameRetry::default();
+        assert!(!retry.take_due(t0));
+        retry.failed(t0);
+        assert_eq!(retry.due, Some(t0 + FRAME_RETRY_MIN));
+        assert!(!retry.take_due(t0), "not yet");
+        let t1 = t0 + FRAME_RETRY_MIN;
+        assert!(retry.take_due(t1));
+        assert!(!retry.take_due(t1), "requested once");
+        retry.failed(t1);
+        assert_eq!(retry.due, Some(t1 + 2 * FRAME_RETRY_MIN), "waits longer");
+        for _ in 0..10 {
+            retry.failed(t1);
+        }
+        assert_eq!(retry.due, Some(t1 + FRAME_RETRY_MAX));
+        retry.drawn();
+        assert_eq!(retry.due, None);
+        retry.failed(t1);
+        assert_eq!(retry.due, Some(t1 + FRAME_RETRY_MIN), "starts over");
+    }
+
+    #[test]
+    fn font_zoom_keeps_every_configurable_size() {
+        // The largest size the config accepts stays; zooming past it
+        // stops there instead of jumping to a smaller size.
+        assert_eq!(font_size(MAX_FONT_SIZE), MAX_FONT_SIZE);
+        assert_eq!(font_size(MAX_FONT_SIZE + FONT_STEP), MAX_FONT_SIZE);
+        assert_eq!(font_size(MIN_FONT_SIZE - FONT_STEP), MIN_FONT_SIZE);
+        let loaded = meltty_config::parse("[font]\nsize = 256\n").expect("valid config");
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+        assert_eq!(font_size(loaded.config.font.size), 256.0);
     }
 
     #[test]

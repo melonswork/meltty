@@ -66,8 +66,9 @@ impl App {
                 self.build_time += built - start;
                 self.render_time += built.elapsed();
             }
-            // The atlas was reset while building: build and draw again.
-            FrameStatus::StaleGlyphs => gpu.window.request_redraw(),
+            // The atlas was reset while building, or no frame was
+            // available: build and draw again.
+            FrameStatus::StaleGlyphs | FrameStatus::Retry => gpu.window.request_redraw(),
             FrameStatus::Skipped => {}
         }
         if self.frames.is_some() {

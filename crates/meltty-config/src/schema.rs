@@ -111,7 +111,7 @@ pub struct FontConfig {
     /// `family`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bold_italic_family: Option<String>,
-    /// Size in points, 4 to 256.
+    /// Size in points, [`MIN_FONT_SIZE`] to [`MAX_FONT_SIZE`].
     #[serde(deserialize_with = "font_size")]
     pub size: f32,
     /// Families tried, in order, for characters the primary font lacks,
@@ -372,6 +372,14 @@ fn hotkey<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     }
     Ok(s)
 }
+
+// ------------------------------------------------------------------ fonts
+
+/// Smallest font size, in points (also the limit of font zoom).
+pub const MIN_FONT_SIZE: f32 = 4.0;
+
+/// Largest font size, in points (also the limit of font zoom).
+pub const MAX_FONT_SIZE: f32 = 256.0;
 
 // --------------------------------------------------------------- triggers
 
@@ -1032,7 +1040,7 @@ macro_rules! ranged {
 }
 
 ranged! {
-    font_size: f32 = float_in(4.0, 256.0);
+    font_size: f32 = float_in(MIN_FONT_SIZE.into(), MAX_FONT_SIZE.into());
     cell_factor: f32 = float_in(0.5, 3.0);
     unit_interval: f32 = float_in(0.0, 1.0);
     divider_width: f32 = float_in(0.0, 50.0);

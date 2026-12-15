@@ -310,6 +310,50 @@ mod tests {
         assert_eq!(f.handler.term.lock().image_stats().images, 0);
     }
 
+    /// A 2 × 2 PNG.
+    fn png() -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut enc = png::Encoder::new(&mut out, 2, 2);
+        enc.set_color(png::ColorType::Rgba);
+        let mut writer = enc.write_header().unwrap();
+        writer.write_image_data(&[255; 16]).unwrap();
+        writer.finish().unwrap();
+        out
+    }
+
+    fn base64(data: &[u8]) -> String {
+        const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in data.chunks(3) {
+            let b = |i: usize| u32::from(*chunk.get(i).unwrap_or(&0));
+            let n = b(0) << 16 | b(1) << 8 | b(2);
+            for i in 0..4 {
+                if i <= chunk.len() {
+                    out.push(char::from(A[(n >> (18 - 6 * i) & 63) as usize]));
+                } else {
+                    out.push('=');
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn images_are_placed_before_the_output_after_them() {
+        let mut f = fixture();
+        let data = base64(&png());
+        let kitty = format!("a\x1b_Ga=T,f=100,i=3;{data}\x1b\\b");
+        let iterm = format!("\x1b]1337;File=inline=1:{data}\x07c\x1b[6n");
+        f.handler.handle(format!("{kitty}\r\n{iterm}").as_bytes());
+        let term = f.handler.term.lock();
+        assert_eq!(term.image_stats().images, 2);
+        // Each image took a cell before the text after it.
+        assert_eq!(term.grid().screen_row(0).unwrap().text(), "a b");
+        assert_eq!(term.grid().screen_row(1).unwrap().text(), " c");
+        // The kitty answer, then the cursor report after both images.
+        assert_eq!(*f.replies.lock(), b"\x1b_Gi=3;OK\x1b\\\x1b[2;3R");
+    }
+
     #[test]
     fn large_chunks_are_parsed_in_slices() {
         let mut f = fixture();

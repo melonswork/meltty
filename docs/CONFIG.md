@@ -26,6 +26,11 @@ meltty never refuses to start because of its configuration.
 | Invalid value (wrong type, out of range, unknown name, bad colour, bad key combo) | An error with line and column. Only that value falls back to its default (the selected theme's colour for colours); everything else in the file still applies. An invalid element rejects its whole array (`font.features`); an invalid keybinding entry is skipped, so the default binding of that combo, if any, stays. |
 | Unknown key | A warning with line and column, often with a suggestion (`unknown key font.sise, ignored (did you mean size?)`). The key is ignored. |
 
+Every problem is logged (stderr). The first one (the first error, else
+the first warning) and how many there are also show in a bar at the bottom
+of the focused pane of the active window, until the next key press or for
+15 seconds; a reload without problems takes it down.
+
 Messages look like this:
 
 ```
@@ -276,7 +281,7 @@ the values a reset returns to.
 | `shell_integration` | bool | `true` | Load meltty's shell integration when the shell (not `-e` or a `shell` with `shell_args`) is zsh, bash or fish: it marks prompts, commands and their output with the exit status (OSC 133) and reports the working directory (OSC 7). Your own startup files are still read. See [Shell integration](#shell-integration). |
 | `prompt_marks` | bool | `true` | Mark prompts (OSC 133, see `shell_integration`) with a short bar in the left padding of panes at the window's left edge; red when the command run from that prompt failed. |
 | `working_directory` | string | unset | Directory the first shell of a window starts in. Unset: the home directory. A leading `~` is expanded. |
-| `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. |
+| `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. A narrower pane keeps the same lines in more rows (until it is wider again). |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
 | `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard (up to 8 MiB) but not read it, `copy-paste` also lets them read it after you allow it (a question in the pane, the first time each pane asks; the answer holds for that pane), `none` ignores OSC 52. Reads that are not allowed get an empty clipboard. Unless `none`, meltty advertises OSC 52 (attribute 52 in its device attributes reply, `Ms` through XTGETTCAP), so programs know they can copy. |
 | `confirm_paste` | bool | `true` | Ask before pasting text into a program that did not turn on bracketed paste when the text has a line break (a shell would run it) or control characters such as Esc or Ctrl-C (they would act as keys): a bar over the bottom of the pane says which; Enter or `y` pastes, Escape or `n` drops the paste. With bracketed paste (zsh, fish, bash 5.1 and later, most editors) control characters are removed and nothing is asked. |

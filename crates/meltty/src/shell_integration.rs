@@ -49,27 +49,48 @@ const FISH_SCRIPT: &str = "fish/vendor_conf.d/meltty-shell-integration.fish";
 
 /// The directory the scripts are installed in, written on first use:
 /// `<cache>/shell-integration/<hash of the scripts>`, so shells of an
-/// older meltty that is still running keep their own copy. `None` (logged
-/// once) if it cannot be written.
+/// older meltty that is still running keep their own copy. Later calls
+/// check that the scripts are still there (cache cleaners may remove
+/// them while meltty runs) and write them again if not. `None` (logged)
+/// if they cannot be written: a shell pointed at missing scripts would
+/// skip the user's startup files.
 pub fn installed() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let Some(cache) = platform::cache_dir() else {
-            log::warn!("shell integration: no cache directory");
-            return None;
-        };
-        let dir = cache
-            .join("shell-integration")
-            .join(format!("{:016x}", scripts_hash()));
-        match install(&dir) {
-            Ok(()) => Some(dir),
-            Err(err) => {
-                log::warn!("shell integration: cannot write {}: {err}", dir.display());
-                None
+    let dir = DIR
+        .get_or_init(|| {
+            let Some(cache) = platform::cache_dir() else {
+                log::warn!("shell integration: no cache directory");
+                return None;
+            };
+            let dir = cache
+                .join("shell-integration")
+                .join(format!("{:016x}", scripts_hash()));
+            match install(&dir) {
+                Ok(()) => Some(dir),
+                Err(err) => {
+                    log::warn!("shell integration: cannot write {}: {err}", dir.display());
+                    None
+                }
             }
+        })
+        .as_deref()?;
+    ensure_installed(dir).then_some(dir)
+}
+
+/// Make sure every script is below `dir`, writing them again if one is
+/// missing. Returns whether they are all there.
+fn ensure_installed(dir: &Path) -> bool {
+    if SCRIPTS.iter().all(|(name, _)| dir.join(name).is_file()) {
+        return true;
+    }
+    log::info!("shell integration: scripts missing, writing them again");
+    match install(dir) {
+        Ok(()) => true,
+        Err(err) => {
+            log::warn!("shell integration: cannot write {}: {err}", dir.display());
+            false
         }
-    })
-    .as_deref()
+    }
 }
 
 /// FNV-1a over the scripts' names and contents.
@@ -436,6 +457,34 @@ mod tests {
             .count();
         assert_eq!(leftovers, 0);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_scripts_are_written_again() {
+        let dir = temp_dir("ensure");
+        assert!(ensure_installed(&dir), "writes them the first time");
+        fs::remove_file(dir.join(FISH_SCRIPT)).unwrap();
+        assert!(ensure_installed(&dir));
+        assert_eq!(
+            fs::read_to_string(dir.join(FISH_SCRIPT)).unwrap(),
+            SCRIPTS[3].1
+        );
+        // A cache cleaner removed the whole directory.
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(ensure_installed(&dir));
+        for (name, content) in SCRIPTS {
+            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), *content);
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unwritable_scripts_are_not_used() {
+        let dir = temp_dir("unwritable");
+        // A file where the directory should be.
+        fs::write(&dir, "").unwrap();
+        assert!(!ensure_installed(&dir.join("si")));
+        fs::remove_file(&dir).unwrap();
     }
 
     /// The first of `candidates` that exists.
