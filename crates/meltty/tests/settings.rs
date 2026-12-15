@@ -15,6 +15,7 @@ use meltty_app::settings::model::Model;
 use meltty_app::settings::text_field::MemoryClipboard;
 use meltty_app::settings::view::{Effect, SettingsView, Target};
 use meltty_app::snapshot_mode::render_scene;
+use meltty_config::edit::NEW_FILE_HEADER as HEADER;
 use meltty_config::options::{Page, options};
 use meltty_config::{Action, Appearance, Config, Platform};
 use meltty_input::KeyCombo;
@@ -398,9 +399,9 @@ fn themes_preview_in_the_terminal_windows_until_one_is_chosen() {
     let Some(mut h) = Harness::new(Some(src), Page::Appearance) else {
         return;
     };
-    let theme = row("theme");
+    let dark = row("theme.dark");
     let in_effect = h.view.model().config().colors.background;
-    h.click(Target::Control(theme));
+    h.click(Target::Control(dark));
     assert!(
         h.take_previews().is_empty(),
         "the theme in effect is not previewed"
@@ -419,7 +420,7 @@ fn themes_preview_in_the_terminal_windows_until_one_is_chosen() {
     assert_eq!(h.file(), src);
     // So does the pointer: over a theme it shows, over the one in effect
     // it goes back.
-    h.click(Target::Control(theme));
+    h.click(Target::Control(dark));
     let other = popup_row(&h, "Carbonfox");
     let current = popup_row(&h, "Nord");
     h.hover(other);
@@ -427,13 +428,35 @@ fn themes_preview_in_the_terminal_windows_until_one_is_chosen() {
     h.hover(current);
     assert_eq!(h.take_previews(), vec![None]);
     // Choosing writes the theme, which the windows apply in place of the
-    // preview.
+    // preview. One theme becomes Zed's table: that theme, always.
     h.hover(other);
     assert!(matches!(h.take_previews().as_slice(), [Some(_)]));
     h.click(other);
-    assert_eq!(h.file(), "# mine\ntheme = \"Carbonfox\"\n");
+    assert_eq!(
+        h.file(),
+        "# mine\ntheme = { mode = \"dark\", dark = \"Carbonfox\" }\n"
+    );
     assert_eq!(h.applied(), 1);
     assert!(h.take_previews().is_empty());
+}
+
+#[test]
+fn the_light_theme_is_previewed_on_a_dark_system() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    let light = meltty_config::builtin_theme("meltty Light").unwrap();
+    assert_ne!(h.view.model().config().colors.background, light.background);
+    // The light theme is not in effect: its list shows it.
+    h.click(Target::Control(row("theme.light")));
+    let previews = h.take_previews();
+    let [Some(shown)] = previews.as_slice() else {
+        panic!("one preview: {previews:?}");
+    };
+    assert_eq!(shown.colors.background, light.background);
+    h.key("escape");
+    assert_eq!(h.take_previews(), vec![None]);
+    assert!(!h.path.exists(), "nothing written");
 }
 
 #[test]
@@ -441,15 +464,15 @@ fn the_theme_picker_has_light_and_dark_sections_and_a_search() {
     let Some(mut h) = Harness::new(None, Page::Appearance) else {
         return;
     };
-    h.click(Target::Control(row("theme")));
+    h.click(Target::Control(row("theme.light")));
     assert_eq!(h.view.focus(), Some(Target::PopupSearch));
     let rows = h.view.popup_rows();
     let at = |label: &str| rows.iter().position(|(l, _)| l == label).unwrap();
-    assert_eq!(rows[0], ("Light".to_owned(), false), "a header first");
+    assert_eq!(rows[0], ("Light".to_owned(), false), "light themes first");
     assert!(at("Light") < at("Catppuccin Latte"));
     assert!(at("Catppuccin Latte") < at("Dark"));
-    assert!(at("Dark") < at("Mocha"), "a family's variants");
-    assert!(at("Catppuccin") < at("Mocha"), "under the family");
+    assert!(at("Dark") < at("Mocha"), "then the dark ones");
+    assert!(at("Catppuccin") < at("Mocha"), "a family's under its name");
     // Headers are not choices: a click on one keeps the list open.
     h.click_at(
         h.view.target_rect(popup_row(&h, "meltty Light")).unwrap().x + 4.0,
@@ -468,13 +491,45 @@ fn the_theme_picker_has_light_and_dark_sections_and_a_search() {
     h.key("space");
     assert!(!h.view.popup_rows().is_empty(), "still open");
     assert!(!h.path.exists(), "nothing chosen");
+    h.key("backspace");
+    h.key("enter");
+    assert_eq!(
+        h.file(),
+        format!("{HEADER}theme = {{ light = \"Solarized Light\" }}\n")
+    );
+    // The dark theme's list has the dark themes first.
+    h.click(Target::Control(row("theme.dark")));
+    assert_eq!(h.view.popup_rows()[0], ("Dark".to_owned(), false));
+    h.type_text("solar");
     h.key("down");
     h.key("enter");
-    assert!(
-        h.file().ends_with("theme = \"Solarized Dark\"\n"),
-        "{}",
-        h.file()
+    assert_eq!(
+        h.file(),
+        format!("{HEADER}theme = {{ light = \"Solarized Light\", dark = \"Solarized Light\" }}\n"),
+        "the arrows go on into the other section"
     );
+}
+
+#[test]
+fn the_theme_mode_is_a_dropdown() {
+    let Some(mut h) = Harness::new(Some("theme = \"Nord\"\n"), Page::Appearance) else {
+        return;
+    };
+    let mode = row("theme.mode");
+    h.click(Target::Control(mode));
+    assert_eq!(
+        h.view.popup_rows(),
+        [
+            ("Follow the system".to_owned(), true),
+            ("Always light".to_owned(), true),
+            ("Always dark".to_owned(), true),
+        ]
+    );
+    h.click(popup_row(&h, "Follow the system"));
+    assert_eq!(h.file(), "theme = { dark = \"Nord\" }\n");
+    // Back to meltty's own themes: nothing is left to write.
+    h.click(Target::Reset(row("theme.dark")));
+    assert_eq!(h.file(), "");
 }
 
 #[test]
@@ -623,7 +678,7 @@ fn a_long_error_wraps_in_the_banner() {
     let Some(fine) = Harness::new(None, Page::Appearance) else {
         return;
     };
-    let theme = Target::Control(row("theme"));
+    let theme = Target::Control(row("theme.mode"));
     let page_top = fine.view.target_rect(theme).unwrap().y;
     // toml_edit lists every escape it expects: a long message.
     let src = "[window]\nshell = \"\\q\"\n";

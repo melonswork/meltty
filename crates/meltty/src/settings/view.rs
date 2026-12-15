@@ -893,7 +893,7 @@ impl SettingsView {
                         self.commit(option, value, out);
                     }
                     OptionKind::Choice(_) => self.open_popup(i, PopupKind::Choice),
-                    OptionKind::Theme => self.open_popup(i, PopupKind::Theme),
+                    OptionKind::Theme(_) => self.open_popup(i, PopupKind::Theme),
                     OptionKind::FontFamily { .. } => self.open_popup(i, PopupKind::Font),
                     OptionKind::KeyCombo => {
                         self.recording = Some(Recording::Hotkey(i, Recorder::hotkey()));
@@ -985,7 +985,7 @@ impl SettingsView {
             Some(Target::Control(i)) => {
                 if matches!(
                     options()[i].kind,
-                    OptionKind::Choice(_) | OptionKind::Theme | OptionKind::FontFamily { .. }
+                    OptionKind::Choice(_) | OptionKind::Theme(_) | OptionKind::FontFamily { .. }
                 ) {
                     self.activate(Target::Control(i), now, out);
                 }
@@ -1230,15 +1230,19 @@ impl SettingsView {
     }
 
     /// What the terminal windows should preview now: the theme under the
-    /// pointer in an open theme list, else the highlighted one. An
-    /// [`Effect::Preview`] when that changed since the last call (call
-    /// after input); closing the list without choosing goes back.
+    /// pointer in an open theme list, else the highlighted one, shown in
+    /// the list's appearance (the light theme's list shows light themes
+    /// on a dark system too). An [`Effect::Preview`] when that changed
+    /// since the last call (call after input); closing the list without
+    /// choosing goes back.
     pub fn take_preview(&mut self) -> Option<Effect> {
         let wanted = self.popup.as_ref().and_then(|popup| {
             let option = &options()[popup.option];
-            if option.kind != OptionKind::Theme {
+            let OptionKind::Theme(appearance) = option.kind else {
                 return None;
-            }
+            };
+            let config = self.model.config();
+            let shown = config.theme.appearance(self.model.appearance()) == appearance;
             let at = match self.hover {
                 Some(Target::PopupItem(n)) => n,
                 _ => popup.highlight,
@@ -1249,18 +1253,29 @@ impl SettingsView {
                 .nth(at)
                 .filter(Entry::selectable)?
                 .value;
-            (value.as_ref() != self.model.value(option.path)).then_some((popup.option, value))
+            (value.as_ref() != self.model.value(option.path) || !shown)
+                .then_some((popup.option, value))
         });
         if wanted == self.previewing {
             return None;
         }
         self.previewing = wanted.clone();
         let config = wanted.and_then(|(option, value)| {
-            let change = Change::Option {
-                path: options()[option].write_path(),
-                value,
+            let option = &options()[option];
+            let OptionKind::Theme(appearance) = option.kind else {
+                return None;
             };
-            self.model.preview(&change)
+            let mode = toml::Value::String(appearance.name().to_owned());
+            self.model.preview(&[
+                Change::Option {
+                    path: option.write_path(),
+                    value,
+                },
+                Change::Option {
+                    path: "theme.mode",
+                    value: Some(mode),
+                },
+            ])
         });
         Some(Effect::Preview(config.map(Box::new)))
     }
@@ -1321,9 +1336,9 @@ impl SettingsView {
                     )
                 })
                 .collect(),
-            (PopupKind::Theme, OptionKind::Theme) => {
+            (PopupKind::Theme, OptionKind::Theme(appearance)) => {
                 let query = popup.search.text().trim().to_lowercase();
-                theme_entries(&query, current.and_then(toml::Value::as_str))
+                theme_entries(&query, current.and_then(toml::Value::as_str), appearance)
             }
             (PopupKind::Font, OptionKind::FontFamily { optional }) => {
                 let query = popup.search.text().trim().to_lowercase();
@@ -1837,7 +1852,7 @@ impl SettingsView {
             OptionKind::Bool => 40.0,
             OptionKind::Float { .. } | OptionKind::Int { .. } | OptionKind::Padding(_) => 136.0,
             OptionKind::Choice(_) => 230.0,
-            OptionKind::Theme | OptionKind::FontFamily { .. } => 240.0,
+            OptionKind::Theme(_) | OptionKind::FontFamily { .. } => 240.0,
             OptionKind::Color { .. } => 148.0,
             OptionKind::Text { .. } | OptionKind::Modifiers | OptionKind::List { .. } => 240.0,
             OptionKind::KeyCombo => 170.0,
@@ -2009,7 +2024,7 @@ impl SettingsView {
                 p.switch(rect, on, state);
                 self.hit_add(Target::Control(i), rect);
             }
-            OptionKind::Choice(_) | OptionKind::Theme => {
+            OptionKind::Choice(_) | OptionKind::Theme(_) => {
                 state.active |= self.popup_option() == Some(i);
                 p.dropdown(rect, &text, false, state)?;
                 self.hit_add(Target::Control(i), rect);
@@ -2604,11 +2619,12 @@ impl SettingsView {
     }
 }
 
-/// The theme picker's entries: a Light and a Dark section of the themes
-/// `query` finds, a family's themes under its name (a family of one is
-/// listed by the theme's name), `current` ticked. A theme set in the file
-/// but not built in (a theme file) heads the list.
-fn theme_entries(query: &str, current: Option<&str>) -> Vec<Entry> {
+/// The theme picker's entries for the theme of `appearance`: a section
+/// of that appearance's themes `query` finds, then one of the others, a
+/// family's themes under its name (a family of one is listed by the
+/// theme's name), `current` ticked. A theme set in the file but not built
+/// in (a theme file) heads the list.
+fn theme_entries(query: &str, current: Option<&str>, appearance: Appearance) -> Vec<Entry> {
     let item = |label: &str, choice: &ThemeChoice, style: EntryStyle| Entry {
         label: label.to_owned(),
         value: Some(toml::Value::String(choice.name.clone())),
@@ -2632,7 +2648,11 @@ fn theme_entries(query: &str, current: Option<&str>) -> Vec<Entry> {
             strip: None,
         });
     }
-    for (dark, title) in [(false, "Light"), (true, "Dark")] {
+    let sections = match appearance {
+        Appearance::Light => [(false, "Light"), (true, "Dark")],
+        Appearance::Dark => [(true, "Dark"), (false, "Light")],
+    };
+    for (dark, title) in sections {
         let section: Vec<&ThemeChoice> = choices
             .iter()
             .filter(|c| c.dark == dark && c.matches(query))
