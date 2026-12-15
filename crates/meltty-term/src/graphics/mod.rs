@@ -1,5 +1,6 @@
-//! Terminal graphics: an image store shared by the image protocols, and
-//! the kitty graphics protocol on top of it.
+//! Terminal graphics: an image store shared by the image protocols, the
+//! kitty graphics protocol on top of it, and the inline images sixel
+//! places at the cursor.
 //!
 //! Images are decoded to RGBA (or kept as palette indices) when they
 //! arrive and charged to a per-terminal memory quota
@@ -22,11 +23,13 @@ mod command;
 mod decode;
 mod delete;
 mod file;
+mod inline;
 mod kitty;
 mod placeholder;
 mod placement;
 mod put;
 mod shm;
+pub(crate) mod sixel;
 mod store;
 
 use std::sync::Arc;
@@ -39,8 +42,10 @@ use store::{ImageSet, MAX_IMAGES};
 pub use placeholder::PLACEHOLDER;
 
 pub(crate) use decode::IndexedPalette;
+pub(crate) use inline::{InlineImage, InlinePlace};
 pub(crate) use kitty::Context;
 pub(crate) use placement::{CellSize, ScrollEvent};
+pub(crate) use store::Frame;
 
 /// Largest width or height of an image, in pixels (as in kitty).
 pub const MAX_DIMENSION: u32 = 10_000;
@@ -161,6 +166,10 @@ pub(crate) struct Graphics {
     /// Top-left placeholder cell (viewport row, column) of each virtual
     /// placement shown, by (image key, placement serial) (reused).
     shown_virtual: Vec<(u64, u64, i64, i64)>,
+    /// The sixel image being received.
+    sixel: Option<Box<sixel::Decoder>>,
+    /// Sixel modes and the shared colour registers.
+    sixel_settings: sixel::Settings,
 }
 
 impl Graphics {
@@ -175,6 +184,8 @@ impl Graphics {
             last_view: None,
             runs: Vec::new(),
             shown_virtual: Vec::new(),
+            sixel: None,
+            sixel_settings: sixel::Settings::default(),
         }
     }
 
@@ -199,6 +210,8 @@ impl Graphics {
     pub fn hard_reset(&mut self) {
         self.loading = None;
         self.last_view = None;
+        self.sixel = None;
+        self.sixel_settings = sixel::Settings::default();
         for set in &mut self.screens {
             for img in &mut set.images {
                 img.placements.retain(|p| p.is_virtual);
@@ -229,6 +242,48 @@ impl Graphics {
     /// Largest number of bytes a transmission may carry.
     fn max_data(&self) -> usize {
         self.limit.min(MAX_DATA_SIZE)
+    }
+
+    // ----- sixel -------------------------------------------------------------------
+
+    /// A sixel image starts, with background mode `p2`.
+    pub fn sixel_start(&mut self, p2: u16) {
+        self.sixel = None;
+        if !self.enabled() {
+            return;
+        }
+        let max_bytes = self
+            .limit
+            .min(sixel::MAX_SIZE as usize * sixel::MAX_SIZE as usize * 4);
+        let decoder = sixel::Decoder::new(p2, &self.sixel_settings, max_bytes);
+        self.sixel = Some(Box::new(decoder));
+    }
+
+    /// More data of the sixel image being received, if any.
+    pub fn sixel_feed(&mut self, data: &[u8]) {
+        if let Some(decoder) = &mut self.sixel {
+            decoder.feed(data);
+        }
+    }
+
+    /// The sixel image being received ends: its pixels, unless nothing
+    /// was drawn. The shared palette keeps its colour changes.
+    pub fn sixel_finish(&mut self) -> Option<sixel::Image> {
+        let mut decoder = self.sixel.take()?;
+        let image = decoder.finish();
+        if !self.sixel_settings.private_registers {
+            self.sixel_settings.shared = decoder.palette().clone();
+        }
+        image
+    }
+
+    /// Sixel modes and colour registers.
+    pub fn sixel_settings(&self) -> &sixel::Settings {
+        &self.sixel_settings
+    }
+
+    pub fn sixel_settings_mut(&mut self) -> &mut sixel::Settings {
+        &mut self.sixel_settings
     }
 
     /// Whether the screen has any placements that scrolling moves.

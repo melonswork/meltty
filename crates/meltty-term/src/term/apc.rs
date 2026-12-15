@@ -85,7 +85,7 @@ impl Terminal {
     /// space below the cursor. Unlike SU this goes on after the region is
     /// blank, so the image (and the text above it) moves by the full
     /// amount, with a bounded number of blank scrollback lines.
-    fn scroll_past_image(&mut self, mut count: u64) {
+    pub(crate) fn scroll_past_image(&mut self, mut count: u64) {
         let region = (self.scroll_bottom + 1 - self.scroll_top) as u64;
         let mut text = count.min(self.rows() as u64);
         let history = !self.alt_active && self.scroll_top == 0 && self.full_width();

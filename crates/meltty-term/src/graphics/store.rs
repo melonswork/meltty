@@ -113,6 +113,9 @@ pub(crate) struct Image {
     pub version: u64,
     pub placements: Vec<Placement>,
     pub animation: Animation,
+    /// Placed at the cursor by an inline image protocol (sixel, iTerm2)
+    /// rather than the kitty graphics protocol.
+    pub inline: bool,
 }
 
 impl Image {
@@ -130,6 +133,7 @@ impl Image {
             version: 0,
             placements: Vec::new(),
             animation: Animation::default(),
+            inline: false,
         }
     }
 

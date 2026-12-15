@@ -12,11 +12,13 @@
 //! - `report`: queries answered with replies (DA, DSR, XTVERSION, XTWINOPS).
 //! - `keyboard`: kitty keyboard flag stacks and XTMODKEYS.
 //! - `osc`, `dcs`, `apc`: string sequences (extension points).
+//! - `graphics`: inline images (sixel) placed at the cursor.
 
 mod apc;
 mod control;
 mod csi;
 mod dcs;
+mod graphics;
 mod keyboard;
 mod mode;
 mod osc;
