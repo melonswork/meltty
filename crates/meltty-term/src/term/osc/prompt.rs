@@ -13,6 +13,8 @@
 //! Marks are only recorded on the primary screen; full-screen programs
 //! running on the alternate screen have no prompts.
 
+use std::time::Instant;
+
 use super::cwd::percent_decode;
 use super::{parse_decimal, sanitize_text};
 use crate::command::CommandInfo;
@@ -79,6 +81,7 @@ impl Terminal {
                     });
                 let command = self.command_mut();
                 command.output = Some(point);
+                command.started = Some(Instant::now());
                 if command_line.is_some() {
                     command.command_line = command_line;
                 }
@@ -148,7 +151,8 @@ impl Terminal {
 
     /// `D`: the command finished. It becomes the last command if it
     /// produced output or has an exit status; otherwise (an empty command
-    /// line) it is dropped.
+    /// line) it is dropped. A failure marks its prompt row
+    /// ([`RowFlags::FAILED`]).
     fn command_end(&mut self, exit_code: Option<i32>) {
         let mut command = self.command.take().unwrap_or_default();
         if command.output.is_none() && exit_code.is_none() {
@@ -156,6 +160,13 @@ impl Terminal {
         }
         command.end = Some(self.cursor_point());
         command.exit_code = exit_code;
+        command.finished = Some(Instant::now());
+        if exit_code.is_some_and(|code| code != 0)
+            && let Some(prompt) = command.prompt
+            && let Some(row) = self.primary.line_mut(prompt.line)
+        {
+            row.flags.insert(RowFlags::FAILED);
+        }
         self.last_command = Some(command);
         self.push_event(TermEvent::CommandFinished { exit_code });
     }

@@ -14,6 +14,8 @@
 //! is enough to jump between prompts, and keeps a [`CommandInfo`] for the
 //! command in progress and the last finished one.
 
+use std::time::{Duration, Instant};
+
 use crate::point::Point;
 
 /// What the terminal knows about one shell command. Points are where
@@ -36,9 +38,18 @@ pub struct CommandInfo {
     pub command_line: Option<String>,
     /// The application id (`aid=`) of the prompt, if any.
     pub aid: Option<String>,
+    /// When the output started (`C`): the command started running.
+    pub started: Option<Instant>,
+    /// When the command finished (`D`).
+    pub finished: Option<Instant>,
 }
 
 impl CommandInfo {
+    /// How long the command ran, from `C` to `D`, if both arrived.
+    pub fn duration(&self) -> Option<Duration> {
+        Some(self.finished?.saturating_duration_since(self.started?))
+    }
+
     /// The points, for remapping.
     pub(crate) fn points_mut(&mut self) -> [&mut Option<Point>; 4] {
         [

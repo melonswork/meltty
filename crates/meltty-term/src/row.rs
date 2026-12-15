@@ -27,6 +27,9 @@ bitflags! {
         const OUTPUT = 1 << 11;
         /// A navigation mark set by the application (OSC 1337 `SetMark`).
         const MARK = 1 << 12;
+        /// The command whose prompt starts on this row failed: OSC 133 `D`
+        /// reported a non-zero exit status.
+        const FAILED = 1 << 13;
     }
 }
 
