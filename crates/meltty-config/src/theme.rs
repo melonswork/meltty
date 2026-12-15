@@ -794,6 +794,8 @@ mod tests {
             ("Tomorrow Night Eighties", "background", 0x2d2d2d),
             ("Tomorrow Night Blue", "background", 0x002451),
             ("Tomorrow Night Bright", "red", 0xd54e53),
+            ("Tomorrow Night Bright", "bright black", 0x666666),
+            ("Tomorrow Night", "bright black", 0x666666),
             ("Zenburn", "background", 0x3f3f3f),
             ("Zenburn", "foreground", 0xdcdccc),
             ("Zenburn", "red", 0x705050),

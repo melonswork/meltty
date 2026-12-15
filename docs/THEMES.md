@@ -41,7 +41,7 @@ progress colours are always derived from the palette.
 | Selenized | [jan-warchol/selenized](https://github.com/jan-warchol/selenized): `terminals/kitty/kitty-selenized-{light,white,dark,black}.conf` | MIT |
 | Solarized | [altercation/solarized](https://github.com/altercation/solarized): the palette and its 16-colour terminal mapping in the README | MIT |
 | Tokyo Night | [folke/tokyonight.nvim](https://github.com/folke/tokyonight.nvim): `extras/kitty/tokyonight_{day,night,storm,moon}.conf`; Light from [tokyo-night/tokyo-night-vscode-theme](https://github.com/tokyo-night/tokyo-night-vscode-theme), the `terminal.*` colours of `tokyo-night-light-color-theme.json` | MIT |
-| Tomorrow | [chriskempson/tomorrow-theme](https://github.com/chriskempson/tomorrow-theme): `iTerm2/*.itermcolors` | MIT |
+| Tomorrow | [chriskempson/tomorrow-theme](https://github.com/chriskempson/tomorrow-theme): `iTerm2/*.itermcolors`. The night variants' bright black is `#666666`, as in the repository's `Xdefaults` ports: the iTerm2 files' `#000000` is Night Bright's background and close to the others', which hid dimmed text such as shell autosuggestions | MIT |
 | Zenburn | [kovidgoyal/kitty-themes](https://github.com/kovidgoyal/kitty-themes): `themes/Zenburn.conf`, the port of [jnurmine/Zenburn](https://github.com/jnurmine/Zenburn) that kitty ships; Zenburn's own `colors/zenburn.vim` repeats colours in the bright half of its terminal list. Selected text keeps its colour, as the port's `#3f3f3f` is unreadable on its selection | GPL |
 
 ## Not built in

@@ -1527,7 +1527,9 @@ pub(super) const BUILTINS: &[Builtin] = &[
             ],
         }),
     },
-    // Tomorrow (MIT): https://github.com/chriskempson/tomorrow-theme (iTerm2/*.itermcolors).
+    // Tomorrow (MIT): https://github.com/chriskempson/tomorrow-theme (iTerm2/*.itermcolors; the
+    // night variants' bright black is #666666, as in the repository's Xdefaults ports, because
+    // the iTerm2 files' #000000 is Night Bright's background and close to the others').
     Builtin {
         info: info("Tomorrow", "Tomorrow", "Tomorrow", Light),
         aliases: &["Tomorrow Light"],
@@ -1556,7 +1558,7 @@ pub(super) const BUILTINS: &[Builtin] = &[
             selection_foreground: Some(0xc5c8c6),
             ansi: [
                 0x000000, 0xcc6666, 0xb5bd68, 0xf0c674, 0x81a2be, 0xb294bb, 0x8abeb7, 0xffffff,
-                0x000000, 0xcc6666, 0xb5bd68, 0xf0c674, 0x81a2be, 0xb294bb, 0x8abeb7, 0xffffff,
+                0x666666, 0xcc6666, 0xb5bd68, 0xf0c674, 0x81a2be, 0xb294bb, 0x8abeb7, 0xffffff,
             ],
         }),
     },
@@ -1577,7 +1579,7 @@ pub(super) const BUILTINS: &[Builtin] = &[
             selection_foreground: Some(0xcccccc),
             ansi: [
                 0x000000, 0xf2777a, 0x99cc99, 0xffcc66, 0x6699cc, 0xcc99cc, 0x66cccc, 0xffffff,
-                0x000000, 0xf2777a, 0x99cc99, 0xffcc66, 0x6699cc, 0xcc99cc, 0x66cccc, 0xffffff,
+                0x666666, 0xf2777a, 0x99cc99, 0xffcc66, 0x6699cc, 0xcc99cc, 0x66cccc, 0xffffff,
             ],
         }),
     },
@@ -1593,7 +1595,7 @@ pub(super) const BUILTINS: &[Builtin] = &[
             selection_foreground: Some(0xffffff),
             ansi: [
                 0x000000, 0xff9da4, 0xd1f1a9, 0xffeead, 0xbbdaff, 0xebbbff, 0x99ffff, 0xffffff,
-                0x000000, 0xff9da4, 0xd1f1a9, 0xffeead, 0xbbdaff, 0xebbbff, 0x99ffff, 0xffffff,
+                0x666666, 0xff9da4, 0xd1f1a9, 0xffeead, 0xbbdaff, 0xebbbff, 0x99ffff, 0xffffff,
             ],
         }),
     },
@@ -1609,7 +1611,7 @@ pub(super) const BUILTINS: &[Builtin] = &[
             selection_foreground: Some(0xeaeaea),
             ansi: [
                 0x000000, 0xd54e53, 0xb9ca4a, 0xe7c547, 0x7aa6da, 0xc397d8, 0x70c0b1, 0xffffff,
-                0x000000, 0xd54e53, 0xb9ca4a, 0xe7c547, 0x7aa6da, 0xc397d8, 0x70c0b1, 0xffffff,
+                0x666666, 0xd54e53, 0xb9ca4a, 0xe7c547, 0x7aa6da, 0xc397d8, 0x70c0b1, 0xffffff,
             ],
         }),
     },
