@@ -511,6 +511,59 @@ fn the_theme_picker_has_light_and_dark_sections_and_a_search() {
 }
 
 #[test]
+fn theme_files_next_to_the_config_file_are_offered() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    let themes = h.path.parent().unwrap().join("themes");
+    fs::create_dir(&themes).unwrap();
+    let dark = meltty_config::builtin_theme("Nord").unwrap();
+    let mut ember = format!(
+        "foreground = \"{}\"\nbackground = \"{}\"\n",
+        dark.foreground, dark.background
+    );
+    for (table, colors) in [("normal", &dark.normal), ("bright", &dark.bright)] {
+        ember.push_str(&format!("[{table}]\n"));
+        let names = [
+            "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+        ];
+        for (name, c) in names.iter().zip(colors.to_array()) {
+            ember.push_str(&format!("{name} = \"{c}\"\n"));
+        }
+    }
+    fs::write(themes.join("Ember.toml"), ember).unwrap();
+    h.click(Target::Control(row("theme.dark")));
+    let rows = h.view.popup_rows();
+    assert_eq!(rows[0], ("Theme files".to_owned(), false), "{rows:?}");
+    assert_eq!(rows[1], ("Ember".to_owned(), true));
+    // It previews and is written by the name that selects it.
+    h.hover(popup_row(&h, "Ember"));
+    let previews = h.take_previews();
+    let [Some(shown)] = previews.as_slice() else {
+        panic!("one preview: {previews:?}");
+    };
+    assert_eq!(shown.colors.background, dark.background);
+    h.click(popup_row(&h, "Ember"));
+    assert_eq!(
+        h.file(),
+        format!("{HEADER}theme = {{ dark = \"Ember\" }}\n")
+    );
+    let applied = h.effects.iter().find_map(|e| match e {
+        Effect::Apply(loaded) => Some(loaded),
+        _ => None,
+    });
+    assert!(applied.expect("applied").diagnostics.is_empty());
+    // The row shows it, and the list ticks it.
+    h.click(Target::Control(row("theme.dark")));
+    let entries = h.view.popup_rows();
+    assert_eq!(entries[1], ("Ember".to_owned(), true));
+    assert!(
+        !entries.iter().skip(2).any(|(l, _)| l == "Ember"),
+        "listed once"
+    );
+}
+
+#[test]
 fn the_theme_mode_is_a_dropdown() {
     let Some(mut h) = Harness::new(Some("theme = \"Nord\"\n"), Page::Appearance) else {
         return;

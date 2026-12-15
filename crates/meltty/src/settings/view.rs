@@ -315,6 +315,8 @@ pub struct SettingsView {
     popup: Option<Popup>,
     /// The theme option and value the terminal windows preview.
     previewing: Option<(usize, Option<toml::Value>)>,
+    /// The theme files the theme picker offers, read when it opens.
+    theme_files: Vec<ThemeChoice>,
     recording: Option<Recording>,
     /// Typed values the field cannot take, by option.
     errors: HashMap<usize, String>,
@@ -366,6 +368,7 @@ impl SettingsView {
             editing: None,
             popup: None,
             previewing: None,
+            theme_files: Vec::new(),
             recording: None,
             errors: HashMap::new(),
             keymap_error: None,
@@ -1285,6 +1288,13 @@ impl SettingsView {
     }
 
     fn open_popup(&mut self, option: usize, kind: PopupKind) {
+        if kind == PopupKind::Theme {
+            self.theme_files = self
+                .model
+                .path()
+                .map(|path| themes::file_choices(path))
+                .unwrap_or_default();
+        }
         let anchor = self
             .hits
             .iter()
@@ -1338,7 +1348,12 @@ impl SettingsView {
                 .collect(),
             (PopupKind::Theme, OptionKind::Theme(appearance)) => {
                 let query = popup.search.text().trim().to_lowercase();
-                theme_entries(&query, current.and_then(toml::Value::as_str), appearance)
+                theme_entries(
+                    &query,
+                    current.and_then(toml::Value::as_str),
+                    appearance,
+                    &self.theme_files,
+                )
             }
             (PopupKind::Font, OptionKind::FontFamily { optional }) => {
                 let query = popup.search.text().trim().to_lowercase();
@@ -2624,7 +2639,12 @@ impl SettingsView {
 /// family's themes under its name (a family of one is listed by the
 /// theme's name), `current` ticked. A theme set in the file but not built
 /// in (a theme file) heads the list.
-fn theme_entries(query: &str, current: Option<&str>, appearance: Appearance) -> Vec<Entry> {
+fn theme_entries(
+    query: &str,
+    current: Option<&str>,
+    appearance: Appearance,
+    files: &[ThemeChoice],
+) -> Vec<Entry> {
     let item = |label: &str, choice: &ThemeChoice, style: EntryStyle| Entry {
         label: label.to_owned(),
         value: Some(toml::Value::String(choice.name.clone())),
@@ -2636,7 +2656,7 @@ fn theme_entries(query: &str, current: Option<&str>, appearance: Appearance) -> 
     let choices = themes::choices();
     let mut out = Vec::new();
     if let Some(name) = current
-        && !choices.iter().any(|c| c.name == name)
+        && !choices.iter().chain(files).any(|c| c.name == name)
         && (query.is_empty() || name.to_lowercase().contains(query))
     {
         out.push(Entry {
@@ -2647,6 +2667,13 @@ fn theme_entries(query: &str, current: Option<&str>, appearance: Appearance) -> 
             style: EntryStyle::Item,
             strip: None,
         });
+    }
+    let files: Vec<&ThemeChoice> = files.iter().filter(|c| c.matches(query)).collect();
+    if !files.is_empty() {
+        out.push(Entry::header("Theme files", EntryStyle::Section));
+        for file in files {
+            out.push(item(&file.name, file, EntryStyle::Item));
+        }
     }
     let sections = match appearance {
         Appearance::Light => [(false, "Light"), (true, "Dark")],
