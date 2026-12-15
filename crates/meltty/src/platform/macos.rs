@@ -9,9 +9,10 @@ use std::process::Command;
 
 use meltty_config::Config;
 use meltty_config::schema::{Decorations, OptionAsAlt as ConfigOptionAsAlt};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags};
 use winit::event::Modifiers;
 use winit::event_loop::EventLoopBuilder;
-use winit::keyboard::ModifiersKeyState;
+use winit::keyboard::{ModifiersKeyState, ModifiersState};
 use winit::platform::macos::{
     EventLoopBuilderExtMacOS, OptionAsAlt, WindowAttributesExtMacOS, WindowExtMacOS,
 };
@@ -80,9 +81,16 @@ pub fn alt_is_alt(config: &Config, modifiers: &Modifiers) -> bool {
     (left && setting.left()) || (right && setting.right())
 }
 
-/// Lock states of a key event: none (macOS keypads have no Num Lock).
-pub fn lock_modifiers(_raw: &RawKey<'_>) -> meltty_input::Modifiers {
-    meltty_input::Modifiers::empty()
+/// Lock states of a key event: Caps Lock as AppKit reports it (macOS
+/// keypads have no Num Lock).
+pub fn lock_modifiers(_raw: &RawKey<'_>, _modifiers: ModifiersState) -> meltty_input::Modifiers {
+    let mut locks = meltty_input::Modifiers::empty();
+    let flags = NSEvent::modifierFlags_class();
+    locks.set(
+        meltty_input::Modifiers::CAPS_LOCK,
+        flags.contains(NSEventModifierFlags::CapsLock),
+    );
+    locks
 }
 
 /// Whether a process name is the `login(1)` that starts login shells

@@ -8,6 +8,7 @@ use arboard::{GetExtLinux, LinuxClipboardKind, SetExtLinux};
 use meltty_config::Config;
 use winit::event::Modifiers;
 use winit::event_loop::EventLoopBuilder;
+use winit::keyboard::ModifiersState;
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::platform::x11::WindowAttributesExtX11;
 use winit::window::{Window, WindowAttributes};
@@ -41,12 +42,16 @@ pub fn alt_is_alt(_config: &Config, _modifiers: &Modifiers) -> bool {
 
 /// Lock states of a key event, as far as the event shows them (winit
 /// reports none): a keypad key that types a character means Num Lock is
-/// on.
-pub fn lock_modifiers(raw: &RawKey<'_>) -> meltty_input::Modifiers {
+/// on, a letter in the case Shift does not give that Caps Lock is.
+pub fn lock_modifiers(raw: &RawKey<'_>, modifiers: ModifiersState) -> meltty_input::Modifiers {
     let mut locks = meltty_input::Modifiers::empty();
     locks.set(
         meltty_input::Modifiers::NUM_LOCK,
         keyboard::num_lock_shown(raw),
+    );
+    locks.set(
+        meltty_input::Modifiers::CAPS_LOCK,
+        keyboard::caps_lock_shown(raw, modifiers),
     );
     locks
 }

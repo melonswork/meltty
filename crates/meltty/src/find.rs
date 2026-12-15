@@ -262,6 +262,7 @@ impl FindBar {
         if key.state == KeyState::Release {
             return FindKey::Swallowed;
         }
+        let raw = raw.bindable();
         let command = raw.intersects(Modifiers::CTRL | Modifiers::SUPER);
         let alt = raw.contains(Modifiers::ALT);
         let shift = raw.contains(Modifiers::SHIFT);
@@ -610,6 +611,10 @@ mod tests {
         bar.key(&typed('x'), NONE);
         bar.key(&press(Key::Char('w'), None), Modifiers::CTRL);
         assert_eq!(bar.query(), "foo ");
+        bar.key(&typed('x'), NONE);
+        let caps_ctrl = Modifiers::CTRL | Modifiers::CAPS_LOCK;
+        bar.key(&press(Key::Char('w'), None), caps_ctrl);
+        assert_eq!(bar.query(), "foo ", "Caps Lock does not matter");
         bar.key(&press(Key::Char('u'), None), Modifiers::CTRL);
         assert_eq!(bar.query(), "");
         // Graphemes go whole.

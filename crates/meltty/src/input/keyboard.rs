@@ -19,7 +19,7 @@
 //! - For modifier keys, `mods` is the state after the event.
 //! - winit reports no lock states: the window adds what the platform
 //!   knows of them (`platform::lock_modifiers`), with
-//!   [`num_lock_shown`] on Linux.
+//!   [`num_lock_shown`] and [`caps_lock_shown`] on Linux.
 
 use meltty_input::{Key, KeyEvent, KeyLocation, KeyState, Modifiers, NamedKey};
 use winit::event::ElementState;
@@ -161,6 +161,29 @@ fn option_composes(key: Key, mods: Modifiers) -> bool {
 /// Lock.
 pub fn num_lock_shown(raw: &RawKey<'_>) -> bool {
     raw.location == WinitLocation::Numpad && matches!(raw.logical, WinitKey::Character(_))
+}
+
+/// Whether a key event shows that Caps Lock is on: a letter in the case
+/// Shift does not give, upper case without Shift or lower case with it
+/// (Shift undoes Caps Lock on Linux). Other keys do not show it.
+pub fn caps_lock_shown(raw: &RawKey<'_>, modifiers: ModifiersState) -> bool {
+    let (WinitKey::Character(logical), WinitKey::Character(unmodified)) =
+        (raw.logical, raw.unmodified)
+    else {
+        return false;
+    };
+    let (Some(c), Some(lower)) = (single_char(logical), single_char(unmodified)) else {
+        return false;
+    };
+    // The letter of the key itself, not one AltGr typed.
+    if !lower.is_lowercase() || c.to_lowercase().ne(lower.to_lowercase()) {
+        return false;
+    }
+    if modifiers.shift_key() {
+        c.is_lowercase()
+    } else {
+        c.is_uppercase()
+    }
 }
 
 /// Whether `key` is a modifier key on its own (Shift, Ctrl, Alt, Super …).
@@ -557,6 +580,54 @@ mod tests {
         let mut out = Vec::new();
         meltty_input::encode_key(&key, &term.keyboard_modes(), &mut out);
         assert_eq!(out, b"1");
+    }
+
+    #[test]
+    fn letters_in_the_other_case_show_caps_lock() {
+        let (upper, lower) = (ch("A"), ch("a"));
+        let caps_a = press(&upper, &lower, KeyCode::KeyA);
+        assert!(caps_lock_shown(&caps_a, ModifiersState::empty()));
+        assert!(caps_lock_shown(&caps_a, ModifiersState::CONTROL));
+        assert!(!caps_lock_shown(&caps_a, ModifiersState::SHIFT));
+        let a = press(&lower, &lower, KeyCode::KeyA);
+        assert!(!caps_lock_shown(&a, ModifiersState::empty()));
+        assert!(caps_lock_shown(&a, ModifiersState::SHIFT));
+        // Not a letter, or a letter AltGr typed.
+        let one = ch("1");
+        assert!(!caps_lock_shown(
+            &press(&one, &one, KeyCode::Digit1),
+            ModifiersState::empty()
+        ));
+        let ogonek = ch("Ą");
+        assert!(!caps_lock_shown(
+            &press(&ogonek, &lower, KeyCode::KeyA),
+            ModifiersState::empty()
+        ));
+        // The kitty keyboard protocol reports the lock: report all keys
+        // (CSI > 8 u) sends Caps Lock a as `CSI 97 ; 65 u`, and ctrl+a with
+        // disambiguate (CSI > 1 u) as `CSI 97 ; 69 u`.
+        let mut caps_a = caps_a;
+        caps_a.text = Some("A");
+        for (setup, mods, want) in [
+            (
+                &b"\x1b[>8u"[..],
+                ModifiersState::empty(),
+                &b"\x1b[97;65u"[..],
+            ),
+            (b"\x1b[>1u", ModifiersState::CONTROL, b"\x1b[97;69u"),
+        ] {
+            let mut term = meltty_term::Terminal::new(
+                meltty_term::TermSize::new(20, 2),
+                meltty_term::TermConfig::default(),
+            );
+            term.advance(setup);
+            let mut key = convert(&caps_a, mods, true).unwrap();
+            key.mods
+                .set(Modifiers::CAPS_LOCK, caps_lock_shown(&caps_a, mods));
+            let mut out = Vec::new();
+            meltty_input::encode_key(&key, &term.keyboard_modes(), &mut out);
+            assert_eq!(out, want);
+        }
     }
 
     /// The bytes a key sends to a terminal that received `setup`.

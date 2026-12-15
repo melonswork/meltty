@@ -671,7 +671,7 @@ impl TermWindow {
         let raw = RawKey::from_winit(event, &unmodified);
         let alt = platform::alt_is_alt(config, &self.modifiers);
         let mut key = keyboard::convert(&raw, self.modifiers.state(), alt)?;
-        key.mods |= platform::lock_modifiers(&raw);
+        key.mods |= platform::lock_modifiers(&raw, self.modifiers.state());
         if key.state == KeyState::Release && self.swallowed.take(event.physical_key) {
             return None;
         }
