@@ -323,6 +323,20 @@ integration tests can drive the painter and panes directly):
   and draws them by z-index; `decor.rs` prompt marks, trigger
   highlights, the visual bell and the banner of questions and notices;
   `contrast.rs` `colors.minimum_contrast`.
+- `settings/`: the settings window (ADR 0006), a page of controls for
+  every option that edits `meltty.toml` in place. `view.rs` is an
+  immediate-mode view (layout, hit testing, focus, scrolling, popups,
+  the keybinding editor) fed pointer, key and text input; `widgets.rs`
+  and `draw.rs` paint its controls into clipped layers of quads and
+  glyphs in the platform's interface font and the theme's colours;
+  `model.rs` holds the values and defaults (from
+  `meltty_config::options`), checks a change by loading the edited text
+  and writes it (`meltty_config::edit`); `rows.rs` turns options into
+  rows, values into text and typed text into values; `text_field.rs`
+  and `keymap.rs` are the text field and the keybinding editor's model.
+  `snapshot.rs`: `meltty --settings-snapshot OUT.png [--size WxH]
+  [--settings-page NAME] [--steps STEPS]` draws it headlessly after
+  playing scripted input (writing to the `--config` file).
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
   [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]`
   renders headlessly with the real painter; `--layout split_right,…`

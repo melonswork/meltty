@@ -40,6 +40,11 @@ png = "0.18.1"
 winit = "0.30.13"
 arboard = { version = "3.7.0", default-features = false }
 global-hotkey = "0.11.0"
+# Option values of the settings window, as the config file has them.
+toml = "1.2.3"
+
+[dev-dependencies]
+tempfile = "3.27.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # objc2 crates at the versions arboard already uses: the Dock tile's progress

@@ -1,0 +1,493 @@
+//! What the settings window shows and changes: the value and default of
+//! every option, the config file's problems, and writing a change to the
+//! file.
+//!
+//! A change is checked before it is written: it is applied to the file's
+//! text in memory and the result loaded; a value the loader rejects is
+//! shown as an error on its row and not written. The written file is
+//! loaded the same way and handed to the application to apply, so the
+//! settings window never applies anything the file does not say.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use meltty_config::edit::{ConfigEditor, EditError, edit_config_file};
+use meltty_config::load::read_config_text;
+use meltty_config::options::{OptionInfo, OptionValues, same_value};
+use meltty_config::{Action, Config, ConfigError, LoadedConfig, Platform, parse_for};
+use meltty_input::KeyCombo;
+
+/// The config file does not parse: shown above the pages, and nothing is
+/// written until it is fixed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileProblem {
+    /// What is wrong, with its line and column.
+    pub message: String,
+}
+
+/// A change to the file.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    /// Set an option (`None`: back to its default).
+    Option {
+        /// The path written ([`OptionInfo::write_path`]).
+        path: &'static str,
+        /// The new value.
+        value: Option<toml::Value>,
+    },
+    /// Bind a key combo (`None` unbinds it).
+    Bind(KeyCombo, Option<Action>),
+    /// Give a key combo back its default binding.
+    ResetBinding(KeyCombo),
+}
+
+/// The settings window's view of the configuration.
+#[derive(Debug, Clone)]
+pub struct Model {
+    platform: Platform,
+    path: Option<PathBuf>,
+    config: Config,
+    values: OptionValues,
+    defaults: OptionValues,
+    default_config: Config,
+    /// Why the file cannot be edited, if it cannot.
+    pub file_problem: Option<FileProblem>,
+    /// Problems the loader found, by option path: shown on their rows.
+    problems: HashMap<String, String>,
+    /// Edits the loader rejected, by option path.
+    rejected: HashMap<&'static str, String>,
+}
+
+impl Model {
+    /// The model of `config`, stored at `path`, on `platform`.
+    pub fn new(config: &Config, path: Option<PathBuf>, platform: Platform) -> Model {
+        let mut model = Model {
+            platform,
+            path,
+            config: config.clone(),
+            values: OptionValues::new(config, platform),
+            defaults: OptionValues::new(&Config::default_for(platform), platform),
+            default_config: Config::default_for(platform),
+            file_problem: None,
+            problems: HashMap::new(),
+            rejected: HashMap::new(),
+        };
+        model.refresh(config);
+        model
+    }
+
+    /// The platform the settings are for.
+    pub fn platform(&self) -> Platform {
+        self.platform
+    }
+
+    /// The config file.
+    pub fn path(&self) -> Option<&PathBuf> {
+        self.path.as_ref()
+    }
+
+    /// The configuration in effect.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// The defaults, with the theme's colours: what an option goes back to.
+    pub fn default_config(&self) -> &Config {
+        &self.default_config
+    }
+
+    /// Show `config` (just applied) and re-read the file for its problems.
+    pub fn refresh(&mut self, config: &Config) {
+        self.config = config.clone();
+        self.values = OptionValues::new(config, self.platform);
+        self.default_config = defaults_for(config, self.platform);
+        self.defaults = OptionValues::new(&self.default_config, self.platform);
+        self.problems.clear();
+        self.file_problem = None;
+        let Some(path) = &self.path else {
+            return;
+        };
+        match read_config_text(path) {
+            Ok(Some(text)) => match parse_for(&text, self.platform) {
+                Ok(loaded) => {
+                    for d in loaded.diagnostics {
+                        let message = strip_key(&d.key, &d.message);
+                        self.problems.entry(d.key).or_insert(message);
+                    }
+                }
+                Err(e) => self.file_problem = Some(problem(&e, path)),
+            },
+            Ok(None) => {}
+            Err(e) => self.file_problem = Some(problem(&e, path)),
+        }
+    }
+
+    /// The value of the option at `path`; `None` when it is unset.
+    pub fn value(&self, path: &str) -> Option<&toml::Value> {
+        self.values.get(path)
+    }
+
+    /// The default of the option at `path`.
+    pub fn default(&self, path: &str) -> Option<&toml::Value> {
+        self.defaults.get(path)
+    }
+
+    /// Whether the option differs from its default.
+    pub fn is_modified(&self, option: &OptionInfo) -> bool {
+        !same_value(self.value(option.path), self.default(option.path))
+    }
+
+    /// What is wrong with the option's value: an edit that was not
+    /// written, else a problem the loader found in the file.
+    pub fn problem(&self, option: &OptionInfo) -> Option<&str> {
+        if let Some(message) = self.rejected.get(option.write_path()) {
+            return Some(message);
+        }
+        self.problems
+            .iter()
+            .find(|(key, _)| covers(option.path, key) || covers(option.write_path(), key))
+            .map(|(_, m)| m.as_str())
+    }
+
+    /// Forget the rejected edit of `option` (the user is editing again).
+    pub fn clear_rejected(&mut self, option: &OptionInfo) {
+        self.rejected.remove(option.write_path());
+    }
+
+    /// Check `change` and write it to the file. Returns the loaded file to
+    /// apply when something was written; `Ok(None)` when the file already
+    /// said so. A value the loader rejects is not written: `Err` with the
+    /// reason, also kept for the row ([`problem`](Self::problem)).
+    pub fn commit(&mut self, change: Change) -> Result<Option<LoadedConfig>, String> {
+        self.commit_all(vec![change])
+    }
+
+    /// [`commit`](Self::commit) several changes as one write.
+    pub fn commit_all(&mut self, changes: Vec<Change>) -> Result<Option<LoadedConfig>, String> {
+        let Some(path) = self.path.clone() else {
+            return Err("no config file location (no home directory)".to_owned());
+        };
+        if let Some(problem) = &self.file_problem {
+            return Err(problem.message.clone());
+        }
+        let current = match read_config_text(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                let problem = problem(&e, &path);
+                self.file_problem = Some(problem.clone());
+                return Err(problem.message);
+            }
+        };
+        // Check in memory first.
+        let mut editor = match &current {
+            Some(text) => match ConfigEditor::parse(text) {
+                Ok(editor) => editor,
+                Err(e) => {
+                    let problem = problem(&e, &path);
+                    self.file_problem = Some(problem.clone());
+                    return Err(problem.message);
+                }
+            },
+            None => ConfigEditor::new_file(),
+        };
+        for change in &changes {
+            self.apply(&mut editor, change);
+        }
+        let text = editor.text();
+        let loaded = parse_for(&text, self.platform).map_err(|e| e.to_string())?;
+        for change in &changes {
+            let Change::Option { path: key, .. } = change else {
+                continue;
+            };
+            if let Some(d) = loaded.diagnostics.iter().find(|d| covers(key, &d.key)) {
+                let message = strip_key(&d.key, &d.message);
+                self.rejected.insert(key, message.clone());
+                return Err(message);
+            }
+            self.rejected.remove(key);
+        }
+        if current.as_deref() == Some(text.as_str()) {
+            return Ok(None);
+        }
+        let written = edit_config_file(&path, |e| {
+            for change in &changes {
+                self.apply(e, change);
+            }
+        });
+        match written {
+            Ok(text) => {
+                log::info!("settings: {} written", path.display());
+                parse_for(&text, self.platform)
+                    .map(Some)
+                    .map_err(|e| e.to_string())
+            }
+            Err(EditError::Config(e)) => {
+                let problem = problem(&e, &path);
+                self.file_problem = Some(problem.clone());
+                Err(problem.message)
+            }
+            Err(e) => {
+                log::error!("settings: {e}");
+                Err(e.to_string())
+            }
+        }
+    }
+
+    fn apply(&self, editor: &mut ConfigEditor, change: &Change) {
+        match change {
+            Change::Option { path, value } => {
+                let keys: Vec<&str> = path.split('.').collect();
+                // `keybindings_inherit_defaults` may sit in [keybindings].
+                if *path == INHERIT_KEY && editor.get(&["keybindings", INHERIT_KEY]).is_some() {
+                    editor.remove(&["keybindings", INHERIT_KEY]);
+                }
+                editor.set_option(&keys, value.as_ref(), self.default(path));
+            }
+            Change::Bind(combo, action) => {
+                editor.set_binding(*combo, action.as_ref(), self.platform)
+            }
+            Change::ResetBinding(combo) => editor.reset_binding(*combo, self.platform),
+        }
+    }
+}
+
+const INHERIT_KEY: &str = "keybindings_inherit_defaults";
+
+/// The defaults an option of `config` goes back to: the platform's, with
+/// the colours of the theme in effect.
+pub fn defaults_for(config: &Config, platform: Platform) -> Config {
+    let mut defaults = Config::default_for(platform);
+    if let Some(colors) = meltty_config::builtin_theme(&config.theme) {
+        defaults.colors = colors;
+    }
+    defaults
+}
+
+/// Whether a diagnostic about `key` is about the option at `path`.
+fn covers(path: &str, key: &str) -> bool {
+    key == path
+        || key
+            .strip_prefix(path)
+            .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
+}
+
+/// A message without the `key: ` it starts with.
+fn strip_key(key: &str, message: &str) -> String {
+    message
+        .strip_prefix(key)
+        .and_then(|m| m.strip_prefix(": "))
+        .unwrap_or(message)
+        .to_owned()
+}
+
+fn problem(e: &ConfigError, path: &std::path::Path) -> FileProblem {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let message = match e {
+        ConfigError::Syntax { diagnostic, .. } => {
+            let at = diagnostic
+                .location
+                .map(|l| format!(" line {}, column {}", l.line, l.column))
+                .unwrap_or_default();
+            format!("{name}{at}: {}", diagnostic.message)
+        }
+        other => other.to_string(),
+    };
+    FileProblem { message }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use meltty_config::options::option;
+
+    use super::*;
+
+    fn model(src: Option<&str>) -> (tempfile::TempDir, Model) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meltty.toml");
+        if let Some(src) = src {
+            fs::write(&path, src).unwrap();
+        }
+        let config = meltty_config::load_for(&path, Platform::Linux)
+            .map(|l| l.config)
+            .unwrap_or_else(|_| Config::default_for(Platform::Linux));
+        let model = Model::new(&config, Some(path), Platform::Linux);
+        (dir, model)
+    }
+
+    fn set(path: &'static str, value: toml::Value) -> Change {
+        Change::Option {
+            path,
+            value: Some(value),
+        }
+    }
+
+    #[test]
+    fn values_defaults_and_modified_marks() {
+        let (_dir, model) = model(Some("[window]\nopacity = 0.5\n"));
+        let opacity = option("window.opacity").unwrap();
+        assert_eq!(
+            model.value("window.opacity"),
+            Some(&toml::Value::Float(0.5))
+        );
+        assert!(model.is_modified(opacity));
+        assert!(!model.is_modified(option("window.columns").unwrap()));
+        assert!(model.file_problem.is_none());
+    }
+
+    #[test]
+    fn a_commit_writes_the_file_and_returns_it_loaded() {
+        let (dir, mut model) = model(Some("# mine\n"));
+        let loaded = model
+            .commit(set("window.opacity", toml::Value::Float(0.75)))
+            .unwrap()
+            .expect("written");
+        assert_eq!(loaded.config.window.opacity, 0.75);
+        let text = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
+        assert_eq!(text, "# mine\n\n[window]\nopacity = 0.75\n");
+        model.refresh(&loaded.config);
+        // The same value again: nothing to write.
+        assert_eq!(
+            model.commit(set("window.opacity", toml::Value::Float(0.75))),
+            Ok(None)
+        );
+        // Back to the default: the key goes.
+        let loaded = model
+            .commit(Change::Option {
+                path: "window.opacity",
+                value: None,
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.config.window.opacity, 1.0);
+        let text = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
+        assert_eq!(text, "# mine\n");
+    }
+
+    #[test]
+    fn rejected_values_are_not_written() {
+        let (dir, mut model) = model(None);
+        let err = model
+            .commit(set(
+                "mouse.url_modifier",
+                toml::Value::String("bogus".into()),
+            ))
+            .unwrap_err();
+        assert!(err.contains("bogus"), "{err}");
+        let row = option("mouse.url_modifier").unwrap();
+        assert_eq!(model.problem(row), Some(err.as_str()));
+        assert!(!dir.path().join("meltty.toml").exists());
+        model.clear_rejected(row);
+        assert_eq!(model.problem(row), None);
+    }
+
+    #[test]
+    fn a_broken_file_is_shown_and_never_written() {
+        let src = "[window\nopacity = 0.9\n";
+        let (dir, mut model) = model(Some(src));
+        let problem = model.file_problem.clone().expect("a syntax error");
+        assert!(
+            problem.message.starts_with("meltty.toml line 1, column"),
+            "{problem:?}"
+        );
+        let err = model.commit(set("window.opacity", toml::Value::Float(0.5)));
+        assert!(err.is_err());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("meltty.toml")).unwrap(),
+            src
+        );
+        // Fixed outside: editable again.
+        fs::write(dir.path().join("meltty.toml"), "[window]\nopacity = 0.9\n").unwrap();
+        let config = model.config().clone();
+        model.refresh(&config);
+        assert!(model.file_problem.is_none());
+        assert!(
+            model
+                .commit(set("window.opacity", toml::Value::Float(0.5)))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn problems_in_the_file_show_on_their_rows() {
+        let (_dir, model) = model(Some(
+            "[font]\nsize = 9000\nfeatures = [\"+ss01\", \"bad feature\"]\n",
+        ));
+        let size = option("font.size").unwrap();
+        let message = model.problem(size).expect("out of range");
+        assert!(!message.starts_with("font.size"), "{message}");
+        assert!(model.problem(option("font.features").unwrap()).is_some());
+        assert!(model.problem(option("font.family").unwrap()).is_none());
+    }
+
+    #[test]
+    fn padding_is_written_whole() {
+        let (dir, mut model) = model(None);
+        let mut padding = toml::Table::new();
+        padding.insert("x".into(), toml::Value::Float(10.0));
+        padding.insert("y".into(), toml::Value::Float(4.0));
+        let loaded = model
+            .commit(set("window.padding", toml::Value::Table(padding)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.config.window.padding.x, 10.0);
+        let text = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
+        assert!(
+            text.ends_with("[window]\npadding = { x = 10.0, y = 4.0 }\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn keybinding_changes_go_to_the_platform_table() {
+        let (dir, mut model) = model(None);
+        let combo: KeyCombo = "ctrl+shift+d".parse().unwrap();
+        let loaded = model
+            .commit(Change::Bind(combo, Some(Action::SplitDown)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            loaded
+                .config
+                .keybindings
+                .get(&combo)
+                .map(|b| b.action.clone()),
+            Some(Action::SplitDown)
+        );
+        let text = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
+        assert!(text.contains("[keybindings.linux]"), "{text}");
+        model.refresh(&loaded.config);
+        let loaded = model.commit(Change::ResetBinding(combo)).unwrap().unwrap();
+        assert_eq!(
+            loaded.config.keybindings.get(&combo),
+            Config::default_for(Platform::Linux).keybindings.get(&combo)
+        );
+    }
+
+    #[test]
+    fn inherit_defaults_inside_the_keybindings_table_is_moved() {
+        let (dir, mut model) = model(Some(
+            "[keybindings]\nkeybindings_inherit_defaults = false\n",
+        ));
+        let loaded = model
+            .commit(set(INHERIT_KEY, toml::Value::Boolean(true)))
+            .unwrap()
+            .unwrap();
+        assert!(loaded.config.keybindings_inherit_defaults);
+        let text = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
+        assert!(!text.contains(INHERIT_KEY), "{text}");
+    }
+
+    #[test]
+    fn keys_cover_their_parts() {
+        assert!(covers("font.features", "font.features[1]"));
+        assert!(covers("window.padding", "window.padding.y"));
+        assert!(!covers("font.size", "font.size_x"));
+        assert_eq!(strip_key("a.b", "a.b: bad"), "bad");
+        assert_eq!(strip_key("a.b", "other"), "other");
+    }
+}
