@@ -10,7 +10,7 @@
 //! OSC 133 ; D ; 0 ST   command finished with exit status 0
 //! ```
 //!
-//! The terminal marks the rows (see [`RowFlags`](crate::RowFlags)), which
+//! The terminal marks the rows (see [`RowFlags`]), which
 //! is enough to jump between prompts ([`Terminal::prev_prompt`],
 //! [`Terminal::scroll_to_prompt`]), and keeps a [`CommandInfo`] for the
 //! command in progress and the last finished one

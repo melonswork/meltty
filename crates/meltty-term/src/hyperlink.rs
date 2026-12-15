@@ -2,7 +2,7 @@
 //!
 //! Cells refer to links by a small [`HyperlinkId`] stored in their
 //! [`CellExtra`](crate::CellExtra); the URIs live once in a
-//! [`HyperlinkTable`]. Links with the same application-given `id=` and
+//! `HyperlinkTable`. Links with the same application-given `id=` and
 //! URI share one entry, so a link printed in pieces (wrapped by an
 //! editor, split by a status line) highlights as one. Links without an
 //! `id=` get an entry per OSC 8.
