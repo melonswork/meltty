@@ -31,6 +31,12 @@ pub struct TermConfig {
     /// Memory for images (kitty graphics protocol) in bytes; 0 turns
     /// image protocols off.
     pub image_memory_limit: usize,
+    /// Whether programs may set the clipboard with OSC 52. The terminal
+    /// only advertises it (attribute 52 in the DA1 reply); its owner
+    /// decides what to do with [`TermEvent::ClipboardStore`].
+    ///
+    /// [`TermEvent::ClipboardStore`]: crate::TermEvent::ClipboardStore
+    pub osc52_copy: bool,
 }
 
 impl TermConfig {
@@ -54,6 +60,7 @@ impl Default for TermConfig {
             alternate_scroll: true,
             word_separators: TermConfig::DEFAULT_WORD_SEPARATORS.to_owned(),
             image_memory_limit: TermConfig::DEFAULT_IMAGE_MEMORY_LIMIT,
+            osc52_copy: true,
         }
     }
 }

@@ -314,14 +314,14 @@ fn xtsmgraphics_geometry() {
 fn da1_advertises_sixel_while_images_are_on() {
     let mut t = new_term(10, 5);
     t.advance(b"\x1b[c");
-    assert_eq!(drain(&mut t), "\x1b[?62;4;22c");
+    assert_eq!(drain(&mut t), "\x1b[?62;4;22;52c");
     let config = TermConfig {
         image_memory_limit: 0,
         ..TermConfig::default()
     };
     let mut t = new_term_with(10, 5, config);
     t.advance(b"\x1b[c");
-    assert_eq!(drain(&mut t), "\x1b[?62;22c");
+    assert_eq!(drain(&mut t), "\x1b[?62;22;52c");
 }
 
 // ----- hostile data ---------------------------------------------------------------------

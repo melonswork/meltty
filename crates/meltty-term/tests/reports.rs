@@ -15,9 +15,24 @@ fn reply_to(input: &[u8]) -> String {
 
 #[test]
 fn da1() {
-    assert_eq!(reply_to(b"\x1b[c"), "\x1b[?62;4;22c");
-    assert_eq!(reply_to(b"\x1b[0c"), "\x1b[?62;4;22c");
+    assert_eq!(reply_to(b"\x1b[c"), "\x1b[?62;4;22;52c");
+    assert_eq!(reply_to(b"\x1b[0c"), "\x1b[?62;4;22;52c");
     assert_eq!(reply_to(b"\x1b[1c"), "", "non-zero parameter is not DA1");
+}
+
+#[test]
+fn da1_advertises_osc52_only_while_programs_may_copy() {
+    let config = TermConfig {
+        osc52_copy: false,
+        ..TermConfig::default()
+    };
+    let (_, events) = feed_into(|| new_term_with(80, 24, config.clone()), b"\x1b[c");
+    assert_eq!(replies(&events), "\x1b[?62;4;22c");
+    let mut t = new_term_with(80, 24, config);
+    t.set_config(TermConfig::default());
+    t.advance(b"\x1b[c");
+    let events: Vec<TermEvent> = t.drain_events().collect();
+    assert_eq!(replies(&events), "\x1b[?62;4;22;52c", "after a reload");
 }
 
 #[test]
@@ -45,7 +60,7 @@ fn xtversion() {
 fn replies_are_coalesced_in_order() {
     let (_, events) = feed(80, 24, b"\x1b[5n\x1b[c\x1b[6n");
     assert_eq!(events.len(), 1);
-    assert_eq!(replies(&events), "\x1b[0n\x1b[?62;4;22c\x1b[1;1R");
+    assert_eq!(replies(&events), "\x1b[0n\x1b[?62;4;22;52c\x1b[1;1R");
 }
 
 // ----- DSR -----------------------------------------------------------------------------------
