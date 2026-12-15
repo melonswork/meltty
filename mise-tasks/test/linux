@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+#MISE description="Run the workspace tests on Linux in Docker (or a command: mise run test:linux -- bash)"
+set -euo pipefail
+
+# Builds the test system of packaging/linux/Dockerfile.test and runs
+# `cargo test --workspace` in it, or the command given after `--`
+# (`mise run test:linux -- bash` for a shell). mise drops the first `--`
+# of its arguments, so without that one a command's own `--` (`cargo
+# clippy -- -D warnings`) would be lost. Any Docker engine works (Docker
+# Desktop, colima, Docker on Linux): the docker CLI's DOCKER_HOST,
+# DOCKER_CONTEXT or current context picks it.
+#
+# The checkout is mounted at its own path (files written there appear in
+# it). Its target directory lives in a named volume of its own, so later
+# runs only rebuild what changed; cargo's downloads are shared by all
+# checkouts. A checkout never sees another's builds: cargo goes by file
+# times, so a shared target directory would hand an older checkout the
+# test binaries of a newer one, and parallel runs would wait for each
+# other. `docker volume ls --filter name=meltty-linux-target` lists them.
+# The container's architecture is the Docker host's: aarch64 on Apple
+# silicon, x86_64 elsewhere.
+
+image=meltty-linux-test
+root=${MISE_PROJECT_ROOT:-$(pwd)}
+if [[ $root == *,* ]]; then
+  echo "test:linux: cannot mount a checkout whose path has a comma: $root" >&2
+  exit 1
+fi
+# The checkout's directory name for people, a checksum of its path to
+# keep checkouts of the same name apart.
+name=$(basename "$root")
+sum=$(printf %s "$root" | cksum)
+target=meltty-linux-target-${name//[^A-Za-z0-9_.-]/-}-${sum%% *}
+
+echo "test:linux: building the $image image (minutes the first time)" >&2
+# Run what this checkout's Dockerfile built, by its id: another checkout
+# may tag its own image meanwhile.
+id=$(docker build --quiet --tag "$image" \
+  --file "$root/packaging/linux/Dockerfile.test" "$root/packaging/linux")
+id=${id##*$'\n'}
+
+if [[ $# -eq 0 ]]; then
+  set -- cargo test --workspace
+fi
+tty=()
+if [[ -t 0 && -t 1 ]]; then
+  tty=(--interactive --tty)
+fi
+echo "test:linux: builds go to the volume $target" >&2
+# No core files: a crashing test would leave hundreds of megabytes in the
+# checkout.
+exec docker run --rm --init ${tty[@]+"${tty[@]}"} --ulimit core=0 \
+  --mount "type=bind,src=$root,dst=$root" --workdir "$root" \
+  --mount "type=volume,src=$target,dst=/target" \
+  --mount type=volume,src=meltty-linux-cargo-registry,dst=/usr/local/cargo/registry \
+  --mount type=volume,src=meltty-linux-cargo-git,dst=/usr/local/cargo/git \
+  --env RUST_BACKTRACE=1 \
+  "$id" "$@"

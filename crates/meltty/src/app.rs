@@ -31,7 +31,7 @@ use crate::actions::Request;
 use crate::cli::Cli;
 use crate::clipboard::Clipboard;
 use crate::config::{self, Changes, Settings};
-use crate::hotkey::Hotkey;
+use crate::hotkey::{self, Hotkey};
 use crate::io::Notify;
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
@@ -196,8 +196,8 @@ pub struct App {
     _watcher: Option<ConfigWatcher>,
     /// The progress of all windows on the Dock tile.
     dock: platform::Dock,
-    /// A meltty window has the keyboard focus.
-    focused: bool,
+    /// Whether meltty is in front, for the hotkey.
+    focus: hotkey::Focus,
     /// The global hotkey (`hotkey`), once one is configured.
     hotkey: Option<Hotkey>,
     /// Global hotkeys work here (not on Wayland); known once running.
@@ -278,7 +278,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         error: None,
         _watcher: watcher,
         dock: platform::Dock::new(),
-        focused: false,
+        focus: hotkey::Focus::new(platform::HOTKEY_FOCUS_GRACE),
         hotkey: None,
         hotkeys_supported: false,
         gpu_failures: 0,
@@ -462,7 +462,8 @@ impl App {
     /// The hotkey: hide meltty if it has the focus, else bring it to the
     /// front.
     fn hotkey_pressed(&mut self) {
-        if self.focused {
+        if self.focus.hides(Instant::now()) {
+            self.focus.hidden();
             if !platform::hide_application() {
                 for window in self.windows.values() {
                     window.set_visible(false);
@@ -871,7 +872,7 @@ impl ApplicationHandler<UserEvent> for App {
             if focused {
                 self.active_window = Some(id);
             }
-            self.focused = focused;
+            self.focus.set(focused, Instant::now());
             self.shared.secure_input.set_focused(focused);
         }
         let Some(window) = self.windows.get_mut(&id) else {

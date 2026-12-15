@@ -306,6 +306,15 @@ pub fn global_hotkeys(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
     !event_loop.is_wayland()
 }
 
+/// How long after losing the keyboard focus meltty still counts as in
+/// front for a hotkey press. On X11 the hotkey is a key grab on the root
+/// window: while its keys are down the grab takes the focus from meltty's
+/// window (FocusOut with mode NotifyGrab, a focus loss to winit), and the
+/// press reaches the app 10-50 ms later (the `global-hotkey` thread
+/// polls). Nobody switches to another app and presses the hotkey within
+/// this time. Wayland has no hotkey.
+pub const HOTKEY_FOCUS_GRACE: Duration = Duration::from_millis(300);
+
 /// Files dropped on a window arrive: on X11, not on Wayland (winit 0.30
 /// has no Wayland drag and drop).
 pub fn file_drops(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {

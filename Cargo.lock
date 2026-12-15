@@ -1701,6 +1701,7 @@ dependencies = [
  "objc2-user-notifications 0.3.2",
  "parking_lot 0.13.0",
  "png",
+ "pollster",
  "regex",
  "secret-service",
  "security-framework",
@@ -1779,6 +1780,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "log",
+ "parking_lot 0.13.0",
  "png",
  "pollster",
  "thiserror 2.0.21",

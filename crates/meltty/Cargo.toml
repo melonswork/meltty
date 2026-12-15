@@ -104,5 +104,7 @@ notify-rust = "4.19.0"
 # The password manager's store: the Secret Service over D-Bus, with
 # pure-Rust session encryption.
 secret-service = { version = "5.2.0", features = ["rt-async-io-crypto-rust"] }
+# Waits on notify-rust's async calls (platform/notify_linux.rs).
+pollster = "1.0.3"
 # Wayland clipboard (X11 works without it).
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
