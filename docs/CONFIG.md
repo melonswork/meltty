@@ -56,6 +56,39 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 | --- | --- | --- | --- |
 | `theme` | string | `"meltty-dark"` | Built-in colour theme (see [Themes](#themes)). Entries in `[colors]` override single colours of it. |
 | `keybindings_inherit_defaults` | bool | `true` | `true`: `[keybindings]` adds to and overrides the platform's default keybindings. `false`: only the bindings in the file exist. Also accepted inside `[keybindings]`. |
+| `triggers` | array of tables | `[]` | Regular expressions run on the output, with an action; see [Triggers](#triggers). |
+
+### Triggers
+
+Each `[[triggers]]` table (write them at the end of the file, after the
+other sections) matches a regular expression against every line of
+output once the line is complete (the cursor moved past it):
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `regex` | string | required | A regular expression in [Rust `regex` syntax](https://docs.rs/regex/latest/regex/#syntax), at most 1024 bytes; matching always takes linear time. |
+| `action` | `"highlight"`, `"notify"`, `"bell"` | `"highlight"` | `highlight` tints the background of the matched text; `notify` sends a desktop notification with the line (needs `terminal.notifications`); `bell` rings the bell as `terminal.bell` says. |
+| `color` | colour | the palette's yellow | The highlight's tint. |
+
+```toml
+[[triggers]]
+regex = '\b(error|FAILED)\b'
+color = "#ec6a72"
+
+[[triggers]]
+regex = 'Build (succeeded|failed)'
+action = "notify"
+```
+
+Triggers only run on the normal screen, not on full-screen programs (the
+alternate screen). To keep their cost bounded, at most 32 triggers are
+allowed, each line is matched up to its first 1024 characters, a line
+that wraps is matched row by row, and when a burst of output completes
+more than 256 lines at once only the last 256 are matched. A `notify` or
+`bell` trigger fires at most once every 2 seconds. Highlights stay on
+their text until it is rewritten (a resize that reflows lines drops
+them). An invalid regular expression is reported and the whole
+`triggers` list is ignored.
 
 ## `[font]`
 

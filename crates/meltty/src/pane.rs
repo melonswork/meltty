@@ -13,14 +13,15 @@ use meltty_config::Config;
 use meltty_input::MouseModes;
 use meltty_pty::{ExitStatus, Program, Pty, PtySize, SpawnError, SpawnOptions};
 use meltty_term::{PointerShape, TermEvent, TermSize, Terminal};
-use parking_lot::FairMutex;
+use parking_lot::{FairMutex, Mutex};
 
 use crate::config;
 use crate::io::{self, IoShared, Notify, OutputHandler};
 use crate::paint::cursor::Preedit;
-use crate::paint::{self, PaneRender};
+use crate::paint::{self, PaneRender, decor};
 use crate::platform;
 use crate::shell_integration;
+use crate::triggers::{Highlights, Scanner};
 
 /// Identifies a pane. Unique in the process (panes can move between
 /// windows), allocated by [`PaneId::next`].
@@ -99,6 +100,8 @@ pub struct Pane {
     pub render: PaneRender,
     /// Text being composed with an input method, shown at the cursor.
     pub preedit: Option<Preedit>,
+    /// Text the triggers highlighted.
+    highlights: Arc<Mutex<Highlights>>,
 }
 
 impl fmt::Debug for Pane {
@@ -138,6 +141,7 @@ impl Pane {
         );
         let io = Arc::new(IoShared::default());
         let writer = pty.writer();
+        let highlights = Arc::new(Mutex::new(Highlights::default()));
         let handler = OutputHandler::new(
             term.clone(),
             io.clone(),
@@ -145,7 +149,8 @@ impl Pane {
             Box::new(move |reply| {
                 writer.write(reply);
             }),
-        );
+        )
+        .with_scanner(Scanner::new(highlights.clone()));
         let reader = io::spawn_reader(reader, handler).map_err(SpawnError::Thread)?;
         Ok(Pane {
             id,
@@ -162,6 +167,7 @@ impl Pane {
             exit_status: None,
             render: PaneRender::default(),
             preedit: None,
+            highlights,
         })
     }
 
@@ -241,7 +247,10 @@ impl Pane {
     /// visible changed.
     pub fn update_snapshot(&mut self) -> bool {
         self.io.take_wake();
-        paint::update_snapshot(&self.term, &mut self.render)
+        let changed = paint::update_snapshot(&self.term, &mut self.render);
+        let highlights = self.highlights.lock();
+        let render = &mut self.render;
+        decor::find_highlights(&render.snapshot, &highlights, &mut render.decor) || changed
     }
 
     /// Change the terminal at the main thread's request. Replies the

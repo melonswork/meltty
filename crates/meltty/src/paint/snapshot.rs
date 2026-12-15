@@ -106,6 +106,18 @@ pub struct SnapRow {
     pub cache: RowCache,
 }
 
+impl SnapRow {
+    /// Absolute line of the copied row.
+    pub fn line(&self) -> u64 {
+        self.line
+    }
+
+    /// The terminal row's generation when it was copied.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
 /// The cursor, as visible in the viewport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SnapCursor {
@@ -133,6 +145,8 @@ pub struct SnapColors {
     pub cursor_text: Option<Rgb>,
     /// Palette red (marks of failed commands).
     pub red: Rgb,
+    /// Palette yellow (trigger highlights).
+    pub yellow: Rgb,
 }
 
 /// What a pane looks like, copied out of its terminal.
@@ -184,6 +198,7 @@ impl PaneSnapshot {
             cursor: palette.cursor,
             cursor_text: palette.cursor_text,
             red: palette.color(1),
+            yellow: palette.color(3),
         };
         let full = epoch != self.epoch || rows != self.rows.len() || colors != self.colors;
         if full {

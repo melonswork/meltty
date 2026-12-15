@@ -24,6 +24,14 @@
 # them entirely (false). Keep it above the first [section].
 # keybindings_inherit_defaults = true
 
+# Triggers: regular expressions run on each line of output once it is
+# complete, with an action: "highlight" (tints the matched text, in `color`
+# or the palette's yellow), "notify" (a desktop notification with the line)
+# or "bell". At most 32. Write them as [[triggers]] tables at the end of
+# the file, or inline here.
+# triggers = []
+# e.g. triggers = [{ regex = '\b(error|FAILED)\b', color = "#ec6a72" }]
+
 
 # Fonts.
 # [font]

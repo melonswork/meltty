@@ -211,6 +211,10 @@ integration tests can drive the painter and panes directly):
 - `pane.rs` (terminal + PTY + painter state), `io.rs` (reader thread,
   wake-up coalescing, synchronized output hold), `clipboard.rs`,
   `platform/{macos,linux}.rs`.
+- `triggers.rs`: `[[triggers]]`, run by each pane's reader thread on
+  the lines a parsed slice completed (text copied under the terminal
+  lock, matched after it); highlights are read by the painter every
+  frame, notify and bell matches become terminal events.
 - `notify.rs`: desktop notifications (rate limits, clean text, what was
   shown for which pane) over a platform backend
   (`platform/notify_{macos,linux}.rs`: notification centre or

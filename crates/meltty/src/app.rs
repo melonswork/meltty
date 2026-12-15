@@ -37,6 +37,7 @@ use crate::pane::{PaneId, PaneLaunch};
 use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
+use crate::triggers;
 use crate::window::TermWindow;
 
 /// Environment variable naming a PNG file that receives every frame
@@ -176,6 +177,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             .ok()
     });
     let settings = config::load_from(path);
+    triggers::install(&settings.config);
     log::info!(
         "meltty {} (config {:?}, theme {}, font {} {} pt)",
         env!("CARGO_PKG_VERSION"),
@@ -342,6 +344,9 @@ impl App {
             config::report(&loaded, path);
         }
         let old = std::mem::replace(&mut self.shared.settings.config, loaded.config);
+        if old.triggers != self.shared.settings.config.triggers {
+            triggers::install(&self.shared.settings.config);
+        }
         let changes = Changes::between(&old, &self.shared.settings.config);
         log::info!("configuration reloaded: {changes:?}");
         for window in self.windows.values_mut() {

@@ -6,6 +6,7 @@
 
 use meltty_app::config;
 use meltty_app::paint::PaneRender;
+use meltty_app::paint::decor::RowSpan;
 use meltty_app::paint::fonts::Fonts;
 use meltty_app::snapshot_mode::{feed, render_terminal};
 use meltty_config::{Config, LoadedConfig, Platform};
@@ -154,6 +155,39 @@ fn questions_cover_the_last_row() {
         "the text is drawn on the bar"
     );
     assert!(shot.has_ink(0, 1), "line 2 is still there");
+}
+
+#[test]
+fn trigger_highlights_tint_the_background_under_the_text() {
+    let mut render = PaneRender::default();
+    let red = Rgb::new(0xec, 0x40, 0x40);
+    render.decor.highlights = vec![RowSpan {
+        row: 0,
+        start: 3,
+        end: 8,
+        color: red,
+    }];
+    let Some(shot) = Shot::with(b"an error here\r\nnext", 16, 2, render) else {
+        return;
+    };
+    if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+        let path = std::path::Path::new(&dir).join("highlight.png");
+        meltty_app::snapshot_mode::write_png(&path, &shot.image).unwrap();
+    }
+    let (cw, ch) = shot.cell;
+    let corner =
+        |col: u32, row: u32| shot.px(shot.origin.0 + col * cw + 1, shot.origin.1 + row * ch + 1);
+    let bg = shot.background();
+    assert_eq!(corner(2, 0), bg, "before the match");
+    assert_eq!(corner(8, 0), bg, "after the match");
+    assert_eq!(corner(3, 1), bg, "another row");
+    let tint = corner(3, 0);
+    assert_eq!(corner(7, 0), tint, "the whole match");
+    assert!(
+        tint.r > bg.r + 50 && tint.r > tint.g,
+        "tinted red: {tint:?}"
+    );
+    assert!(shot.has_ink(4, 0), "the text stays on top");
 }
 
 #[test]

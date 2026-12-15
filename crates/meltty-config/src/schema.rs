@@ -50,6 +50,9 @@ pub struct Config {
     pub mouse: MouseConfig,
     /// macOS-only options.
     pub macos: MacosConfig,
+    /// Regular expressions run on every line of output (`[[triggers]]`).
+    #[serde(deserialize_with = "triggers")]
+    pub triggers: Vec<Trigger>,
     /// The effective keybinding table: defaults (if inherited) plus the
     /// user's `[keybindings]`. Filled in by the loader.
     #[serde(skip)]
@@ -71,6 +74,7 @@ impl Config {
             terminal: TerminalConfig::default(),
             mouse: MouseConfig::default_for(platform),
             macos: MacosConfig::default(),
+            triggers: Vec::new(),
             keybindings: Keybindings::defaults(platform),
         }
     }
@@ -343,6 +347,80 @@ impl<'de> Deserialize<'de> for Padding {
 
         deserializer.deserialize_any(PaddingVisitor)
     }
+}
+
+// --------------------------------------------------------------- triggers
+
+/// Most `[[triggers]]` entries.
+pub const MAX_TRIGGERS: usize = 32;
+
+/// Longest trigger regular expression, in bytes.
+pub const MAX_TRIGGER_REGEX: usize = 1024;
+
+/// Memory a compiled trigger regular expression may take, in bytes.
+pub const TRIGGER_REGEX_SIZE_LIMIT: usize = 1 << 20;
+
+/// `[[triggers]]`: a regular expression run on each line of output, and
+/// what a match does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trigger {
+    /// The regular expression (Rust `regex` syntax), matched against each
+    /// line once it is complete.
+    pub regex: String,
+    /// What a match does.
+    #[serde(default)]
+    pub action: TriggerAction,
+    /// The highlight colour; unset: the palette's yellow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Rgb>,
+}
+
+impl Trigger {
+    /// Compile [`regex`](Trigger::regex) with the limits meltty uses.
+    pub fn compile(&self) -> Result<regex::Regex, regex::Error> {
+        if self.regex.len() > MAX_TRIGGER_REGEX {
+            return Err(regex::Error::Syntax(format!(
+                "longer than {MAX_TRIGGER_REGEX} bytes"
+            )));
+        }
+        regex::RegexBuilder::new(&self.regex)
+            .size_limit(TRIGGER_REGEX_SIZE_LIMIT)
+            .build()
+    }
+}
+
+/// What a trigger's match does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TriggerAction {
+    /// Tint the background of the matched text.
+    #[default]
+    Highlight,
+    /// Send a desktop notification with the line (`terminal.notifications`).
+    Notify,
+    /// Ring the bell (`terminal.bell`).
+    Bell,
+}
+
+fn triggers<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Trigger>, D::Error> {
+    let triggers = Vec::<Trigger>::deserialize(d)?;
+    if triggers.len() > MAX_TRIGGERS {
+        return Err(de::Error::custom(format_args!(
+            "{} triggers, at most {MAX_TRIGGERS} are allowed",
+            triggers.len()
+        )));
+    }
+    for trigger in &triggers {
+        if let Err(e) = trigger.compile() {
+            let first = e.to_string();
+            let first = first.lines().last().unwrap_or_default().trim().to_owned();
+            return Err(de::Error::custom(format_args!(
+                "invalid regex {:?}: {first}",
+                trigger.regex
+            )));
+        }
+    }
+    Ok(triggers)
 }
 
 /// Window title bar and border.

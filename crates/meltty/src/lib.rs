@@ -21,4 +21,5 @@ pub mod script;
 pub mod secure_input;
 pub mod shell_integration;
 pub mod snapshot_mode;
+pub mod triggers;
 pub mod window;

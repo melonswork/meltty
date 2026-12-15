@@ -205,6 +205,13 @@ impl Painter {
                     }
                     emit_row(&mut layer, &row.cache, x, y + i as f32 * ch, &metrics);
                 }
+                let cw = metrics.cell_width as f32;
+                decor::paint_highlights(
+                    &mut layer,
+                    &pane.render.decor.highlights,
+                    (x, y),
+                    (cw, ch),
+                );
                 if params.decor.prompt_marks {
                     decor::paint_prompt_marks(&mut layer, snapshot, pane.tile, (x, y), ch);
                 }

@@ -61,7 +61,7 @@ not done (with the reason).
 | Drag and drop files → quoted path | [ ] |
 | Secure keyboard entry (macOS) | [x] |
 | Hotkey window (global show/hide) | [ ] |
-| Triggers (regex on output → highlight / notify) | [ ] |
+| Triggers (regex on output → highlight / notify) | [x] |
 | Minimum contrast | [x] |
 | Confirm before closing a pane with a running process | [x] |
 | Profiles | [-] one config file; opinionated |

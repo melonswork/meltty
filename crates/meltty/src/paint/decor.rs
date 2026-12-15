@@ -1,14 +1,16 @@
 //! Pane decorations around and over the cells: prompt marks in the left
-//! padding and the banner of inline questions.
+//! padding, trigger highlights, the visual bell and the banner of inline
+//! questions.
 
 use meltty_config::Config;
 use meltty_render::{AtlasReset, Layer, Quad, Rect};
-use meltty_term::RowFlags;
+use meltty_term::{Rgb, RowFlags};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::cells::{CellPainter, GlyphInst, rgb};
 use super::snapshot::PaneSnapshot;
+use crate::triggers::Highlights;
 
 /// How far the mark of a successful prompt is mixed from the text colour
 /// towards the background: it should be seen, not stand out.
@@ -25,6 +27,66 @@ pub struct PaneDecor {
     pub banner: Option<String>,
     /// Strength of the visual bell's flash, 0 (none) to 1.
     pub flash: f32,
+    /// Trigger highlights on the visible rows.
+    pub highlights: Vec<RowSpan>,
+}
+
+/// A highlighted run of cells on a visible row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowSpan {
+    /// Viewport row.
+    pub row: usize,
+    /// First column.
+    pub start: usize,
+    /// One past the last column.
+    pub end: usize,
+    /// The tint.
+    pub color: Rgb,
+}
+
+/// How opaque trigger highlights are over the cell background.
+const HIGHLIGHT_OPACITY: f32 = 0.4;
+
+/// Find the highlights in `store` on `snapshot`'s rows (still showing the
+/// text they were found in) for `decor`. Returns whether they changed.
+pub fn find_highlights(snapshot: &PaneSnapshot, store: &Highlights, decor: &mut PaneDecor) -> bool {
+    if store.is_empty() && decor.highlights.is_empty() {
+        return false;
+    }
+    let before = std::mem::take(&mut decor.highlights);
+    for (row, snap) in snapshot.rows.iter().enumerate() {
+        for span in store.on_line(snap.line(), snap.generation()) {
+            let end = usize::from(span.end).min(snapshot.cols);
+            if usize::from(span.start) < end {
+                decor.highlights.push(RowSpan {
+                    row,
+                    start: usize::from(span.start),
+                    end,
+                    color: span.color.unwrap_or(snapshot.colors.yellow),
+                });
+            }
+        }
+    }
+    decor.highlights != before
+}
+
+/// Tint the background of trigger highlights (under the text: the cells'
+/// layer draws backgrounds first).
+pub fn paint_highlights(
+    layer: &mut Layer<'_>,
+    spans: &[RowSpan],
+    origin: (f32, f32),
+    cell: (f32, f32),
+) {
+    for span in spans {
+        let rect = Rect::new(
+            origin.0 + span.start as f32 * cell.0,
+            origin.1 + span.row as f32 * cell.1,
+            (span.end - span.start) as f32 * cell.0,
+            cell.1,
+        );
+        layer.background(rect, rgb(span.color).with_opacity(HIGHLIGHT_OPACITY));
+    }
 }
 
 /// How opaque the visual bell's flash is at its strongest.
