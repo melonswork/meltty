@@ -94,6 +94,40 @@ not done (with the reason).
 | Session restoration on relaunch, undo close | [-] the shells end with meltty, so restoring layouts and directories would only bring back fresh shells; tmux or zellij keep sessions |
 | tmux integration, instant replay, Python API, AI, badges, annotations, status bar | [-] out of scope (minimal chrome, not needed) |
 
+## Linux
+
+Checked on Debian 13 (aarch64) in the `mise run test:linux` container,
+on Mesa's software Vulkan driver (lavapipe), driven by
+`MELTTY_DEBUG_ACTIONS` and by real X11 input (xdotool):
+
+- [x] the workspace tests, and clippy with warnings as errors
+- [x] `--snapshot`: text, colours and styles, box drawing, CJK (Noto CJK),
+  colour emoji from Noto Color Emoji both as bitmaps (CBDT, Debian) and
+  as COLRv1 alone (Fedora 43), OSC 66 headings, kitty, sixel and iTerm2
+  images, a `--layout` of splits with the tab bar and progress bars
+- [x] X11 (Xvfb): the login shell from `$SHELL`; shell integration in
+  bash 5.2, zsh 5.9 and fish 4.0 (prompt marks, failed commands, prompt
+  jumps, select last output, new panes in the shell's directory); the
+  program name and directory from `/proc`; the Linux default keys for
+  splits, focus, tabs, search, copy mode, zoom and paste; triple and
+  double click to the primary selection, `ctrl+shift+c`/`v`, middle
+  click and `shift+insert`; window resizing reaching the shell; the
+  question before closing a pane with a running program; `exit` in the
+  last pane quitting meltty; `WM_CLASS` `meltty`; the global hotkey
+- [x] Wayland (weston's headless backend): the scripted X11 session
+  (splits, tabs, search, copy mode, zoom, prompt jumps, live reload,
+  notifications), except the clipboard (below)
+- [x] `$XDG_CONFIG_HOME/meltty/meltty.toml`, or `~/.config/meltty/meltty.toml`
+  without it, and live reload
+- [x] notifications over D-Bus (dunst): finished and failed commands,
+  OSC 9 and OSC 99 (also closing one by id), a click showing the pane
+
+On Wayland the clipboard needs the compositor's data-control protocol
+(wlroots compositors, KDE) or XWayland, which meltty falls back to; under
+weston without XWayland meltty has no clipboard. Not checked yet: GPU
+drivers other than lavapipe, x86_64 (only linted by `mise run check`),
+and full desktops (GNOME, KDE).
+
 ## Protocols
 
 See the protocol matrix in `docs/ARCHITECTURE.md`.

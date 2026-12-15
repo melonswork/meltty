@@ -96,6 +96,11 @@ fontconfig's fonts; desktop installs have all of them. The package names
 per distribution are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#building-and-installing).
 
+It has been run on Debian 13 (aarch64) under X11 (Xvfb) and Wayland
+(weston), with bash, zsh and fish, Mesa's software Vulkan driver and
+dunst for notifications, in the container described below; what was
+checked is listed in [docs/FEATURES.md](docs/FEATURES.md#linux).
+
 ### From a checkout
 
 ```sh
@@ -315,7 +320,8 @@ several busy panes shows the most urgent state.
   terminal.
 - On Wayland: dropped files are not accepted (winit 0.30 has no drag and
   drop there), there is no global hotkey, and a notification click cannot
-  raise the window.
+  raise the window. The clipboard needs the compositor's data-control
+  protocol (wlroots compositors, KDE) or XWayland.
 - Window blur is macOS only, and only macOS shows progress outside the
   window (on the Dock icon).
 - No profiles, session restoration, tmux control mode integration,
