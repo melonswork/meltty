@@ -111,6 +111,9 @@ fn show(toast: &Toast, markup: bool) -> Option<NotificationHandle> {
     };
     let mut n = notify_rust::Notification::new();
     n.appname("meltty")
+        // `meltty.desktop`: the server shows its icon and files the
+        // notification under the app (GNOME, KDE).
+        .hint(Hint::DesktopEntry("meltty".into()))
         .summary(&toast.title)
         .body(&body)
         .urgency(match toast.urgency {
