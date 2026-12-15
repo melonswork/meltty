@@ -331,7 +331,10 @@ it; clicking a pane focuses it.
 Dragging selects text; Alt/Option-drag selects a block, Shift-click
 extends the selection, and dragging above or below the pane scrolls it. A
 double click selects a word, or the URL, email address, quoted string or
-file path under the pointer; a triple click selects a line.
+file path under the pointer; a triple click selects a line. An
+Alt/Option click without a drag moves the cursor there with arrow keys,
+as iTerm2 does, when it is on the cursor's line (wrapped rows included):
+handy at a shell prompt.
 
 With `url_modifier` held, links under the pointer are underlined and the
 pointer becomes a hand; a click opens them, also in programs that take the
