@@ -87,7 +87,9 @@ main thread ── winit event loop (App)
   terminated, large payloads up to a configurable cap for OSC 1337 images),
   DCS hook/put/unhook (sixel, XTGETTCAP, DECRQSS), **APC dispatch** (kitty
   graphics `ESC _ G … ESC \`), and a fast path that hands runs of printable
-  ASCII/UTF-8 to the performer as `&str` without per-byte dispatch.
+  ASCII/UTF-8 to the performer as `&str` without per-byte dispatch. The
+  performer can stop the parse after any action (`Perform::paused`);
+  `advance` returns how many bytes it parsed.
 - `meltty-term::Terminal` owns the parser and implements its `Perform` trait.
   Public surface (shape, not exact signatures):
   `advance(&[u8])`, `resize(cols, rows, cell_px)`, `drain_events()`,

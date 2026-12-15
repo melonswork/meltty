@@ -92,6 +92,20 @@ pub trait Perform {
     fn apc_dispatch(&mut self, payload: &[u8]) {
         let _ = payload;
     }
+
+    /// Whether [`Parser::advance`] must stop after the action just
+    /// performed and return, leaving the rest of its input unparsed. Asked
+    /// after every action if [`PAUSES`](Perform::PAUSES); a performer
+    /// pauses to do slow work (decoding an image) outside the parse,
+    /// before the bytes that follow.
+    fn paused(&self) -> bool {
+        false
+    }
+
+    /// Whether the performer can pause ([`paused`](Perform::paused)).
+    /// The parse never asks performers that cannot, which keeps its loop
+    /// as fast as without pausing.
+    const PAUSES: bool = false;
 }
 
 /// Parser limits.
@@ -225,8 +239,10 @@ impl Parser {
         self.string.capacity()
     }
 
-    /// Parse `bytes`, calling `performer` for every action.
-    pub fn advance<P: Perform>(&mut self, performer: &mut P, bytes: &[u8]) {
+    /// Parse `bytes`, calling `performer` for every action. Returns how
+    /// many bytes were parsed: all of them, unless the performer asked to
+    /// stop ([`Perform::paused`]); pass the rest again to go on.
+    pub fn advance<P: Perform>(&mut self, performer: &mut P, bytes: &[u8]) -> usize {
         let mut i = 0;
         while i < bytes.len() {
             let rest = &bytes[i..];
@@ -237,7 +253,11 @@ impl Parser {
                 State::CsiEntry | State::CsiParam => self.advance_csi_params(performer, rest),
                 _ => self.advance_byte(performer, rest[0]),
             };
+            if P::PAUSES && performer.paused() {
+                break;
+            }
         }
+        i
     }
 
     // ----- ground: text and C0 controls -------------------------------------

@@ -806,3 +806,67 @@ fn string_capacity_never_exceeds_cap() {
         assert!(parser.string_capacity() <= cap);
     }
 }
+
+#[test]
+fn a_performer_can_pause_after_a_string() {
+    /// Pauses after every OSC and APC string until resumed.
+    #[derive(Default)]
+    struct Pausing {
+        rec: Recorder,
+        paused: bool,
+    }
+    impl Perform for Pausing {
+        fn print(&mut self, c: char) {
+            self.rec.print(c);
+        }
+        fn print_str(&mut self, s: &str) {
+            self.rec.print_str(s);
+        }
+        fn execute(&mut self, byte: u8) {
+            self.rec.execute(byte);
+        }
+        fn osc_dispatch(&mut self, payload: &[u8], bell_terminated: bool) {
+            self.rec.osc_dispatch(payload, bell_terminated);
+            self.paused = true;
+        }
+        fn apc_dispatch(&mut self, payload: &[u8]) {
+            self.rec.apc_dispatch(payload);
+            self.paused = true;
+        }
+        fn paused(&self) -> bool {
+            self.paused
+        }
+        const PAUSES: bool = true;
+    }
+
+    let input = b"a\x1b_Gimg\x1b\\b\x1b]1337;x\x07c\r";
+    let mut parser = Parser::new();
+    let mut p = Pausing::default();
+    let mut rest: &[u8] = input;
+    let mut stops = Vec::new();
+    while !rest.is_empty() {
+        p.paused = false;
+        let n = parser.advance(&mut p, rest);
+        assert!(n > 0, "made progress");
+        rest = &rest[n..];
+        stops.push(n);
+    }
+    // Stopped right after each string's terminator.
+    assert_eq!(stops, [9, 10, 2]);
+    assert_eq!(
+        p.rec.events,
+        [
+            Ev::Print("a".into()),
+            Ev::Apc(b"Gimg".to_vec()),
+            Ev::Print("b".into()),
+            Ev::Osc(b"1337;x".to_vec(), true),
+            Ev::Print("c".into()),
+            Ev::Exec(b'\r'),
+        ]
+    );
+    // Without pausing everything is parsed.
+    assert_eq!(
+        Parser::new().advance(&mut Recorder::default(), input),
+        input.len()
+    );
+}
