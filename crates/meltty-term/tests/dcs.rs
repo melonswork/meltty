@@ -112,9 +112,19 @@ fn decrqss_cursor_style_keeps_a_configured_blink_after_cnorm() {
 
 #[test]
 fn decrqss_misc_settings() {
-    assert_eq!(decrqss("", "\"p"), "\x1bP1$r65;1\"p\x1b\\");
+    assert_eq!(decrqss("", "\"p"), "\x1bP1$r62;1\"p\x1b\\");
     assert_eq!(decrqss("", "\"q"), "\x1bP1$r0\"q\x1b\\");
     assert_eq!(decrqss("", "t"), "\x1bP1$r24t\x1b\\");
+}
+
+#[test]
+fn decrqss_conformance_level_matches_da1() {
+    let da1 = reply_to(b"\x1b[c");
+    let level = da1
+        .strip_prefix("\x1b[?")
+        .and_then(|rest| rest.split([';', 'c']).next())
+        .expect("a DA1 reply");
+    assert_eq!(decrqss("", "\"p"), format!("\x1bP1$r{level};1\"p\x1b\\"));
 }
 
 #[test]

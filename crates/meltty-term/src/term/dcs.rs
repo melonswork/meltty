@@ -156,8 +156,10 @@ impl Terminal {
                 } - u8::from(style.blinking);
                 format!("{n} q")
             }
-            // Conformance level VT500, 7-bit controls.
-            b"\"p" => "65;1\"p".to_owned(),
+            // Conformance level VT220, as in the DA1 reply (the VT400
+            // rectangle and column operations are not implemented),
+            // 7-bit controls.
+            b"\"p" => "62;1\"p".to_owned(),
             // No character protection.
             b"\"q" => "0\"q".to_owned(),
             b"t" => format!("{}t", self.rows()),
