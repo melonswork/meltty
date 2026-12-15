@@ -123,6 +123,17 @@ pub fn wheel_target(modes: &MouseModes, alt_screen: bool, shift: bool) -> WheelT
     }
 }
 
+/// The pane the wheel acts on, and the cell to report it at: the pane
+/// under the pointer, else the focused pane without a cell. Over the tab
+/// bar, a divider or the padding there is no cell to report the wheel
+/// at.
+pub fn wheel_pane(hit: Hit, focused: PaneId) -> (PaneId, Option<CellPos>) {
+    match hit {
+        Hit::Pane(pane, pos) => (pane, Some(pos)),
+        Hit::Divider(_) | Hit::Nothing => (focused, None),
+    }
+}
+
 /// The lines a wheel turn of `dx`, `dy` whole lines scrolls up (into the
 /// scrollback) when it is not reported: `dy`, or with Shift held and no
 /// vertical motion `dx`. macOS turns Shift+wheel into horizontal
@@ -345,6 +356,25 @@ mod tests {
             ..off
         };
         assert_eq!(wheel_target(&no_1007, true, false), WheelTarget::Scrollback);
+    }
+
+    #[test]
+    fn the_wheel_off_the_panes_has_no_cell() {
+        let (focused, other) = (PaneId::next(), PaneId::next());
+        let cell = CellPos {
+            col: 4,
+            row: 2,
+            ..CellPos::default()
+        };
+        assert_eq!(
+            wheel_pane(Hit::Pane(other, cell), focused),
+            (other, Some(cell))
+        );
+        assert_eq!(wheel_pane(Hit::Nothing, focused), (focused, None));
+        assert_eq!(
+            wheel_pane(Hit::Divider(Axis::Horizontal), focused),
+            (focused, None)
+        );
     }
 
     #[test]

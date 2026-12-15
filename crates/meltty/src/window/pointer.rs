@@ -263,17 +263,11 @@ impl TermWindow {
         let config = &shared.settings.config;
         let cell = self.cell_size();
         // The pane under the pointer, else the focused one.
-        let (pane, pos) = self
-            .pointer
-            .pos
-            .and_then(|point| {
-                let layout = self.mux.active_tab().layout(&self.layout_params(config));
-                match hit_test(&layout, point, cell) {
-                    Hit::Pane(pane, pos) => Some((pane, pos)),
-                    _ => None,
-                }
-            })
-            .unwrap_or((self.mux.focused_pane(), CellPos::default()));
+        let hit = self.pointer.pos.map_or(Hit::Nothing, |point| {
+            let layout = self.mux.active_tab().layout(&self.layout_params(config));
+            hit_test(&layout, point, cell)
+        });
+        let (pane, pos) = mouse::wheel_pane(hit, self.mux.focused_pane());
         if phase == TouchPhase::Started {
             self.pointer.wheel.reset();
         }
@@ -301,6 +295,10 @@ impl TermWindow {
         let shift = mods.contains(Modifiers::SHIFT);
         match wheel_target(&modes, alt_screen, shift) {
             WheelTarget::Report => {
+                // Off the panes: no cell to report the wheel at.
+                let Some(pos) = pos else {
+                    return;
+                };
                 let steps = [
                     (dy, MouseButton::WheelUp, MouseButton::WheelDown),
                     (dx, MouseButton::WheelLeft, MouseButton::WheelRight),
