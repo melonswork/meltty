@@ -7,7 +7,7 @@ use std::process::Command;
 use arboard::{GetExtLinux, LinuxClipboardKind, SetExtLinux};
 use meltty_config::Config;
 use winit::event::Modifiers;
-use winit::event_loop::EventLoopBuilder;
+use winit::event_loop::{ActiveEventLoop, EventLoopBuilder};
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::platform::x11::WindowAttributesExtX11;
 use winit::window::{Window, WindowAttributes};
@@ -22,6 +22,51 @@ pub fn event_loop<T>(_builder: &mut EventLoopBuilder<T>, _background: bool) {}
 pub fn window_attributes(attributes: WindowAttributes, _config: &Config) -> WindowAttributes {
     let attributes = WindowAttributesExtWayland::with_name(attributes, APP_ID, APP_ID);
     WindowAttributesExtX11::with_name(attributes, APP_ID, APP_ID)
+}
+
+/// Give the first window the startup notification token meltty was
+/// started with (`XDG_ACTIVATION_TOKEN` on Wayland, `DESKTOP_STARTUP_ID`
+/// on X11), so it gets the focus and the launcher stops showing that it
+/// is starting. A token is good once: later windows get none. (Programs
+/// in panes never see it: their environment drops it.)
+pub fn startup_token(
+    attributes: WindowAttributes,
+    event_loop: &ActiveEventLoop,
+) -> WindowAttributes {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use winit::platform::startup_notify::{
+        EventLoopExtStartupNotify, WindowAttributesExtStartupNotify,
+    };
+    static TAKEN: AtomicBool = AtomicBool::new(false);
+    if TAKEN.swap(true, Ordering::Relaxed) {
+        return attributes;
+    }
+    match event_loop.read_token_from_env() {
+        Some(token) => attributes.with_activation_token(token),
+        None => attributes,
+    }
+}
+
+/// Bring `window` to the front with the keyboard focus. Wayland lets an
+/// app activate a window only with a token from the input that asked for
+/// it, which meltty does not have for notification clicks (notify-rust
+/// does not pass the notification server's token on), so there the
+/// compositor is asked for attention instead: it highlights the window or
+/// says that it is ready, as it sees fit.
+pub fn focus_window(window: &Window) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let wayland = window
+        .window_handle()
+        .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)));
+    if !wayland {
+        window.focus_window();
+        return;
+    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        log::info!("Wayland does not let meltty raise its window; asking for attention instead");
+    });
+    window.request_user_attention(Some(winit::window::UserAttentionType::Informational));
 }
 
 /// Undecorated windows get no resize edges from the window manager (the

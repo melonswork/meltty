@@ -37,6 +37,19 @@ pub fn window_attributes(attributes: WindowAttributes, config: &Config) -> Windo
     }
 }
 
+/// Nothing to add for the first window: macOS has no startup tokens.
+pub fn startup_token(
+    attributes: WindowAttributes,
+    _event_loop: &winit::event_loop::ActiveEventLoop,
+) -> WindowAttributes {
+    attributes
+}
+
+/// Bring `window` to the front with the keyboard focus.
+pub fn focus_window(window: &Window) {
+    window.focus_window();
+}
+
 /// Undecorated windows keep their resize edges.
 pub const UNDECORATED_EDGE_RESIZE: bool = false;
 

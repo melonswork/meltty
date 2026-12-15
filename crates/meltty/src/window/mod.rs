@@ -254,6 +254,7 @@ impl TermWindow {
             }
         };
         let attributes = platform::window_attributes(attributes, config);
+        let attributes = platform::startup_token(attributes, event_loop);
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -584,9 +585,10 @@ impl TermWindow {
         self.window.set_visible(visible);
     }
 
-    /// Bring the window to the front with the keyboard focus.
+    /// Bring the window to the front with the keyboard focus (on Wayland,
+    /// ask for attention: see [`platform::focus_window`]).
     pub fn focus(&self) {
-        self.window.focus_window();
+        platform::focus_window(&self.window);
     }
 
     /// Mark the title while secure keyboard entry is on.
