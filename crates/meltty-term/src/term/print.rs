@@ -98,7 +98,7 @@ impl Terminal {
         }
         let y = self.cursor.y;
         let pen = &self.cursor.pen;
-        let row = grid_mut!(self).row_mut(y);
+        let row = grid_mut!(self).row_written(y);
         let end = x + chunk.len();
         row.split_wide_at(x);
         row.split_wide_at(end);
@@ -227,7 +227,7 @@ impl Terminal {
             self.multicell_before_shift(y, x..limit, &[x, cut, limit]);
         }
         let pen = &self.cursor.pen;
-        let row = grid_mut!(self).row_mut(y);
+        let row = grid_mut!(self).row_written(y);
         if insert {
             row.insert_cells(x, width, limit, &pen.blank());
         }
@@ -252,7 +252,7 @@ impl Terminal {
     /// Add `c` to the grapheme cluster in column `x` of the cursor row.
     fn append_to_cell(&mut self, x: usize, c: char, clustering: bool) {
         let y = self.cursor.y;
-        let row = grid_mut!(self).row_mut(y);
+        let row = grid_mut!(self).row_written(y);
         let cell = row.cell_mut(x);
         let tail_len = cell.grapheme_tail().len();
         if tail_len + c.len_utf8() > MAX_GRAPHEME_TAIL {
@@ -298,7 +298,7 @@ impl Terminal {
             self.wrap_line();
             let (x, y) = (self.cursor.x, self.cursor.y);
             let limit = self.right_limit();
-            let row = grid_mut!(self).row_mut(y);
+            let row = grid_mut!(self).row_written(y);
             row.split_wide_at(x);
             row.split_wide_at(x + 2);
             cell.flags.insert(CellFlags::WIDE);
@@ -457,7 +457,7 @@ impl Terminal {
                 continue;
             }
             let pen = &self.cursor.pen;
-            let row = grid_mut!(self).row_mut(y);
+            let row = grid_mut!(self).row_written(y);
             if insert {
                 row.insert_cells(x, end - x, limit, &pen.blank());
             }

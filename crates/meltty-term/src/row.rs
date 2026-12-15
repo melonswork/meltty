@@ -53,6 +53,9 @@ pub struct Row {
     /// [`reset`](Row::reset). The multicell bookkeeping skips rows
     /// without it.
     pub(crate) multicell: bool,
+    /// When text was last written into the row, in seconds since the
+    /// Unix epoch; 0 if never (see [`time`](Row::time)).
+    pub(crate) time: u32,
 }
 
 impl PartialEq for Row {
@@ -79,6 +82,7 @@ impl Row {
             generation: 0,
             occ: if template.is_default() { 0 } else { cols },
             multicell: template.multicell().is_some(),
+            time: 0,
         }
     }
 
@@ -110,6 +114,14 @@ impl Row {
     /// Generation of the last modification (see [`Row`]).
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// When text was last written into the row (printed, not erased or
+    /// moved), in seconds since the Unix epoch; 0 if it never was since
+    /// it was cleared. Reflow gives the rows of a logical line the newest
+    /// time of the rows it joined.
+    pub fn time(&self) -> u32 {
+        self.time
     }
 
     /// Index one past the last non-blank cell (0 for a blank row).
@@ -180,6 +192,7 @@ impl Row {
         self.occ = if default { 0 } else { cols };
         self.flags = RowFlags::empty();
         self.multicell = template.multicell().is_some();
+        self.time = 0;
     }
 
     /// Make column boundary `x` (between cells `x - 1` and `x`) clean: if

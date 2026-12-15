@@ -94,9 +94,10 @@ not done (with the reason).
 | Confirm before closing a pane with a running process | [x] |
 | Profiles | [-] one config file; opinionated |
 | Accessibility (VoiceOver, screen readers) | [-] not in v1: everything is drawn with wgpu, so there is no accessibility tree (ADR 0001) |
-| Timestamps (when each line was written) | [-] rows keep no time; a prompt that shows the time, and the command durations in `notify_command_after_ms`, cover the common uses |
-| Password manager | [-] secrets stay in the system keychain or a password manager; meltty never stores them (secure keyboard entry protects typing them) |
-| Session restoration on relaunch, undo close | [-] the shells end with meltty, so restoring layouts and directories would only bring back fresh shells; tmux or zellij keep sessions |
+| Timestamps (when each line was written) | [x] `toggle_timestamps` (cmd+shift+e / ctrl+shift+d) shows each line's time at the right of the panes, with the date for older lines; rows keep the time through scrolling, the scrollback and reflow; `terminal.timestamps_format` |
+| Password manager | [x] `password_manager` (cmd+alt+f / ctrl+alt+shift+f): accounts in the Keychain (macOS) or the Secret Service (Linux), filtered by typing; enter types the password (shift+enter adds Enter), ctrl+a / ctrl+e / ctrl+d add, edit and delete; never pasted, logged or kept in the paste history, wiped after use, secure keyboard entry on while open |
+| Undo close (bring back a closed pane or tab) | [x] `undo_close` (cmd+z / ctrl+alt+shift+z) within `window.undo_close_seconds`: the closed panes keep running, hidden, and come back where they were |
+| Session restoration on relaunch | [x] windows (frame), tabs with names, splits, focus and each pane's directory are saved (on changes, every 30 s, on quit) and opened again with fresh login shells (`window.restore_session`, `--no-restore`); scrollback and commands are never saved or run again (tmux or zellij keep running programs) |
 | tmux integration, instant replay, Python API, AI, badges, annotations, status bar | [-] out of scope (minimal chrome, not needed) |
 
 ## Protocols

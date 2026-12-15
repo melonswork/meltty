@@ -53,6 +53,7 @@ impl TermWindow {
             return;
         }
         self.close_find(false);
+        self.close_passwords();
         let Some(p) = self.panes.get(&pane) else {
             return;
         };

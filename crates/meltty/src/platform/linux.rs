@@ -183,6 +183,19 @@ pub fn cache_dir() -> Option<PathBuf> {
     Some(base.join("meltty"))
 }
 
+/// The directory for state kept between runs (the session):
+/// `$XDG_STATE_HOME/meltty`, else `~/.local/state/meltty`.
+pub fn state_dir() -> Option<PathBuf> {
+    let xdg = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute());
+    let base = match xdg {
+        Some(dir) => dir,
+        None => meltty_config::path::home_dir()?.join(".local/state"),
+    };
+    Some(base.join("meltty"))
+}
+
 /// Shells too old for meltty's bash integration: none known by path.
 pub const OLD_BASH: &[&str] = &[];
 

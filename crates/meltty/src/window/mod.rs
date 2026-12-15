@@ -14,13 +14,13 @@ use anyhow::Context;
 use meltty_config::schema::{MAX_FONT_SIZE, MIN_FONT_SIZE, StartupMode};
 use meltty_config::{Action, Config};
 use meltty_input::{KeyEvent, KeyState};
-use meltty_mux::{LayoutParams, Tab};
+use meltty_mux::LayoutParams;
 use meltty_pty::ExitStatus;
 use meltty_render::{
     FrameStatus, Rect, RenderError, Renderer, RendererOptions, SurfaceOptions, WindowSurface,
 };
 use meltty_term::{Attention, Scroll, TermEvent, TermModes, TermSize};
-use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, Modifiers, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
@@ -38,14 +38,18 @@ use crate::paint::cursor::Preedit;
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::tab_bar::{ChromePaint, RowPaint, TabBarPaint};
+use crate::paint::timestamps::Timestamps;
 use crate::paint::{FrameParams, Painter, PanePaint, images};
-use crate::pane::{Pane, PaneId, PaneLaunch};
+use crate::pane::{Pane, PaneId};
 use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::secure_input;
-use crate::snapshot_mode::write_scene_png;
+use crate::session::WindowSetup;
+use crate::snapshot_mode::{unix_now, write_scene_png};
 use crate::tabs::ChromeColors;
 use crate::tabs::progress::animates;
+use crate::timestamps::TimeFormat;
+use crate::undo_close::ClosedPanes;
 
 mod appearance;
 mod bell;
@@ -60,13 +64,16 @@ mod notifications;
 mod osc52;
 mod overlays;
 mod panes;
+mod passwords;
 mod pointer;
 mod progress;
 mod reconfigure;
 mod select;
+mod session;
 mod shell;
 mod tab_bar;
 mod title_row;
+mod undo;
 
 use overlays::{OverlayKey, Overlays};
 use pointer::Pointer;
@@ -302,6 +309,14 @@ pub struct TermWindow {
     flashes: HashMap<PaneId, Instant>,
     /// When the bell rang last.
     last_bell: Option<Instant>,
+    /// While timestamps are shown (`toggle_timestamps`), how they are
+    /// written.
+    timestamps: Option<TimeFormat>,
+    /// Panes and tabs the user closed, kept for `undo_close`.
+    closed: ClosedPanes<Pane>,
+    /// The tabs, splits, names or window size changed since the session
+    /// last asked (see [`TermWindow::take_layout_changed`]).
+    layout_changed: bool,
 }
 
 impl std::fmt::Debug for TermWindow {
@@ -314,12 +329,18 @@ impl std::fmt::Debug for TermWindow {
 }
 
 impl TermWindow {
-    /// Open a window running `launch` in its first pane.
+    /// Open a window as `setup` says: its tabs and panes, and where.
     pub fn open(
         event_loop: &ActiveEventLoop,
         shared: &mut Shared,
-        launch: &PaneLaunch,
+        setup: WindowSetup,
     ) -> anyhow::Result<TermWindow> {
+        let WindowSetup {
+            mux,
+            launches,
+            names,
+            frame,
+        } = setup;
         let config = &shared.settings.config;
         let guess = event_loop
             .primary_monitor()
@@ -331,15 +352,32 @@ impl TermWindow {
             .get_or_insert_with(|| fonts.index().clone());
         let transparent = config.window.opacity < 1.0;
         let title_bar = platform::title_bar(config);
-        let mut size = initial_size(config, &fonts, title_bar, 1);
+        let mut size = initial_size(config, &fonts, title_bar, mux.len());
+        let saved_size = frame.and_then(|f| f.size);
+        let position = frame
+            .and_then(|f| f.position)
+            .filter(|&p| on_a_monitor(event_loop, p))
+            .map(|(x, y)| PhysicalPosition::new(x, y));
         let mut attributes = Window::default_attributes()
             .with_title(DEFAULT_TITLE)
-            .with_inner_size(size)
             .with_transparent(transparent)
             .with_blur(config.window.blur && transparent)
             .with_active(!shared.background)
             .with_decorations(platform::system_decorations(config.window.decorations));
-        attributes = match config.window.startup_mode {
+        attributes = match saved_size {
+            Some((width, height)) => attributes.with_inner_size(LogicalSize::new(width, height)),
+            None => attributes.with_inner_size(size),
+        };
+        if let Some(position) = position {
+            attributes = attributes.with_position(position);
+        }
+        let mode = match frame {
+            Some(f) if f.fullscreen => StartupMode::Fullscreen,
+            Some(f) if f.maximized => StartupMode::Maximized,
+            Some(_) => StartupMode::Windowed,
+            None => config.window.startup_mode,
+        };
+        attributes = match mode {
             StartupMode::Windowed => attributes,
             StartupMode::Maximized => attributes.with_maximized(true),
             StartupMode::Fullscreen => {
@@ -353,12 +391,17 @@ impl TermWindow {
                 .create_window(attributes)
                 .context("creating the window")?,
         );
+        if let Some(position) = position {
+            // Where `with_position` puts the content on macOS, this puts
+            // the title bar, as saved.
+            window.set_outer_position(position);
+        }
         // Placed on a display with another scale than the guess.
-        if fonts.set_scale_factor(window.scale_factor() as f32) {
-            size = initial_size(config, &fonts, title_bar, 1);
+        if fonts.set_scale_factor(window.scale_factor() as f32) && saved_size.is_none() {
+            size = initial_size(config, &fonts, title_bar, mux.len());
             let _ = window.request_inner_size(size);
         }
-        let config_size = (config.window.startup_mode == StartupMode::Windowed).then_some(size);
+        let config_size = (mode == StartupMode::Windowed && saved_size.is_none()).then_some(size);
         let inner = window.inner_size();
         let surface_options = SurfaceOptions {
             transparent,
@@ -393,11 +436,11 @@ impl TermWindow {
 
         let title_row = TitleRow::new(&window, title_bar);
         let fullscreen = window.fullscreen().is_some();
-        let pane = PaneId::next();
+        let focused = mux.focused_pane();
         let mut this = TermWindow {
             window,
             surface,
-            mux: Mux::new(Tab::new(pane)),
+            mux,
             panes: HashMap::new(),
             fonts,
             painter: Painter::new(),
@@ -406,7 +449,7 @@ impl TermWindow {
             modifiers: Modifiers::default(),
             swallowed: SwallowedKeys::default(),
             blink: Blink::new(config),
-            synced_focus: (false, pane),
+            synced_focus: (false, focused),
             title_check: TitleCheck::default(),
             frame_retry: FrameRetry::default(),
             pointer: Pointer::default(),
@@ -432,20 +475,37 @@ impl TermWindow {
             clipboard_access: HashMap::new(),
             flashes: HashMap::new(),
             last_bell: None,
+            timestamps: None,
+            closed: ClosedPanes::default(),
+            layout_changed: false,
         };
         this.tab_bar.set_shortcuts(config);
+        for (tab, name) in names {
+            this.tab_bar.set_name(tab, &name);
+        }
         if this.place_title_buttons()
             && let Some(old) = this.config_size
         {
-            // The title bar grew for the row: size the window for it.
-            let size = initial_size(config, &this.fonts, this.title_bar, 1);
+            // The title bar grew for the row: size the window for it, and
+            // for the tab bar a restored window's tabs show.
+            let size = initial_size(config, &this.fonts, this.title_bar, this.mux.len());
             if size != old {
                 let _ = this.window.request_inner_size(size);
                 this.config_size = Some(size);
             }
         }
-        this.spawn_pane(pane, launch, shared)?;
-        this.window.request_redraw();
+        let mut failure = None;
+        for (pane, launch) in launches {
+            if let Err(e) = this.spawn_pane(pane, &launch, shared) {
+                log::error!("{e:#}");
+                failure.get_or_insert(e);
+                // The model has a pane without a program: take it out.
+                if this.close_pane(pane) {
+                    return Err(failure.unwrap_or_else(|| anyhow::anyhow!("no panes started")));
+                }
+            }
+        }
+        this.relayout();
         Ok(this)
     }
 
@@ -454,9 +514,10 @@ impl TermWindow {
         self.window.id()
     }
 
-    /// Whether `pane` is in this window (in any tab).
+    /// Whether `pane` is in this window (in any tab, or closed and kept
+    /// for `undo_close`).
     pub fn has_pane(&self, pane: PaneId) -> bool {
-        self.panes.contains_key(&pane)
+        self.panes.contains_key(&pane) || self.closed.contains(pane)
     }
 
     /// Frames drawn so far.
@@ -529,6 +590,7 @@ impl TermWindow {
     /// when reflowing is slow (see [`ResizePace`]).
     fn relayout(&mut self) {
         self.layout_dirty = true;
+        self.layout_changed = true;
         self.window.request_redraw();
     }
 
@@ -567,6 +629,11 @@ impl TermWindow {
 
     /// New output in `pane`.
     pub fn on_wake(&mut self, pane: PaneId) {
+        if let Some(closed) = self.closed.get(pane) {
+            // Not drawn: take the wake-up so the next one is sent.
+            closed.io().take_wake();
+            return;
+        }
         if pane == self.mux.focused_pane() || self.names_a_tab(pane) {
             // Output often means another program took over the terminal.
             self.title_check.request(Instant::now());
@@ -592,6 +659,10 @@ impl TermWindow {
 
     /// Terminal events of `pane` (other than replies).
     pub fn on_term_events(&mut self, id: PaneId, events: Vec<TermEvent>, shared: &mut Shared) {
+        if self.closed.contains(id) {
+            // A closed pane neither asks nor shows anything.
+            return;
+        }
         let focused = id == self.mux.focused_pane();
         for event in events {
             match event {
@@ -652,6 +723,9 @@ impl TermWindow {
     /// panes left and must close.
     pub fn on_pane_exited(&mut self, pane: PaneId, status: ExitStatus) -> bool {
         log::info!("{pane}: {status}");
+        if self.closed.exited(pane) {
+            return false;
+        }
         let last = self.close_pane(pane);
         self.sync_focus();
         // A question the pane showed went with it.
@@ -1037,7 +1111,10 @@ impl TermWindow {
     /// the program asked for it).
     pub fn paste(&mut self, shared: &mut Shared, selection: Selection) {
         if let Some(text) = shared.clipboard.text(selection) {
-            shared.clipboard.record_paste(&text);
+            // What is pasted into the password manager can be a password.
+            if !self.passwords_has_keyboard() {
+                shared.clipboard.record_paste(&text);
+            }
             self.paste_text(&text, shared);
         }
     }
@@ -1104,6 +1181,18 @@ impl TermWindow {
         self.window.set_minimized(true);
     }
 
+    /// Show or hide when each line was written, in every pane of the
+    /// window (`toggle_timestamps`).
+    pub fn toggle_timestamps(&mut self, config: &Config) {
+        self.timestamps = match self.timestamps {
+            Some(_) => None,
+            None => Some(TimeFormat::new(
+                config.terminal.timestamps_format.as_deref(),
+            )),
+        };
+        self.window.request_redraw();
+    }
+
     // --- timers ---
 
     fn cursor_blinks(&self) -> bool {
@@ -1126,6 +1215,7 @@ impl TermWindow {
         next = earliest(next, self.notice_deadline());
         next = earliest(next, self.progress_deadline(now));
         next = earliest(next, self.autoscroll_deadline());
+        next = earliest(next, self.closed.deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
             let interval = self.blink.interval?;
             let blink = *self.blink.next.get_or_insert(now + interval);
@@ -1155,6 +1245,7 @@ impl TermWindow {
         }
         self.progress_timer(now);
         self.autoscroll(now);
+        self.expire_closed(now);
         if self.sync_deadline.is_some_and(|d| d <= now) {
             self.sync_deadline = None;
             self.window.request_redraw();
@@ -1302,6 +1393,10 @@ impl TermWindow {
                 .then(|| config::term_rgb(config.colors.progress.paused)),
             chrome: Some(&chrome),
             decor: DecorParams::new(config),
+            timestamps: self.timestamps.as_ref().map(|format| Timestamps {
+                format,
+                now: unix_now(),
+            }),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);
@@ -1371,6 +1466,21 @@ impl TermWindow {
 /// never moves away from a configured size and resetting returns to it.
 fn font_size(points: f32) -> f32 {
     points.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+}
+
+/// Whether a window whose top-left corner is at `(x, y)` (physical
+/// pixels) would show on one of the displays: its title bar must be
+/// reachable, or it is placed where new windows go.
+fn on_a_monitor(event_loop: &ActiveEventLoop, (x, y): (i32, i32)) -> bool {
+    // A corner of the title bar that must be on screen.
+    let (x, y) = (i64::from(x) + 40, i64::from(y) + 10);
+    event_loop.available_monitors().any(|monitor| {
+        let origin = monitor.position();
+        let size = monitor.size();
+        let (left, top) = (i64::from(origin.x), i64::from(origin.y));
+        (left..left + i64::from(size.width)).contains(&x)
+            && (top..top + i64::from(size.height)).contains(&y)
+    })
 }
 
 /// The inner size for `window.columns × window.lines` cells plus padding,

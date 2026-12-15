@@ -36,6 +36,7 @@ impl TermWindow {
             return;
         }
         self.close_history();
+        self.close_passwords();
         self.close_find(false);
         self.overlays.history = Some(History {
             pane: self.mux.focused_pane(),
@@ -88,6 +89,7 @@ impl TermWindow {
             items: history.picker.previews().to_vec(),
             selected: history.picker.selected(),
             empty: "Nothing copied or pasted yet".into(),
+            footer: String::new(),
         };
         match self.panes.get_mut(&history.pane) {
             Some(p) => p.render.overlay = Some(Overlay::List(view)),

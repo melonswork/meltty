@@ -42,9 +42,11 @@ reports an error. Made with `meltty --snapshot` by
   (prompt marks, jump to prompt, select the last output, notify when a long
   command ends), marks, triggers, notifications, tab colours, tab names,
   each tab's shortcut on it, OSC 52 clipboard with a read policy, Option
-  as Meta, minimum contrast, secure keyboard entry, a global hotkey,
-  fullscreen, transparency and blur, file drops, confirm before closing a
-  running program.
+  as Meta, minimum contrast, secure keyboard entry, timestamps (when each
+  line was written), a global hotkey, fullscreen, transparency and blur,
+  file drops, confirm before closing a running program, undo close,
+  session restoration (windows, tabs, splits and directories), a password
+  manager on the Keychain or the Secret Service.
 - **Keys**: every shortcut can be rebound or removed, the application
   menu's too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.
@@ -108,11 +110,14 @@ mise run bench            # parser and renderer benchmarks
 ```
 
 ```
-meltty [-e COMMAND [ARGS...]] [-d DIR] [--config PATH]
+meltty [-e COMMAND [ARGS...]] [-d DIR] [--config PATH] [--no-restore]
 meltty --print-default-config
 meltty --snapshot OUT.png [--size COLSxROWS] (--input FILE | -e COMMAND ...)
 ```
 
+Started without `-e`, `-d` or `--no-restore`, meltty opens the windows,
+tabs and splits that were open when it quit, with fresh shells in the
+same directories (`window.restore_session`; nothing else is saved).
 `--snapshot` renders headlessly into a PNG (see `meltty --help`).
 
 ## Configuration
@@ -171,6 +176,7 @@ removed in `[keybindings]`.
 | --- | --- | --- |
 | Split right / down | `cmd+d` / `cmd+shift+d` | `ctrl+shift+e` / `ctrl+shift+o` |
 | Close pane | `cmd+w` | `ctrl+shift+w` |
+| Bring back the pane or tab closed last | `cmd+z` | `ctrl+alt+shift+z` |
 | Focus pane left/right/up/down | `cmd+alt+arrows` | `alt+arrows` |
 | Next / previous pane | `cmd+]` / `cmd+[` | `ctrl+shift+n` / `ctrl+shift+p`, `ctrl+tab` / `ctrl+shift+tab` |
 | Resize pane | `cmd+ctrl+arrows` | `ctrl+shift+arrows` |
@@ -188,6 +194,8 @@ removed in `[keybindings]`.
 | Find, next, previous | `cmd+f`, `cmd+g`, `cmd+shift+g` | `ctrl+shift+f`, then Enter / Shift+Enter |
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |
+| Password manager | `cmd+alt+f` | `ctrl+alt+shift+f` |
+| Show when each line was written | `cmd+shift+e` | `ctrl+shift+d` |
 | Previous / next prompt | `cmd+shift+up` / `cmd+shift+down` | `alt+shift+up` / `alt+shift+down` |
 | Select and copy the last output | `cmd+shift+a` | `alt+shift+a` |
 | Set a mark | `cmd+shift+m` | `alt+shift+m` |
@@ -288,12 +296,13 @@ several busy panes shows the most urgent state.
   raise the window.
 - Window blur is macOS only, and only macOS shows progress outside the
   window (on the Dock icon).
-- No profiles, session restoration, tmux control mode integration,
-  timestamps, password manager, badges or status bar.
+- No profiles, tmux control mode integration, badges or status bar.
+  Session restoration brings back the layout and directories with new
+  shells, not the programs or their output.
 - Text sizing does not draw parts of a character (the protocol's `x`,
   `y`, `c` and `r` keys).
-- Keys inside copy mode, the search bar and the paste history list are
-  fixed.
+- Keys inside copy mode, the search bar, the paste history list and the
+  password manager (its list, form and delete question) are fixed.
 - macOS and Linux only.
 
 ## Documentation

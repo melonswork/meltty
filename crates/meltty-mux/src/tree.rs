@@ -100,8 +100,45 @@ impl<P: Copy + Eq> Node<P> {
         }
     }
 
+    /// The split whose child is the leaf `pane`, and whether `pane` is
+    /// its first child.
+    pub fn parent_of(&self, pane: P) -> Option<(&Split<P>, bool)> {
+        let Node::Split(split) = self else {
+            return None;
+        };
+        if matches!(split.first, Node::Leaf(p) if p == pane) {
+            return Some((split, true));
+        }
+        if matches!(split.second, Node::Leaf(p) if p == pane) {
+            return Some((split, false));
+        }
+        split
+            .first
+            .parent_of(pane)
+            .or_else(|| split.second.parent_of(pane))
+    }
+
+    /// The smallest subtree holding every pane of `panes`, `None` if one
+    /// of them is not in this subtree (or `panes` is empty).
+    pub fn smallest_subtree_mut(&mut self, panes: &[P]) -> Option<&mut Node<P>> {
+        if panes.is_empty() || !panes.iter().all(|&p| self.contains(p)) {
+            return None;
+        }
+        let inside = |node: &Node<P>| panes.iter().all(|&p| node.contains(p));
+        let child = match &*self {
+            Node::Split(split) if inside(&split.first) => Some(true),
+            Node::Split(split) if inside(&split.second) => Some(false),
+            _ => None,
+        };
+        match (child, self) {
+            (Some(true), Node::Split(split)) => split.first.smallest_subtree_mut(panes),
+            (Some(false), Node::Split(split)) => split.second.smallest_subtree_mut(panes),
+            (_, node) => Some(node),
+        }
+    }
+
     /// Whether `pane` is a leaf of this subtree.
-    fn contains(&self, pane: P) -> bool {
+    pub fn contains(&self, pane: P) -> bool {
         match self {
             Node::Leaf(leaf) => *leaf == pane,
             Node::Split(split) => split.first.contains(pane) || split.second.contains(pane),
@@ -269,6 +306,30 @@ mod tests {
         assert_eq!(leaves(&tree), [3, 2, 1]);
         tree.swap_leaves(2, 9);
         assert_eq!(leaves(&tree), [3, 9, 1]);
+    }
+
+    #[test]
+    fn parent_of_a_leaf() {
+        let tree = sample();
+        let (parent, first) = tree.parent_of(3).unwrap();
+        assert_eq!((parent.id, first), (SplitId(1), false));
+        let (parent, first) = tree.parent_of(1).unwrap();
+        assert_eq!((parent.id, first), (SplitId(0), true));
+        assert!(tree.parent_of(9).is_none());
+        assert!(Node::Leaf(1).parent_of(1).is_none());
+    }
+
+    #[test]
+    fn smallest_subtree_holding_panes() {
+        let mut tree = sample();
+        let subtree = |tree: &mut Node<u32>, panes: &[u32]| {
+            tree.smallest_subtree_mut(panes).map(|node| leaves(node))
+        };
+        assert_eq!(subtree(&mut tree, &[2, 3]), Some(vec![2, 3]));
+        assert_eq!(subtree(&mut tree, &[3]), Some(vec![3]));
+        assert_eq!(subtree(&mut tree, &[1, 3]), Some(vec![1, 2, 3]));
+        assert_eq!(subtree(&mut tree, &[3, 9]), None);
+        assert_eq!(subtree(&mut tree, &[]), None);
     }
 
     #[test]

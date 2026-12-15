@@ -523,6 +523,9 @@ fn rewrap_line(
         }
     }
 
+    // Every row of the line shows when it was last written to.
+    let time = group.iter().map(Row::time).max().unwrap_or(0);
+
     // Collect the line's cells. Offsets count the collected cells.
     scratch.clear();
     let mut cursor_off = None;
@@ -667,6 +670,9 @@ fn rewrap_line(
     }
     let last_row = out.len();
     out.push(row);
+    for row in &mut out[first..] {
+        row.time = time;
+    }
 
     // Positions past the collected text (blank rows) land on the last row.
     mapped.screen_top = mapped.screen_top.or(points.screen_top.map(|_| last_row));
