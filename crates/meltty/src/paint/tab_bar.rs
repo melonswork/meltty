@@ -1,0 +1,200 @@
+//! Window chrome on the UI layer: the tab bar and progress bars.
+//!
+//! The bar is a strip in `colors.tab_bar.background`; the active tab is
+//! filled with `active_background` (the terminal background by default,
+//! so it joins the panes), inactive tabs are separated by thin lines. A
+//! tab a program coloured (OSC 6) is filled with its colour, faded while
+//! it is not active. A dot before the title of a background tab marks
+//! new output (in the title colour) or the bell (in the paused-progress
+//! colour).
+//! Titles are centred and ellipsized, drawn with the window's font on the
+//! cell grid like terminal text. A tab's progress (OSC 9;4) is a thin bar
+//! under its title; without a tab bar, a pane's progress is a thin bar
+//! along its top edge.
+
+use meltty_render::{AtlasReset, Layer, Quad, Rect};
+use meltty_term::{Progress, Rgb};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::cells::{CellPainter, GlyphInst, rgb};
+use crate::layout;
+use crate::tabs::bar::{self, BarLayout};
+use crate::tabs::progress;
+use crate::tabs::title::{ellipsize, grapheme_cells};
+use crate::tabs::{ChromeColors, Mark, TabView};
+
+/// The tab bar of a frame.
+#[derive(Debug, Clone, Copy)]
+pub struct TabBarPaint<'a> {
+    /// Where the tabs are.
+    pub layout: &'a BarLayout,
+    /// Every tab of the window, by index (only those shown are drawn).
+    pub tabs: &'a [TabView<'a>],
+    /// A strip to paint in the bar's colour too: what is above a bar at
+    /// the top, under a transparent title bar.
+    pub above: Option<Rect>,
+}
+
+/// A progress bar on a pane, drawn when the tab bar is hidden.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaneBar {
+    /// The bar: along the pane's top edge, [`bar::progress_thickness`]
+    /// high.
+    pub rect: Rect,
+    /// What it shows.
+    pub progress: Progress,
+}
+
+/// The window chrome of a frame.
+#[derive(Debug, Clone, Copy)]
+pub struct ChromePaint<'a> {
+    /// The tab bar, when it is shown.
+    pub tab_bar: Option<TabBarPaint<'a>>,
+    /// Progress bars on panes.
+    pub pane_bars: &'a [PaneBar],
+    /// Its colours.
+    pub colors: ChromeColors,
+    /// Where indeterminate progress is in its animation, 0 to 1 (see
+    /// [`progress::phase`]).
+    pub phase: f32,
+}
+
+/// Buffers reused between frames.
+#[derive(Debug, Default)]
+pub struct Scratch {
+    title: String,
+    glyphs: Vec<GlyphInst>,
+}
+
+/// Draw the window chrome.
+pub fn paint_chrome(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    chrome: &ChromePaint<'_>,
+    scratch: &mut Scratch,
+) -> Result<(), AtlasReset> {
+    if let Some(bar) = &chrome.tab_bar {
+        paint_tab_bar(layer, painter, bar, chrome, scratch)?;
+    }
+    for pane in chrome.pane_bars {
+        paint_progress(layer, pane.rect, pane.progress, chrome, None);
+    }
+    Ok(())
+}
+
+/// A progress bar in `rect`: the filled part in the state's colour, over a
+/// faint track (`colors.background` mixed in, or `track` when given) when
+/// the fill is part of something.
+fn paint_progress(
+    layer: &mut Layer<'_>,
+    rect: Rect,
+    progress: Progress,
+    chrome: &ChromePaint<'_>,
+    track: Option<Rgb>,
+) {
+    let color = progress::color(progress.state, &chrome.colors);
+    let radius = (rect.height / 2.0).floor();
+    if progress::has_track(progress) {
+        let track = track.unwrap_or_else(|| color.mix(chrome.colors.background, 0.75));
+        layer.overlay_quad(Quad::new(rect, rgb(track)).with_corner_radius(radius));
+    }
+    let (start, end) = progress::fill(progress, chrome.phase);
+    let x0 = (rect.x + start * rect.width).round();
+    let x1 = (rect.x + end * rect.width).round();
+    if x1 > x0 {
+        let fill = Rect::new(x0, rect.y, x1 - x0, rect.height);
+        layer.overlay_quad(Quad::new(fill, rgb(color)).with_corner_radius(radius));
+    }
+}
+
+/// Draw the tab bar.
+fn paint_tab_bar(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    bar: &TabBarPaint<'_>,
+    chrome: &ChromePaint<'_>,
+    scratch: &mut Scratch,
+) -> Result<(), AtlasReset> {
+    let colors = &chrome.colors;
+    let m = painter.metrics();
+    let (cw, ch) = (m.cell_width as f32, m.cell_height as f32);
+    let line = m.box_thickness.max(1) as f32;
+    let thickness = bar::progress_thickness(m.cell_height) as f32;
+    if let Some(above) = bar.above {
+        layer.background(above, rgb(colors.background));
+    }
+    layer.background(layout::rect(bar.layout.rect), rgb(colors.background));
+    let separator = colors.foreground.mix(colors.background, 0.7);
+    for (index, rect) in bar.layout.shown() {
+        let Some(tab) = bar.tabs.get(index) else {
+            continue;
+        };
+        let rect = layout::rect(rect);
+        let (background, foreground) = colors.tab(tab.active, tab.color);
+        if background != colors.background {
+            layer.background(rect, rgb(background));
+        }
+        let plain = |t: &TabView<'_>| !t.active && t.color.is_none();
+        let after_plain = index > bar.layout.first && bar.tabs.get(index - 1).is_some_and(plain);
+        if plain(tab) && after_plain {
+            let height = (rect.height / 2.0).round();
+            let y = rect.y + ((rect.height - height) / 2.0).round();
+            layer.background(Rect::new(rect.x, y, line, height), rgb(separator));
+        }
+        let room = ((rect.width - 2.0 * cw) / cw).floor().max(0.0) as usize;
+        let cells = ellipsize(tab.title, room, &mut scratch.title);
+        let x = (rect.x + (rect.width - cells as f32 * cw) / 2.0).round();
+        let y = (rect.y + (rect.height - ch) / 2.0).round();
+        title_glyphs(painter, &scratch.title, foreground, &mut scratch.glyphs)?;
+        for g in &scratch.glyphs {
+            layer.glyph(x + g.x, y + g.y, g.glyph, g.color);
+        }
+        if let Some(mark) = tab.mark.filter(|_| !tab.active) {
+            // A dot in the padding before the title.
+            let size = (ch * 0.25).round().max(4.0);
+            let dot = Rect::new(
+                (x - 0.75 * cw - size / 2.0).round().max(rect.x + 1.0),
+                (rect.y + (rect.height - size) / 2.0).round(),
+                size,
+                size,
+            );
+            let color = match mark {
+                Mark::Activity => foreground,
+                Mark::Bell => colors.paused,
+            };
+            layer.overlay_quad(Quad::new(dot, rgb(color)).with_corner_radius(size / 2.0));
+        }
+        if let Some(progress) = tab.progress {
+            // Under the title, as wide as the room for it.
+            let inset = if rect.width > 4.0 * cw { cw } else { 0.0 };
+            let bar = Rect::new(
+                rect.x + inset,
+                rect.y + rect.height - 2.0 * thickness,
+                rect.width - 2.0 * inset,
+                thickness,
+            );
+            let track = progress::color(progress.state, colors).mix(background, 0.75);
+            paint_progress(layer, bar, progress, chrome, Some(track));
+        }
+    }
+    Ok(())
+}
+
+/// The glyphs of `title` on consecutive cells from column 0.
+fn title_glyphs(
+    painter: &mut CellPainter<'_>,
+    title: &str,
+    color: Rgb,
+    out: &mut Vec<GlyphInst>,
+) -> Result<(), AtlasReset> {
+    out.clear();
+    let mut col = 0;
+    for grapheme in title.graphemes(true) {
+        let width = grapheme_cells(grapheme);
+        if grapheme != " " {
+            painter.cluster_glyphs(grapheme, col, width as u8, color, out)?;
+        }
+        col += width;
+    }
+    Ok(())
+}

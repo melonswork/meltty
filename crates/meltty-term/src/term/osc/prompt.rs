@@ -12,6 +12,9 @@
 //!
 //! Marks are only recorded on the primary screen; full-screen programs
 //! running on the alternate screen have no prompts.
+//!
+//! A new prompt (`A`, `N`, `P` without `k=c|s|r`) removes the progress a
+//! command reported with OSC 9;4.
 
 use super::cwd::percent_decode;
 use super::{parse_decimal, sanitize_text};
@@ -128,6 +131,10 @@ impl Terminal {
                 {
                     self.last_command = Some(old);
                 }
+                // Progress belongs to the command that reported it: back
+                // at the prompt it is over, even if the program never
+                // removed it (killed, crashed), like Windows Terminal.
+                self.set_progress(None);
                 self.mark_cursor_row(RowFlags::PROMPT);
                 self.command = Some(CommandInfo {
                     prompt: Some(self.cursor_point()),

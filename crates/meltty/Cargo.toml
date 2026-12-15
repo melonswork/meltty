@@ -39,6 +39,24 @@ png = "0.18.1"
 winit = "0.30.13"
 arboard = { version = "3.7.0", default-features = false }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The Dock tile's progress bar; the versions arboard already uses.
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "NSApplication",
+    "NSBox",
+    "NSColor",
+    "NSControl",
+    "NSDockTile",
+    "NSImage",
+    "NSImageView",
+    "NSResponder",
+    "NSView",
+] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # Wayland clipboard (X11 works without it).
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }

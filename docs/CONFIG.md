@@ -93,7 +93,38 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 | --- | --- | --- | --- |
 | `visibility` | `"auto"`, `"always"`, `"never"` | `"auto"` | When the tab bar is shown. `auto`: only when the window has two or more tabs. Tabs work from the keyboard either way. |
 | `position` | `"top"`, `"bottom"` | `"top"` | Where the tab bar is. |
-| `show_progress` | bool | `true` | Draw the progress that programs report with OSC 9;4 (normal, error, paused, indeterminate) as a bar on their tab. |
+| `show_progress` | bool | `true` | Draw the progress that programs report with OSC 9;4 (normal, error, paused, indeterminate) as a bar on their tab, or along the top of their pane while the tab bar is hidden, and, on macOS, over the Dock icon. |
+
+The tab bar spans the window's width, one line of text high (it follows
+the font size), above the panes (below a transparent title bar, clear of
+the window buttons) or below them. A tab is named after its focused pane:
+the title its program set (OSC 0/2), else the program in the foreground,
+else the last part of the directory the shell reported (OSC 7). Long
+titles end with `…`. Tabs share the width equally; when they would get
+narrower than 10 cells, the bar shows as many as fit around the active
+tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
+middle-click it to close it with its panes, drag it to move it. A dot
+before the title of a background tab says something happened there since
+it was last active: new output (in the title colour) or the bell (in
+`colors.progress.paused`).
+
+Programs can colour their tab like in iTerm2, with `OSC 6 ; 1 ; bg ;
+red|green|blue ; brightness ; N ST` (one component at a time, `* ;
+default` to remove it) or `OSC 1337 ; SetColors=tab=RRGGBB ST`. The
+active tab is filled with the colour, other tabs with a faded version;
+the title is drawn in whichever of `active_foreground` and the bar's
+`background` reads better on it.
+
+Progress (OSC 9;4) is a thin bar under the tab's title, in
+`[colors.progress]`: filled to the percentage, a whole bar for an error
+or pause without one, a sliding segment while indeterminate. A tab with
+several reporting panes shows the most urgent state (error, paused,
+normal, indeterminate) with their average percentage. Progress goes
+when the program removes it, when the shell shows its next prompt (OSC
+133 `A`, or, without prompt marks, when the job that reported it leaves
+the foreground) and when the pane closes. On macOS the Dock icon shows
+the progress of all windows the same way, combined into one bar
+(indeterminate progress is a still segment there).
 
 ## `[panes]`
 
@@ -155,13 +186,14 @@ The 16 ANSI colours: `normal` is 0–7, `bright` is 8–15.
 
 ### `[colors.progress]`
 
-Tab progress bars, by the state a program reports with OSC 9;4.
+Progress bars (on tabs, or on panes without a tab bar), by the state a
+program reports with OSC 9;4.
 
 | Key | Default | Description |
 | --- | --- | --- |
 | `normal` | `"#62a8f5"` | Normal and indeterminate progress. |
 | `error` | `"#ec6a72"` | Error state. |
-| `paused` | `"#e5c07b"` | Paused (warning) state. Also the outline around panes that receive broadcast input (`toggle_broadcast_input`). |
+| `paused` | `"#e5c07b"` | Paused (warning) state. Also the outline around panes that receive broadcast input (`toggle_broadcast_input`) and the bell mark on background tabs. |
 
 ### Themes
 
@@ -206,7 +238,7 @@ the values a reset returns to.
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
 | `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard but not read it, `copy-paste` also lets them read it, `none` ignores OSC 52. |
-| `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound, or nothing. |
+| `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound, or nothing. Unless `none`, a bell in a window without focus also asks for attention (the Dock icon bounces once, or the taskbar entry flashes). |
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777). |
 | `image_memory_limit_mb` | integer, 0–65536 | `320` | Memory for images per pane (kitty graphics protocol, iTerm2 inline images, sixel), in MB. Least recently used images that are not on screen are evicted first. `0` turns images off. |
 

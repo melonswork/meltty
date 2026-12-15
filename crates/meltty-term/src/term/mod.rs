@@ -40,7 +40,7 @@ use meltty_vt::{Params, Parser, ParserConfig, Perform};
 
 use crate::cell::{Cell, CellExtra, CellFlags, UnderlineStyle};
 use crate::charset::Charsets;
-use crate::color::{Color, Palette};
+use crate::color::{Color, Palette, Rgb};
 use crate::command::CommandInfo;
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
@@ -268,6 +268,8 @@ pub struct Terminal {
     hyperlinks: HyperlinkTable,
     /// Progress reported with OSC 9;4.
     progress: Option<Progress>,
+    /// Colour of the tab showing the terminal (OSC 6, OSC 1337).
+    tab_color: Option<Rgb>,
     /// OSC 99 notifications still arriving in chunks.
     pending_notifications: Vec<osc::PendingNotification>,
     /// OSC 22 pointer shape stacks of the primary and alternate screens.
@@ -328,6 +330,7 @@ impl Terminal {
             cwd: None,
             hyperlinks: HyperlinkTable::default(),
             progress: None,
+            tab_color: None,
             pending_notifications: Vec::new(),
             pointer_primary: Vec::new(),
             pointer_alt: Vec::new(),
@@ -693,9 +696,16 @@ impl Terminal {
     }
 
     /// The progress an application reports (OSC 9;4), if any. A reset
-    /// removes it.
+    /// and a new shell prompt (OSC 133 `A`) remove it.
     pub fn progress(&self) -> Option<Progress> {
         self.progress
+    }
+
+    /// Remove the progress indicator, as `OSC 9 ; 4 ; 0` would: for the
+    /// owner to call when the program that reported it is gone. Queues a
+    /// [`TermEvent::ProgressChanged`] if there was one.
+    pub fn clear_progress(&mut self) {
+        self.set_progress(None);
     }
 
     /// The working directory the shell last reported (OSC 7), if any.

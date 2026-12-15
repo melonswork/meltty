@@ -34,6 +34,8 @@ use crate::io::Notify;
 use crate::pane::{PaneId, PaneLaunch};
 use crate::platform;
 use crate::script::{self, Script, Step};
+use crate::tabs::ChromeColors;
+use crate::tabs::progress;
 use crate::window::TermWindow;
 
 /// Environment variable naming a PNG file that receives every frame
@@ -130,6 +132,8 @@ pub struct App {
     error: Option<anyhow::Error>,
     /// Watches the config file while the app runs.
     _watcher: Option<ConfigWatcher>,
+    /// The progress of all windows on the Dock tile.
+    dock: platform::Dock,
 }
 
 /// Run the GUI until the last window closes. `started` is when the
@@ -189,6 +193,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         first_frame: false,
         error: None,
         _watcher: watcher,
+        dock: platform::Dock::new(),
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -218,6 +223,16 @@ impl App {
         if self.windows.is_empty() {
             event_loop.exit();
         }
+    }
+
+    /// Show the progress of all windows on the Dock tile (`tabs.show_progress`).
+    fn update_dock(&mut self) {
+        let config = &self.shared.settings.config;
+        let all = progress::aggregate(self.windows.values().filter_map(TermWindow::progress));
+        let bar = all
+            .filter(|_| config.tabs.show_progress)
+            .map(|p| progress::still(p, &ChromeColors::new(config)));
+        self.dock.show(bar);
     }
 
     /// The window showing `pane`. There are few windows, and pane events
@@ -313,10 +328,7 @@ impl App {
             };
             let request = match step {
                 Step::Action(action) => window.perform(&action, &mut self.shared),
-                Step::Mouse(mouse) => {
-                    window.simulate_mouse(mouse, &mut self.shared);
-                    None
-                }
+                Step::Mouse(mouse) => window.simulate_mouse(mouse, &mut self.shared),
                 Step::Sleep(_) => None,
             };
             if let Some(request) = request {
@@ -433,6 +445,7 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.update_dock();
         let now = Instant::now();
         let next = self
             .windows
@@ -448,5 +461,6 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.windows.clear();
+        self.dock.show(None);
     }
 }

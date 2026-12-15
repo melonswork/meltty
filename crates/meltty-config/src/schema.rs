@@ -382,8 +382,8 @@ pub struct TabsConfig {
     pub visibility: TabBarVisibility,
     /// Where the tab bar is.
     pub position: TabBarPosition,
-    /// Draw a progress bar on tabs whose program reports progress
-    /// (OSC 9;4).
+    /// Draw a progress bar on tabs (on panes while the tab bar is
+    /// hidden) whose program reports progress (OSC 9;4).
     pub show_progress: bool,
 }
 

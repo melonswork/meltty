@@ -1,0 +1,352 @@
+//! A window's tab bar: whether it is shown and where, the titles it shows
+//! (kept fresh along with the window title, see
+//! [`TermWindow::update_title`]), and the mouse on it: a click activates
+//! a tab, a middle click closes it, dragging a tab moves it.
+//!
+//! The pure parts (titles, geometry) are in [`crate::tabs`]; drawing is
+//! `paint/tab_bar.rs`.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use meltty_config::Config;
+use meltty_term::{Progress, Rgb};
+use winit::event::{ElementState, MouseButton};
+
+use super::TermWindow;
+use crate::actions::Request;
+use crate::app::Shared;
+use crate::layout;
+use crate::pane::{Pane, PaneId};
+use crate::tabs::bar::{self, BarLayout};
+use crate::tabs::title::tab_title;
+use crate::tabs::{Mark, TabView, title};
+
+/// What the window keeps for its tab bar between frames.
+#[derive(Debug)]
+pub(super) struct TabBarState {
+    /// The home directory, titled `~`.
+    home: Option<PathBuf>,
+    /// The title of every tab, by index, as last drawn.
+    titles: Vec<String>,
+    /// The progress of every tab, by index, as last drawn.
+    progress: Vec<Option<Progress>>,
+    /// The colour of every tab, by index, as last drawn.
+    colors: Vec<Option<Rgb>>,
+    /// The mark of every tab, by index, as last drawn.
+    marks: Vec<Option<Mark>>,
+    /// Output in background tabs before this is not activity: panes
+    /// redraw when they are resized.
+    pub(super) quiet_until: Option<Instant>,
+    /// The left button went down on a tab (the active one now).
+    drag: Option<TabDrag>,
+    /// When indeterminate progress animations start.
+    pub(super) epoch: Instant,
+    /// The last frame drew indeterminate progress.
+    pub(super) animating: bool,
+    /// When the next animation frame is due.
+    pub(super) next_frame: Option<Instant>,
+}
+
+/// A press on a tab, which becomes a drag that moves the tab once the
+/// pointer has moved far enough.
+#[derive(Debug, Clone, Copy)]
+struct TabDrag {
+    /// Where the button went down.
+    press_x: i32,
+    /// The pointer moved past [`bar::DRAG_THRESHOLD`].
+    moving: bool,
+}
+
+/// Whether a mouse button event was for the tab bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BarInput {
+    /// Not on the bar: the panes get it.
+    Elsewhere,
+    /// The bar took it; the application may have to act.
+    Handled(Option<Request>),
+}
+
+impl Default for TabBarState {
+    fn default() -> TabBarState {
+        TabBarState {
+            home: std::env::var_os("HOME")
+                .filter(|h| !h.is_empty())
+                .map(PathBuf::from),
+            titles: Vec::new(),
+            progress: Vec::new(),
+            colors: Vec::new(),
+            marks: Vec::new(),
+            quiet_until: None,
+            drag: None,
+            epoch: Instant::now(),
+            animating: false,
+            next_frame: None,
+        }
+    }
+}
+
+impl TabBarState {
+    /// Bring the titles, colours and marks up to date with the panes.
+    pub(super) fn update_titles(
+        &mut self,
+        mux: &layout::Mux,
+        panes: &std::collections::HashMap<PaneId, Pane>,
+    ) {
+        self.titles.resize_with(mux.len(), String::new);
+        self.colors.clear();
+        self.colors.extend(
+            mux.tabs()
+                .iter()
+                .map(|tab| panes.get(&tab.focused()).and_then(|p| p.chrome.tab_color)),
+        );
+        self.marks.clear();
+        self.marks.resize(mux.len(), None);
+        for (id, pane) in panes {
+            if let (Some(mark), Some(index)) = (pane.chrome.mark(), mux.tab_of(*id))
+                && let Some(slot) = self.marks.get_mut(index)
+            {
+                *slot = (*slot).max(Some(mark));
+            }
+        }
+        for (tab, slot) in mux.tabs().iter().zip(&mut self.titles) {
+            slot.clear();
+            let title = panes.get(&tab.focused()).map_or(
+                std::borrow::Cow::Borrowed(title::FALLBACK),
+                |pane| {
+                    tab_title(
+                        pane.title.as_deref(),
+                        pane.process_name.as_deref(),
+                        pane.chrome.cwd.as_deref(),
+                        self.home.as_deref(),
+                    )
+                },
+            );
+            slot.push_str(&title);
+        }
+    }
+
+    /// The tabs as the bar shows them (titles from the last
+    /// [`TabBarState::update_titles`], progress from the last
+    /// [`TabBarState::set_progress`]).
+    pub(super) fn views(&self, active: usize) -> Vec<TabView<'_>> {
+        self.titles
+            .iter()
+            .enumerate()
+            .map(|(index, title)| TabView {
+                title,
+                active: index == active,
+                progress: self.progress.get(index).copied().flatten(),
+                color: self.colors.get(index).copied().flatten(),
+                mark: self.marks.get(index).copied().flatten(),
+            })
+            .collect()
+    }
+
+    /// Set the progress of every tab, by index.
+    pub(super) fn set_progress(&mut self, progress: impl IntoIterator<Item = Option<Progress>>) {
+        self.progress.clear();
+        self.progress.extend(progress);
+    }
+}
+
+impl TermWindow {
+    /// Height of the tab bar in physical pixels; 0 while it is hidden
+    /// (`tabs.visibility`).
+    pub(super) fn tab_bar_height(&self, config: &Config) -> u32 {
+        if config.tabs.visibility.is_visible(self.mux.len()) {
+            bar::height(self.fonts.metrics().cell_height)
+        } else {
+            0
+        }
+    }
+
+    /// The title bar over the content, in logical points (none in
+    /// fullscreen, where it hides).
+    pub(super) fn titlebar_inset(&self) -> f32 {
+        if self.fullscreen { 0.0 } else { self.titlebar }
+    }
+
+    /// Where the tab bar and its tabs are, while it is shown.
+    pub(super) fn tab_bar_layout(&self, config: &Config) -> Option<BarLayout> {
+        let rect = layout::tab_bar_rect(
+            config,
+            self.surface.size(),
+            self.fonts.system().scale_factor(),
+            self.titlebar_inset(),
+            self.tab_bar_height(config),
+        )?;
+        Some(BarLayout::new(
+            rect,
+            self.mux.len(),
+            self.mux.active(),
+            self.fonts.metrics().cell_width,
+        ))
+    }
+
+    /// Whether `pane` names its tab in the tab bar: it is the focused pane
+    /// of its tab and there is more than one tab.
+    pub(super) fn names_a_tab(&self, pane: PaneId) -> bool {
+        self.mux.len() > 1 && self.mux.tabs().iter().any(|t| t.focused() == pane)
+    }
+
+    /// Look up the foreground program of the panes that name background
+    /// tabs (the focused one is looked up for the window title). Returns
+    /// whether a name changed.
+    pub(super) fn refresh_tab_processes(&mut self) -> bool {
+        if self.mux.len() < 2 {
+            return false;
+        }
+        let focused = self.mux.focused_pane();
+        let mut changed = false;
+        for tab in self.mux.tabs() {
+            let id = tab.focused();
+            if id == focused {
+                continue;
+            }
+            if let Some(pane) = self.panes.get_mut(&id)
+                && pane.title.is_none()
+            {
+                let name = pane.foreground_name();
+                if name.is_some() && name != pane.process_name {
+                    pane.process_name = name;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+}
+
+impl TermWindow {
+    /// A mouse button on the tab bar: a left press activates the tab
+    /// under the pointer and may start dragging it, a middle press closes
+    /// it with its panes.
+    pub(super) fn tab_bar_button(
+        &mut self,
+        state: ElementState,
+        button: MouseButton,
+        shared: &Shared,
+    ) -> BarInput {
+        if state == ElementState::Released {
+            if button == MouseButton::Left && self.tab_bar.drag.take().is_some() {
+                return BarInput::Handled(None);
+            }
+            return BarInput::Elsewhere;
+        }
+        let (Some(point), Some(bar)) = (
+            self.pointer.position(),
+            self.tab_bar_layout(&shared.settings.config),
+        ) else {
+            return BarInput::Elsewhere;
+        };
+        if !bar.rect.contains(point) {
+            return BarInput::Elsewhere;
+        }
+        let Some(index) = bar.tab_at(point) else {
+            return BarInput::Handled(None);
+        };
+        match button {
+            MouseButton::Left => {
+                if index != self.mux.active() && self.mux.select(index).is_ok() {
+                    self.relayout();
+                }
+                self.tab_bar.drag = Some(TabDrag {
+                    press_x: point.x,
+                    moving: false,
+                });
+                BarInput::Handled(None)
+            }
+            MouseButton::Middle => BarInput::Handled(self.close_tab(index)),
+            _ => BarInput::Handled(None),
+        }
+    }
+
+    /// The pointer moved: a tab being dragged takes the place of the tab
+    /// under the pointer.
+    pub(super) fn drag_tab(&mut self, shared: &Shared) {
+        let (Some(drag), Some(point)) = (self.tab_bar.drag, self.pointer.position()) else {
+            return;
+        };
+        if !drag.moving && (point.x - drag.press_x).abs() < bar::DRAG_THRESHOLD {
+            return;
+        }
+        self.tab_bar.drag = Some(TabDrag {
+            moving: true,
+            ..drag
+        });
+        let Some(bar) = self.tab_bar_layout(&shared.settings.config) else {
+            return;
+        };
+        let from = self.mux.active();
+        if let Some(to) = bar.slot_at(point.x)
+            && to != from
+            && self.mux.move_tab(from, to).is_ok()
+        {
+            self.window.request_redraw();
+        }
+    }
+
+    /// Close tab `index` with all its panes. Returns a request to close
+    /// the window if it was the last tab.
+    fn close_tab(&mut self, index: usize) -> Option<Request> {
+        let panes = self.mux.tab(index)?.panes();
+        for pane in panes {
+            log::info!("{pane}: closed");
+            if self.close_pane(pane) {
+                return Some(Request::CloseWindow);
+            }
+        }
+        None
+    }
+}
+
+/// How long after panes are resized their output is not activity.
+const RESIZE_QUIET: Duration = Duration::from_secs(1);
+
+impl TermWindow {
+    /// New output in a pane that is not drawn: mark its tab, unless the
+    /// output is the pane redrawing after a resize.
+    pub(super) fn mark_activity(&mut self, id: PaneId) {
+        let now = Instant::now();
+        if self.tab_bar.quiet_until.is_some_and(|q| now < q)
+            || self.mux.tab_of(id) == Some(self.mux.active())
+        {
+            return;
+        }
+        if let Some(pane) = self.panes.get_mut(&id)
+            && !pane.chrome.activity
+        {
+            pane.chrome.activity = true;
+            self.window.request_redraw();
+        }
+    }
+
+    /// The bell rang in `id`: mark its tab when it is in the background.
+    pub(super) fn mark_bell(&mut self, id: PaneId) {
+        if self.mux.tab_of(id) == Some(self.mux.active()) {
+            return;
+        }
+        if let Some(pane) = self.panes.get_mut(&id)
+            && !pane.chrome.bell
+        {
+            pane.chrome.bell = true;
+            self.window.request_redraw();
+        }
+    }
+
+    /// Panes were resized: their redraws are not activity for a moment.
+    pub(super) fn quiet_after_resize(&mut self) {
+        self.tab_bar.quiet_until = Some(Instant::now() + RESIZE_QUIET);
+    }
+
+    /// The marks of the active tab's panes have been seen.
+    pub(super) fn clear_active_marks(&mut self) {
+        let tab = self.mux.active_tab();
+        for (id, pane) in &mut self.panes {
+            if tab.contains(*id) {
+                pane.chrome.clear_marks();
+            }
+        }
+    }
+}

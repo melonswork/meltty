@@ -23,12 +23,12 @@ not done (with the reason).
 6. **Pane splits with Terminator shortcuts**
    - [x] split right/down, close, directional focus, resize, zoom, tabs — ADR 0005
 7. **Minimal chrome**
-   - [ ] no toolbars/scrollbars; tab bar only with ≥ 2 tabs; thin dividers
+   - [x] no toolbars/scrollbars; tab bar only with ≥ 2 tabs; thin dividers
    - [x] macOS transparent titlebar option, borderless option
 8. **Most iTerm2 features, opinionated** (see below)
    - [ ] every key rebindable
 9. **Progress bar on tab like iTerm2** (OSC 9;4)
-   - [ ] in the tab bar, on the pane when the tab bar is hidden, macOS dock
+   - [x] in the tab bar, on the pane when the tab bar is hidden, macOS dock
 10. **TOML config** at `~/.config/meltty/meltty.toml`
    - [x] defaults, validation, unknown-key warnings, live reload
 
@@ -49,8 +49,8 @@ not done (with the reason).
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [ ] |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [ ] |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [ ] |
-| Tab progress bars (OSC 9;4) | [ ] |
-| Tab colors (OSC 6 tab color escape) | [ ] |
+| Tab progress bars (OSC 9;4) | [x] |
+| Tab colors (OSC 6 tab color escape) | [x] |
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [ ] |
 | New tab/pane in the same directory | [x] |
 | Clipboard escape (OSC 52) with a read/write policy | [ ] |

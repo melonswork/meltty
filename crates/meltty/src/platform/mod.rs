@@ -1,5 +1,5 @@
 //! Platform specifics behind one interface: window attributes, Option as
-//! Alt, opening files and the primary selection.
+//! Alt, opening files, the primary selection and the Dock tile.
 
 #[cfg(target_os = "linux")]
 mod linux;

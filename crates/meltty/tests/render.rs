@@ -384,6 +384,7 @@ fn ime_preedit_is_drawn_at_the_cursor() {
         divider_color: background,
         ligatures: false,
         broadcast: None,
+        chrome: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -442,6 +443,7 @@ fn broadcast_input_outlines_the_panes() {
         divider_color: background,
         ligatures: false,
         broadcast: Some(outline),
+        chrome: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -455,4 +457,252 @@ fn broadcast_input_outlines_the_panes() {
     assert_eq!(px(width / 2, 0), outline, "top edge");
     assert_eq!(px(width / 2, height - 1), outline, "bottom edge");
     assert_eq!(px(5, height - 5), background, "inside");
+}
+
+#[test]
+fn a_pane_without_a_tab_bar_shows_progress_along_its_top() {
+    let Some(shot) = Shot::new(b"\x1b]9;4;1;50\x07", 10, 2) else {
+        return;
+    };
+    let normal = config::term_rgb(shot.config.colors.progress.normal);
+    let width = shot.image.width;
+    assert_eq!(shot.px(width / 4, 1), normal, "the filled half");
+    assert_ne!(shot.px(width * 3 / 4, 1), normal, "the rest");
+    assert_eq!(shot.px(width / 4, shot.origin.1 + 2), shot.background());
+
+    let Some(shot) = Shot::new(b"\x1b]9;4;2\x07", 10, 2) else {
+        return;
+    };
+    let error = config::term_rgb(shot.config.colors.progress.error);
+    assert_eq!(shot.px(width * 3 / 4, 1), error, "a whole bar");
+
+    let Some(shot) = Shot::new(b"\x1b]9;4;1;50\x07\x1b]9;4;0\x07", 10, 2) else {
+        return;
+    };
+    assert_eq!(shot.px(width / 4, 1), shot.background(), "removed");
+}
+
+/// Render a 3-tab bar `cols` cells wide with `tabs`, the middle tab
+/// active; returns the image, the bar's layout and the cell metrics.
+fn render_tab_bar(
+    tabs: &[meltty_app::tabs::TabView<'_>],
+    cols: u32,
+) -> Option<(
+    meltty_render::RgbaImage,
+    meltty_app::tabs::bar::BarLayout,
+    meltty_font::CellMetrics,
+    Config,
+)> {
+    use meltty_app::paint::tab_bar::{ChromePaint, TabBarPaint};
+    use meltty_app::paint::{FrameParams, Painter};
+    use meltty_app::snapshot_mode::render_scene;
+    use meltty_app::tabs::ChromeColors;
+    use meltty_app::tabs::bar::{self, BarLayout};
+
+    let mut renderer = renderer_with_atlas(1024)?;
+    let config = LoadedConfig::defaults(Platform::current()).config;
+    let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+    let m = *fonts.metrics();
+    let (width, height) = (cols * m.cell_width, bar::height(m.cell_height));
+    let layout = BarLayout::new(
+        meltty_mux::Rect::new(0, 0, width, height),
+        tabs.len(),
+        1,
+        m.cell_width,
+    );
+    let chrome = ChromePaint {
+        tab_bar: Some(TabBarPaint {
+            layout: &layout,
+            tabs,
+            above: None,
+        }),
+        pane_bars: &[],
+        colors: ChromeColors::new(&config),
+        phase: 0.5,
+    };
+    let background = config::term_rgb(config.colors.background);
+    let params = FrameParams {
+        background,
+        opacity: 1.0,
+        blink_on: true,
+        unfocused_cursor: config.cursor.unfocused,
+        dim_inactive: 0.0,
+        dividers: &[],
+        divider_color: background,
+        ligatures: false,
+        broadcast: None,
+        chrome: Some(&chrome),
+    };
+    let mut painter = Painter::new();
+    painter.build(&mut renderer, &mut fonts, &mut [], &params);
+    let image = render_scene(&mut renderer, painter.scene(), width, height).expect("render");
+    Some((image, layout, m, config))
+}
+
+#[test]
+fn the_tab_bar_shows_titles_and_each_tabs_progress() {
+    use meltty_app::tabs::TabView;
+    use meltty_app::tabs::bar;
+    use meltty_term::{Progress, ProgressState};
+
+    let progress = |state, percent| Some(Progress { state, percent });
+    let tabs = [
+        TabView {
+            title: "build",
+            active: false,
+            progress: progress(ProgressState::Normal, Some(40)),
+            color: None,
+            mark: None,
+        },
+        TabView {
+            title: "test",
+            active: true,
+            progress: progress(ProgressState::Error, None),
+            color: None,
+            mark: None,
+        },
+        TabView {
+            title: "fetch",
+            active: false,
+            progress: progress(ProgressState::Indeterminate, None),
+            color: None,
+            mark: None,
+        },
+    ];
+    let Some((image, layout, m, config)) = render_tab_bar(&tabs, 60) else {
+        return;
+    };
+    let px = |x: u32, y: u32| {
+        let [r, g, b, _] = image.pixel(x, y).expect("pixel");
+        Rgb::new(r, g, b)
+    };
+    let normal = config::term_rgb(config.colors.progress.normal);
+    let error = config::term_rgb(config.colors.progress.error);
+    let bar_bg = config::term_rgb(config.colors.tab_bar.background);
+    let active_bg = config::term_rgb(config.colors.tab_bar.active_background);
+    let t = bar::progress_thickness(m.cell_height);
+    let y = layout.rect.height - 2 * t + t / 2;
+    // Where the progress bar of tab `i` is `fraction` along.
+    let at = |i: usize, fraction: f32| {
+        let tab = layout.tab(i).expect("tab");
+        let start = tab.x as f32 + m.cell_width as f32;
+        let len = tab.width as f32 - 2.0 * m.cell_width as f32;
+        px((start + fraction * len) as u32, y)
+    };
+    assert_eq!(at(0, 0.2), normal, "40%: filled at 20%");
+    assert_ne!(at(0, 0.6), normal, "40%: not at 60%");
+    assert_eq!(at(1, 0.1), error);
+    assert_eq!(
+        at(1, 0.9),
+        error,
+        "an error without a percentage fills the bar"
+    );
+    assert_eq!(
+        at(2, 0.5),
+        normal,
+        "indeterminate: the segment in the middle"
+    );
+    assert_ne!(at(2, 0.1), normal);
+
+    // The active tab stands out; titles have ink.
+    let tab0 = layout.tab(0).expect("tab");
+    let tab1 = layout.tab(1).expect("tab");
+    assert_eq!(px(tab0.x as u32 + 2, 2), bar_bg);
+    assert_eq!(px(tab1.x as u32 + 2, 2), active_bg);
+    let ink = (0..layout.rect.height)
+        .flat_map(|y| (tab0.x as u32..tab0.right() as u32).map(move |x| (x, y)))
+        .filter(|&(x, y)| distance(px(x, y), bar_bg) > 100)
+        .count();
+    assert!(ink > 50, "title ink: {ink}");
+}
+
+#[test]
+fn a_coloured_tab_is_filled_with_its_colour() {
+    use meltty_app::tabs::{ChromeColors, TabView};
+
+    let red = Rgb::new(200, 40, 40);
+    let green = Rgb::new(40, 160, 60);
+    let tab = |title, active, color| TabView {
+        title,
+        active,
+        progress: None,
+        color,
+        mark: None,
+    };
+    let tabs = [
+        tab("plain", false, None),
+        tab("red", true, Some(red)),
+        tab("green", false, Some(green)),
+    ];
+    let Some((image, layout, _, config)) = render_tab_bar(&tabs, 60) else {
+        return;
+    };
+    let px = |x: u32, y: u32| {
+        let [r, g, b, _] = image.pixel(x, y).expect("pixel");
+        Rgb::new(r, g, b)
+    };
+    let colors = ChromeColors::new(&config);
+    let corner = |i: usize| {
+        let tab = layout.tab(i).expect("tab");
+        px(tab.x as u32 + 3, 3)
+    };
+    assert_eq!(corner(0), colors.background);
+    assert_eq!(corner(1), red, "the active tab in its colour");
+    assert_eq!(corner(2), colors.tab(false, Some(green)).0, "faded");
+    assert_ne!(corner(2), colors.background);
+}
+
+#[test]
+fn background_tabs_show_activity_and_bell_marks() {
+    use meltty_app::tabs::{ChromeColors, Mark, TabView};
+
+    let tab = |title, active, mark| TabView {
+        title,
+        active,
+        progress: None,
+        color: None,
+        mark,
+    };
+    let marked = [
+        tab("output", false, Some(Mark::Activity)),
+        tab("active", true, Some(Mark::Bell)),
+        tab("bell", false, Some(Mark::Bell)),
+    ];
+    let plain = [
+        tab("output", false, None),
+        tab("active", true, None),
+        tab("bell", false, None),
+    ];
+    let (Some((image, layout, m, config)), Some((before, _, _, _))) =
+        (render_tab_bar(&marked, 60), render_tab_bar(&plain, 60))
+    else {
+        return;
+    };
+    let colors = ChromeColors::new(&config);
+    // Pixels of tab `i` within reach of `color`.
+    let count = |image: &meltty_render::RgbaImage, i: usize, color: Rgb| {
+        let tab = layout.tab(i).expect("tab");
+        (0..layout.rect.height)
+            .flat_map(|y| (tab.x as u32..tab.right() as u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, g, b, _] = image.pixel(x, y).expect("pixel");
+                distance(Rgb::new(r, g, b), color) < 60
+            })
+            .count()
+    };
+    let dot = ((m.cell_height as f32 * 0.25).round().max(4.0) as usize).pow(2);
+    assert!(count(&image, 2, colors.paused) >= dot / 2, "bell dot");
+    assert_eq!(
+        count(&image, 0, colors.paused),
+        0,
+        "activity is not the bell"
+    );
+    assert_eq!(
+        count(&image, 1, colors.paused),
+        0,
+        "no marks on the active tab"
+    );
+    let activity =
+        count(&image, 0, colors.foreground).saturating_sub(count(&before, 0, colors.foreground));
+    assert!(activity >= dot / 2, "activity dot: {activity}");
 }

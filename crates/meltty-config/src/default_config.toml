@@ -105,7 +105,8 @@
 # "top" or "bottom".
 # position = "top"
 
-# Show the progress programs report (OSC 9;4) as a bar on their tab.
+# Show the progress programs report (OSC 9;4) as a bar on their tab (on
+# their pane while the tab bar is hidden).
 # show_progress = true
 
 

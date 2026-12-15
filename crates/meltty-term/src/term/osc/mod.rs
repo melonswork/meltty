@@ -20,6 +20,7 @@ mod kitty_notify;
 mod notify;
 mod pointer;
 mod prompt;
+mod tab_color;
 
 pub(crate) use kitty_notify::PendingNotification;
 
@@ -55,6 +56,7 @@ impl Terminal {
             Some(1) => self.osc_title(TitleTarget::Icon, rest),
             Some(2) => self.osc_title(TitleTarget::Window, rest),
             Some(4) => self.osc_palette(rest, terminator),
+            Some(6) => self.osc_tab_color(rest),
             Some(7) => self.osc_cwd(rest),
             Some(8) => self.osc_hyperlink(rest),
             Some(9) => self.osc_9(rest),

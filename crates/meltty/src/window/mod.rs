@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use meltty_config::schema::{Bell, Decorations, StartupMode};
+use meltty_config::schema::{Bell, Decorations, StartupMode, TabBarPosition};
 use meltty_config::{Action, Config};
 use meltty_input::{KeyEvent, KeyState, encode_key, encode_paste, encode_text};
 use meltty_mux::{LayoutParams, Tab};
@@ -19,7 +19,7 @@ use meltty_pty::ExitStatus;
 use meltty_render::{
     FrameStatus, Rect, RenderError, Renderer, RendererOptions, SurfaceOptions, WindowSurface,
 };
-use meltty_term::{Scroll, TermEvent, TermModes, TermSize};
+use meltty_term::{Attention, Scroll, TermEvent, TermModes, TermSize};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{Ime, Modifiers, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -33,17 +33,23 @@ use crate::input::keyboard::{self, RawKey, SwallowedKeys};
 use crate::layout::{self, Mux};
 use crate::paint::cursor::Preedit;
 use crate::paint::fonts::Fonts;
+use crate::paint::tab_bar::{ChromePaint, TabBarPaint};
 use crate::paint::{FrameParams, Painter, PanePaint};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
+use crate::tabs::ChromeColors;
+use crate::tabs::progress::animates;
 
 mod panes;
 mod pointer;
+mod progress;
 mod reconfigure;
+mod tab_bar;
 
 use pointer::Pointer;
+use tab_bar::TabBarState;
 
 /// Title of windows whose program set none.
 const DEFAULT_TITLE: &str = "meltty";
@@ -139,6 +145,8 @@ pub struct TermWindow {
     title_check: TitleCheck,
     /// The mouse.
     pointer: Pointer,
+    /// The tab bar.
+    tab_bar: TabBarState,
     /// The window focus and focused pane last brought up to date by
     /// [`TermWindow::sync_focus`].
     synced_focus: (bool, PaneId),
@@ -261,6 +269,7 @@ impl TermWindow {
             synced_focus: (false, pane),
             title_check: TitleCheck::default(),
             pointer: Pointer::default(),
+            tab_bar: TabBarState::default(),
             sync_deadline: None,
             layout_dirty: false,
             titlebar,
@@ -314,13 +323,13 @@ impl TermWindow {
     // --- layout ---
 
     fn layout_params(&self, config: &Config) -> LayoutParams {
-        let titlebar = if self.fullscreen { 0.0 } else { self.titlebar };
         layout::layout_params(
             config,
             self.fonts.metrics(),
             self.surface.size(),
             self.fonts.system().scale_factor(),
-            titlebar,
+            self.titlebar_inset(),
+            self.tab_bar_height(config),
         )
     }
 
@@ -357,6 +366,7 @@ impl TermWindow {
     /// Resize every pane's terminal and PTY to the current layout.
     fn resize_panes(&mut self, shared: &mut Shared) {
         self.layout_dirty = false;
+        self.quiet_after_resize();
         let config = &shared.settings.config;
         let params = self.layout_params(config);
         let m = *self.fonts.metrics();
@@ -384,15 +394,19 @@ impl TermWindow {
 
     /// New output in `pane`.
     pub fn on_wake(&mut self, pane: PaneId) {
-        if pane == self.mux.focused_pane() {
+        if pane == self.mux.focused_pane() || self.names_a_tab(pane) {
             // Output often means another program took over the terminal.
             self.title_check.request(Instant::now());
         }
+        self.check_progress_owner(pane);
         if self.visible(pane) {
             self.window.request_redraw();
-        } else if let Some(pane) = self.panes.get(&pane) {
-            // Not drawn: take the wake-up so the next one is sent.
-            pane.io().take_wake();
+        } else {
+            self.mark_activity(pane);
+            if let Some(pane) = self.panes.get(&pane) {
+                // Not drawn: take the wake-up so the next one is sent.
+                pane.io().take_wake();
+            }
         }
     }
 
@@ -416,7 +430,8 @@ impl TermWindow {
                         self.update_title();
                     }
                 }
-                TermEvent::Bell => self.bell(&shared.settings.config),
+                TermEvent::Bell => self.bell(id, &shared.settings.config),
+                TermEvent::RequestAttention(attention) => self.request_attention(attention),
                 TermEvent::CursorStyleChanged(_) => {
                     self.blink.reset(Instant::now());
                     self.window.request_redraw();
@@ -437,6 +452,23 @@ impl TermWindow {
                         pane.pointer_shape = shape;
                     }
                     self.refresh_pointer(shared);
+                }
+                TermEvent::ProgressChanged(progress) => self.on_progress(id, progress),
+                TermEvent::TabColorChanged(color) => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.chrome.tab_color = color;
+                    }
+                    if self.names_a_tab(id) {
+                        self.window.request_redraw();
+                    }
+                }
+                TermEvent::CwdChanged(cwd) => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.chrome.cwd = Some(cwd.path);
+                    }
+                    if self.names_a_tab(id) {
+                        self.window.request_redraw();
+                    }
                 }
                 _ => {}
             }
@@ -461,6 +493,9 @@ impl TermWindow {
         {
             pane.process_name = pane.foreground_name();
         }
+        if self.refresh_tab_processes() {
+            self.window.request_redraw();
+        }
         self.title_check.done(Instant::now());
         // While a new shell starts, the title it replaces stays.
         let Some(title) = self.focused_pane().and_then(Pane::display_title) else {
@@ -473,12 +508,33 @@ impl TermWindow {
         }
     }
 
-    fn bell(&self, config: &Config) {
+    /// The bell rang in `pane`: unless `terminal.bell` is `none`, mark its
+    /// tab when it is in the background and ask for the user's attention
+    /// when the window is not focused.
+    fn bell(&mut self, pane: PaneId, config: &Config) {
         // TODO(app): stage 2 flashes the pane (visual bell) or plays a
         // sound.
-        if config.terminal.bell != Bell::None && !self.focused {
+        if config.terminal.bell == Bell::None {
+            return;
+        }
+        self.mark_bell(pane);
+        if !self.focused {
             self.window
                 .request_user_attention(Some(UserAttentionType::Informational));
+        }
+    }
+
+    /// A program asked for the user's attention (OSC 1337
+    /// `RequestAttention`): bounce the Dock icon or flash the taskbar
+    /// entry once or until the window is activated, or stop.
+    fn request_attention(&self, attention: Attention) {
+        let request = match attention {
+            Attention::Once | Attention::Fireworks => Some(UserAttentionType::Informational),
+            Attention::Continuous => Some(UserAttentionType::Critical),
+            Attention::Cancel => None,
+        };
+        if request.is_none() || !self.focused {
+            self.window.request_user_attention(request);
         }
     }
 
@@ -529,10 +585,10 @@ impl TermWindow {
                 }
                 self.ime(ime);
             }
-            WindowEvent::CursorMoved { position, .. } => self.cursor_moved(position, shared),
+            WindowEvent::CursorMoved { position, .. } => self.pointer_moved(position, shared),
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
             WindowEvent::MouseInput { state, button, .. } => {
-                self.mouse_input(state, button, shared);
+                return self.mouse_button(state, button, shared);
             }
             WindowEvent::MouseWheel { delta, phase, .. } => self.mouse_wheel(delta, phase, shared),
             _ => {}
@@ -755,6 +811,7 @@ impl TermWindow {
     /// The next time [`TermWindow::on_timer`] must run, if any.
     pub fn next_deadline(&mut self, now: Instant) -> Option<Instant> {
         let mut next = earliest(self.sync_deadline, self.title_check.due);
+        next = earliest(next, self.progress_deadline(now));
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
             let interval = self.blink.interval?;
             let blink = *self.blink.next.get_or_insert(now + interval);
@@ -774,6 +831,7 @@ impl TermWindow {
         if self.title_check.due.is_some_and(|d| d <= now) {
             self.update_title();
         }
+        self.progress_timer(now);
         if self.sync_deadline.is_some_and(|d| d <= now) {
             self.sync_deadline = None;
             self.window.request_redraw();
@@ -799,11 +857,27 @@ impl TermWindow {
             return Ok(FrameStatus::Skipped);
         };
         let params = self.layout_params(config);
+        let bar = self.tab_bar_layout(config);
+        self.clear_active_marks();
+        if bar.is_some() {
+            self.tab_bar.update_titles(&self.mux, &self.panes);
+            let progress: Vec<_> = (0..self.mux.len())
+                .map(|i| self.tab_progress(i).filter(|_| config.tabs.show_progress))
+                .collect();
+            self.tab_bar.set_progress(progress);
+        }
         let tab = self.mux.active_tab();
         let layout = tab.layout(&params);
         let focused = tab.focused();
         let (width, height) = self.surface.size();
+        let bounds = layout::pane_bounds(config, (width, height), bar.as_ref().map(|b| b.rect));
         let single = layout.panes.len() == 1;
+        let pane_bars = if bar.is_none() {
+            self.pane_bars(config, &layout, |r| layout::tile_in(r, params.area, bounds))
+        } else {
+            Vec::new()
+        };
+        let phase = self.progress_phase(Instant::now());
         let mut paints = Vec::with_capacity(layout.panes.len());
         for pane in self.panes.values_mut() {
             let Some(place) = layout.pane(pane.id()) else {
@@ -813,7 +887,7 @@ impl TermWindow {
             let is_focused = pane.id() == focused;
             paints.push(PanePaint {
                 render: &mut pane.render,
-                tile: layout::tile(place.rect, params.area, width, height),
+                tile: layout::tile_in(place.rect, params.area, bounds),
                 origin: (place.content.x as f32, place.content.y as f32),
                 focused: self.focused && is_focused,
                 active: single || is_focused,
@@ -825,6 +899,22 @@ impl TermWindow {
             .iter()
             .map(|d| layout::rect(d.rect))
             .collect();
+        let views = self.tab_bar.views(self.mux.active());
+        let animating = bar.as_ref().is_some_and(|b| {
+            b.shown()
+                .any(|(i, _)| views.get(i).is_some_and(|v| animates(v.progress)))
+        }) || pane_bars.iter().any(|b| animates(Some(b.progress)));
+        let chrome = ChromePaint {
+            tab_bar: bar.as_ref().map(|layout| TabBarPaint {
+                layout,
+                tabs: &views,
+                above: (layout.rect.y > 0 && config.tabs.position == TabBarPosition::Top)
+                    .then(|| Rect::new(0.0, 0.0, width as f32, layout.rect.y as f32)),
+            }),
+            pane_bars: &pane_bars,
+            colors: ChromeColors::new(config),
+            phase,
+        };
         let frame = FrameParams {
             background: config::term_rgb(config.colors.background),
             opacity: config.window.opacity,
@@ -836,10 +926,12 @@ impl TermWindow {
             ligatures: config.font.ligatures,
             broadcast: (tab.is_broadcasting() && !single)
                 .then(|| config::term_rgb(config.colors.progress.paused)),
+            chrome: Some(&chrome),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);
         drop(paints);
+        self.tab_bar.animating = animating;
         let stats = self.painter.stats();
         log::trace!(
             "frame: {}/{} rows built in {:?}",
@@ -896,18 +988,24 @@ impl TermWindow {
     }
 }
 
-/// The inner size for `window.columns × window.lines` cells plus padding
-/// and a transparent title bar.
+/// The inner size for `window.columns × window.lines` cells plus padding,
+/// a transparent title bar and a tab bar shown for one tab.
 fn initial_size(config: &Config, fonts: &Fonts, titlebar: f32) -> PhysicalSize<u32> {
     let m = fonts.metrics();
     let scale = fonts.system().scale_factor();
     let cols = u32::from(config.window.columns.max(2));
     let rows = u32::from(config.window.lines.max(1));
+    let tab_bar = if config.tabs.visibility.is_visible(1) {
+        crate::tabs::bar::height(m.cell_height)
+    } else {
+        0
+    };
     PhysicalSize::new(
         cols * m.cell_width + 2 * layout::px(config.window.padding.x, scale),
         rows * m.cell_height
             + 2 * layout::px(config.window.padding.y, scale)
-            + layout::px(titlebar, scale),
+            + layout::px(titlebar, scale)
+            + tab_bar,
     )
 }
 

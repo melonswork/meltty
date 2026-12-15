@@ -15,6 +15,8 @@ use winit::event::{ElementState, MouseScrollDelta, TouchPhase};
 use winit::window::CursorIcon;
 
 use super::TermWindow;
+use super::tab_bar::BarInput;
+use crate::actions::Request;
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::input::keyboard;
@@ -49,6 +51,13 @@ pub(super) struct Pointer {
     icon: CursorIcon,
     /// The pointer is hidden while typing.
     hidden: bool,
+}
+
+impl Pointer {
+    /// Where the pointer is, physical pixels; `None` outside the window.
+    pub(super) fn position(&self) -> Option<Point> {
+        self.pos
+    }
 }
 
 impl TermWindow {
@@ -336,12 +345,15 @@ impl TermWindow {
     }
 
     /// Simulated mouse input from `MELTTY_DEBUG_ACTIONS`.
-    pub fn simulate_mouse(&mut self, step: MouseStep, shared: &mut Shared) {
+    pub fn simulate_mouse(&mut self, step: MouseStep, shared: &mut Shared) -> Option<Request> {
+        let mut request = None;
         match step {
-            MouseStep::Move(x, y) => self.cursor_moved(PhysicalPosition::new(x, y), shared),
-            MouseStep::Press(button) => self.mouse_input(ElementState::Pressed, button, shared),
+            MouseStep::Move(x, y) => self.pointer_moved(PhysicalPosition::new(x, y), shared),
+            MouseStep::Press(button) => {
+                request = self.mouse_button(ElementState::Pressed, button, shared);
+            }
             MouseStep::Release(button) => {
-                self.mouse_input(ElementState::Released, button, shared);
+                request = self.mouse_button(ElementState::Released, button, shared);
             }
             MouseStep::Wheel(lines) => {
                 let delta = MouseScrollDelta::LineDelta(0.0, lines);
@@ -353,6 +365,27 @@ impl TermWindow {
             }
         }
         self.sync_focus();
+        request
+    }
+
+    /// The pointer moved: panes, dividers, then a tab being dragged.
+    pub(super) fn pointer_moved(&mut self, position: PhysicalPosition<f64>, shared: &Shared) {
+        self.cursor_moved(position, shared);
+        self.drag_tab(shared);
+    }
+
+    /// A mouse button: the tab bar first, then the panes.
+    pub(super) fn mouse_button(
+        &mut self,
+        state: ElementState,
+        button: winit::event::MouseButton,
+        shared: &mut Shared,
+    ) -> Option<Request> {
+        if let BarInput::Handled(request) = self.tab_bar_button(state, button, shared) {
+            return request;
+        }
+        self.mouse_input(state, button, shared);
+        None
     }
 
     /// Encode `event` for `pane`'s program and send it there (mouse
