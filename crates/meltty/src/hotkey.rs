@@ -120,6 +120,15 @@ impl Focus {
                 .lost
                 .is_some_and(|lost| now.saturating_duration_since(lost) < self.grace)
     }
+
+    /// The hotkey hid meltty: it is not in front any more, whatever focus
+    /// events are still on their way. Neither the focus loss that hiding
+    /// causes nor the X11 grab's counts, so a quick second press brings
+    /// meltty back rather than hiding it again.
+    pub fn hidden(&mut self) {
+        self.focused = false;
+        self.lost = None;
+    }
 }
 
 /// The `global-hotkey` form of `combo`, if its key has a fixed position
@@ -261,6 +270,34 @@ mod tests {
         assert!(focus.hides(at(t, 1020)));
         // Gone to another app a while ago: bring meltty back.
         assert!(!focus.hides(at(t, 3000)));
+    }
+
+    #[test]
+    fn a_second_press_right_after_hiding_brings_meltty_back() {
+        let t = Instant::now();
+        let mut focus = Focus::new(X11_GRACE);
+        focus.set(true, t);
+        // X11: the grab takes the focus, the press hides meltty.
+        focus.set(false, at(t, 1000));
+        assert!(focus.hides(at(t, 1020)));
+        focus.hidden();
+        // Pressed again at once: no meltty window had the focus.
+        assert!(!focus.hides(at(t, 1150)));
+    }
+
+    #[test]
+    fn the_focus_loss_of_hiding_does_not_count() {
+        // macOS, and X11 when the grab ended before the press arrived:
+        // meltty has the focus at the press and loses it as it hides.
+        for grace in [X11_GRACE, Duration::ZERO] {
+            let t = Instant::now();
+            let mut focus = Focus::new(grace);
+            focus.set(true, t);
+            assert!(focus.hides(at(t, 1000)));
+            focus.hidden();
+            focus.set(false, at(t, 1010));
+            assert!(!focus.hides(at(t, 1150)));
+        }
     }
 
     #[test]

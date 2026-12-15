@@ -331,6 +331,7 @@ impl App {
     /// front.
     fn hotkey_pressed(&mut self) {
         if self.focus.hides(Instant::now()) {
+            self.focus.hidden();
             if !platform::hide_application() {
                 for window in self.windows.values() {
                     window.set_visible(false);
