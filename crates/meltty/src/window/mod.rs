@@ -80,6 +80,11 @@ const BLINK_IDLE_STOP: Duration = Duration::from_secs(15);
 const TITLE_INTERVAL: Duration = Duration::from_millis(250);
 /// Font zoom step, in points.
 const FONT_STEP: f32 = 1.0;
+/// After a frame the GPU could not provide, the first wait before drawing
+/// again; it doubles, up to the maximum, while frames keep failing (each
+/// attempt may block for the GPU's timeout).
+const FRAME_RETRY_MIN: Duration = Duration::from_millis(100);
+const FRAME_RETRY_MAX: Duration = Duration::from_secs(2);
 
 /// Cursor blink state.
 #[derive(Debug)]
@@ -138,6 +143,49 @@ impl TitleCheck {
     }
 }
 
+/// Draws again after a frame was not drawn for a reason no event will
+/// report the end of (a GPU timeout, typically while the window is
+/// hidden), so the last output does not stay undrawn.
+#[derive(Debug)]
+struct FrameRetry {
+    /// The wait before the next attempt after another failure.
+    delay: Duration,
+    /// When to draw again.
+    due: Option<Instant>,
+}
+
+impl Default for FrameRetry {
+    fn default() -> FrameRetry {
+        FrameRetry {
+            delay: FRAME_RETRY_MIN,
+            due: None,
+        }
+    }
+}
+
+impl FrameRetry {
+    /// A frame failed at `now`: try again after the current delay, and
+    /// wait longer if that fails too.
+    fn failed(&mut self, now: Instant) {
+        self.due = Some(now + self.delay);
+        self.delay = (self.delay * 2).min(FRAME_RETRY_MAX);
+    }
+
+    /// A frame was drawn.
+    fn drawn(&mut self) {
+        *self = FrameRetry::default();
+    }
+
+    /// Whether an attempt is due at `now`; forgets it.
+    fn take_due(&mut self, now: Instant) -> bool {
+        let due = self.due.is_some_and(|d| d <= now);
+        if due {
+            self.due = None;
+        }
+        due
+    }
+}
+
 /// The earlier of two optional instants.
 fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
     match (a, b) {
@@ -161,6 +209,8 @@ pub struct TermWindow {
     blink: Blink,
     /// When to look up the foreground program for the title.
     title_check: TitleCheck,
+    /// When to draw again after the GPU provided no frame.
+    frame_retry: FrameRetry,
     /// The mouse.
     pointer: Pointer,
     /// The tab bar.
@@ -303,6 +353,7 @@ impl TermWindow {
             blink: Blink::new(config),
             synced_focus: (false, pane),
             title_check: TitleCheck::default(),
+            frame_retry: FrameRetry::default(),
             pointer: Pointer::default(),
             tab_bar: TabBarState::default(),
             overlays: Overlays::default(),
@@ -929,6 +980,7 @@ impl TermWindow {
     /// The next time [`TermWindow::on_timer`] must run, if any.
     pub fn next_deadline(&mut self, now: Instant) -> Option<Instant> {
         let mut next = earliest(self.sync_deadline, self.title_check.due);
+        next = earliest(next, self.frame_retry.due);
         next = earliest(next, self.progress_deadline(now));
         next = earliest(next, self.autoscroll_deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
@@ -962,6 +1014,9 @@ impl TermWindow {
         self.autoscroll(now);
         if self.sync_deadline.is_some_and(|d| d <= now) {
             self.sync_deadline = None;
+            self.window.request_redraw();
+        }
+        if self.frame_retry.take_due(now) {
             self.window.request_redraw();
         }
         if let (Some(next), Some(interval)) = (self.blink.next, self.blink.interval)
@@ -1087,6 +1142,7 @@ impl TermWindow {
         match status {
             FrameStatus::Drawn => {
                 self.frames += 1;
+                self.frame_retry.drawn();
                 if let Some(zoomed) = self.zoomed.take() {
                     log::debug!(
                         "font size {} pt drawn after {:.2} ms",
@@ -1103,7 +1159,10 @@ impl TermWindow {
             }
             // The atlas was reset after building: build and draw again.
             FrameStatus::StaleGlyphs => self.window.request_redraw(),
-            FrameStatus::Skipped | FrameStatus::Retry => {}
+            // The pane snapshots are already up to date (their wake-ups
+            // taken): nothing else may ask for this frame.
+            FrameStatus::Retry => self.frame_retry.failed(Instant::now()),
+            FrameStatus::Skipped => {}
         }
         self.update_ime_area(&layout);
         Ok(status)
@@ -1179,6 +1238,29 @@ mod tests {
         let later = t0 + 10 * TITLE_INTERVAL;
         check.request(later);
         assert_eq!(check.due, Some(later));
+    }
+
+    #[test]
+    fn failed_frames_are_retried_with_backoff() {
+        let t0 = Instant::now();
+        let mut retry = FrameRetry::default();
+        assert!(!retry.take_due(t0));
+        retry.failed(t0);
+        assert_eq!(retry.due, Some(t0 + FRAME_RETRY_MIN));
+        assert!(!retry.take_due(t0), "not yet");
+        let t1 = t0 + FRAME_RETRY_MIN;
+        assert!(retry.take_due(t1));
+        assert!(!retry.take_due(t1), "requested once");
+        retry.failed(t1);
+        assert_eq!(retry.due, Some(t1 + 2 * FRAME_RETRY_MIN), "waits longer");
+        for _ in 0..10 {
+            retry.failed(t1);
+        }
+        assert_eq!(retry.due, Some(t1 + FRAME_RETRY_MAX));
+        retry.drawn();
+        assert_eq!(retry.due, None);
+        retry.failed(t1);
+        assert_eq!(retry.due, Some(t1 + FRAME_RETRY_MIN), "starts over");
     }
 
     #[test]
