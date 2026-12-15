@@ -186,8 +186,10 @@ mod tests {
 
     fn exists(name: &str) -> bool {
         let c = CString::new(name).unwrap();
-        // SAFETY: valid name; a successful open is closed right away.
-        let fd = unsafe { libc::shm_open(c.as_ptr(), libc::O_RDONLY) };
+        // SAFETY: valid name; a successful open is closed right away. The
+        // mode is ignored without `O_CREAT`, but Linux declares the
+        // parameter (macOS makes it variadic).
+        let fd = unsafe { libc::shm_open(c.as_ptr(), libc::O_RDONLY, 0 as libc::c_uint) };
         owned(fd).is_ok()
     }
 
