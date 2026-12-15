@@ -724,6 +724,11 @@ pub struct TerminalConfig {
     pub bell: Bell,
     /// Show desktop notifications requested by programs (OSC 9, 99, 777).
     pub notifications: bool,
+    /// Notify when a command that ran at least this long (milliseconds, up
+    /// to a day) finishes in a pane without focus (OSC 133 marks); 0 is
+    /// off.
+    #[serde(deserialize_with = "command_notify_ms")]
+    pub notify_command_after_ms: u64,
     /// Memory for images (kitty graphics, iTerm2 images, sixel) per pane,
     /// in MB, 0 to 65 536. Least recently used images not on screen are
     /// evicted first. 0 disables images.
@@ -746,6 +751,7 @@ impl Default for TerminalConfig {
             osc52: Osc52::Copy,
             bell: Bell::Visual,
             notifications: true,
+            notify_command_after_ms: 0,
             image_memory_limit_mb: 320,
         }
     }
@@ -926,6 +932,7 @@ ranged! {
     blink_interval: u32 = int_in(100, 5000);
     scrollback_lines: usize = int_in(0, 1_000_000);
     image_memory: u32 = int_in(0, 65_536);
+    command_notify_ms: u64 = int_in(0, 86_400_000);
 }
 
 fn nonempty_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {

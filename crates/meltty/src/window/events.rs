@@ -18,6 +18,7 @@ impl TermWindow {
             TermEvent::Notification(notification) => self.notify(pane, notification, shared),
             TermEvent::CloseNotification(id) => shared.notifier.close(pane, &id),
             TermEvent::NotificationQuery(query) => self.notification_query(pane, &query, shared),
+            TermEvent::CommandFinished { .. } => self.command_finished(pane, shared),
             _ => {}
         }
     }
