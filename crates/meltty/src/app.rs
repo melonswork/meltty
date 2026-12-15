@@ -324,6 +324,9 @@ impl App {
                     window.simulate_text(text);
                     None
                 }
+                Step::Drop(path) => {
+                    window.handle_event(WindowEvent::DroppedFile(path), &mut self.shared)
+                }
                 Step::Sleep(_) => None,
             };
             if let Some(request) = request {

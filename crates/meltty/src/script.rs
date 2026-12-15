@@ -14,14 +14,16 @@
 //! - simulated keys: `key=COMBO` presses a key as written in keybindings
 //!   (`key=enter`, `key=shift+n`, `key=ctrl+v`), going through the
 //!   keybindings and overlays like a real press, and `type=TEXT` types
-//!   text as an input method commits it (escapes as in `send_text`).
+//!   text as an input method commits it (escapes as in `send_text`);
+//! - `drop=PATH` drops a file on the window, as from a file manager.
 //!
 //! Steps are [`STEP_GAP`] apart so each one is drawn. With
 //! `MELTTY_DEBUG_FRAME_PNG` this makes splits, tabs, font zoom, the
-//! selection and the search bar checkable without a keyboard
+//! selection, the search bar and copy mode checkable without a keyboard
 //! (`…,sleep=500,quit` ends the run).
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use meltty_config::Action;
@@ -47,6 +49,8 @@ pub enum Step {
     Key(KeyCombo),
     /// Type text, as an input method commits it.
     Type(String),
+    /// Drop a file on the window.
+    Drop(PathBuf),
     /// Wait this long before the next step.
     Sleep(Duration),
 }
@@ -143,6 +147,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                     .map_err(|e| format!("bad key {combo:?}: {e}"))?,
             ),
             Some(("type", text)) => Step::Type(unescape(text)),
+            Some(("drop", path)) => Step::Drop(PathBuf::from(unescape(path))),
             Some(("move", at)) => {
                 let bad = || format!("bad position {at:?}");
                 let (x, y) = at.split_once('x').ok_or_else(bad)?;
@@ -254,10 +259,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            parse("key=shift+n,type=a\\tb").unwrap(),
+            parse("key=shift+n,type=a\\tb,drop=/tmp/a b").unwrap(),
             [
                 Step::Key(KeyCombo::new(Key::Char('n'), Modifiers::SHIFT)),
                 Step::Type("a\tb".into()),
+                Step::Drop("/tmp/a b".into()),
             ]
         );
         assert!(parse("key=shift+nope").is_err());

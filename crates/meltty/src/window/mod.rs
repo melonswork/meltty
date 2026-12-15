@@ -30,6 +30,7 @@ use crate::actions::{self, Request};
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::config;
+use crate::input::drop::shell_quoted;
 use crate::input::keyboard::{self, RawKey, SwallowedKeys};
 use crate::layout::{self, Mux};
 use crate::paint::cursor::Preedit;
@@ -546,6 +547,8 @@ impl TermWindow {
                 self.mouse_input(state, button, shared);
             }
             WindowEvent::MouseWheel { delta, phase, .. } => self.mouse_wheel(delta, phase, shared),
+            // One event per file: each pastes its quoted path.
+            WindowEvent::DroppedFile(path) => self.paste_text(&shell_quoted(&path)),
             _ => {}
         }
         None

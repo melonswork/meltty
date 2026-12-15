@@ -58,7 +58,7 @@ not done (with the reason).
 | 24-bit color, colored/styled underlines, ligatures, emoji | [x] |
 | Transparency and blur | [x] |
 | Fullscreen | [x] |
-| Drag and drop files → quoted path | [ ] |
+| Drag and drop files → quoted path | [x] |
 | Secure keyboard entry (macOS) | [ ] |
 | Hotkey window (global show/hide) | [ ] |
 | Triggers (regex on output → highlight / notify) | [ ] |
