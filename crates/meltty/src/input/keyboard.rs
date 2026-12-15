@@ -10,8 +10,12 @@
 //!   US-layout key at the same position when it differs.
 //! - Dead keys are not converted: the input method composes them and the
 //!   result arrives as committed text.
-//! - On macOS, the Alt bit is cleared when the Option key held does not
-//!   act as Alt (`macos.option_as_alt`), so the composed character is sent.
+//! - On macOS, when the Option key held does not act as Alt
+//!   (`macos.option_as_alt`), the Alt bit is cleared for the keys Option
+//!   composes characters with (character keys without Ctrl or Command),
+//!   so the composed character is sent. With other keys (arrows,
+//!   Backspace, Command or Ctrl chords) Option composes nothing and stays
+//!   Alt, for keybindings and programs alike.
 //! - For modifier keys, `mods` is the state after the event.
 
 use meltty_input::{Key, KeyEvent, KeyLocation, KeyState, Modifiers, NamedKey};
@@ -64,13 +68,11 @@ pub fn unmodified_key(event: &winit::event::KeyEvent) -> WinitKey {
 }
 
 /// Convert a key event. `alt_is_alt` says whether a held Alt/Option acts
-/// as Alt (see `platform::alt_is_alt`). `None` for dead keys and keys
-/// winit cannot identify.
+/// as Alt (see `platform::alt_is_alt`); when it does not, Alt is only
+/// cleared for keys Option composes characters with. `None` for dead keys
+/// and keys winit cannot identify.
 pub fn convert(raw: &RawKey<'_>, modifiers: ModifiersState, alt_is_alt: bool) -> Option<KeyEvent> {
     let mut mods = convert_modifiers(modifiers);
-    if !alt_is_alt {
-        mods.remove(Modifiers::ALT);
-    }
     let location = match raw.location {
         WinitLocation::Standard => KeyLocation::Standard,
         WinitLocation::Left => KeyLocation::Left,
@@ -93,6 +95,9 @@ pub fn convert(raw: &RawKey<'_>, modifiers: ModifiersState, alt_is_alt: bool) ->
         WinitKey::Dead(_) => return None,
         WinitKey::Unidentified(_) => Key::Char(base?),
     };
+    if !alt_is_alt && option_composes(key, mods) {
+        mods.remove(Modifiers::ALT);
+    }
     // A modifier key's own bit reflects the state after the event.
     if let Key::Named(named) = key
         && let Some(bit) = modifier_bit(named)
@@ -136,6 +141,15 @@ pub fn convert_modifiers(state: ModifiersState) -> Modifiers {
     mods.set(Modifiers::ALT, state.alt_key());
     mods.set(Modifiers::SUPER, state.super_key());
     mods
+}
+
+/// Whether an Option key that does not act as Alt composes the character
+/// of `key`: macOS composes with character keys (space included), but not
+/// with named keys or while Ctrl or Command is held. Elsewhere Option is
+/// Alt, so `alt+left` and `cmd+alt+i` keep working with Option typing
+/// characters.
+fn option_composes(key: Key, mods: Modifiers) -> bool {
+    matches!(key, Key::Char(_)) && !mods.intersects(Modifiers::CTRL | Modifiers::SUPER)
 }
 
 /// Whether `key` is a modifier key on its own (Shift, Ctrl, Alt, Super …).
@@ -340,8 +354,10 @@ impl SwallowedKeys {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use meltty_config::{Action, Keybindings, Platform};
     use winit::keyboard::SmolStr;
+
+    use super::*;
 
     fn ch(s: &str) -> WinitKey {
         WinitKey::Character(SmolStr::new(s))
@@ -394,6 +410,60 @@ mod tests {
         assert_eq!(ev.text.as_deref(), Some("π"));
         let ev = convert(&raw, ModifiersState::ALT, true).unwrap();
         assert_eq!(ev.mods, Modifiers::ALT);
+    }
+
+    /// The action a key triggers with the macOS defaults and Option not
+    /// acting as Alt (`option_as_alt = "none"`, the default).
+    fn macos_binding(raw: &RawKey<'_>, mods: ModifiersState) -> Option<Action> {
+        let key = convert(raw, mods, false).unwrap();
+        Keybindings::defaults(Platform::MacOs)
+            .lookup(&key)
+            .map(|b| b.action.clone())
+    }
+
+    #[test]
+    fn option_typing_characters_is_alt_for_named_keys_and_chords() {
+        let text = |s: &str| Some(Action::SendText(s.to_owned()));
+        let alt = ModifiersState::ALT;
+        let cmd_alt = ModifiersState::ALT | ModifiersState::SUPER;
+        let left = WinitKey::Named(WinitNamed::ArrowLeft);
+        let left = press(&left, &left, KeyCode::ArrowLeft);
+        assert_eq!(macos_binding(&left, alt), text("\u{1b}b"));
+        assert_eq!(macos_binding(&left, cmd_alt), Some(Action::FocusPaneLeft));
+        let backspace = WinitKey::Named(WinitNamed::Backspace);
+        let backspace = press(&backspace, &backspace, KeyCode::Backspace);
+        assert_eq!(macos_binding(&backspace, alt), text("\u{1b}\u{7f}"));
+        let delete = WinitKey::Named(WinitNamed::Delete);
+        let delete = press(&delete, &delete, KeyCode::Delete);
+        assert_eq!(macos_binding(&delete, alt), text("\u{1b}d"));
+        // With Command held macOS reports the key without Option's effect.
+        let i = ch("i");
+        let mut cmd_alt_i = press(&i, &i, KeyCode::KeyI);
+        cmd_alt_i.text = Some("i");
+        assert_eq!(
+            macos_binding(&cmd_alt_i, cmd_alt),
+            Some(Action::ToggleBroadcastInput)
+        );
+        // Unbound keys reach the program with Alt.
+        let up = WinitKey::Named(WinitNamed::ArrowUp);
+        let up = convert(&press(&up, &up, KeyCode::ArrowUp), alt, false).unwrap();
+        assert_eq!(up.mods, Modifiers::ALT);
+        let ctrl_alt_x = convert(
+            &press(&ch("x"), &ch("x"), KeyCode::KeyX),
+            alt | ModifiersState::CONTROL,
+            false,
+        )
+        .unwrap();
+        assert_eq!(ctrl_alt_x.mods, Modifiers::CTRL | Modifiers::ALT);
+        // Option still types characters: no binding, no Alt.
+        let (pi, p) = (ch("π"), ch("p"));
+        let mut option_p = press(&pi, &p, KeyCode::KeyP);
+        option_p.text = Some("π");
+        assert_eq!(macos_binding(&option_p, alt), None);
+        assert_eq!(
+            convert(&option_p, alt, false).unwrap().mods,
+            Modifiers::empty()
+        );
     }
 
     #[test]

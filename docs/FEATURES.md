@@ -12,8 +12,8 @@ not done (with the reason).
    - [x] Frames only on change, no busy loop when idle
 2. **UI stack decision** (gpui vs none): [x] winit + wgpu, no framework — ADR 0001
 3. **Sane macOS navigation**
-   - [ ] cmd+left/right → line start/end, alt+left/right → word back/forward
-   - [ ] alt+backspace, cmd+backspace, alt+delete word/line deletion
+   - [x] cmd+left/right → line start/end, alt+left/right → word back/forward
+   - [x] alt+backspace, cmd+backspace, alt+delete word/line deletion
 4. **Graphics protocol** — ADR 0003
    - [x] kitty graphics protocol (incl. unicode placeholders) — primary
    - [x] iTerm2 inline images (OSC 1337 File=), so `imgcat` works
