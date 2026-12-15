@@ -56,13 +56,28 @@ impl Terminal {
                 } else {
                     // Without autowrap, characters past the margin overwrite
                     // the last column: only the final one survives there.
-                    self.write_ascii(self.cursor.x, &[last]);
+                    let x = self.cursor.x;
+                    if self.multicell_active() && self.span_has_multicell(self.cursor.y, x..x + 1) {
+                        // Over a multicell character text may move on.
+                        for &b in run {
+                            self.print_char(char::from(b));
+                        }
+                        return;
+                    }
+                    self.write_ascii(x, &[last]);
                     break;
                 }
             }
             let x = self.cursor.x;
             let limit = self.right_limit();
             let n = run.len().min(limit - x);
+            if self.multicell_active() && self.span_has_multicell(self.cursor.y, x..x + n) {
+                // Text over multicell characters: one character at a time.
+                for &b in run {
+                    self.print_char(char::from(b));
+                }
+                return;
+            }
             self.write_ascii(x, &run[..n]);
             run = &run[n..];
             if x + n == limit {
@@ -127,7 +142,9 @@ impl Terminal {
                         || (clustering
                             && unicode::extends_cluster(cell.c, cell.grapheme_tail(), c));
                     if joins {
-                        self.append_to_cell(x, c, clustering);
+                        if !self.append_to_multicell(x, c) {
+                            self.append_to_cell(x, c, clustering);
+                        }
                         return;
                     }
                 }
@@ -161,6 +178,10 @@ impl Terminal {
         if self.cursor.pending_wrap && autowrap {
             self.wrap_line();
         }
+        let multicell = self.multicell_active();
+        if multicell {
+            self.clear_multicell_for_text(width);
+        }
         let mut limit = self.right_limit();
         if width == 2 && self.cursor.x + 1 >= limit {
             if !autowrap {
@@ -177,10 +198,17 @@ impl Terminal {
             row.split_wide_at(x);
             *row.cell_mut(x) = spacer;
             self.wrap_line();
+            if multicell {
+                self.clear_multicell_for_text(width);
+            }
             limit = self.right_limit();
         }
         let (x, y) = (self.cursor.x, self.cursor.y);
         let insert = self.modes.contains(TermModes::INSERT);
+        if insert && multicell {
+            let cut = limit.saturating_sub(width);
+            self.multicell_before_shift(y, x..limit, &[x, cut, limit]);
+        }
         let pen = &self.cursor.pen;
         let row = grid_mut!(self).row_mut(y);
         if insert {
@@ -260,6 +288,11 @@ impl Terminal {
             *row.cell_mut(x) = cell;
             self.advance_after_wide(x, limit);
             return;
+        }
+        if self.multicell_active() {
+            // The cell the cluster grows into cannot keep a multicell
+            // character.
+            grid_mut!(self).nuke_multicell(y, x + 1);
         }
         let row = grid_mut!(self).row_mut(y);
         row.split_wide_at(x + 2);

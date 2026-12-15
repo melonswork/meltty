@@ -60,6 +60,7 @@ impl Terminal {
             Some(9) => self.osc_9(rest),
             Some(22) => self.osc_pointer_shape(rest, terminator),
             Some(52) => self.osc_clipboard(rest, terminator),
+            Some(66) => self.text_size(rest),
             Some(99) => self.osc_99(rest, terminator),
             Some(133) => self.osc_semantic_prompt(rest),
             Some(777) => self.osc_777(rest),

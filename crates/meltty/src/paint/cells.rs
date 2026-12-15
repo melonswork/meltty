@@ -9,7 +9,8 @@
 //! style and colour). Words that may form programming ligatures are shaped
 //! as a whole when ligatures are on; everything else takes the font
 //! system's per-character fast path, or per-cell shaping for cells with
-//! combining marks, variation selectors or ZWJ sequences.
+//! combining marks, variation selectors or ZWJ sequences. Multicell
+//! characters (kitty text sizing) are drawn by [`super::text_size`].
 
 use meltty_font::{CellMetrics, Decoration, ShapedGlyph, Style};
 use meltty_render::{AtlasGlyph, AtlasReset, Color, Layer, Rect, Renderer};
@@ -42,6 +43,31 @@ pub struct GlyphInst {
     pub color: Color,
 }
 
+/// A glyph of which only the part inside a rectangle is drawn: one row's
+/// part of a multicell character (kitty text sizing).
+#[derive(Debug, Clone, Copy)]
+pub struct ClippedGlyph {
+    /// The glyph, placed relative to the row's top-left corner.
+    pub glyph: GlyphInst,
+    /// The part drawn, relative to the row's top-left corner too.
+    pub clip: Rect,
+}
+
+impl ClippedGlyph {
+    /// Add the glyph to `layer` with the row's top-left corner at
+    /// `(x, y)`.
+    pub fn emit(&self, layer: &mut Layer<'_>, x: f32, y: f32) {
+        let g = &self.glyph;
+        let clip = Rect::new(
+            x + self.clip.x,
+            y + self.clip.y,
+            self.clip.width,
+            self.clip.height,
+        );
+        layer.glyph_clipped(x + g.x, y + g.y, g.glyph, g.color, clip);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CacheKey {
     serial: u64,
@@ -55,6 +81,8 @@ pub struct RowCache {
     key: Option<CacheKey>,
     backgrounds: Vec<BgRun>,
     glyphs: Vec<GlyphInst>,
+    /// Glyphs of multicell characters, clipped to the row.
+    clipped: Vec<ClippedGlyph>,
 }
 
 impl RowCache {
@@ -67,14 +95,24 @@ impl RowCache {
     pub fn glyphs(&self) -> &[GlyphInst] {
         &self.glyphs
     }
+
+    /// Glyphs and decorations of multicell characters.
+    pub fn clipped(&self) -> &[ClippedGlyph] {
+        &self.clipped
+    }
 }
 
 /// Reusable buffers for shaping.
 #[derive(Debug, Default)]
 pub struct Scratch {
-    text: String,
+    pub(super) text: String,
     /// Per cell of a word: byte offset of its text, column, width.
     clusters: Vec<(u32, u16, u8)>,
+    /// Grapheme clusters of a multicell character's text: byte range,
+    /// width in cells.
+    pub(super) graphemes: Vec<(u32, u32, u8)>,
+    /// Glyphs of a multicell character drawn outside a row cache.
+    pub(super) clipped: Vec<ClippedGlyph>,
 }
 
 /// Builds row instances with a window's fonts into the shared atlas.
@@ -105,14 +143,17 @@ impl CellPainter<'_> {
         cache.key = None;
         cache.backgrounds.clear();
         cache.glyphs.clear();
+        cache.clipped.clear();
         backgrounds(&row.cells, &mut cache.backgrounds);
-        self.text(&row.cells, &mut cache.glyphs)?;
-        self.decorations(&row.cells, &mut cache.glyphs)?;
+        self.text(&row.cells, &mut cache.glyphs, &mut cache.clipped)?;
+        self.decorations(&row.cells, &mut cache.glyphs, &mut cache.clipped)?;
         cache.key = Some(key);
         Ok(true)
     }
 
     /// The glyphs of one cell drawn in `color` (for the block cursor).
+    /// Multicell characters are drawn by
+    /// [`emit_multicell_text`](CellPainter::emit_multicell_text).
     pub fn cell_glyphs(
         &mut self,
         cell: &SnapCell,
@@ -120,17 +161,31 @@ impl CellPainter<'_> {
         color: Rgb,
         out: &mut Vec<GlyphInst>,
     ) -> Result<(), AtlasReset> {
-        if cell.is_spacer() || (cell.ch == ' ' && cell.tail.is_none()) {
+        if cell.is_spacer() || (cell.ch == ' ' && cell.tail().is_empty()) {
             return Ok(());
         }
         self.cell_text(cell, col, rgb(color), out)
     }
 
-    fn text(&mut self, cells: &[SnapCell], out: &mut Vec<GlyphInst>) -> Result<(), AtlasReset> {
+    fn text(
+        &mut self,
+        cells: &[SnapCell],
+        out: &mut Vec<GlyphInst>,
+        clipped: &mut Vec<ClippedGlyph>,
+    ) -> Result<(), AtlasReset> {
         let mut col = 0;
         while col < cells.len() {
             let first = &cells[col];
             if !first.has_text() {
+                col += 1;
+                continue;
+            }
+            if let Some(m) = first.multicell() {
+                // Drawn once per row of the character, from its first
+                // column.
+                if m.x == 0 {
+                    self.multicell_text(first, m, col, rgb(first.fg), clipped)?;
+                }
                 col += 1;
                 continue;
             }
@@ -140,7 +195,10 @@ impl CellPainter<'_> {
             let mut end = col + 1;
             while let Some(cell) = cells.get(end) {
                 let same = cell.is_spacer()
-                    || (cell.has_text() && style_of(cell) == style && cell.fg == first.fg);
+                    || (cell.has_text()
+                        && cell.multicell().is_none()
+                        && style_of(cell) == style
+                        && cell.fg == first.fg);
                 if !same {
                     break;
                 }
@@ -172,7 +230,7 @@ impl CellPainter<'_> {
     ) -> Result<(), AtlasReset> {
         let style = style(cell.flags);
         let width = cell.width();
-        if cell.tail.is_none() {
+        if cell.tail().is_empty() {
             let glyph = self.fonts.system_mut().glyph_for_char(cell.ch, style);
             return self.place(glyph, col, width, color, out);
         }
@@ -246,7 +304,7 @@ impl CellPainter<'_> {
         color: Color,
         out: &mut Vec<GlyphInst>,
     ) -> Result<(), AtlasReset> {
-        let Scratch { text, clusters } = &mut *self.scratch;
+        let Scratch { text, clusters, .. } = &mut *self.scratch;
         text.clear();
         clusters.clear();
         for (i, cell) in word.iter().enumerate() {
@@ -276,7 +334,7 @@ impl CellPainter<'_> {
     }
 
     /// Width in pixels of `cells` cells.
-    fn span(&self, cells: u8) -> f32 {
+    pub(super) fn span(&self, cells: u8) -> f32 {
         f32::from(cells) * self.fonts.metrics().cell_width as f32
     }
 
@@ -306,21 +364,20 @@ impl CellPainter<'_> {
         &mut self,
         cells: &[SnapCell],
         out: &mut Vec<GlyphInst>,
+        clipped: &mut Vec<ClippedGlyph>,
     ) -> Result<(), AtlasReset> {
         for (col, cell) in cells.iter().enumerate() {
             if cell.is_spacer() || cell.flags.contains(CellFlags::HIDDEN) {
                 continue;
             }
+            if let Some(m) = cell.multicell() {
+                if m.x == 0 {
+                    self.multicell_decorations(cell, m, col, clipped)?;
+                }
+                continue;
+            }
             let width = cell.width();
-            let underline = match cell.underline {
-                UnderlineStyle::None => None,
-                UnderlineStyle::Single => Some(Decoration::Underline),
-                UnderlineStyle::Double => Some(Decoration::DoubleUnderline),
-                UnderlineStyle::Curly => Some(Decoration::CurlyUnderline),
-                UnderlineStyle::Dotted => Some(Decoration::DottedUnderline),
-                UnderlineStyle::Dashed => Some(Decoration::DashedUnderline),
-            };
-            if let Some(d) = underline {
+            if let Some(d) = underline(cell.underline) {
                 self.decoration(d, col, width, rgb(cell.decoration), out)?;
             }
             if cell.flags.contains(CellFlags::STRIKETHROUGH) {
@@ -354,13 +411,25 @@ impl CellPainter<'_> {
     }
 }
 
+/// The decoration sprite of an underline style.
+pub(super) fn underline(style: UnderlineStyle) -> Option<Decoration> {
+    match style {
+        UnderlineStyle::None => None,
+        UnderlineStyle::Single => Some(Decoration::Underline),
+        UnderlineStyle::Double => Some(Decoration::DoubleUnderline),
+        UnderlineStyle::Curly => Some(Decoration::CurlyUnderline),
+        UnderlineStyle::Dotted => Some(Decoration::DottedUnderline),
+        UnderlineStyle::Dashed => Some(Decoration::DashedUnderline),
+    }
+}
+
 /// A glyph after the first of its cluster (a combining mark) that the
 /// shaper placed at or past the end of the cluster's cells goes back to the
 /// cluster origin, over its base.
 // TODO(font): the font system has no fallback mark positioning: with fonts
 // whose marks have no anchors (Menlo: `q` + U+0323 U+0307) marks come back
 // with spacing advances, beside the base instead of on it.
-fn keep_marks_in_cell(mut glyph: ShapedGlyph, follows: bool, span: f32) -> ShapedGlyph {
+pub(super) fn keep_marks_in_cell(mut glyph: ShapedGlyph, follows: bool, span: f32) -> ShapedGlyph {
     if follows && glyph.x >= span - 0.5 {
         glyph.x = 0.0;
     }
@@ -405,6 +474,9 @@ pub fn emit_row(layer: &mut Layer<'_>, cache: &RowCache, x: f32, y: f32, m: &Cel
     for g in &cache.glyphs {
         layer.glyph(x + g.x, y + g.y, g.glyph, g.color);
     }
+    for g in &cache.clipped {
+        g.emit(layer, x, y);
+    }
 }
 
 /// A terminal colour for the renderer.
@@ -412,7 +484,7 @@ pub fn rgb(c: Rgb) -> Color {
     Color::rgb(c.r, c.g, c.b)
 }
 
-fn style(flags: CellFlags) -> Style {
+pub(super) fn style(flags: CellFlags) -> Style {
     Style::new(
         flags.contains(CellFlags::BOLD),
         flags.contains(CellFlags::ITALIC),

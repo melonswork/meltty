@@ -46,7 +46,7 @@ pub use event::{
     Attention, ClipboardKind, ClipboardRequest, NotificationQuery, Progress, ProgressState,
     TermEvent, Terminator, WorkingDirectory,
 };
-pub use grid::{Grid, Scroll};
+pub use grid::{Grid, MulticellBlock, Scroll};
 pub use hyperlink::Hyperlink;
 pub use links::{Link, UrlMatch};
 pub use modes::{ColorScheme, TermModes};

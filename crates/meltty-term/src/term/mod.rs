@@ -11,6 +11,8 @@
 //! - `mode`: SM/RM, DECSET/DECRST, DECRQM and the alternate screen.
 //! - `report`: queries answered with replies (DA, DSR, XTVERSION, XTWINOPS).
 //! - `keyboard`: kitty keyboard flag stacks and XTMODKEYS.
+//! - `text_size`: kitty text sizing (OSC 66), and `multicell`: the
+//!   rules that keep its multicell characters whole.
 //! - `osc`, `dcs`, `apc`: string sequences (extension points).
 
 mod apc;
@@ -20,11 +22,13 @@ mod dcs;
 mod graphics;
 mod keyboard;
 mod mode;
+mod multicell;
 mod osc;
 mod print;
 mod report;
 mod selection;
 mod sgr;
+mod text_size;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -574,6 +578,7 @@ impl Terminal {
 
     /// `CSI 3 J` and friends: drop the primary screen's scrollback.
     pub(crate) fn clear_scrollback_from_app(&mut self) {
+        self.multicell_before_clear_history();
         self.primary.clear_history();
         self.damage_epoch += 1;
     }

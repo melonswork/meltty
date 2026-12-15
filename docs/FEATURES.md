@@ -19,7 +19,7 @@ not done (with the reason).
    - [ ] iTerm2 inline images (OSC 1337 File=), so `imgcat` works
    - [ ] sixel
 5. **kitty text sizing protocol** (OSC 66, as used by presenterm)
-   - [ ] scaled text (s=1–7), width (w=), fractional scale (n/d), alignment (v/h)
+   - [x] scaled text (s=1–7), width (w=), fractional scale (n/d), alignment (v/h)
 6. **Pane splits with Terminator shortcuts**
    - [x] split right/down, close, directional focus, resize, zoom, tabs — ADR 0005
 7. **Minimal chrome**

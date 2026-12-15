@@ -69,11 +69,13 @@ pub fn paint_cursor(
     };
     let m = painter.metrics();
     let (cw, ch) = (m.cell_width as f32, m.cell_height as f32);
+    // The cell, or all visible cells of a multicell character.
     let x = origin.0 + cursor.col as f32 * cw;
-    let y = origin.1 + cursor.row as f32 * ch;
-    let width = f32::from(cell.width()) * cw;
+    let y = origin.1 + cursor.top as f32 * ch;
+    let width = cursor.cols as f32 * cw;
+    let height = cursor.rows as f32 * ch;
     let color = snap.colors.cursor.unwrap_or(cell.fg);
-    let cell_rect = Rect::new(x, y, width, ch);
+    let cell_rect = Rect::new(x, y, width, height);
     match shape {
         _ if hollow => {
             let border = m.box_thickness.max(1) as f32;
@@ -87,19 +89,31 @@ pub fn paint_cursor(
                 .colors
                 .cursor_text
                 .unwrap_or(cell.bg.unwrap_or(snap.colors.background));
-            glyphs.clear();
-            painter.cell_glyphs(cell, cursor.col, text, glyphs)?;
-            for g in glyphs.iter() {
-                layer.glyph(origin.0 + g.x, y + g.y, g.glyph, g.color);
+            // Every covered row draws its part of the text again.
+            for row in cursor.top..cursor.top + cursor.rows {
+                let Some(cell) = snap.rows.get(row).and_then(|r| r.cells.get(cursor.col)) else {
+                    continue;
+                };
+                let row_y = origin.1 + row as f32 * ch;
+                if let Some(m) = cell.multicell() {
+                    let at = (origin.0, row_y);
+                    painter.emit_multicell_text(layer, cell, m, cursor.col, text, at)?;
+                    continue;
+                }
+                glyphs.clear();
+                painter.cell_glyphs(cell, cursor.col, text, glyphs)?;
+                for g in glyphs.iter() {
+                    layer.glyph(origin.0 + g.x, row_y + g.y, g.glyph, g.color);
+                }
             }
         }
         CursorShape::Bar => {
             let w = bar_width(cw);
-            layer.overlay(Rect::new(x, y, w, ch), rgb(color));
+            layer.overlay(Rect::new(x, y, w, height), rgb(color));
         }
         CursorShape::Underline => {
             let h = (ch / 14.0).round().max(1.0);
-            layer.overlay(Rect::new(x, y + ch - h, width, h), rgb(color));
+            layer.overlay(Rect::new(x, y + height - h, width, h), rgb(color));
         }
     }
     Ok(())

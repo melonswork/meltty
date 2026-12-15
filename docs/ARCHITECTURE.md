@@ -219,7 +219,8 @@ integration tests can drive the painter and panes directly):
   `cursor.rs` the cursor and IME preedit; `ui.rs` window-level drawing
   (dividers, broadcast outlines, and the hooks for the tab bar, progress
   bars and search); `fonts.rs` salts each window's glyph keys so windows
-  share one atlas.
+  share one atlas; `text_size.rs` draws kitty text sizing characters one
+  row of their block at a time (scaled glyphs clipped to the row).
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
   [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]`
   renders headlessly with the real painter; `--layout split_right,…`

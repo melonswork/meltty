@@ -11,7 +11,8 @@
 use std::sync::Arc;
 
 use meltty_term::{
-    Cell, CellExtra, CellFlags, Color, CursorShape, Rgb, Row, TermModes, Terminal, UnderlineStyle,
+    Cell, CellExtra, CellFlags, Color, CursorShape, Multicell, Rgb, Row, TermModes, Terminal,
+    UnderlineStyle,
 };
 
 use super::cells::RowCache;
@@ -36,7 +37,8 @@ pub struct SnapCell {
     /// Underline style.
     pub underline: UnderlineStyle,
     /// The cell's extra data when it has a grapheme cluster tail
-    /// (combining marks, ZWJ sequences, variation selectors).
+    /// (combining marks, ZWJ sequences, variation selectors) or is part
+    /// of a multicell character.
     pub tail: Option<Arc<CellExtra>>,
 }
 
@@ -62,6 +64,12 @@ impl SnapCell {
             .map_or("", |e| e.grapheme_tail.as_str())
     }
 
+    /// kitty text sizing: the multicell character the cell is part of.
+    /// Every cell of it carries its text (`ch` and the tail).
+    pub fn multicell(&self) -> Option<Multicell> {
+        self.tail.as_deref().and_then(|e| e.multicell)
+    }
+
     /// Cells the character covers: 2 for wide characters, else 1.
     pub fn width(&self) -> u8 {
         if self.flags.contains(CellFlags::WIDE) {
@@ -82,7 +90,7 @@ impl SnapCell {
     pub fn has_text(&self) -> bool {
         !self.is_spacer()
             && !self.flags.contains(CellFlags::HIDDEN)
-            && (self.ch != ' ' || self.tail.is_some())
+            && (self.ch != ' ' || !self.tail().is_empty())
     }
 }
 
@@ -105,7 +113,7 @@ pub struct SnapRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SnapCursor {
     /// Column of the cell under the cursor (the left half of a wide
-    /// character).
+    /// character, the first column of a multicell character).
     pub col: usize,
     /// Viewport row.
     pub row: usize,
@@ -113,6 +121,14 @@ pub struct SnapCursor {
     pub shape: CursorShape,
     /// Whether the application asked for blinking.
     pub blinking: bool,
+    /// Columns the cursor covers from `col`: the width of the character
+    /// under it (the whole block of a multicell character).
+    pub cols: usize,
+    /// First viewport row the cursor covers: `row`, or the first visible
+    /// row of a multicell character under it.
+    pub top: usize,
+    /// Rows the cursor covers from `top`.
+    pub rows: usize,
 }
 
 /// The colours a frame needs besides the cells.
@@ -251,12 +267,53 @@ fn cursor(term: &Terminal, display_offset: usize, rows: &[SnapRow]) -> Option<Sn
     if col > 0 && cells[col].flags.contains(CellFlags::WIDE_SPACER) {
         col -= 1;
     }
-    Some(SnapCursor {
+    let mut cursor = SnapCursor {
         col,
         row,
         shape: state.style.shape,
         blinking: state.style.blinking,
-    })
+        cols: usize::from(cells[col].width()),
+        top: row,
+        rows: 1,
+    };
+    if cells[col].multicell().is_some() {
+        cover_multicell(&mut cursor, rows);
+    }
+    Some(cursor)
+}
+
+/// Make `cursor`, on a cell of a multicell character, cover the visible
+/// cells of the whole character.
+fn cover_multicell(cursor: &mut SnapCursor, rows: &[SnapRow]) {
+    let reference = &rows[cursor.row].cells[cursor.col];
+    let Some(m) = reference.multicell() else {
+        return;
+    };
+    // Row `r` shows row `y` of the character, in the cursor's column.
+    let continues = |r: usize, y: usize| {
+        rows[r].cells.get(cursor.col).is_some_and(|c| {
+            c.ch == reference.ch
+                && c.tail() == reference.tail()
+                && c.multicell()
+                    .is_some_and(|o| o.x == m.x && usize::from(o.y) == y && o.same_metadata(&m))
+        })
+    };
+    let (mut top, mut y) = (cursor.row, usize::from(m.y));
+    while y > 0 && top > 0 && continues(top - 1, y - 1) {
+        top -= 1;
+        y -= 1;
+    }
+    let (mut bottom, mut y) = (cursor.row + 1, usize::from(m.y) + 1);
+    while y < m.rows() && bottom < rows.len() && continues(bottom, y) {
+        bottom += 1;
+        y += 1;
+    }
+    let left = cursor.col.saturating_sub(usize::from(m.x));
+    let width = rows[cursor.row].cells.len();
+    cursor.col = left;
+    cursor.cols = m.cols().min(width - left).max(1);
+    cursor.top = top;
+    cursor.rows = bottom - top;
 }
 
 /// Resolves cell colours against a palette.
@@ -297,7 +354,7 @@ impl Resolver<'_> {
         let tail = cell
             .extra
             .as_ref()
-            .filter(|e| !e.grapheme_tail.is_empty())
+            .filter(|e| !e.grapheme_tail.is_empty() || e.multicell.is_some())
             .cloned();
         SnapCell {
             ch: cell.c,
@@ -430,6 +487,30 @@ mod tests {
         let p = Palette::default();
         assert_eq!(s.colors.background, p.foreground);
         assert_eq!(s.rows[0].cells[0].fg, p.background);
+    }
+
+    #[test]
+    fn cursor_covers_multicell_characters() {
+        let mut t = term(10, 4);
+        // A 2×2 character in columns 1–2 of rows 1–2, cursor on its
+        // bottom-right cell.
+        t.advance(b"\r\nx\x1b]66;s=2;A\x07\x1b[3;3H");
+        let mut s = PaneSnapshot::default();
+        s.update(&t, 0);
+        let c = s.cursor.expect("cursor");
+        assert_eq!((c.col, c.row, c.cols, c.top, c.rows), (1, 2, 2, 1, 2));
+        let m = s.rows[1].cells[1].multicell().expect("multicell");
+        assert_eq!((m.scale, m.x, m.y), (2, 0, 0));
+        // After the character: a normal cell.
+        t.advance(b"\x1b[2;4H");
+        s.update(&t, 0);
+        let c = s.cursor.expect("cursor");
+        assert_eq!((c.col, c.row, c.cols, c.top, c.rows), (3, 1, 1, 1, 1));
+        // Only the visible rows of a character scrolled half out of view.
+        t.advance(b"\x1b[4;1H\n\n\x1b[1;2H");
+        s.update(&t, 0);
+        let c = s.cursor.expect("cursor");
+        assert_eq!((c.col, c.row, c.cols, c.top, c.rows), (1, 0, 2, 0, 1));
     }
 
     #[test]

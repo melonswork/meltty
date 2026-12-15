@@ -261,6 +261,7 @@ impl Terminal {
     /// it reachable), and `ED 3` clears the scrollback.
     fn erase_display(&mut self, mode: u16) {
         self.cursor.pending_wrap = false;
+        self.multicell_before_erase_display(mode);
         let blank = self.cursor.pen.blank();
         let (x, y) = (self.cursor.x, self.cursor.y);
         let (cols, rows) = (self.cols(), self.rows());
@@ -294,6 +295,12 @@ impl Terminal {
         let blank = self.cursor.pen.blank();
         let (x, y) = (self.cursor.x, self.cursor.y);
         let cols = self.cols();
+        match mode {
+            0 => self.multicell_before_erase(y, x..cols),
+            1 => self.multicell_before_erase(y, 0..x + 1),
+            2 => self.multicell_before_erase(y, 0..cols),
+            _ => {}
+        }
         let row = grid_mut!(self).row_mut(y);
         match mode {
             0 => {
@@ -315,6 +322,7 @@ impl Terminal {
         let blank = self.cursor.pen.blank();
         let (x, y) = (self.cursor.x, self.cursor.y);
         let end = x.saturating_add(n).min(self.cols());
+        self.multicell_before_erase(y, x..end);
         grid_mut!(self).row_mut(y).erase(x..end, &blank);
     }
 
@@ -330,6 +338,8 @@ impl Terminal {
         let blank = self.cursor.pen.blank();
         let (x, y) = (self.cursor.x, self.cursor.y);
         let end = self.margin_right + 1;
+        let cut = end - n.min(end - x);
+        self.multicell_before_shift(y, x..end, &[x, cut, end]);
         grid_mut!(self).row_mut(y).insert_cells(x, n, end, &blank);
     }
 
@@ -343,6 +353,8 @@ impl Terminal {
         let blank = self.cursor.pen.blank();
         let (x, y) = (self.cursor.x, self.cursor.y);
         let end = self.margin_right + 1;
+        let cut = x + n.min(end - x);
+        self.multicell_before_shift(y, x..end, &[x, cut, end]);
         grid_mut!(self).row_mut(y).delete_cells(x, n, end, &blank);
     }
 
@@ -363,6 +375,11 @@ impl Terminal {
         let (y, bottom) = (self.cursor.y, self.scroll_bottom);
         let (left, right) = (self.margin_left, self.margin_right);
         let full = self.full_width();
+        if full {
+            self.multicell_before_scroll_down(y, bottom, n);
+        } else {
+            self.multicell_before_scroll_rect(y, bottom, left..right + 1);
+        }
         let grid = grid_mut!(self);
         if full {
             grid.scroll_down(y, bottom, n, &blank);
@@ -382,6 +399,11 @@ impl Terminal {
         let (y, bottom) = (self.cursor.y, self.scroll_bottom);
         let (left, right) = (self.margin_left, self.margin_right);
         let full = self.full_width();
+        if full {
+            self.multicell_before_scroll_up(y, bottom, n, false);
+        } else {
+            self.multicell_before_scroll_rect(y, bottom, left..right + 1);
+        }
         let grid = grid_mut!(self);
         if full {
             grid.scroll_up(y, bottom, n, &blank, false);
@@ -402,6 +424,13 @@ impl Terminal {
         let (left, right) = (self.margin_left, self.margin_right);
         let full = self.full_width();
         let history = !self.alt_active;
+        if full {
+            // At the top, lines go into the scrollback or off the edge of
+            // the alternate screen.
+            self.multicell_before_scroll_up(top, bottom, n, top == 0);
+        } else {
+            self.multicell_before_scroll_rect(top, bottom, left..right + 1);
+        }
         let grid = grid_mut!(self);
         if full {
             grid.scroll_up(top, bottom, n, &blank, history);
@@ -417,6 +446,11 @@ impl Terminal {
         let (top, bottom) = (self.scroll_top, self.scroll_bottom);
         let (left, right) = (self.margin_left, self.margin_right);
         let full = self.full_width();
+        if full {
+            self.multicell_before_scroll_down(top, bottom, n);
+        } else {
+            self.multicell_before_scroll_rect(top, bottom, left..right + 1);
+        }
         let grid = grid_mut!(self);
         if full {
             grid.scroll_down(top, bottom, n, &blank);

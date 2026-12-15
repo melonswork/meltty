@@ -463,7 +463,34 @@ impl Layer<'_> {
         let left = round_px(x).saturating_add(glyph.left());
         let top = round_px(y).saturating_sub(glyph.top());
         let size = [glyph.slot.width, glyph.slot.height];
-        self.push_glyph(left, top, size, glyph, color);
+        let slot = glyph.slot;
+        let uv = [slot.x, slot.y, slot.width, slot.height];
+        self.push_glyph(left, top, size, uv, glyph, color);
+    }
+
+    /// Like [`glyph`](Layer::glyph), but only the part of the glyph inside
+    /// `clip` (rounded to whole pixels) is drawn: for text larger than the
+    /// cells it is drawn over, like one row of a multi-row character.
+    pub fn glyph_clipped(&mut self, x: f32, y: f32, glyph: AtlasGlyph, color: Color, clip: Rect) {
+        let left = round_px(x).saturating_add(glyph.left());
+        let top = round_px(y).saturating_sub(glyph.top());
+        let slot = glyph.slot;
+        let (x0, y0) = (left.max(round_px(clip.x)), top.max(round_px(clip.y)));
+        let x1 = left
+            .saturating_add(i32::from(slot.width))
+            .min(round_px(clip.right()));
+        let y1 = top
+            .saturating_add(i32::from(slot.height))
+            .min(round_px(clip.bottom()));
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        // Inside the glyph, so all of these fit in u16.
+        let px = |v: i32| u16::try_from(v).unwrap_or(0);
+        let (dx, dy) = (px(x0 - left), px(y0 - top));
+        let size = [px(x1 - x0), px(y1 - y0)];
+        let uv = [slot.x + dx, slot.y + dy, size[0], size[1]];
+        self.push_glyph(x0, y0, size, uv, glyph, color);
     }
 
     /// Adds a glyph stretched to fill `rect` (rounded to whole pixels),
@@ -478,7 +505,9 @@ impl Layer<'_> {
         if size[0] == 0 || size[1] == 0 {
             return;
         }
-        self.push_glyph(x0, y0, size, glyph, color);
+        let slot = glyph.slot;
+        let uv = [slot.x, slot.y, slot.width, slot.height];
+        self.push_glyph(x0, y0, size, uv, glyph, color);
     }
 
     /// Adds an image quad, placed by its `z` among the layer's images.
@@ -499,7 +528,17 @@ impl Layer<'_> {
         scene.images.insert(pos, ImageQuad { opacity, ..quad });
     }
 
-    fn push_glyph(&mut self, x: i32, y: i32, size: [u16; 2], glyph: AtlasGlyph, color: Color) {
+    /// Adds a glyph instance drawing the atlas texels `uv` (x, y, width,
+    /// height) at `(x, y)` with `size` (stretched if it differs).
+    fn push_glyph(
+        &mut self,
+        x: i32,
+        y: i32,
+        size: [u16; 2],
+        uv: [u16; 4],
+        glyph: AtlasGlyph,
+        color: Color,
+    ) {
         if color.a == 0 {
             return;
         }
@@ -509,13 +548,12 @@ impl Layer<'_> {
             GlyphGeneration::One(g) if g == glyph.generation => GlyphGeneration::One(g),
             _ => GlyphGeneration::Mixed,
         };
-        let slot = glyph.slot;
         scene.glyphs.push(GlyphInstance {
             pos: [clamp_i16(x), clamp_i16(y)],
             size,
-            uv: [slot.x, slot.y, slot.width, slot.height],
+            uv,
             color,
-            flags: match slot.format {
+            flags: match glyph.slot.format {
                 GlyphFormat::Mask => 0,
                 GlyphFormat::Color => GLYPH_FLAG_COLOR,
             },
@@ -638,6 +676,49 @@ mod tests {
         assert_eq!(scene.glyph_count(), 1);
         assert_eq!(scene.glyphs()[0].pos, [2, 2]);
         assert_eq!(scene.glyphs()[0].size, [20, 10]);
+    }
+
+    #[test]
+    fn clipped_glyphs_draw_the_part_inside_the_clip() {
+        let mut scene = Scene::new();
+        let mut layer = scene.layer(None);
+        let g = glyph(GlyphFormat::Mask, 0);
+        // The glyph covers x 101..107, y 44..52.
+        layer.glyph_clipped(
+            100.0,
+            51.0,
+            g,
+            Color::WHITE,
+            Rect::new(0.0, 0.0, 200.0, 200.0),
+        );
+        layer.glyph_clipped(
+            100.0,
+            51.0,
+            g,
+            Color::WHITE,
+            Rect::new(103.0, 46.4, 10.0, 3.0),
+        );
+        layer.glyph_clipped(
+            100.0,
+            51.0,
+            g,
+            Color::WHITE,
+            Rect::new(0.0, 0.0, 101.0, 60.0),
+        );
+        layer.glyph_clipped(
+            100.0,
+            51.0,
+            g,
+            Color::WHITE,
+            Rect::new(0.0, 52.0, 200.0, 9.0),
+        );
+        let glyphs = scene.glyphs();
+        assert_eq!(glyphs.len(), 2, "clips missing the glyph draw nothing");
+        assert_eq!((glyphs[0].pos, glyphs[0].size), ([101, 44], [6, 8]));
+        assert_eq!(glyphs[0].uv, [10, 20, 6, 8]);
+        // Texels 2..6 × 2..5 of the glyph, drawn 1:1.
+        assert_eq!((glyphs[1].pos, glyphs[1].size), ([103, 46], [4, 3]));
+        assert_eq!(glyphs[1].uv, [12, 22, 4, 3]);
     }
 
     #[test]

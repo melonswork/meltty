@@ -17,6 +17,7 @@ pub mod cursor;
 pub mod fonts;
 pub mod images;
 pub mod snapshot;
+pub mod text_size;
 pub mod ui;
 
 use std::time::{Duration, Instant};
