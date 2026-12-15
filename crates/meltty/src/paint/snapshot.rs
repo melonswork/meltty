@@ -11,7 +11,8 @@
 use std::sync::Arc;
 
 use meltty_term::{
-    Cell, CellExtra, CellFlags, Color, CursorShape, Rgb, Row, TermModes, Terminal, UnderlineStyle,
+    Cell, CellExtra, CellFlags, Color, CursorShape, Multicell, Rgb, Row, TermModes, Terminal,
+    UnderlineStyle,
 };
 
 use super::cells::RowCache;
@@ -36,7 +37,8 @@ pub struct SnapCell {
     /// Underline style.
     pub underline: UnderlineStyle,
     /// The cell's extra data when it has a grapheme cluster tail
-    /// (combining marks, ZWJ sequences, variation selectors).
+    /// (combining marks, ZWJ sequences, variation selectors) or is part
+    /// of a multicell character.
     pub tail: Option<Arc<CellExtra>>,
 }
 
@@ -62,6 +64,12 @@ impl SnapCell {
             .map_or("", |e| e.grapheme_tail.as_str())
     }
 
+    /// kitty text sizing: the multicell character the cell is part of.
+    /// Every cell of it carries its text (`ch` and the tail).
+    pub fn multicell(&self) -> Option<Multicell> {
+        self.tail.as_deref().and_then(|e| e.multicell)
+    }
+
     /// Cells the character covers: 2 for wide characters, else 1.
     pub fn width(&self) -> u8 {
         if self.flags.contains(CellFlags::WIDE) {
@@ -82,7 +90,7 @@ impl SnapCell {
     pub fn has_text(&self) -> bool {
         !self.is_spacer()
             && !self.flags.contains(CellFlags::HIDDEN)
-            && (self.ch != ' ' || self.tail.is_some())
+            && (self.ch != ' ' || !self.tail().is_empty())
     }
 }
 
@@ -297,7 +305,7 @@ impl Resolver<'_> {
         let tail = cell
             .extra
             .as_ref()
-            .filter(|e| !e.grapheme_tail.is_empty())
+            .filter(|e| !e.grapheme_tail.is_empty() || e.multicell.is_some())
             .cloned();
         SnapCell {
             ch: cell.c,

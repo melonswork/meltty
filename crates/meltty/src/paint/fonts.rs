@@ -121,12 +121,24 @@ impl Fonts {
         glyph: GlyphRef,
         cells: u8,
     ) -> Result<Option<AtlasGlyph>, AtlasReset> {
-        let key = mix(self.salt, self.system.glyph_key(glyph, cells, 1.0));
+        self.scaled_glyph(renderer, glyph, cells, 1.0)
+    }
+
+    /// Like [`glyph`](Fonts::glyph), at `scale` times the font size (kitty
+    /// text sizing): `cells` are cells of that size.
+    pub fn scaled_glyph(
+        &mut self,
+        renderer: &mut Renderer,
+        glyph: GlyphRef,
+        cells: u8,
+        scale: f32,
+    ) -> Result<Option<AtlasGlyph>, AtlasReset> {
+        let key = mix(self.salt, self.system.glyph_key(glyph, cells, scale));
         let system = &mut self.system;
         let mut storage = None;
         let slot = &mut storage;
         renderer.glyph(key, move || {
-            *slot = system.rasterize(glyph, cells, 1.0);
+            *slot = system.rasterize(glyph, cells, scale);
             let slot: &Option<_> = slot;
             to_atlas(slot)
         })
@@ -139,15 +151,27 @@ impl Fonts {
         decoration: Decoration,
         cells: u8,
     ) -> Result<Option<AtlasGlyph>, AtlasReset> {
+        self.scaled_decoration(renderer, decoration, cells, 1.0)
+    }
+
+    /// Like [`decoration`](Fonts::decoration), for text at `scale` times
+    /// the font size: `cells` are cells of that size.
+    pub fn scaled_decoration(
+        &mut self,
+        renderer: &mut Renderer,
+        decoration: Decoration,
+        cells: u8,
+        scale: f32,
+    ) -> Result<Option<AtlasGlyph>, AtlasReset> {
         let key = mix(
             self.salt,
-            self.system.decoration_key(decoration, cells, 1.0),
+            self.system.decoration_key(decoration, cells, scale),
         );
         let system = &self.system;
         let mut storage = None;
         let slot = &mut storage;
         renderer.glyph(key, move || {
-            *slot = system.rasterize_decoration(decoration, cells, 1.0);
+            *slot = system.rasterize_decoration(decoration, cells, scale);
             let slot: &Option<_> = slot;
             to_atlas(slot)
         })

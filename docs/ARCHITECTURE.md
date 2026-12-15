@@ -201,7 +201,9 @@ integration tests can drive the painter and panes directly):
   row generation) with resolved colours under the lock; `cells.rs` builds
   and caches per-row instances (merged backgrounds, glyphs, decorations);
   `cursor.rs` the cursor and IME preedit; `ui.rs` window-level drawing;
-  `fonts.rs` salts each window's glyph keys so windows share one atlas.
+  `fonts.rs` salts each window's glyph keys so windows share one atlas;
+  `text_size.rs` draws kitty text sizing characters one row of their
+  block at a time (scaled glyphs clipped to the row).
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
   [--input FILE | -e CMD …] [--wait-ms N] [--scale F]` renders headlessly
   with the real painter. In the GUI, `MELTTY_DEBUG_FRAME_PNG=/path.png`
