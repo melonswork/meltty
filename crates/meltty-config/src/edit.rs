@@ -16,8 +16,17 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
-use crate::load::{ConfigError, Diagnostic, Location, Severity, read_config_file};
+use meltty_input::KeyCombo;
+
+use crate::action::Action;
+use crate::keybindings::{Keybindings, format_combo};
+use crate::keys::KEYBINDINGS;
+use crate::load::{ConfigError, Diagnostic, INHERIT_KEY, Location, Severity, read_config_file};
 use crate::options::same_value;
+use crate::platform::Platform;
+
+/// The value that unbinds a key combo.
+const UNBOUND: &str = "none";
 
 /// What a file created by the settings window starts with.
 pub const NEW_FILE_HEADER: &str = "\
@@ -185,6 +194,113 @@ impl ConfigEditor {
         }
         self.prune(parents);
         true
+    }
+
+    /// Bind `combo` to `action` on `platform` (`None` unbinds it), as the
+    /// keybinding editor does.
+    ///
+    /// The change goes to the platform's own table
+    /// (`[keybindings.macos]`, `[keybindings.linux]`), so a file shared
+    /// between machines keeps the other platform's keys as they are. An
+    /// entry that would say what the shared `[keybindings]` table or the
+    /// defaults already say is removed instead of written. An existing
+    /// entry keeps its spelling (`super+d` stays `super+d`).
+    pub fn set_binding(&mut self, combo: KeyCombo, action: Option<&Action>, platform: Platform) {
+        let base = self.base_binding(combo, platform);
+        let existing = self.binding_keys(&[KEYBINDINGS, platform.key()], combo);
+        if base.as_ref() == action {
+            for key in existing {
+                self.remove(&[KEYBINDINGS, platform.key(), &key]);
+            }
+            return;
+        }
+        let value = match action {
+            Some(action) => toml::Value::try_from(action)
+                .unwrap_or_else(|_| toml::Value::String(action.name().to_owned())),
+            None => toml::Value::String(UNBOUND.to_owned()),
+        };
+        let key = existing
+            .first()
+            .cloned()
+            .unwrap_or_else(|| format_combo(&combo, platform));
+        // Later duplicates would override this entry: remove them.
+        for dup in existing.iter().skip(1) {
+            self.remove(&[KEYBINDINGS, platform.key(), dup]);
+        }
+        self.set(&[KEYBINDINGS, platform.key(), &key], &value);
+    }
+
+    /// Give `combo` back its default binding on `platform`: the
+    /// platform's own entries for it are removed, and if a shared
+    /// `[keybindings]` entry still changes it, the platform table says the
+    /// default instead.
+    pub fn reset_binding(&mut self, combo: KeyCombo, platform: Platform) {
+        for key in self.binding_keys(&[KEYBINDINGS, platform.key()], combo) {
+            self.remove(&[KEYBINDINGS, platform.key(), &key]);
+        }
+        let default = self.default_binding(combo, platform);
+        if self.base_binding(combo, platform) != default {
+            self.set_binding(combo, default.as_ref(), platform);
+        }
+    }
+
+    /// Whether the file keeps the default keybindings
+    /// (`keybindings_inherit_defaults`, also accepted inside
+    /// `[keybindings]`).
+    pub fn inherits_default_bindings(&self) -> bool {
+        [
+            self.get(&[INHERIT_KEY]),
+            self.get(&[KEYBINDINGS, INHERIT_KEY]),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|v| v.as_bool())
+        .unwrap_or(true)
+    }
+
+    /// What `combo` does on `platform` without the platform's own table:
+    /// the shared `[keybindings]` entry, else the default.
+    fn base_binding(&self, combo: KeyCombo, platform: Platform) -> Option<Action> {
+        match self.binding_keys(&[KEYBINDINGS], combo).last() {
+            Some(key) => match self.get(&[KEYBINDINGS, key]) {
+                Some(toml::Value::String(s)) if s == UNBOUND => None,
+                Some(value) => value.try_into::<Action>().ok(),
+                None => None,
+            },
+            None => self.default_binding(combo, platform),
+        }
+    }
+
+    /// The default binding of `combo` on `platform`, if the file keeps
+    /// the defaults.
+    fn default_binding(&self, combo: KeyCombo, platform: Platform) -> Option<Action> {
+        if !self.inherits_default_bindings() {
+            return None;
+        }
+        Keybindings::defaults(platform)
+            .get(&combo)
+            .map(|b| b.action.clone())
+    }
+
+    /// The keys of the table at `path` that name `combo`, in file order.
+    fn binding_keys(&self, path: &[&str], combo: KeyCombo) -> Vec<String> {
+        let want = KeyCombo::new(combo.key, combo.mods);
+        let mut table: Option<&dyn TableLike> = Some(self.doc.as_table());
+        for key in path {
+            table = table.and_then(|t| t.get(key)?.as_table_like());
+        }
+        let Some(table) = table else {
+            return Vec::new();
+        };
+        table
+            .iter()
+            .filter(|(_, item)| item.is_value())
+            .filter(|(k, _)| {
+                k.parse::<KeyCombo>()
+                    .is_ok_and(|c| KeyCombo::new(c.key, c.mods) == want)
+            })
+            .map(|(k, _)| k.to_owned())
+            .collect()
     }
 
     /// The table-like item at `path`; with `create`, missing tables are
@@ -822,6 +938,149 @@ size = 13.0
         assert_eq!(out, "[keybindings]\n\"cmd+,\" = \"new_tab\"\n");
         let loaded = parse_for(&out, Platform::MacOs).unwrap();
         assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    }
+
+    fn combo(s: &str) -> KeyCombo {
+        s.parse().unwrap()
+    }
+
+    /// The effective binding of `c` after loading `src` on `platform`.
+    fn bound(src: &str, c: &str, platform: Platform) -> Option<Action> {
+        let loaded = parse_for(src, platform).unwrap();
+        assert!(
+            loaded.diagnostics.is_empty(),
+            "{:?}\n{src}",
+            loaded.diagnostics
+        );
+        loaded
+            .config
+            .keybindings
+            .get(&combo(c))
+            .map(|b| b.action.clone())
+    }
+
+    #[test]
+    fn bindings_go_to_the_platform_table() {
+        let out = edited("", |e| {
+            e.set_binding(combo("cmd+e"), Some(&Action::SplitRight), Platform::MacOs);
+            e.set_binding(
+                combo("ctrl+shift+1"),
+                Some(&Action::GotoTab(1)),
+                Platform::Linux,
+            );
+        });
+        assert_eq!(
+            out,
+            "[keybindings.macos]\n\"cmd+e\" = \"split_right\"\n\n\
+             [keybindings.linux]\n\"ctrl+shift+1\" = { goto_tab = 1 }\n"
+        );
+        assert_eq!(
+            bound(&out, "cmd+e", Platform::MacOs),
+            Some(Action::SplitRight)
+        );
+        assert_eq!(bound(&out, "cmd+e", Platform::Linux), None);
+        assert_eq!(
+            bound(&out, "ctrl+shift+1", Platform::Linux),
+            Some(Action::GotoTab(1))
+        );
+    }
+
+    #[test]
+    fn unbinding_a_default_writes_none_and_rebinding_removes_it() {
+        let mac = Platform::MacOs;
+        let d = combo("cmd+d");
+        let default = bound("", "cmd+d", mac).expect("cmd+d has a default");
+        let out = edited("", |e| e.set_binding(d, None, mac));
+        assert_eq!(out, "[keybindings.macos]\n\"cmd+d\" = \"none\"\n");
+        assert_eq!(bound(&out, "cmd+d", mac), None);
+        // Back to the default: the entry goes.
+        let out = edited(&out, |e| e.set_binding(d, Some(&default), mac));
+        assert_eq!(out, "");
+        // Unbinding a combo that is not bound writes nothing.
+        let out = edited("", |e| e.set_binding(combo("cmd+alt+ctrl+j"), None, mac));
+        assert_eq!(out, "");
+    }
+
+    #[test]
+    fn existing_entries_keep_their_spelling_and_place() {
+        let src = "[keybindings.linux]\n# mine\n\"super+d\" = \"split_down\"\n\"ctrl+shift+e\" = \"split_right\"\n";
+        let out = edited(src, |e| {
+            e.set_binding(combo("super+d"), Some(&Action::NewTab), Platform::Linux);
+        });
+        assert_eq!(out, src.replace("\"split_down\"", "\"new_tab\""));
+        // Matching is by combo, not by spelling.
+        let out = edited(src, |e| {
+            e.set_binding(combo("cmd+d"), Some(&Action::Copy), Platform::Linux);
+        });
+        assert_eq!(out, src.replace("\"split_down\"", "\"copy\""));
+    }
+
+    #[test]
+    fn shared_entries_are_overridden_per_platform() {
+        let src = "[keybindings]\n\"ctrl+shift+e\" = \"split_right\"\n";
+        let linux = Platform::Linux;
+        let e_combo = combo("ctrl+shift+e");
+        // Setting what the shared entry says writes nothing.
+        let out = edited(src, |e| {
+            e.set_binding(e_combo, Some(&Action::SplitRight), linux)
+        });
+        assert_eq!(out, src);
+        let out = edited(src, |e| {
+            e.set_binding(e_combo, Some(&Action::SplitDown), linux)
+        });
+        assert_eq!(
+            out,
+            format!("{src}\n[keybindings.linux]\n\"ctrl+shift+e\" = \"split_down\"\n")
+        );
+        assert_eq!(bound(&out, "ctrl+shift+e", linux), Some(Action::SplitDown));
+        assert_eq!(
+            bound(&out, "ctrl+shift+e", Platform::MacOs),
+            Some(Action::SplitRight)
+        );
+        // Reset: back to the default (here: not bound), without touching
+        // the shared entry the other platform uses.
+        let default = bound("", "ctrl+shift+e", linux);
+        let out = edited(&out, |e| e.reset_binding(e_combo, linux));
+        assert_eq!(bound(&out, "ctrl+shift+e", linux), default);
+        assert!(out.starts_with(src), "{out}");
+        assert_eq!(
+            bound(&out, "ctrl+shift+e", Platform::MacOs),
+            Some(Action::SplitRight)
+        );
+    }
+
+    #[test]
+    fn reset_removes_the_platform_entry() {
+        let src = "[keybindings.macos]\n\"cmd+t\" = \"none\"\n";
+        let out = edited(src, |e| e.reset_binding(combo("cmd+t"), Platform::MacOs));
+        assert_eq!(out, "");
+        assert_eq!(bound(&out, "cmd+t", Platform::MacOs), Some(Action::NewTab));
+    }
+
+    #[test]
+    fn without_defaults_every_binding_is_written() {
+        let src = "keybindings_inherit_defaults = false\n";
+        let mut editor = ConfigEditor::parse(src).unwrap();
+        assert!(!editor.inherits_default_bindings());
+        editor.set_binding(combo("cmd+t"), Some(&Action::NewTab), Platform::MacOs);
+        let out = editor.text();
+        assert_eq!(
+            out,
+            format!("{src}\n[keybindings.macos]\n\"cmd+t\" = \"new_tab\"\n")
+        );
+        assert_eq!(bound(&out, "cmd+t", Platform::MacOs), Some(Action::NewTab));
+        let inside = ConfigEditor::parse("[keybindings]\nkeybindings_inherit_defaults = false\n");
+        assert!(!inside.unwrap().inherits_default_bindings());
+        assert!(ConfigEditor::parse("").unwrap().inherits_default_bindings());
+    }
+
+    #[test]
+    fn send_text_bindings_round_trip() {
+        let action = Action::SendText("\u{1b}b".into());
+        let out = edited("", |e| {
+            e.set_binding(combo("alt+left"), Some(&action), Platform::Linux)
+        });
+        assert_eq!(bound(&out, "alt+left", Platform::Linux), Some(action));
     }
 
     // ---------------------------------------------------------- files

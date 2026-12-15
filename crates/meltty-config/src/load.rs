@@ -45,7 +45,7 @@ pub const MAX_CONFIG_FILE_SIZE: u64 = 4 << 20;
 /// Upper bound on re-deserialization attempts (one per rejected value).
 const MAX_ATTEMPTS: usize = 1000;
 
-const INHERIT_KEY: &str = "keybindings_inherit_defaults";
+pub(crate) const INHERIT_KEY: &str = "keybindings_inherit_defaults";
 
 /// How serious a [`Diagnostic`] is. Neither stops the config from loading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
