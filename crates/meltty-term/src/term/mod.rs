@@ -738,6 +738,20 @@ impl Terminal {
         self.scroll_display(Scroll::Delta(delta))
     }
 
+    /// Make `line` visible, the way a search match is shown: if it is
+    /// outside the viewport, scroll so that it is in the middle (as far as
+    /// the history allows); otherwise leave the viewport alone. Returns
+    /// `true` if the viewport moved.
+    pub fn reveal_line(&mut self, line: u64) -> bool {
+        let grid = self.grid();
+        let top = grid.viewport_top_line();
+        let rows = grid.rows() as u64;
+        if (top..top + rows).contains(&line) {
+            return false;
+        }
+        self.scroll_to_line(line.saturating_sub(rows / 2))
+    }
+
     // ----- events -------------------------------------------------------------------
 
     /// Take the pending events.

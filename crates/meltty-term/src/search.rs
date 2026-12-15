@@ -13,6 +13,9 @@
 //! most about the number of rows it is given. Start a new job after the
 //! terminal is resized (reflow renumbers lines).
 //!
+//! To show a match, [`Terminal::reveal_line`](crate::Terminal::reveal_line)
+//! scrolls it into view and [`Match::range`] selects it.
+//!
 //! ```
 //! use meltty_term::{Direction, Point, RegexSearch, SearchJob, SearchStep, Terminal};
 //!

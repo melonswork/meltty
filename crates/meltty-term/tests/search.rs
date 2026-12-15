@@ -333,3 +333,46 @@ fn matches_select_their_text() {
     assert!(found.contains(p(0, 4)));
     assert_eq!(found.columns(0, 20), Some(4..9));
 }
+
+// ----- showing matches ---------------------------------------------------------------------
+
+/// Lines "l0" to "l29" on a 5-row terminal.
+fn thirty_lines() -> Terminal {
+    let lines: Vec<String> = (0..30).map(|i| format!("l{i}")).collect();
+    term(10, 5, lines.join("\r\n").as_bytes())
+}
+
+#[test]
+fn reveal_line_centres_a_line_above_the_viewport() {
+    let mut t = thirty_lines();
+    let m = t.search(&re("l10$"), END, Direction::Backward).unwrap();
+    assert!(t.reveal_line(m.start.line));
+    assert_eq!(t.grid().viewport_top_line(), 8);
+}
+
+#[test]
+fn reveal_line_leaves_a_visible_line_alone() {
+    let mut t = thirty_lines();
+    t.scroll_to_line(8);
+    for line in 8..13 {
+        assert!(!t.reveal_line(line));
+    }
+    assert_eq!(t.grid().viewport_top_line(), 8);
+}
+
+#[test]
+fn reveal_line_below_the_viewport_scrolls_down() {
+    let mut t = thirty_lines();
+    t.scroll_to_line(0);
+    assert!(t.reveal_line(20));
+    assert_eq!(t.grid().viewport_top_line(), 18);
+    assert!(t.reveal_line(29));
+    assert_eq!(t.display_offset(), 0, "clamped at the live screen");
+}
+
+#[test]
+fn reveal_line_near_the_top_is_clamped() {
+    let mut t = thirty_lines();
+    assert!(t.reveal_line(1));
+    assert_eq!(t.grid().viewport_top_line(), 0);
+}
