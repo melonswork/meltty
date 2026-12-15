@@ -231,7 +231,9 @@ integration tests can drive the painter and panes directly):
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
   [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]`
   renders headlessly with the real painter; `--layout split_right,…`
-  splits the area first and paints every pane like a window.
+  splits the area first and paints every pane like a window, with the
+  tab bar when the actions open tabs. Progress (OSC 9;4) in the input is
+  drawn too, indeterminate bars caught mid-animation.
 - Debugging the GUI: `MELTTY_DEBUG_FRAME_PNG=/path.png` writes every drawn
   frame to that file; `MELTTY_DEBUG_ACTIONS="split_right,sleep=200,
   send_text=ls\r,move=400x300,press=left,release=left,wheel=-3,quit"`
