@@ -48,8 +48,8 @@ use crate::row::Row;
 use placeholder::Run;
 use store::{Image, ImageSet, MAX_IMAGES};
 
-pub use deferred::{DecodedImage, ImageDecode};
-pub(crate) use deferred::{Done, ImageRoom};
+pub(crate) use deferred::Done;
+pub use deferred::{DecodedImage, ImageDecode, ImageRoom};
 pub use placeholder::PLACEHOLDER;
 
 pub(crate) use decode::IndexedPalette;

@@ -169,7 +169,13 @@ fn advance_until_image_stops_for_the_file_to_be_decoded() {
     assert_eq!(cursor(&t), (0, 1));
     // Decoded without the terminal, then shown as its sequence would
     // have been.
-    let decoded = std::thread::spawn(move || image.decode()).join().unwrap();
+    let shared = std::sync::Mutex::new(t);
+    let decoded = std::thread::scope(|s| {
+        s.spawn(|| image.decode(|room| shared.lock().unwrap().make_image_room(room)))
+            .join()
+            .unwrap()
+    });
+    let mut t = shared.into_inner().unwrap();
     t.finish_image(decoded);
     assert_eq!(cursor(&t), (4, 3));
     let (rest, none) = t.advance_until_image(&input[consumed..]);
@@ -187,7 +193,7 @@ fn a_resize_while_an_image_is_decoded_applies_before_it() {
     let mut t = new_term(20, 10);
     t.advance(b"\r\n\r\n\r\nabc");
     let (consumed, image) = t.advance_until_image(&input);
-    let decoded = image.unwrap().decode();
+    let decoded = image.unwrap().decode(|room| t.make_image_room(room));
     t.resize(common::size(10, 2));
     t.finish_image(decoded);
     t.advance(&input[consumed..]);

@@ -29,16 +29,17 @@ enum Job {
 /// [`Terminal::finish_image`](crate::Terminal::finish_image).
 pub struct DecodedImage(pub(crate) Done);
 
-/// Memory a decoder asks the image memory quota for before it allocates
-/// pixels (see [`Graphics::make_room`](super::Graphics::make_room)).
+/// Memory [`ImageDecode::decode`] asks the terminal's image memory quota
+/// for before it allocates pixels: hand it to
+/// [`Terminal::make_image_room`](crate::Terminal::make_image_room).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ImageRoom {
+pub struct ImageRoom {
     /// Bytes about to be allocated.
-    pub bytes: usize,
+    pub(crate) bytes: usize,
     /// Bytes of the file being decoded, held outside the terminal.
-    pub held: usize,
+    pub(crate) held: usize,
     /// The image a new animation frame is for, evicted last.
-    pub keep: Option<u64>,
+    pub(crate) keep: Option<u64>,
 }
 
 /// What [`ImageDecode::decode`] produced.
@@ -66,17 +67,17 @@ impl ImageDecode {
     }
 
     /// Decode the image. Slow for large images (tens of milliseconds for
-    /// a photo), so call it without holding the terminal's lock. Bounded
-    /// by the terminal's image memory limit, like the rest of the
-    /// terminal's image handling.
-    pub fn decode(self) -> DecodedImage {
-        self.decode_with(&mut |_| true)
-    }
-
-    /// Decode the image, asking `room` for the memory of its pixels
-    /// before they are decoded: whether they may be (the memory quota
-    /// makes room for them first).
-    pub(crate) fn decode_with(self, room: &mut dyn FnMut(ImageRoom) -> bool) -> DecodedImage {
+    /// a photo), so call it without holding the terminal's lock.
+    ///
+    /// Before pixels are allocated, `room` is asked whether they may be:
+    /// have the terminal make room for them in its image memory quota
+    /// with [`Terminal::make_image_room`](crate::Terminal::make_image_room)
+    /// (taking its lock just for that) and return the answer. Pixels
+    /// without room are not decoded, and the image is answered for as
+    /// one that does not fit. So decoding is bounded by the terminal's
+    /// image memory limit, like the rest of its image handling.
+    pub fn decode(self, mut room: impl FnMut(ImageRoom) -> bool) -> DecodedImage {
+        let room: &mut dyn FnMut(ImageRoom) -> bool = &mut room;
         DecodedImage(match self.0 {
             Job::Iterm {
                 args,

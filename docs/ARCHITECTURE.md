@@ -77,8 +77,10 @@ main thread ── winit event loop (App)
   chunks (≤ 64 KiB per lock hold) so the renderer is never starved. Image
   files (iTerm2 files, kitty transmissions) take tens of milliseconds to
   decode, so the parser stops after one (`advance_until_image`); the reader
-  decodes it without the lock and shows it (`finish_image`) before parsing
-  on. Sixel images are decoded as their data arrives, under the lock.
+  decodes it without the lock, taking it only to make room for the pixels in
+  the image memory quota (`make_image_room`), and shows it (`finish_image`)
+  before parsing on. Sixel images are decoded as their data arrives, under
+  the lock.
 - The renderer holds the lock only to copy the visible region into a reusable
   snapshot buffer, then builds instances without the lock.
 - Frames are drawn on `RedrawRequested` only, at most once per vsync. Idle

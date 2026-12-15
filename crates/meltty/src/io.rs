@@ -7,8 +7,9 @@
 //!   each chunk in slices of at most [`MAX_PARSE_CHUNK`] bytes, taking the
 //!   terminal lock once per slice so the painter is never starved. Image
 //!   files (iTerm2 files, kitty transmissions) are decoded between two
-//!   lock holds: the parser stops after one, and the image is shown
-//!   before it goes on.
+//!   lock holds, taking the lock only to make room for their pixels in
+//!   the image memory quota: the parser stops after one, and the image is
+//!   shown before it goes on.
 //! - Terminal replies ([`TermEvent::PtyWrite`]: DA, DSR, …) go straight to
 //!   the PTY writer thread; other terminal events go to the main thread.
 //! - Wake-ups are coalesced with an atomic "dirty" flag: one wake-up is in
@@ -147,7 +148,11 @@ impl OutputHandler {
                     scanner.scan(&mut self.events);
                 }
                 match image {
-                    Some(image) => decoded = Some(image.decode()),
+                    // The lock is taken again only to make room for the
+                    // pixels.
+                    Some(image) => {
+                        decoded = Some(image.decode(|room| self.term.lock().make_image_room(room)));
+                    }
                     None => break,
                 }
             }
@@ -282,6 +287,27 @@ mod tests {
         let term = f.handler.term.lock();
         assert_eq!(term.image_stats().images, 1);
         assert_eq!(term.grid().screen_row(0).unwrap().text(), " x");
+    }
+
+    /// Images decoded without the lock still make room for their pixels
+    /// in the image memory quota first.
+    #[test]
+    fn images_decoded_without_the_lock_are_made_room_for() {
+        let mut f = fixture();
+        f.handler.term.lock().set_config(TermConfig {
+            image_memory_limit: 2000,
+            ..TermConfig::default()
+        });
+        // 20 × 20 RGB: 1200 bytes of data and 1600 of pixels do not fit
+        // together.
+        let data = "AAAA".repeat(400);
+        f.handler
+            .handle(format!("\x1b_Ga=t,f=24,s=20,v=20,i=3;{data}\x1b\\").as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&f.replies.lock()),
+            "\x1b_Gi=3;ENOSPC:Image larger than the image memory left\x1b\\"
+        );
+        assert_eq!(f.handler.term.lock().image_stats().images, 0);
     }
 
     #[test]

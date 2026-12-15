@@ -255,7 +255,15 @@ fn advance_until_image_stops_for_a_transmission_to_be_decoded() {
     // Neither the image nor its answer yet, and nothing after it.
     assert_eq!((count(&t), drain(&mut t)), ((0, 0), String::new()));
     assert_eq!(cursor(&t), (2, 0));
-    let decoded = std::thread::spawn(move || image.decode()).join().unwrap();
+    // Decoded on another thread, which takes the terminal's lock only to
+    // make room for the pixels.
+    let shared = std::sync::Mutex::new(t);
+    let decoded = std::thread::scope(|s| {
+        s.spawn(|| image.decode(|room| shared.lock().unwrap().make_image_room(room)))
+            .join()
+            .unwrap()
+    });
+    let mut t = shared.into_inner().unwrap();
     t.finish_image(decoded);
     assert_eq!(drain(&mut t), ans("i=7;OK"));
     assert_eq!(count(&t), (1, 1));
@@ -266,7 +274,9 @@ fn advance_until_image_stops_for_a_transmission_to_be_decoded() {
     // The query after it is not stored: no image to decode.
     let (rest, image) = t.advance_until_image(&input[consumed..]);
     assert_eq!(rest, input.len() - consumed - 2);
-    let decoded = image.expect("the query's data").decode();
+    let decoded = image
+        .expect("the query's data")
+        .decode(|room| t.make_image_room(room));
     t.finish_image(decoded);
     assert_eq!(drain(&mut t), ans("i=9;OK"));
     t.advance(&input[input.len() - 2..]);
@@ -685,6 +695,37 @@ fn pixels_that_cannot_fit_are_refused_before_decoding() {
     // Without the file it fits.
     t.advance(b"\x1b]1337;MultipartFile=inline=1\x07");
     assert_eq!(send(&mut t, "a=t,f=100,i=1", &data), ans("i=1;OK"));
+    assert_eq!(count(&t).0, 1);
+}
+
+/// Decoding without the terminal makes room for the pixels through
+/// the terminal too: an image that cannot fit is refused before it is
+/// decoded.
+#[test]
+fn pixels_decoded_without_the_terminal_are_made_room_for() {
+    let mut t = small_quota(2);
+    // As in pixels_that_cannot_fit_are_refused_before_decoding.
+    t.advance(b"\x1b]1337;MultipartFile=inline=1\x07");
+    t.advance(format!("\x1b]1337;FilePart={}\x07", "AAAA".repeat(800)).as_bytes());
+    let data = png(20, 20, &[0; 20 * 20 * 4]);
+    let decode = |t: &mut Terminal| {
+        let (_, image) = t.advance_until_image(&gr("a=t,f=100,i=1", &data));
+        let mut asked = 0;
+        let decoded = image.expect("a transmission").decode(|room| {
+            asked += 1;
+            t.make_image_room(room)
+        });
+        t.finish_image(decoded);
+        assert_eq!(asked, 1);
+        drain(t)
+    };
+    assert_eq!(
+        decode(&mut t),
+        ans("i=1;ENOSPC:Image larger than the image memory left")
+    );
+    assert_eq!(count(&t).0, 0);
+    t.advance(b"\x1b]1337;MultipartFile=inline=1\x07");
+    assert_eq!(decode(&mut t), ans("i=1;OK"));
     assert_eq!(count(&t).0, 1);
 }
 

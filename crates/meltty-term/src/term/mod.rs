@@ -46,7 +46,7 @@ use crate::command::CommandInfo;
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
 use crate::event::{Progress, TermEvent, WorkingDirectory};
-use crate::graphics::{DecodedImage, Done, Graphics, ImageDecode, Screen};
+use crate::graphics::{DecodedImage, Done, Graphics, ImageDecode, ImageRoom, Screen};
 use crate::grid::{Grid, GridCursor, Scroll};
 use crate::hyperlink::HyperlinkTable;
 use crate::modes::{ColorScheme, TermModes};
@@ -427,9 +427,7 @@ impl Terminal {
                 debug_assert_eq!(consumed, bytes.len());
                 return;
             };
-            let graphics = &mut self.graphics;
-            let decoded =
-                image.decode_with(&mut |room| graphics.make_room(room.bytes, room.held, room.keep));
+            let decoded = image.decode(|room| self.make_image_room(room));
             self.finish_image(decoded);
             bytes = &bytes[consumed..];
         }
@@ -441,7 +439,8 @@ impl Terminal {
     /// if no image file ended) and the image file.
     ///
     /// Decode the image with [`ImageDecode::decode`], which can take tens
-    /// of milliseconds, without holding a lock on the terminal, give the
+    /// of milliseconds, without holding a lock on the terminal (taking it
+    /// only for [`make_image_room`](Terminal::make_image_room)), give the
     /// result to [`finish_image`](Terminal::finish_image), then pass the
     /// rest of the bytes again. Changes made to the terminal in between
     /// (a resize) apply before the image, as if they had happened just
@@ -453,6 +452,13 @@ impl Terminal {
         self.parser = parser;
         self.check_selection();
         (consumed, self.pending_image.take())
+    }
+
+    /// Make room in the image memory quota for pixels an [`ImageDecode`]
+    /// is about to decode, evicting images if needed. `false`, evicting
+    /// nothing, if they do not fit even without any image.
+    pub fn make_image_room(&mut self, room: ImageRoom) -> bool {
+        self.graphics.make_room(room.bytes, room.held, room.keep)
     }
 
     /// Show (or store, or answer for) an image file that
