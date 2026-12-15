@@ -16,13 +16,15 @@
 //! - [`pointer_icon`]: a text cursor over panes, an arrow over panes whose
 //!   program takes the mouse, the shape a program asked for (OSC 22), a
 //!   resize cursor over dividers.
+//! - [`resize_edge`]: the edge or corner an undecorated window is resized
+//!   from where the window manager gives it none (Linux).
 // TODO(term): drag-selecting text (and copy on select, double/triple
 // click) once the terminal has a selection API.
 
 use meltty_input::{MouseButton, MouseModes, MouseProtocol, uses_alternate_scroll};
 use meltty_mux::{Axis, Layout, Point, Rect, Size};
 use meltty_term::PointerShape;
-use winit::window::CursorIcon;
+use winit::window::{CursorIcon, ResizeDirection};
 
 use crate::pane::PaneId;
 
@@ -195,6 +197,58 @@ pub fn drag_icon(axis: Axis) -> CursorIcon {
     pointer_icon(Hit::Divider(axis), false, None)
 }
 
+/// The edge or corner of a `width` × `height` window that `point` is on:
+/// within `border` pixels of an edge, and within twice that of a corner
+/// (easier to hit). `None` inside.
+pub fn resize_edge(width: u32, height: u32, point: Point, border: i32) -> Option<ResizeDirection> {
+    let (w, h) = (i64::from(width), i64::from(height));
+    let (x, y, border) = (
+        i64::from(point.x),
+        i64::from(point.y),
+        i64::from(border.max(1)),
+    );
+    if x < 0 || y < 0 || x >= w || y >= h {
+        return None;
+    }
+    let low = |v: i64, d: i64| v < d;
+    let high = |v: i64, len: i64, d: i64| v >= len - d;
+    let on_x = low(x, border) || high(x, w, border);
+    let on_y = low(y, border) || high(y, h, border);
+    if !on_x && !on_y {
+        return None;
+    }
+    // Along an edge, the last `2 × border` pixels belong to the corner.
+    let corner = 2 * border;
+    let west = low(x, border) || (on_y && low(x, corner));
+    let east = !west && (high(x, w, border) || (on_y && high(x, w, corner)));
+    let north = low(y, border) || (on_x && low(y, corner));
+    let south = !north && (high(y, h, border) || (on_x && high(y, h, corner)));
+    Some(match (north, south, west, east) {
+        (true, _, true, _) => ResizeDirection::NorthWest,
+        (true, _, _, true) => ResizeDirection::NorthEast,
+        (_, true, true, _) => ResizeDirection::SouthWest,
+        (_, true, _, true) => ResizeDirection::SouthEast,
+        (true, ..) => ResizeDirection::North,
+        (_, true, ..) => ResizeDirection::South,
+        (_, _, true, _) => ResizeDirection::West,
+        _ => ResizeDirection::East,
+    })
+}
+
+/// The pointer over an edge or corner the window is resized from.
+pub fn resize_icon(direction: ResizeDirection) -> CursorIcon {
+    match direction {
+        ResizeDirection::North => CursorIcon::NResize,
+        ResizeDirection::South => CursorIcon::SResize,
+        ResizeDirection::West => CursorIcon::WResize,
+        ResizeDirection::East => CursorIcon::EResize,
+        ResizeDirection::NorthWest => CursorIcon::NwResize,
+        ResizeDirection::NorthEast => CursorIcon::NeResize,
+        ResizeDirection::SouthWest => CursorIcon::SwResize,
+        ResizeDirection::SouthEast => CursorIcon::SeResize,
+    }
+}
+
 /// The system pointer for a shape a program asked for: both are named
 /// after the CSS `cursor` values.
 pub fn program_icon(shape: PointerShape) -> CursorIcon {
@@ -246,6 +300,32 @@ impl Buttons {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resize_edges_and_corners() {
+        use ResizeDirection::*;
+        let at = |x, y| resize_edge(200, 100, Point::new(x, y), 5);
+        assert_eq!(at(100, 50), None);
+        assert_eq!(at(5, 5), None);
+        assert_eq!(at(0, 50), Some(West));
+        assert_eq!(at(4, 50), Some(West));
+        assert_eq!(at(199, 50), Some(East));
+        assert_eq!(at(195, 50), Some(East));
+        assert_eq!(at(100, 0), Some(North));
+        assert_eq!(at(100, 99), Some(South));
+        assert_eq!(at(0, 0), Some(NorthWest));
+        assert_eq!(at(199, 99), Some(SouthEast));
+        // Corners reach twice the border along each edge.
+        assert_eq!(at(9, 0), Some(NorthWest));
+        assert_eq!(at(10, 0), Some(North));
+        assert_eq!(at(199, 9), Some(NorthEast));
+        assert_eq!(at(0, 90), Some(SouthWest));
+        // Outside the window, or a window narrower than two borders.
+        assert_eq!(at(-1, 50), None);
+        assert_eq!(at(200, 50), None);
+        assert_eq!(resize_edge(6, 6, Point::new(3, 3), 5), Some(NorthWest));
+        assert_eq!(resize_edge(0, 0, Point::new(0, 0), 5), None);
+    }
     use meltty_mux::{Direction, LayoutParams, Tab};
 
     const CELL: Size = Size::new(10, 20);

@@ -37,6 +37,9 @@ pub fn window_attributes(attributes: WindowAttributes, config: &Config) -> Windo
     }
 }
 
+/// Undecorated windows keep their resize edges.
+pub const UNDECORATED_EDGE_RESIZE: bool = false;
+
 /// Height of the title bar a transparent one leaves over the content, in
 /// logical points: the panes start below it, out of the window buttons'
 /// way. Zero for other decorations.

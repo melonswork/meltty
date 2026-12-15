@@ -202,7 +202,8 @@ integration tests can drive the painter and panes directly):
   zoom are per window), keyboard/IME state, cursor blink and redraw
   scheduling. `panes.rs` starts and closes panes and reports focus
   changes, `pointer.rs` the mouse (wheel, reports, click focus, divider
-  drags, pointer shape), `select.rs` mouse selection, copying and
+  drags, pointer shape, resizing undecorated windows from their edges on
+  Linux), `select.rs` mouse selection, copying and
   autoscroll, `links.rs` hovering and opening links, `reconfigure.rs`
   applies a reloaded config, `tab_bar.rs` decides where the tab bar goes,
   keeps tab titles fresh and handles clicks and drags on it,

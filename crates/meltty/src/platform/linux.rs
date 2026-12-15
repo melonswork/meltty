@@ -24,6 +24,10 @@ pub fn window_attributes(attributes: WindowAttributes, _config: &Config) -> Wind
     WindowAttributesExtX11::with_name(attributes, APP_ID, APP_ID)
 }
 
+/// Undecorated windows get no resize edges from the window manager (the
+/// frame that has them is gone), so meltty starts resizes from its own.
+pub const UNDECORATED_EDGE_RESIZE: bool = true;
+
 /// Linux title bars are never over the content.
 pub fn titlebar_inset(_config: &Config) -> f32 {
     0.0
