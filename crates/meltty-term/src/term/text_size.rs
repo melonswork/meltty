@@ -18,6 +18,11 @@
 //! the character on its first row. Like kitty, an unknown key or a
 //! malformed value makes the whole command ignored, out-of-range values
 //! are clamped, and text longer than 4096 bytes is refused.
+//!
+//! Drawing part of a character (keys `x`, `y`, `c`, `r`, added in
+//! version 1.0 of the protocol) is not supported: such commands are
+//! ignored, so the protocol's detection of that feature (the cursor does
+//! not move) reports it as missing.
 
 use std::sync::Arc;
 
