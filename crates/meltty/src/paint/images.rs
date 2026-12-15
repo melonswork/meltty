@@ -132,18 +132,19 @@ pub fn paint_images(
         let Some(pixels) = images.pixels.get(&draw.image) else {
             continue;
         };
-        if images.uploaded.insert(draw.image, pixels.version) != Some(pixels.version) {
-            // New pixels: replace what the GPU has.
-            renderer.remove_image(draw.image);
-        }
-        let upload = renderer.image(draw.image, || {
-            Some(ImageData {
-                width: pixels.width,
-                height: pixels.height,
-                pixels: &pixels.rgba,
-                premultiplied: false,
-            })
-        });
+        let data = ImageData {
+            width: pixels.width,
+            height: pixels.height,
+            pixels: &pixels.rgba,
+            premultiplied: false,
+        };
+        let upload = if images.uploaded.insert(draw.image, pixels.version) == Some(pixels.version) {
+            renderer.image(draw.image, || Some(data))
+        } else {
+            // New pixels (the next frame of an animation, an edit):
+            // replace what the GPU has, in the same texture if it fits.
+            renderer.update_image(draw.image, &data)
+        };
         if upload.is_none() {
             continue;
         }

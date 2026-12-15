@@ -319,6 +319,54 @@ fn loader_runs_once_and_invalid_data_is_rejected() {
 }
 
 #[test]
+fn updating_an_image_writes_its_texture_again() {
+    let Some(mut gpu) = gpu() else { return };
+    upload(&mut gpu, 1, 2, 2, &solid(2, 2, RED));
+    let draw = |gpu: &mut Renderer| {
+        let mut s = scene(Color::BLACK);
+        s.layer(None)
+            .image(ImageQuad::new(1, Rect::new(0.0, 0.0, 2.0, 2.0)));
+        render(gpu, 2, 2, &s)
+    };
+    assert_pixel(&draw(&mut gpu), 1, 1, RED, 0);
+    // The next frame of an animation: same size, new pixels.
+    let green = solid(2, 2, GREEN);
+    let data = ImageData {
+        width: 2,
+        height: 2,
+        pixels: &green,
+        premultiplied: true,
+    };
+    let info = gpu.update_image(1, &data);
+    assert_eq!(info.map(|i| (i.width, i.height, i.bytes)), Some((2, 2, 16)));
+    assert_eq!((gpu.image_count(), gpu.image_memory()), (1, 16));
+    assert_pixel(&draw(&mut gpu), 1, 1, GREEN, 0);
+    // Another size: a new texture.
+    let blue = solid(4, 4, BLUE);
+    let data = ImageData {
+        width: 4,
+        height: 4,
+        pixels: &blue,
+        premultiplied: true,
+    };
+    let info = gpu.update_image(1, &data);
+    assert_eq!(info.map(|i| (i.width, i.height)), Some((4, 4)));
+    assert_eq!((gpu.image_count(), gpu.image_memory()), (1, 64));
+    assert_pixel(&draw(&mut gpu), 1, 1, BLUE, 0);
+    // Invalid pixels drop the image.
+    let data = ImageData {
+        width: 8,
+        height: 8,
+        pixels: &blue,
+        premultiplied: true,
+    };
+    assert_eq!(gpu.update_image(1, &data), None);
+    assert!(!gpu.has_image(1));
+    assert_eq!(gpu.image_memory(), 0);
+    assert_eq!(gpu.error_count(), 0);
+}
+
+#[test]
 fn least_recently_used_images_are_evicted_beyond_the_budget() {
     // Each 4×4 image takes 64 bytes; the budget fits three.
     let mut options = RendererOptions::default();
