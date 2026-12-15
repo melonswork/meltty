@@ -302,6 +302,27 @@ fn unsupported_dynamic_colours_are_ignored() {
 }
 
 #[test]
+fn colour_oscs_accept_x11_names() {
+    let (t, events) = feed(
+        20,
+        4,
+        b"\x1b]4;1;red;2;SteelBlue4\x07\x1b]10;white\x07\x1b]11;black\x07\x1b]12;dark orange\x07",
+    );
+    let p = t.palette();
+    assert_eq!(p.color(1), Rgb::new(255, 0, 0));
+    assert_eq!(p.color(2), Rgb::new(54, 100, 139));
+    assert_eq!(p.foreground, Rgb::new(255, 255, 255));
+    assert_eq!(p.background, Rgb::new(0, 0, 0));
+    assert_eq!(p.cursor, Some(Rgb::new(255, 140, 0)));
+    assert_eq!(events, [TermEvent::ColorsChanged]);
+    assert_eq!(
+        reply_to(b"\x1b]11;gray\x07\x1b]11;?\x07"),
+        "\x1b]11;rgb:bebe/bebe/bebe\x07",
+        "X11's gray, not CSS's"
+    );
+}
+
+#[test]
 fn osc_11_bad_spec_is_ignored() {
     let (t, events) = feed(20, 4, b"\x1b]11;notacolour\x07\x1b]11;\x07");
     assert!(events.is_empty());

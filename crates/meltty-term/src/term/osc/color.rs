@@ -3,10 +3,10 @@
 //! (11), cursor (12), selection background (17) and foreground (19). The
 //! pointer and Tektronix colours (13–16, 18) are not supported.
 //!
-//! Colours are X11 specifications ([`Rgb::from_x11_spec`]); `?` queries
-//! the current value, answered as `rgb:rrrr/gggg/bbbb`. Every change
-//! damages the whole screen (cells refer to palette entries) and queues
-//! one [`TermEvent::ColorsChanged`].
+//! Colours are X11 specifications, names included
+//! ([`Rgb::from_x11_spec`]); `?` queries the current value, answered as
+//! `rgb:rrrr/gggg/bbbb`. Every change damages the whole screen (cells
+//! refer to palette entries) and queues one [`TermEvent::ColorsChanged`].
 
 use super::parse_decimal;
 use crate::color::Rgb;
