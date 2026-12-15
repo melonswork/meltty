@@ -1387,6 +1387,17 @@ fn osc_1337_set_mark() {
 }
 
 #[test]
+fn set_mark_marks_the_cursor_row() {
+    let mut t = term(10, 4, b"a\r\nb\r\nc");
+    t.set_mark();
+    let flags: Vec<_> = t.grid().screen().map(|(_, r)| r.flags()).collect();
+    assert_eq!(
+        flags[..3],
+        [RowFlags::empty(), RowFlags::empty(), RowFlags::MARK]
+    );
+}
+
+#[test]
 fn osc_1337_focus_and_attention() {
     assert_eq!(
         events_of(b"\x1b]1337;StealFocus\x07"),
