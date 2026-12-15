@@ -55,7 +55,7 @@ impl TermWindow {
     /// Open the command palette (`command_palette`), or close it. It
     /// replaces the paste history and the password manager; the search
     /// bar stays.
-    pub fn command_palette(&mut self, shared: &Shared) {
+    pub fn command_palette(&mut self, shared: &mut Shared) {
         if self.overlays.palette.is_some() {
             self.close_palette();
             return;

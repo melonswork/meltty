@@ -281,8 +281,10 @@ integration tests can drive the painter and panes directly):
 - `command_palette/`: the command palette's pure state (`mod.rs`: the
   entries, filtering and ranking, keys, the mouse, what to draw), its
   fuzzy matcher (`fuzzy.rs`: subsequence scoring by dynamic programming
-  in reused buffers, word starts and runs preferred) and its geometry
-  (`layout.rs`).
+  in reused buffers, word starts and runs preferred), its geometry
+  (`layout.rs`) and the commands run last (`recent.rs`: kept in
+  `command-history.json` in the state directory through `state_file.rs`,
+  `MELTTY_COMMAND_HISTORY_FILE`, read back as untrusted input).
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the

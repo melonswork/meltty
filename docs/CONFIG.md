@@ -822,6 +822,16 @@ selection on macOS).
 | `enter`, a click | run the chosen command in the pane that had the focus, as its keys would |
 | `escape`, `ctrl+c`, `ctrl+g`, the palette's key again, a click outside | close |
 
+The last 20 commands run from the palette are remembered across
+restarts, by action name only (never the query or a tab's title), in
+`command-history.json` next to the session file
+(`~/Library/Application Support/meltty` on macOS,
+`$XDG_STATE_HOME/meltty` or `~/.local/state/meltty` on Linux), readable
+by the user only. Each meltty process adds to what the others saved.
+The environment variable `MELTTY_COMMAND_HISTORY_FILE` names another
+file; scripted runs (`MELTTY_DEBUG_ACTIONS`) keep the list in memory
+unless it is set.
+
 The wheel scrolls the list. Other key combos close the palette and work
 as usual (`paste` pastes into the query, and text a binding would send
 to the program is dropped): nothing typed in the palette reaches a
