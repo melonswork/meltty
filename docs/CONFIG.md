@@ -444,6 +444,7 @@ send what shells and readline-style line editors understand.
 | `cmd+0` | `reset_font_size` | |
 | `cmd+shift+up` | `jump_to_previous_prompt` | |
 | `cmd+shift+down` | `jump_to_next_prompt` | |
+| `cmd+shift+a` | `select_last_command_output` | Copies it (iTerm2) |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+,` | `open_config_file` | |
@@ -495,7 +496,7 @@ send what shells and readline-style line editors understand.
 | `scroll_to_bottom` | Scroll to the bottom (live output) |
 | `jump_to_previous_prompt` | Scroll to the previous shell prompt (OSC 133 marks) |
 | `jump_to_next_prompt` | Scroll to the next shell prompt (OSC 133 marks) |
-| `select_last_command_output` | Select the output of the last command (OSC 133 marks) |
+| `select_last_command_output` | Copy the output of the last command to the clipboard (OSC 133 marks) |
 | `increase_font_size` | Make the font bigger in this window |
 | `decrease_font_size` | Make the font smaller in this window |
 | `reset_font_size` | Restore the configured font size in this window |

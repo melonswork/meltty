@@ -300,6 +300,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+0", ResetFontSize),
         ("cmd+shift+up", JumpToPreviousPrompt),
         ("cmd+shift+down", JumpToNextPrompt),
+        ("cmd+shift+a", SelectLastCommandOutput),
         ("cmd+alt+i", ToggleBroadcastInput),
         ("cmd+ctrl+f", ToggleFullscreen),
         ("cmd+,", OpenConfigFile),
@@ -444,6 +445,7 @@ mod tests {
             ("cmd+0", ResetFontSize),
             ("cmd+shift+up", JumpToPreviousPrompt),
             ("cmd+shift+down", JumpToNextPrompt),
+            ("cmd+shift+a", SelectLastCommandOutput),
             ("cmd+alt+i", ToggleBroadcastInput),
             ("cmd+ctrl+f", ToggleFullscreen),
             ("cmd+,", OpenConfigFile),
@@ -459,7 +461,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 29 + 49);
+        assert_eq!(t.len(), 29 + 50);
     }
 
     #[test]

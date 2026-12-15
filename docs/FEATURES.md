@@ -46,7 +46,7 @@ not done (with the reason).
 | Copy on select, paste history | [ ] |
 | cmd+click URLs and file paths | [ ] |
 | OSC 8 hyperlinks | [ ] |
-| Shell integration: prompt marks, jump between prompts, select last output, command exit status | [ ] |
+| Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [ ] |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [ ] |
 | Tab progress bars (OSC 9;4) | [ ] |

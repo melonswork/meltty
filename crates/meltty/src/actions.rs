@@ -61,6 +61,8 @@ pub enum Command {
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
     JumpToPrompt(Jump),
+    /// Copy the output of the focused pane's last command (OSC 133 marks).
+    CopyLastOutput,
     /// Drop the focused pane's scrollback.
     ClearScrollback,
     /// Soft reset (DECSTR): modes, colours and charsets, but not the text.
@@ -130,9 +132,10 @@ pub fn command(action: &Action) -> Command {
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
-        // TODO(term): search, and a selection for the last output.
+        // TODO(term): select the output once the terminal has a selection.
+        Action::SelectLastCommandOutput => C::CopyLastOutput,
+        // TODO(term): search.
         Action::Find | Action::FindNext | Action::FindPrevious => C::Unavailable("search"),
-        Action::SelectLastCommandOutput => C::Unavailable("selection"),
     }
 }
 
@@ -146,6 +149,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::Copy | Command::SelectAll => not_available_yet(action, "selection"),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
+        Command::CopyLastOutput => window.copy_last_output(shared),
         Command::ClearScrollback => window.update_focused(shared, |term| term.clear_scrollback()),
         // DECSTR: modes, colours and charsets, but not the text.
         Command::ResetTerminal => window.update_focused(shared, |term| term.advance(b"\x1b[!p")),
@@ -189,12 +193,7 @@ mod tests {
 
     #[test]
     fn only_actions_waiting_for_the_terminal_are_unavailable() {
-        let waiting = [
-            Action::Find,
-            Action::FindNext,
-            Action::FindPrevious,
-            Action::SelectLastCommandOutput,
-        ];
+        let waiting = [Action::Find, Action::FindNext, Action::FindPrevious];
         let actions = all_actions();
         assert!(actions.len() > 50, "{}", actions.len());
         for action in actions {
