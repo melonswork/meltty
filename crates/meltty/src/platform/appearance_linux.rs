@@ -3,8 +3,13 @@
 //! `color-scheme` (GNOME, KDE Plasma and the other desktops with a portal
 //! backend), read once at start and then watched for changes.
 //!
+//! `color-scheme` is 1 for dark, 2 for light and 0 for no preference.
+//! No preference is the desktop's default style, which is light: GNOME's
+//! "Default" style, and desktops that never set the key. GTK and
+//! libadwaita apps read it the same way.
+//!
 //! D-Bus calls block, so a thread of its own does the reading and the
-//! waiting. Without a session bus or a portal there is no preference and
+//! waiting. Without a session bus or a portal there is no answer at all and
 //! meltty keeps its default (dark).
 
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -85,7 +90,8 @@ async fn watch(
 }
 
 /// The appearance a `color-scheme` value asks for: 1 is dark, 2 light and
-/// 0 no preference, which is the desktop's default style (light).
+/// 0 no preference, which is the desktop's default style (light). Other
+/// values, which the portal does not define, count as light too.
 fn appearance(value: &Variant<'_>) -> Option<Appearance> {
     let mut value = value;
     for _ in 0..MAX_NESTING {
@@ -107,7 +113,9 @@ mod tests {
     fn color_scheme_values() {
         assert_eq!(appearance(&Variant::U32(1)), Some(Appearance::Dark));
         assert_eq!(appearance(&Variant::U32(2)), Some(Appearance::Light));
+        // No preference: the desktop's default style, light.
         assert_eq!(appearance(&Variant::U32(0)), Some(Appearance::Light));
+        assert_eq!(appearance(&Variant::U32(3)), Some(Appearance::Light));
         let wrapped = Variant::Variant(Box::new(Variant::U32(1)));
         assert_eq!(appearance(&wrapped), Some(Appearance::Dark));
         assert_eq!(appearance(&Variant::Bool(true)), None);

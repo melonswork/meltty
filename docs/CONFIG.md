@@ -321,12 +321,13 @@ theme = { mode = "system", light = "Solarized Light", dark = "Solarized Dark" }
 
 That is the default with meltty's own two themes. meltty switches every
 window as soon as the system's appearance changes: on macOS, and on
-Linux desktops with an XDG settings portal that has a light or dark
-preference (`color-scheme`: GNOME, KDE Plasma and others); without one
-it uses the dark theme. `mode = "light"` or `"dark"` pins one of the
-two. Programs that ask for the terminal's colour scheme
-(`CSI ? 996 n`) or follow it (mode 2031) are told whether the background
-in effect is light or dark.
+Linux desktops with an XDG settings portal (`color-scheme`: GNOME, KDE
+Plasma and others). A portal that reports no preference (GNOME's
+"Default" style, and desktops that never set one) means light, as it
+does for GTK apps; without a portal meltty uses the dark theme.
+`mode = "light"` or `"dark"` pins one of the two. Programs that ask for
+the terminal's colour scheme (`CSI ? 996 n`) or follow it (mode 2031)
+are told whether the background in effect is light or dark.
 
 The built-in themes, by family:
 
