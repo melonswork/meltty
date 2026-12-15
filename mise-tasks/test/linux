@@ -31,8 +31,11 @@ sum=$(printf %s "$root" | cksum)
 target=meltty-linux-target-${name//[^A-Za-z0-9_.-]/-}-${sum%% *}
 
 echo "test:linux: building the $image image (minutes the first time)" >&2
-docker build --quiet --tag "$image" \
-  --file "$root/packaging/linux/Dockerfile.test" "$root/packaging/linux" >/dev/null
+# Run what this checkout's Dockerfile built, by its id: another checkout
+# may tag its own image meanwhile.
+id=$(docker build --quiet --tag "$image" \
+  --file "$root/packaging/linux/Dockerfile.test" "$root/packaging/linux")
+id=${id##*$'\n'}
 
 if [[ $# -eq 0 ]]; then
   set -- cargo test --workspace
@@ -50,4 +53,4 @@ exec docker run --rm --init ${tty[@]+"${tty[@]}"} --ulimit core=0 \
   --mount type=volume,src=meltty-linux-cargo-registry,dst=/usr/local/cargo/registry \
   --mount type=volume,src=meltty-linux-cargo-git,dst=/usr/local/cargo/git \
   --env RUST_BACKTRACE=1 \
-  "$image" "$@"
+  "$id" "$@"
