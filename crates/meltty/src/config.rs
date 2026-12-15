@@ -151,6 +151,7 @@ pub fn term_config(config: &Config) -> TermConfig {
         },
         image_memory_limit: (config.terminal.image_memory_limit_mb as usize) << 20,
         word_separators: config.mouse.word_separators.clone(),
+        osc52_copy: config.terminal.osc52.allows_copy(),
         ..TermConfig::default()
     }
 }
@@ -240,6 +241,10 @@ mod tests {
         );
         assert_eq!(tc.palette.selection_foreground, None);
         assert_eq!(tc.word_separators, config.mouse.word_separators);
+        assert!(tc.osc52_copy, "programs may copy by default");
+        let mut config = Config::default();
+        config.terminal.osc52 = meltty_config::schema::Osc52::None;
+        assert!(!term_config(&config).osc52_copy);
     }
 
     #[test]

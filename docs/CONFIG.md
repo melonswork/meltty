@@ -261,7 +261,7 @@ the values a reset returns to.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `style` | `"block"`, `"bar"`, `"underline"` | `"block"` | Cursor shape. |
-| `blink` | bool | `false` | Blink. |
+| `blink` | bool | `false` | Blink. Resetting mode 12 (`CSI ? 12 l`, part of the terminfo `cnorm` that vim and curses programs send) stops only a blink that setting mode 12 started, never this one or one chosen with DECSCUSR. |
 | `blink_interval_ms` | integer, 100–5000 | `500` | Blink half-period: how long the cursor stays on, then off. |
 | `unfocused` | `"hollow"`, `"unchanged"`, `"hidden"` | `"hollow"` | The cursor in a pane or window without focus: an outlined block, the same shape (never blinking), or not drawn. |
 
@@ -278,7 +278,7 @@ the values a reset returns to.
 | `working_directory` | string | unset | Directory the first shell of a window starts in. Unset: the home directory. A leading `~` is expanded. |
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
-| `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard (up to 8 MiB) but not read it, `copy-paste` also lets them read it after you allow it (a question in the pane, the first time each pane asks; the answer holds for that pane), `none` ignores OSC 52. Reads that are not allowed get an empty clipboard. |
+| `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard (up to 8 MiB) but not read it, `copy-paste` also lets them read it after you allow it (a question in the pane, the first time each pane asks; the answer holds for that pane), `none` ignores OSC 52. Reads that are not allowed get an empty clipboard. Unless `none`, meltty advertises OSC 52 (attribute 52 in its device attributes reply, `Ms` through XTGETTCAP), so programs know they can copy. |
 | `confirm_paste` | bool | `true` | Ask before pasting text into a program that did not turn on bracketed paste when the text has a line break (a shell would run it) or control characters such as Esc or Ctrl-C (they would act as keys): a bar over the bottom of the pane says which; Enter or `y` pastes, Escape or `n` drops the paste. With bracketed paste (zsh, fish, bash 5.1 and later, most editors) control characters are removed and nothing is asked. |
 | `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound (on Linux with `canberra-gtk-play` when it is installed), or nothing. Unless `none`, a bell in a window without focus also asks for attention (the Dock icon bounces once, or the taskbar entry flashes). |
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux. At most 5 per pane in 10 seconds. |

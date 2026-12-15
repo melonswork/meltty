@@ -235,7 +235,16 @@ pub struct Terminal {
     kitty_primary: KittyFlagStack,
     kitty_alt: KittyFlagStack,
     mouse: MouseModes,
+    /// Cursor shape and blinking: the configured style, or the one the
+    /// application chose with DECSCUSR.
     cursor_style: CursorStyle,
+    /// Mode 12 (AT&T 610 blinking cursor): the cursor also blinks while
+    /// it is set. It is ORed with `cursor_style` (xterm with
+    /// `cursorBlinkXOR: false`), so resetting it never stops a blink the
+    /// config or DECSCUSR asked for: terminfo's `cnorm` (`CSI ? 12 l
+    /// CSI ? 25 h`, sent by vim and curses programs) keeps a configured
+    /// blink.
+    cursor_blink_mode: bool,
     /// Scroll region, inclusive screen rows.
     scroll_top: usize,
     scroll_bottom: usize,
@@ -315,6 +324,7 @@ impl Terminal {
             kitty_alt: KittyFlagStack::default(),
             mouse: MouseModes::default(),
             cursor_style: config.cursor_style,
+            cursor_blink_mode: false,
             scroll_top: 0,
             scroll_bottom: rows - 1,
             margin_left: 0,
@@ -378,6 +388,7 @@ impl Terminal {
             ..MouseModes::default()
         };
         self.cursor_style = self.config.cursor_style;
+        self.cursor_blink_mode = false;
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
         self.margin_left = 0;
@@ -426,7 +437,7 @@ impl Terminal {
         self.begin_update();
         let was_alt = self.alt_active;
         let mouse = self.mouse;
-        let style = self.cursor_style;
+        let style = self.shown_cursor_style();
         let pointer = self.pointer_shape();
         let colors_changed = self.palette != self.config.palette;
         self.reset_state();
@@ -441,9 +452,7 @@ impl Terminal {
         if mouse != self.mouse {
             self.push_event(TermEvent::MouseModesChanged(self.mouse));
         }
-        if style != self.cursor_style {
-            self.push_event(TermEvent::CursorStyleChanged(self.cursor_style));
-        }
+        self.cursor_style_maybe_changed(style);
     }
 
     /// Resize the terminal (and tell it the cell size in pixels, used for
@@ -634,11 +643,11 @@ impl Terminal {
     /// entirely in them is cleared.
     pub fn set_config(&mut self, config: TermConfig) {
         self.begin_update();
-        if self.cursor_style == self.config.cursor_style && self.cursor_style != config.cursor_style
-        {
+        let style = self.shown_cursor_style();
+        if self.cursor_style == self.config.cursor_style {
             self.cursor_style = config.cursor_style;
-            self.push_event(TermEvent::CursorStyleChanged(self.cursor_style));
         }
+        self.cursor_style_maybe_changed(style);
         self.primary.set_max_history(config.scrollback_lines);
         self.graphics.set_limit(config.image_memory_limit);
         self.prune_images();
@@ -693,7 +702,25 @@ impl Terminal {
             row: self.cursor.y,
             pending_wrap: self.cursor.pending_wrap,
             visible: self.modes.contains(TermModes::SHOW_CURSOR),
-            style: self.cursor_style,
+            style: self.shown_cursor_style(),
+        }
+    }
+
+    /// The cursor style shown: `cursor_style`, blinking while mode 12 is
+    /// set.
+    fn shown_cursor_style(&self) -> CursorStyle {
+        CursorStyle {
+            blinking: self.cursor_style.blinking || self.cursor_blink_mode,
+            ..self.cursor_style
+        }
+    }
+
+    /// Queue [`TermEvent::CursorStyleChanged`] if the shown cursor style
+    /// is no longer `old`.
+    fn cursor_style_maybe_changed(&mut self, old: CursorStyle) {
+        let style = self.shown_cursor_style();
+        if style != old {
+            self.push_event(TermEvent::CursorStyleChanged(style));
         }
     }
 

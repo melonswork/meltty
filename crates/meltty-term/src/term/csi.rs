@@ -10,7 +10,6 @@ use super::{Terminal, grid_mut};
 use crate::cell::Cell;
 use crate::charset::Charsets;
 use crate::cursor::{CursorShape, CursorStyle};
-use crate::event::TermEvent;
 use crate::modes::TermModes;
 use crate::row::RowFlags;
 
@@ -120,7 +119,8 @@ impl Terminal {
     // ----- cursor style and soft reset ------------------------------------------------
 
     /// DECSCUSR (`CSI Ps SP q`): 0 restores the configured style, 1–6
-    /// select blinking/steady block, underline and bar.
+    /// select blinking/steady block, underline and bar. It decides the
+    /// blinking alone: mode 12 is reset.
     fn set_cursor_style(&mut self, params: &Params) {
         let style = |shape, blinking| CursorStyle { shape, blinking };
         let new = match params.value_or(0, 0) {
@@ -133,10 +133,10 @@ impl Terminal {
             6 => style(CursorShape::Bar, false),
             _ => return,
         };
-        if new != self.cursor_style {
-            self.cursor_style = new;
-            self.push_event(TermEvent::CursorStyleChanged(new));
-        }
+        let style = self.shown_cursor_style();
+        self.cursor_style = new;
+        self.cursor_blink_mode = false;
+        self.cursor_style_maybe_changed(style);
     }
 
     /// DECSTR (`CSI ! p`): soft reset. Restores the modes, margins, pen,

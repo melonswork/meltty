@@ -50,7 +50,8 @@ pub(crate) enum DcsKind {
 
 /// What the terminal reports through XTGETTCAP. String values are the
 /// expanded bytes (escapes resolved, parameters as in terminfo), like
-/// xterm; `None` marks a boolean capability.
+/// xterm; `None` marks a boolean capability. `Ms` (OSC 52) is only
+/// reported while programs may set the clipboard.
 const CAPABILITIES: &[(&str, Option<&str>)] = &[
     ("TN", Some("xterm-256color")),
     ("name", Some("xterm-256color")),
@@ -147,7 +148,7 @@ impl Terminal {
             b"r" => format!("{};{}r", self.scroll_top + 1, self.scroll_bottom + 1),
             b"s" => format!("{};{}s", self.margin_left + 1, self.margin_right + 1),
             b" q" => {
-                let style = self.cursor_style;
+                let style = self.shown_cursor_style();
                 let n = match style.shape {
                     CursorShape::Block => 2,
                     CursorShape::Underline => 4,
@@ -155,8 +156,10 @@ impl Terminal {
                 } - u8::from(style.blinking);
                 format!("{n} q")
             }
-            // Conformance level VT500, 7-bit controls.
-            b"\"p" => "65;1\"p".to_owned(),
+            // Conformance level VT220, as in the DA1 reply (the VT400
+            // rectangle and column operations are not implemented),
+            // 7-bit controls.
+            b"\"p" => "62;1\"p".to_owned(),
             // No character protection.
             b"\"q" => "0\"q".to_owned(),
             b"t" => format!("{}t", self.rows()),
@@ -206,6 +209,7 @@ impl Terminal {
 
     /// Answer XTGETTCAP for the hex-encoded, `;`-separated `names`.
     fn xtgettcap(&mut self, names: &[u8]) {
+        let osc52 = self.config.osc52_copy;
         let mut reply = String::new();
         for hex_name in names.split(|&b| b == b';').take(MAX_XTGETTCAP_NAMES) {
             let Ok(hex_name) = std::str::from_utf8(hex_name) else {
@@ -214,6 +218,7 @@ impl Terminal {
             let found = hex_decode(hex_name).and_then(|name| {
                 CAPABILITIES
                     .iter()
+                    .filter(|(cap, _)| osc52 || *cap != "Ms")
                     .find(|(cap, _)| cap.as_bytes() == name.as_slice())
             });
             // Echo the name in upper case hex, as received names may not be.

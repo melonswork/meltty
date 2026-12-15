@@ -5,6 +5,8 @@ use std::fmt;
 
 use crate::cell::{Cell, CellFlags};
 
+mod x11_names;
+
 /// A 24-bit RGB colour.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Rgb {
@@ -52,15 +54,18 @@ impl Rgb {
     ///   full range (`rgb:f/8/0` is `#ff8800`),
     /// - `#RGB`, `#RRGGBB`, `#RRRGGGBBB` and `#RRRRGGGGBBBB`, where the
     ///   digits are the most significant bits (`#f80` is `#f08000`),
-    /// - `rgbi:R/G/B` with floating point intensities from 0 to 1.
-    ///
-    /// Colour names are not supported.
+    /// - `rgbi:R/G/B` with floating point intensities from 0 to 1,
+    /// - a colour name from X11's `rgb.txt`, ignoring case and spaces
+    ///   (`red`, `DarkSlateGray`, `light goldenrod`, `SteelBlue4`,
+    ///   `gray50`), with X11's values (`gray` is `#bebebe`).
     pub fn from_x11_spec(spec: &str) -> Option<Rgb> {
         let spec = spec.trim();
         if let Some(hex) = spec.strip_prefix('#') {
             return parse_sharp(hex);
         }
-        let (kind, rest) = spec.split_once(':')?;
+        let Some((kind, rest)) = spec.split_once(':') else {
+            return x11_names::lookup(spec);
+        };
         let mut parts = rest.split('/');
         let (r, g, b) = (parts.next()?, parts.next()?, parts.next()?);
         if parts.next().is_some() {
@@ -412,9 +417,18 @@ mod tests {
         assert_eq!(spec("rgbi:1/0.5/0"), Some(Rgb::new(255, 128, 0)));
         assert_eq!(spec("rgbi:2/0/0"), None);
         assert_eq!(spec("rgbi:nan/0/0"), None);
-        assert_eq!(spec("red"), None);
+        assert_eq!(spec("notacolour"), None);
         assert_eq!(spec(""), None);
         assert_eq!(spec("cmyk:0/0/0"), None);
+    }
+
+    #[test]
+    fn x11_colour_names() {
+        let spec = |s: &str| Rgb::from_x11_spec(s);
+        assert_eq!(spec("red"), Some(Rgb::new(255, 0, 0)));
+        assert_eq!(spec(" Dark Slate Gray "), Some(Rgb::new(47, 79, 79)));
+        assert_eq!(spec("gray50"), Some(Rgb::new(127, 127, 127)));
+        assert_eq!(spec("red:"), None, "a name is not a colour space");
     }
 
     #[test]

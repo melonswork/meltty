@@ -3,6 +3,7 @@
 mod common;
 
 use common::*;
+use meltty_term::{CursorShape, CursorStyle, TermConfig};
 
 fn reply_to(input: &[u8]) -> String {
     let (_, events) = feed(80, 24, input);
@@ -89,10 +90,41 @@ fn decrqss_cursor_style() {
 }
 
 #[test]
+fn decrqss_cursor_style_includes_the_att610_blink() {
+    assert_eq!(decrqss("\x1b[?12h", " q"), "\x1bP1$r1 q\x1b\\");
+    assert_eq!(decrqss("\x1b[6 q\x1b[?12h", " q"), "\x1bP1$r5 q\x1b\\");
+}
+
+#[test]
+fn decrqss_cursor_style_keeps_a_configured_blink_after_cnorm() {
+    let config = TermConfig {
+        cursor_style: CursorStyle {
+            shape: CursorShape::Block,
+            blinking: true,
+        },
+        ..TermConfig::default()
+    };
+    let query = b"\x1bP$q q\x1b\\";
+    let input = [&query[..], b"\x1b[?12l\x1b[?25h", &query[..]].concat();
+    let (_, events) = feed_into(|| new_term_with(80, 24, config.clone()), &input);
+    assert_eq!(replies(&events), "\x1bP1$r1 q\x1b\\".repeat(2));
+}
+
+#[test]
 fn decrqss_misc_settings() {
-    assert_eq!(decrqss("", "\"p"), "\x1bP1$r65;1\"p\x1b\\");
+    assert_eq!(decrqss("", "\"p"), "\x1bP1$r62;1\"p\x1b\\");
     assert_eq!(decrqss("", "\"q"), "\x1bP1$r0\"q\x1b\\");
     assert_eq!(decrqss("", "t"), "\x1bP1$r24t\x1b\\");
+}
+
+#[test]
+fn decrqss_conformance_level_matches_da1() {
+    let da1 = reply_to(b"\x1b[c");
+    let level = da1
+        .strip_prefix("\x1b[?")
+        .and_then(|rest| rest.split([';', 'c']).next())
+        .expect("a DA1 reply");
+    assert_eq!(decrqss("", "\"p"), format!("\x1bP1$r{level};1\"p\x1b\\"));
 }
 
 #[test]
@@ -170,6 +202,25 @@ fn xtgettcap_underline_and_sync() {
             hex("\x1b[?2026%?%p1%{1}%-%tl%eh%;")
         )
     );
+}
+
+#[test]
+fn xtgettcap_clipboard_only_while_programs_may_copy() {
+    assert_eq!(
+        xtgettcap(&["Ms"]),
+        format!(
+            "\x1bP1+r{}={}\x1b\\",
+            hex("Ms"),
+            hex("\x1b]52;%p1%s;%p2%s\x07")
+        )
+    );
+    let config = TermConfig {
+        osc52_copy: false,
+        ..TermConfig::default()
+    };
+    let input = format!("\x1bP+q{}\x1b\\", hex("Ms"));
+    let (_, events) = feed_into(|| new_term_with(80, 24, config.clone()), input.as_bytes());
+    assert_eq!(replies(&events), format!("\x1bP0+r{}\x1b\\", hex("Ms")));
 }
 
 #[test]
