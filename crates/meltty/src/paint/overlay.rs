@@ -1,5 +1,5 @@
-//! Boxes drawn over a pane: the search bar, and copy mode's cursor and
-//! mode label.
+//! Boxes drawn over a pane: the search bar, lists to choose from (the
+//! paste history), and copy mode's cursor and mode label.
 //!
 //! The window describes what to show in the pane's
 //! [`PaneRender::overlay`](super::PaneRender::overlay); the painter draws
@@ -22,6 +22,21 @@ use crate::find::CaseMode;
 pub enum Overlay {
     /// The search bar.
     Find(FindView),
+    /// A list to choose from, in the middle of the pane.
+    List(ListView),
+}
+
+/// A list to choose from as drawn.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ListView {
+    /// Above the items.
+    pub title: String,
+    /// One line each.
+    pub items: Vec<String>,
+    /// The chosen item.
+    pub selected: usize,
+    /// Shown instead of items when there are none.
+    pub empty: String,
 }
 
 /// The search bar as drawn.
@@ -56,6 +71,12 @@ pub struct CopyCursor {
 
 /// Widest search bar, in cells (padding excluded).
 const FIND_COLS: usize = 44;
+
+/// Widest list, in cells (padding excluded).
+const LIST_COLS: usize = 64;
+
+/// Most list items shown at once.
+const LIST_ROWS: usize = 12;
 
 /// Colour of an invalid query.
 const ERROR: Rgb = Rgb {
@@ -135,6 +156,26 @@ fn cells(text: &str) -> usize {
     text.graphemes(true).map(|g| g.width().clamp(1, 2)).sum()
 }
 
+/// The first graphemes of `text` that fit in `cols` cells, with `…` at
+/// the end if it was cut.
+fn head(text: &str, cols: usize) -> std::borrow::Cow<'_, str> {
+    if cells(text) <= cols {
+        return text.into();
+    }
+    let mut out = String::new();
+    let mut width = 0;
+    for g in text.graphemes(true) {
+        let w = g.width().clamp(1, 2);
+        if width + w + 1 > cols {
+            break;
+        }
+        width += w;
+        out.push_str(g);
+    }
+    out.push('…');
+    out.into()
+}
+
 /// The last graphemes of `text` that fit in `cols` cells.
 fn tail(text: &str, cols: usize) -> &str {
     let mut width = cells(text);
@@ -162,7 +203,77 @@ pub fn paint_overlay(
     let palette = Palette::new(colors, marks);
     match overlay {
         Overlay::Find(view) => paint_find(layer, painter, view, tile, &palette, glyphs),
+        Overlay::List(view) => paint_list(layer, painter, view, tile, &palette, glyphs),
     }
+}
+
+/// A list: a box in the middle of the pane with a title and one row per
+/// item, the chosen one in the accent colour; long lists scroll to keep
+/// it in view.
+fn paint_list(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    view: &ListView,
+    tile: Rect,
+    palette: &Palette,
+    glyphs: &mut Vec<GlyphInst>,
+) -> Result<(), AtlasReset> {
+    let m = painter.metrics();
+    let (cw, ch) = (m.cell_width.max(1) as f32, m.cell_height.max(1) as f32);
+    let pad = (ch / 2.0).round();
+    let fit_cols = ((tile.width - 4.0 * pad) / cw).floor().max(0.0) as usize;
+    let fit_rows = ((tile.height - 4.0 * pad) / ch).floor().max(0.0) as usize;
+    let cols = fit_cols.min(LIST_COLS);
+    // The title, a gap, then the items (or the empty text).
+    let rows = fit_rows.saturating_sub(2).min(LIST_ROWS);
+    if cols < 8 || rows == 0 {
+        return Ok(());
+    }
+    let shown = view.items.len().clamp(1, rows);
+    let width = cols as f32 * cw + 2.0 * pad;
+    let height = (shown + 2) as f32 * ch + 2.0 * pad;
+    let x = (tile.x + (tile.width - width) / 2.0).round();
+    let y = (tile.y + (tile.height - height) / 2.0).round();
+    let thickness = m.box_thickness.max(1) as f32;
+    layer.background_quad(
+        Quad::new(Rect::new(x, y, width, height), rgb(palette.fill))
+            .with_border(thickness, rgb(palette.border))
+            .with_corner_radius(pad / 2.0),
+    );
+    let (tx, ty) = (x + pad, y + pad);
+    let mut row_text = |layer: &mut Layer<'_>, row: usize, text: &str, color: Rgb| {
+        glyphs.clear();
+        let mut line = TextLine {
+            painter: &mut *painter,
+            glyphs: &mut *glyphs,
+        };
+        line.text(&head(text, cols), 0, color)?;
+        let top = ty + row as f32 * ch;
+        for g in glyphs.iter() {
+            layer.glyph(tx + g.x, top + g.y, g.glyph, g.color);
+        }
+        Ok(())
+    };
+    row_text(layer, 0, &view.title, palette.dim)?;
+    if view.items.is_empty() {
+        return row_text(layer, 2, &view.empty, palette.dim);
+    }
+    let selected = view.selected.min(view.items.len() - 1);
+    let first = (selected + 1).saturating_sub(shown);
+    for (i, item) in view.items.iter().enumerate().skip(first).take(shown) {
+        let row = i - first + 2;
+        let color = if i == selected {
+            let band = Rect::new(x + pad / 2.0, ty + row as f32 * ch, width - pad, ch);
+            layer.background_quad(
+                Quad::new(band, rgb(palette.accent)).with_corner_radius(pad / 4.0),
+            );
+            palette.accent_text
+        } else {
+            palette.text
+        };
+        row_text(layer, row, item, color)?;
+    }
+    Ok(())
 }
 
 /// The search bar: a box at the top right of the pane with the query,
@@ -322,6 +433,13 @@ pub fn paint_copy_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heads_end_in_an_ellipsis_when_cut() {
+        assert_eq!(head("short", 10), "short");
+        assert_eq!(head("a longer text", 6), "a lon…");
+        assert_eq!(head("日本語の文", 6), "日本…");
+    }
 
     #[test]
     fn long_text_shows_its_end() {

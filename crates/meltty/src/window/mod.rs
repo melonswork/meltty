@@ -42,6 +42,7 @@ use crate::snapshot_mode::write_scene_png;
 
 mod copy;
 mod find;
+mod history;
 mod links;
 mod overlays;
 mod panes;
@@ -757,6 +758,7 @@ impl TermWindow {
     /// the program asked for it).
     pub fn paste(&mut self, shared: &mut Shared, selection: Selection) {
         if let Some(text) = shared.clipboard.text(selection) {
+            shared.clipboard.record_paste(&text);
             self.paste_text(&text);
         }
     }

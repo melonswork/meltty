@@ -43,7 +43,7 @@ not done (with the reason).
 | Find with regex, highlights, next/previous | [x] |
 | Copy mode (keyboard selection) | [x] |
 | Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
-| Copy on select, paste history | [ ] |
+| Copy on select, paste history | [x] |
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [ ] |

@@ -65,6 +65,8 @@ pub enum Command {
     FindNext(SearchDirection),
     /// Enter or leave copy mode.
     CopyMode,
+    /// Show or close the paste history.
+    PasteHistory,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
@@ -143,6 +145,7 @@ pub fn command(action: &Action) -> Command {
         Action::FindNext => C::FindNext(SearchDirection::Backward),
         Action::FindPrevious => C::FindNext(SearchDirection::Forward),
         Action::CopyMode => C::CopyMode,
+        Action::PasteHistory => C::PasteHistory,
     }
 }
 
@@ -160,6 +163,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::Find => window.find(),
         Command::FindNext(direction) => window.find_next(direction),
         Command::CopyMode => window.copy_mode(),
+        Command::PasteHistory => window.paste_history(shared),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
         Command::ClearScrollback => window.update_focused(shared, |term| term.clear_above_cursor()),
@@ -252,6 +256,7 @@ mod tests {
             (Action::SelectAll, Command::SelectAll),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),
+            (Action::PasteHistory, Command::PasteHistory),
             (
                 Action::FindNext,
                 Command::FindNext(SearchDirection::Backward),

@@ -1,6 +1,6 @@
 //! Pixel tests of what the painter draws over the text: the selection,
 //! search matches and hovered links (and the overlays drawn with them:
-//! the search bar, copy mode's cursor).
+//! the search bar, the paste history list, copy mode's cursor).
 //! Tests skip (pass with a note) on machines without a GPU.
 
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use meltty_app::config;
 use meltty_app::paint::PaneRender;
 use meltty_app::paint::fonts::Fonts;
 use meltty_app::paint::highlight::{LinkMarks, SearchMarks};
-use meltty_app::paint::overlay::{CopyCursor, FindView, Overlay};
+use meltty_app::paint::overlay::{CopyCursor, FindView, ListView, Overlay};
 use meltty_app::snapshot_mode::{feed, render_terminal};
 use meltty_config::{Config, LoadedConfig, Platform};
 use meltty_render::{RenderError, Renderer, RendererOptions, RgbaImage};
@@ -250,4 +250,47 @@ fn copy_mode_outlines_its_cursor_and_shows_its_mode() {
         .filter(|&(x, y)| distance(shot.px(x, y), accent) < 30)
         .count();
     assert!(label > 100, "{label}");
+}
+
+#[test]
+fn the_paste_history_is_listed_in_the_middle_with_the_choice_lit() {
+    let view = ListView {
+        title: "Paste history".into(),
+        items: vec![
+            "echo one".into(),
+            "ls -la↵cd /tmp".into(),
+            "git status".into(),
+        ],
+        selected: 1,
+        empty: String::new(),
+    };
+    let Some(shot) = Shot::new(b"\x1b[?25l", 40, 12, |_, render| {
+        render.overlay = Some(Overlay::List(view));
+    }) else {
+        return;
+    };
+    let accent = shot.rgb(shot.config.colors.search.current_background);
+    let (w, h) = (shot.image.width, shot.image.height);
+    // The chosen row is a band in the accent colour across the middle.
+    let lit: Vec<(u32, u32)> = (0..w)
+        .flat_map(|x| (0..h).map(move |y| (x, y)))
+        .filter(|&(x, y)| distance(shot.px(x, y), accent) < 30)
+        .collect();
+    assert!(lit.len() > 1000, "{}", lit.len());
+    let (min_x, max_x) = lit
+        .iter()
+        .fold((w, 0), |(a, b), &(x, _)| (a.min(x), b.max(x)));
+    let (min_y, max_y) = lit
+        .iter()
+        .fold((h, 0), |(a, b), &(_, y)| (a.min(y), b.max(y)));
+    assert!(
+        min_x > 0 && max_x < w - 1,
+        "inside the box: {min_x}..{max_x}"
+    );
+    assert!((min_x + max_x) / 2 > w / 2 - 10 && (min_x + max_x) / 2 < w / 2 + 10);
+    assert!(max_y - min_y <= shot.cell.1, "one row: {min_y}..{max_y}");
+    assert!(
+        min_y > h / 3 && max_y < 2 * h / 3,
+        "{min_y}..{max_y} of {h}"
+    );
 }

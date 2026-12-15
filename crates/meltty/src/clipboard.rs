@@ -1,21 +1,25 @@
-//! The system clipboard (and the primary selection on Linux).
+//! The system clipboard (and the primary selection on Linux), and the
+//! paste history of what went through it.
 //!
 //! The clipboard is opened lazily on first use and reopened after an
 //! error, so a missing clipboard service (a bare X server, a headless
 //! session) only disables copy and paste.
 
+use crate::paste_history::PasteHistory;
 use crate::platform;
 
 /// The system clipboard.
 #[derive(Default)]
 pub struct Clipboard {
     inner: Option<arboard::Clipboard>,
+    history: PasteHistory,
 }
 
 impl std::fmt::Debug for Clipboard {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Clipboard")
             .field("open", &self.inner.is_some())
+            .field("history", &self.history.len())
             .finish()
     }
 }
@@ -58,8 +62,13 @@ impl Clipboard {
         text.ok().filter(|t| !t.is_empty())
     }
 
-    /// Put `text` in `selection`.
+    /// Put `text` in `selection`. Copies to the clipboard (not to the
+    /// primary selection, which every selection sets on Linux) go in the
+    /// paste history.
     pub fn set_text(&mut self, selection: Selection, text: &str) {
+        if selection == Selection::Clipboard {
+            self.history.record(text);
+        }
         let Some(clipboard) = self.open() else {
             return;
         };
@@ -72,5 +81,15 @@ impl Clipboard {
             }
             Selection::Primary => platform::set_primary_selection(clipboard, text),
         }
+    }
+
+    /// Recently copied and pasted texts.
+    pub fn history(&self) -> &PasteHistory {
+        &self.history
+    }
+
+    /// Remember pasted `text` in the paste history.
+    pub fn record_paste(&mut self, text: &str) {
+        self.history.record(text);
     }
 }

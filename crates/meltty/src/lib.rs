@@ -17,6 +17,7 @@ pub mod layout;
 pub mod links;
 pub mod paint;
 pub mod pane;
+pub mod paste_history;
 pub mod platform;
 pub mod prompts;
 pub mod script;

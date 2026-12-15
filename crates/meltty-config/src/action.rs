@@ -90,6 +90,7 @@ actions! {
     Copy = "copy": "Copy the selection to the clipboard",
     Paste = "paste": "Paste from the clipboard",
     PasteSelection = "paste_selection": "Paste the primary selection (Linux; the clipboard elsewhere)",
+    PasteHistory = "paste_history": "Choose a recently copied or pasted text to paste",
     SelectAll = "select_all": "Select the whole scrollback and screen",
     Find = "find": "Open the search bar",
     FindNext = "find_next": "Go to the next search match",

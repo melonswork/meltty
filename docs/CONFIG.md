@@ -377,6 +377,7 @@ Terminator's shortcuts.
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
 | `ctrl+shift+space` | `copy_mode` | |
+| `ctrl+shift+h` | `paste_history` | |
 
 #### macOS only
 
@@ -432,6 +433,7 @@ send what shells and readline-style line editors understand.
 | `cmd+shift+up` | `jump_to_previous_prompt` | |
 | `cmd+shift+down` | `jump_to_next_prompt` | |
 | `cmd+shift+c` | `copy_mode` | |
+| `cmd+shift+h` | `paste_history` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+,` | `open_config_file` | |
@@ -468,6 +470,7 @@ send what shells and readline-style line editors understand.
 | `copy` | Copy the selection to the clipboard |
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
+| `paste_history` | Choose a recently copied or pasted text to paste |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
@@ -541,6 +544,15 @@ shows at the bottom right of the pane. The view follows the cursor.
 
 Other key combos work as usual (text they would send to the program is
 dropped); pasting leaves copy mode.
+
+### Paste history
+
+meltty remembers the last 20 texts copied to the clipboard or pasted (in
+memory only; texts over 1 MiB are skipped). `paste_history` lists them,
+newest first, in the middle of the focused pane: `up` and `down` (or
+`ctrl+p`, `ctrl+n`), `page_up`, `page_down`, `home` and `end` choose,
+`enter` pastes (bracketed when the program asked for it) and `escape`
+closes. Other key combos close the list and work as usual.
 
 ## Platform differences
 
