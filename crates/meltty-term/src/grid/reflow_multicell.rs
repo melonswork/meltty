@@ -8,8 +8,14 @@
 //! they occupy. The lower rows in the source are skipped. Characters that
 //! are incomplete (rows scrolled out of the scrollback or off the bottom
 //! of the screen) or wider than the new width are dropped.
+//!
+//! Caller anchors move like in `rewrap_lines`: with the cell they are on
+//! (anchors on any row of a character move with it), to the next placed
+//! cell from a cell that is not placed, or as far past the end of the
+//! text as they were.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
 use super::resize::{Rewrapped, Tracked, place_cursor};
 use crate::cell::{Cell, CellFlags};
@@ -33,6 +39,67 @@ fn is_complete(lines: &[Row], idx: usize, x: usize) -> bool {
             })
         })
     })
+}
+
+/// Caller anchors during the rewrap.
+struct Anchors<'a> {
+    /// `(line, col, anchor index)`, sorted.
+    sorted: &'a [(usize, usize, usize)],
+    /// Whether each of `sorted` has its new place (or is waiting for it).
+    done: Vec<bool>,
+    /// Indices into `sorted` waiting for the next placed cell.
+    waiting: Vec<usize>,
+    /// New places, `(anchor index, row, col)`.
+    out: Vec<(usize, usize, usize)>,
+}
+
+impl<'a> Anchors<'a> {
+    fn new(sorted: &'a [(usize, usize, usize)]) -> Self {
+        Anchors {
+            sorted,
+            done: vec![false; sorted.len()],
+            waiting: Vec::new(),
+            out: Vec::new(),
+        }
+    }
+
+    /// Indices into `sorted` of the anchors on `line` in `cols`.
+    fn on(&self, line: usize, cols: Range<usize>) -> Range<usize> {
+        let at = |col| {
+            self.sorted
+                .partition_point(|&(l, c, _)| (l, c) < (line, col))
+        };
+        at(cols.start)..at(cols.end)
+    }
+
+    /// Move the anchors on `line` in `cols` that have no new place yet to
+    /// the same columns from `(row, col)` on.
+    fn place(&mut self, line: usize, cols: Range<usize>, row: usize, col: usize) {
+        for i in self.on(line, cols.clone()) {
+            if !self.done[i] {
+                self.done[i] = true;
+                let (_, c, which) = self.sorted[i];
+                self.out.push((which, row, col + c - cols.start));
+            }
+        }
+    }
+
+    /// The anchors on `(line, col)` go to the next placed cell.
+    fn wait(&mut self, line: usize, col: usize) {
+        for i in self.on(line, col..col + 1) {
+            if !self.done[i] {
+                self.done[i] = true;
+                self.waiting.push(i);
+            }
+        }
+    }
+
+    /// Place the waiting anchors at `(row, col)`.
+    fn arrive(&mut self, row: usize, col: usize) {
+        for i in self.waiting.drain(..) {
+            self.out.push((self.sorted[i].2, row, col));
+        }
+    }
 }
 
 /// The destination of the rewrap.
@@ -105,8 +172,7 @@ impl Dest {
     }
 }
 
-/// Rewrap `lines` (holding multicell characters) to `cols`. Caller
-/// anchors are not mapped: they are dropped.
+/// Rewrap `lines` (holding multicell characters) to `cols`.
 pub(super) fn rewrap_multicell(
     lines: VecDeque<Row>,
     cols: usize,
@@ -127,6 +193,7 @@ pub(super) fn rewrap_multicell(
     let c = tracked.cursor;
     // Where the last wide character went, for the cursor on its spacer.
     let mut wide_at = (0, 0);
+    let mut anchors = Anchors::new(tracked.anchors);
 
     let mut continued = false;
     for (idx, row) in lines.iter().enumerate() {
@@ -149,6 +216,7 @@ pub(super) fn rewrap_multicell(
         if cursor_here {
             limit = limit.max(c.x + 1).min(row.len());
         }
+        let anchored = !anchors.on(idx, 0..usize::MAX).is_empty();
         // The first cell of the row decides where the row starts.
         let mut start_pending = true;
         let mut x = 0;
@@ -164,10 +232,17 @@ pub(super) fn rewrap_multicell(
                     if skipped_cursor {
                         cursor = Some(place_cursor(d.y(), d.x, false, cols));
                     }
+                    if anchored {
+                        anchors.wait(idx, x);
+                    }
                     x += 1;
                     continue;
                 }
                 d.find_space(width);
+                if anchored || !anchors.waiting.is_empty() {
+                    anchors.arrive(d.y(), d.x);
+                    anchors.place(idx, x..x + width, d.y(), d.x);
+                }
                 if start_pending {
                     start_pending = false;
                     screen_top = screen_top.or((idx == tracked.screen_top_idx).then(|| d.y()));
@@ -186,6 +261,7 @@ pub(super) fn rewrap_multicell(
                     if idx + by == tracked.cursor_idx && (x..x + width).contains(&c.x) {
                         cursor = Some(place_cursor(d.y() + by, dx + c.x - x, c.pending_wrap, cols));
                     }
+                    anchors.place(idx + by, x..x + width, d.y() + by, dx);
                 }
                 if cursor_here && (x..x + width).contains(&c.x) {
                     cursor = Some(place_cursor(d.y(), dx + c.x - x, c.pending_wrap, cols));
@@ -200,6 +276,9 @@ pub(super) fn rewrap_multicell(
                 if skipped_cursor {
                     cursor = Some(place_cursor(d.y(), d.x, false, cols));
                 }
+                if anchored {
+                    anchors.wait(idx, x);
+                }
                 x += 1;
                 continue;
             }
@@ -213,6 +292,10 @@ pub(super) fn rewrap_multicell(
                         c.pending_wrap,
                         cols,
                     ));
+                }
+                if anchored {
+                    let (wy, wx) = wide_at;
+                    anchors.place(idx, x..x + 1, wy, (wx + 1).min(cols - 1));
                 }
                 x += 1;
                 continue;
@@ -237,6 +320,10 @@ pub(super) fn rewrap_multicell(
             }
             if cursor_here && c.x == x {
                 cursor = Some(place_cursor(d.y(), d.x, c.pending_wrap, cols));
+            }
+            if anchored || !anchors.waiting.is_empty() {
+                anchors.arrive(d.y(), d.x);
+                anchors.place(idx, x..x + 1, d.y(), d.x);
             }
             if width == 2 {
                 wide_at = (d.y(), d.x);
@@ -265,6 +352,21 @@ pub(super) fn rewrap_multicell(
         if cursor_here && cursor.is_none() {
             cursor = Some(place_cursor(d.y(), d.x.min(cols - 1), false, cols));
         }
+        // At the end of a line, waiting anchors go just past the text;
+        // anchors past the text stay that far past it.
+        if !continued || idx + 1 == lines.len() {
+            anchors.arrive(d.y(), d.x.min(cols - 1));
+        }
+        if anchored {
+            for i in anchors.on(idx, 0..usize::MAX) {
+                if !anchors.done[i] {
+                    anchors.done[i] = true;
+                    let (_, col, which) = anchors.sorted[i];
+                    let past = col.saturating_sub(limit);
+                    anchors.out.push((which, d.y(), (d.x + past).min(cols - 1)));
+                }
+            }
+        }
     }
     // The last row and the lower rows of characters below it.
     while !d.pending.is_empty() {
@@ -276,6 +378,6 @@ pub(super) fn rewrap_multicell(
         cursor,
         screen_top,
         viewport_top,
-        anchors: Vec::new(),
+        anchors: anchors.out,
     }
 }

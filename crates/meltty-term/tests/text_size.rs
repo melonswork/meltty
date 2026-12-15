@@ -6,7 +6,7 @@
 mod common;
 
 use common::{cell, check_invariants, cursor, feed, replies, term};
-use meltty_term::{Grid, Multicell, Terminal};
+use meltty_term::{Grid, Multicell, Point, SelectionRange, SelectionType, Side, Terminal};
 
 /// The screen rows, multicell characters drawn as their first character
 /// followed by `+` for every other cell, trailing spaces trimmed.
@@ -887,6 +887,103 @@ fn resizing_many_times_keeps_characters_consistent() {
         t.resize(common::size(cols, rows));
         check_blocks(&t);
     }
+}
+
+// ----- anchors through reflow -------------------------------------------------------
+
+/// Select from `a` (left side) to `b` (right side), resize to
+/// `cols` × `rows` and return the selection, relative to the screen top.
+fn selection_after_resize(
+    t: &mut Terminal,
+    a: (u64, usize),
+    b: (u64, usize),
+    cols: u16,
+    rows: u16,
+) -> Option<((u64, usize), (u64, usize))> {
+    let top = t.grid().screen_top_line();
+    t.start_selection(
+        SelectionType::Simple,
+        Point::new(top + a.0, a.1),
+        Side::Left,
+    );
+    t.update_selection(Point::new(top + b.0, b.1), Side::Right);
+    t.resize(common::size(cols, rows));
+    check_blocks(t);
+    let top = t.grid().screen_top_line();
+    let rel = |p: Point| (p.line - top, p.col);
+    t.selection_range()
+        .map(|SelectionRange { start, end, .. }| (rel(start), rel(end)))
+}
+
+#[test]
+fn reflow_moves_the_selection_with_text_after_characters() {
+    // "abcX+de" / "   ++": select "de"; at 4 columns it is "X+de".
+    let mut t = run(10, 4, &format!("abc{}de\r\n\r\nnext", osc66("s=2", "X")));
+    let sel = selection_after_resize(&mut t, (0, 5), (0, 6), 4, 6);
+    assert_eq!(sel, Some(((1, 2), (1, 3))));
+    assert_eq!(t.selection_text().as_deref(), Some("de"));
+}
+
+#[test]
+fn reflow_moves_the_selection_with_lower_rows_of_characters() {
+    // From the lower right cell of X to the "t" of "next".
+    let mut t = run(10, 4, &format!("abc{}de\r\n\r\nnext", osc66("s=2", "X")));
+    let sel = selection_after_resize(&mut t, (1, 4), (2, 3), 4, 6);
+    assert_eq!(show(&t)[..4], ["abc", "X+de", "++", "next"]);
+    assert_eq!(sel, Some(((2, 1), (3, 3))));
+}
+
+#[test]
+fn reflow_keeps_the_selection_past_the_text() {
+    // Past "abcdef" by one column; at 5 columns "f" is alone on its row.
+    let input = format!("{}\r\n\r\nabcdef\r\n", osc66("s=2", "X"));
+    let mut t = run(10, 5, &input);
+    let sel = selection_after_resize(&mut t, (2, 7), (2, 7), 5, 5);
+    assert_eq!(show(&t)[..4], ["X+", "++", "abcde", "f"]);
+    assert_eq!(sel, Some(((3, 2), (3, 2))));
+}
+
+#[test]
+fn reflow_moves_the_selection_off_dropped_characters() {
+    // W is too wide for 3 columns: the selection starting on it starts
+    // on the "z" after it.
+    let mut t = run(8, 3, &format!("{}z", osc66("w=4", "W")));
+    let sel = selection_after_resize(&mut t, (0, 1), (0, 4), 3, 3);
+    assert_eq!(show(&t)[0], "z");
+    assert_eq!(sel, Some(((0, 0), (0, 0))));
+    assert_eq!(t.selection_text().as_deref(), Some("z"));
+}
+
+#[test]
+fn reflow_moves_the_selection_with_wide_characters() {
+    // "ab漢c" wraps before 漢 at 3 columns. The selection from its
+    // spacer to "c" still covers 漢 (as without multicell characters).
+    let input = format!("{}\r\n\r\nab漢c\r\n", osc66("s=2", "X"));
+    let mut t = run(10, 5, &input);
+    let sel = selection_after_resize(&mut t, (2, 3), (2, 4), 3, 5);
+    assert_eq!(common::screen(&t)[2..4], ["ab", "漢c"]);
+    assert_eq!(sel, Some(((3, 0), (3, 2))));
+    assert_eq!(t.selection_text().as_deref(), Some("漢c"));
+}
+
+#[test]
+fn reflow_keeps_command_marks_on_grids_with_characters() {
+    let input = format!(
+        "{}\r\n\r\n\x1b]133;A\x07$ \x1b]133;B\x07echo a long command line\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07",
+        osc66("s=2", "X")
+    );
+    let mut t = run(10, 10, &input);
+    t.resize(common::size(30, 10));
+    check_blocks(&t);
+    let last = t.last_command().expect("command").clone();
+    let line = |p: Option<Point>| p.expect("point").line;
+    assert_eq!(last.prompt.map(|p| p.col), Some(0));
+    assert_eq!(last.input.map(|p| p.col), Some(2));
+    assert_eq!(line(last.input), line(last.prompt));
+    assert_eq!(
+        t.grid().line(line(last.output)).map(|r| r.text()),
+        Some("out".into())
+    );
 }
 
 // ----- random input ---------------------------------------------------------------------
