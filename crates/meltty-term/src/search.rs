@@ -496,6 +496,13 @@ impl LineText {
         self.cells.get(i.checked_sub(1)?).map(|&(_, p)| p)
     }
 
+    /// The byte offset where the text of the cell at `p` (or of the wide
+    /// character `p` is the spacer of) starts.
+    pub fn offset_of(&self, p: Point) -> Option<usize> {
+        let i = self.cells.partition_point(|&(_, q)| q <= p);
+        self.cells.get(i.checked_sub(1)?).map(|&(o, _)| o)
+    }
+
     /// The cells of the non-empty byte range `range`, the end widened to
     /// cover a wide character.
     pub fn match_points(&self, grid: &Grid, range: Range<usize>) -> Option<Match> {

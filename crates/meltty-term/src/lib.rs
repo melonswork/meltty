@@ -21,6 +21,7 @@ pub mod cursor;
 pub mod event;
 pub mod grid;
 pub mod hyperlink;
+pub mod links;
 pub mod modes;
 pub mod notification;
 pub mod point;
@@ -47,6 +48,7 @@ pub use event::{
 };
 pub use grid::{Grid, Scroll};
 pub use hyperlink::Hyperlink;
+pub use links::{Link, UrlMatch};
 pub use modes::{ColorScheme, TermModes};
 pub use notification::{Notification, NotificationTimeout, NotifyWhen, Urgency};
 pub use point::Point;
