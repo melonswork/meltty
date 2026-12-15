@@ -2,9 +2,11 @@
 //! Enter or `y` answers yes and Escape or `n` answers no, with every other
 //! key swallowed while it shows. Asked before closing panes, tabs and
 //! windows (or quitting) while programs run in them
-//! (`window.confirm_close`), and before a program reads the clipboard
-//! (see `osc52.rs`).
+//! (`window.confirm_close`), before a program reads the clipboard (see
+//! `osc52.rs`) and before a paste that could run commands
+//! (`terminal.confirm_paste`).
 
+use meltty_input::PasteDanger;
 use meltty_term::ClipboardRequest;
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{Key, NamedKey};
@@ -35,6 +37,8 @@ enum OnYes {
     /// pane read it from now on (a no answers with nothing, and keeps
     /// answering so).
     ClipboardRead(ClipboardRequest),
+    /// Paste the text after all.
+    Paste(String),
 }
 
 /// What a key does while a question shows.
@@ -65,6 +69,23 @@ fn program_list(names: &[String]) -> String {
         [first, second] => format!("{first} and {second}"),
         [first, second, rest @ ..] => format!("{first}, {second} and {} more", rest.len()),
     }
+}
+
+/// The question to ask before pasting `text`, which has `danger`.
+fn paste_question(text: &str, danger: PasteDanger) -> String {
+    let what = match danger {
+        PasteDanger::ControlCharacter => {
+            "Paste text with control characters? They may act as keys".to_owned()
+        }
+        PasteDanger::Newline => {
+            let lines = text.lines().filter(|l| !l.trim().is_empty()).count();
+            match lines {
+                0 | 1 => "Paste a line ending in a line break? It may run".to_owned(),
+                n => format!("Paste {n} lines? They may run as commands"),
+            }
+        }
+    };
+    format!("{what}.  Enter: yes  Esc: no")
 }
 
 /// The question to ask before closing what runs `busy`: `what` is
@@ -166,6 +187,12 @@ impl TermWindow {
         true
     }
 
+    /// Ask before pasting `text`, which has `danger`, into the focused
+    /// pane.
+    pub(super) fn ask_before_paste(&mut self, text: &str, danger: PasteDanger) {
+        self.ask(paste_question(text, danger), OnYes::Paste(text.to_owned()));
+    }
+
     /// Ask whether the program in `pane` may read the clipboard.
     pub(super) fn ask_clipboard_read(&mut self, pane: PaneId, request: ClipboardRequest) {
         let text = "Let the program read the clipboard?  Enter: yes  Esc: no";
@@ -232,6 +259,10 @@ impl TermWindow {
             }
             _ if !yes => None,
             OnYes::Layout(command) => self.run_layout(command, shared),
+            OnYes::Paste(text) => {
+                self.paste_unasked(&text);
+                None
+            }
             OnYes::Request(request) => {
                 self.confirmed = Some(request);
                 Some(request)
@@ -280,6 +311,22 @@ mod tests {
         assert_eq!(answer(&Key::Character("n".into())), Answer::No);
         assert_eq!(answer(&Key::Character("q".into())), Answer::Ignore);
         assert_eq!(answer(&Key::Named(NamedKey::Space)), Answer::Ignore);
+    }
+
+    #[test]
+    fn paste_questions_say_what_could_happen() {
+        assert_eq!(
+            paste_question("rm -rf build\n", PasteDanger::Newline),
+            "Paste a line ending in a line break? It may run.  Enter: yes  Esc: no"
+        );
+        assert!(
+            paste_question("make\nmake install\n\n", PasteDanger::Newline)
+                .starts_with("Paste 2 lines? They may run as commands.")
+        );
+        assert!(
+            paste_question("a\x1b[31m", PasteDanger::ControlCharacter)
+                .starts_with("Paste text with control characters?")
+        );
     }
 
     #[test]

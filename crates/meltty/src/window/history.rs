@@ -68,7 +68,7 @@ impl TermWindow {
             PickKey::Paste(text) => {
                 self.close_history();
                 shared.clipboard.record_paste(&text);
-                self.paste_text(&text);
+                self.paste_text(&text, shared);
             }
             PickKey::NotMine => {
                 self.close_history();

@@ -641,7 +641,7 @@ impl TermWindow {
             }
             WindowEvent::MouseWheel { delta, phase, .. } => self.mouse_wheel(delta, phase, shared),
             // One event per file: each pastes its quoted path.
-            WindowEvent::DroppedFile(path) => self.paste_text(&shell_quoted(&path)),
+            WindowEvent::DroppedFile(path) => self.paste_text(&shell_quoted(&path), shared),
             _ => {}
         }
         None
@@ -859,28 +859,46 @@ impl TermWindow {
     pub fn paste(&mut self, shared: &mut Shared, selection: Selection) {
         if let Some(text) = shared.clipboard.text(selection) {
             shared.clipboard.record_paste(&text);
-            self.paste_text(&text);
+            self.paste_text(&text, shared);
         }
     }
 
     /// Paste `text` into the focused pane (or its overlay), bracketed
-    /// when the program asked for it.
-    pub(crate) fn paste_text(&mut self, text: &str) {
+    /// when the program asked for it. Without bracketed paste, text that
+    /// could run commands or act as keys waits for a yes first
+    /// (`terminal.confirm_paste`).
+    pub(crate) fn paste_text(&mut self, text: &str, shared: &Shared) {
         if self.overlay_paste(text) {
             return;
         }
-        let Some(pane) = self.focused_pane() else {
+        let Some(bracketed) = self.focused_bracketed_paste() else {
             return;
         };
-        let bracketed = pane
-            .term()
-            .lock()
-            .modes()
-            .contains(TermModes::BRACKETED_PASTE);
-        if let Some(danger) = meltty_input::paste_danger(text, bracketed) {
-            // TODO(app): stage 2 asks before pasting.
-            log::info!("pasting text with {danger:?}");
+        if shared.settings.config.terminal.confirm_paste
+            && let Some(danger) = meltty_input::paste_danger(text, bracketed)
+        {
+            self.ask_before_paste(text, danger);
+            return;
         }
+        self.write_paste(text, bracketed);
+    }
+
+    /// Paste `text` into the focused pane without asking (the user said
+    /// yes), bracketed if the program asks for it by now.
+    fn paste_unasked(&mut self, text: &str) {
+        if let Some(bracketed) = self.focused_bracketed_paste() {
+            self.write_paste(text, bracketed);
+        }
+    }
+
+    /// Whether the focused pane's program turned on bracketed paste;
+    /// `None` without a focused pane.
+    fn focused_bracketed_paste(&self) -> Option<bool> {
+        let modes = self.focused_pane()?.term().lock().modes();
+        Some(modes.contains(TermModes::BRACKETED_PASTE))
+    }
+
+    fn write_paste(&mut self, text: &str, bracketed: bool) {
         let mut input = Vec::with_capacity(text.len() + 12);
         if encode_paste(text, bracketed, &mut input) {
             self.write_input(&input);
