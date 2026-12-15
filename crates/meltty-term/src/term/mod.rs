@@ -517,10 +517,12 @@ impl Terminal {
         self.damage_epoch += 1;
     }
 
-    /// Drop the primary screen's scrollback (like `CSI 3 J`).
+    /// Drop the primary screen's scrollback (like `CSI 3 J`). A selection
+    /// that was entirely in the scrollback is cleared.
     pub fn clear_scrollback(&mut self) {
         self.begin_update();
         self.clear_scrollback_from_app();
+        self.check_selection();
     }
 
     /// `CSI 3 J` and friends: drop the primary screen's scrollback.
@@ -537,9 +539,14 @@ impl Terminal {
     }
 
     /// Apply a new configuration (live reload). The palette is replaced
-    /// (dropping colours set by applications), the scrollback limit and
-    /// payload caps take effect immediately, and the cursor style changes
-    /// unless an application has set its own.
+    /// (dropping colours set by applications), the scrollback limit,
+    /// payload caps and word separators take effect immediately, and the
+    /// cursor style changes unless an application has set its own. The
+    /// initial modes (`grapheme_clustering`, `alternate_scroll`) apply
+    /// from the next reset: applications may have changed them.
+    ///
+    /// A shorter scrollback drops the oldest lines; a selection that was
+    /// entirely in them is cleared.
     pub fn set_config(&mut self, config: TermConfig) {
         self.begin_update();
         if self.cursor_style == self.config.cursor_style && self.cursor_style != config.cursor_style
@@ -552,6 +559,7 @@ impl Terminal {
         self.palette = config.palette.clone();
         self.config = config;
         self.damage_epoch += 1;
+        self.check_selection();
     }
 
     // ----- state accessors ------------------------------------------------------
