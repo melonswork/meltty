@@ -363,12 +363,43 @@ WCAG AA contrast (4.5:1) on the background. The others are ports of each
 theme's own terminal colours (its kitty, iTerm2 or VS Code terminal
 port, or the palette in its main repository; sources and licences in
 [THEMES.md](THEMES.md)); tab bar, search and progress colours are
-derived from them. A few have a shorter name too: `Gruvbox Dark` and
-`Gruvbox Light` (Medium), `Everforest Dark` and `Everforest Light`
-(Medium), `GitHub Dark` and `GitHub Light` (Default), `Kanagawa` (Wave),
-`Iceberg` (Dark), `Material` (Oceanic), `Monokai` (Classic),
-`Rosé Pine Main`. The names of earlier versions (`meltty-dark`,
-`gruvbox-dark`, `tokyo-night` …) still work.
+derived from them.
+
+#### Other theme names
+
+Some themes can be selected by another name too: a shorter one, or the
+name other ports of the theme use.
+
+| Name | Selects |
+| --- | --- |
+| `Dracula Alucard` | `Alucard` |
+| `Everforest Light` | `Everforest Light Medium` |
+| `Everforest Dark` | `Everforest Dark Medium` |
+| `GitHub Light` | `GitHub Light Default` |
+| `GitHub Dark` | `GitHub Dark Default` |
+| `Gruvbox Light` | `Gruvbox Light Medium` |
+| `Gruvbox Dark` | `Gruvbox Dark Medium` |
+| `Iceberg` | `Iceberg Dark` |
+| `Kanagawa Light` | `Kanagawa Lotus` |
+| `Kanagawa` | `Kanagawa Wave` |
+| `Material` | `Material Oceanic` |
+| `Material Default` | `Material Oceanic` |
+| `Monokai` | `Monokai Classic` |
+| `Monokai Pro Octagon` | `Monokai Octagon` |
+| `Monokai Pro Ristretto` | `Monokai Ristretto` |
+| `Night Owl Light` | `Light Owl` |
+| `One Darker` | `One Dark Darker` |
+| `One Cool` | `One Dark Cool` |
+| `One Deep` | `One Dark Deep` |
+| `One Warm` | `One Dark Warm` |
+| `One Warmer` | `One Dark Warmer` |
+| `Rosé Pine Main` | `Rosé Pine` |
+| `Tokyo Night Night` | `Tokyo Night` |
+| `Tomorrow Light` | `Tomorrow` |
+
+These names are matched like the others, and `e` stands for `é` in any
+name, so `rose-pine-moon` selects `Rosé Pine Moon`. The names of earlier
+versions (`meltty-dark`, `gruvbox-dark`, `tokyo-night` …) still work.
 
 #### Theme files
 

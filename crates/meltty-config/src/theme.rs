@@ -107,6 +107,15 @@ pub(crate) fn lookup(name: &str) -> Option<(&'static ThemeInfo, Colors)> {
     find(name).map(|b| (&b.info, b.colors.build()))
 }
 
+/// Every alias with the display name of the theme it selects, in display
+/// order: `("Gruvbox Dark", "Gruvbox Dark Medium")`.
+#[cfg(test)]
+pub(crate) fn builtin_aliases() -> impl Iterator<Item = (&'static str, &'static str)> {
+    data::BUILTINS
+        .iter()
+        .flat_map(|b| b.aliases.iter().map(move |&alias| (alias, b.info.name)))
+}
+
 fn find(name: &str) -> Option<&'static Builtin> {
     data::BUILTINS.iter().find(|b| {
         same_name(b.info.name, name) || b.aliases.iter().any(|alias| same_name(alias, name))

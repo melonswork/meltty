@@ -230,3 +230,21 @@ fn themes_table_matches_the_code() {
         assert_eq!(listed, themes, "extra names: {row}");
     }
 }
+
+#[test]
+fn theme_aliases_table_matches_the_code() {
+    let body = section("Other theme names");
+    let rows: Vec<(String, String)> = body
+        .lines()
+        .filter(|l| l.starts_with("| `"))
+        .map(|row| {
+            let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+            let name = |cell: &str| cell.trim_matches('`').to_owned();
+            (name(cells[1]), name(cells[2]))
+        })
+        .collect();
+    let aliases: Vec<(String, String)> = theme::builtin_aliases()
+        .map(|(alias, name)| (alias.to_owned(), name.to_owned()))
+        .collect();
+    assert_eq!(rows, aliases);
+}
