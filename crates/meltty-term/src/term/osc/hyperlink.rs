@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use crate::cell::HyperlinkId;
-use crate::hyperlink::Hyperlink;
 #[cfg(test)]
 use crate::hyperlink::HyperlinkTable;
+use crate::hyperlink::{Hyperlink, MIN_GC_INTERVAL};
 use crate::term::{Pen, Terminal};
 
 /// Longest URI accepted, in bytes. Longer links are printed as plain
@@ -38,12 +38,20 @@ impl Terminal {
         self.cursor.pen.set_hyperlink(link);
     }
 
-    /// Add `link` to the table, collecting garbage first when due.
+    /// Add `link` to the table, collecting garbage first when due, or
+    /// when the table is full and enough links were added since the last
+    /// collection to pay for scanning the grid again.
     fn intern_hyperlink(&mut self, link: Hyperlink) -> Option<HyperlinkId> {
         if self.hyperlinks.wants_gc() {
             self.collect_hyperlinks();
         }
-        let id = self.hyperlinks.insert(link);
+        let id = match self.hyperlinks.insert(link.clone()) {
+            None if self.hyperlinks.inserts_since_gc() >= MIN_GC_INTERVAL => {
+                self.collect_hyperlinks();
+                self.hyperlinks.insert(link)
+            }
+            id => id,
+        };
         if id.is_none() {
             log::warn!("hyperlink table full, printing the link as text");
         }
@@ -172,6 +180,60 @@ mod tests {
             "collections ran while printing: {}",
             t.hyperlink_table().capacity()
         );
+    }
+
+    #[test]
+    fn a_full_table_collects_garbage_before_refusing() {
+        use crate::hyperlink::MAX_HYPERLINK_BYTES;
+        let mut t = Terminal::new(TermSize::new(20, 3), Default::default());
+        let plain = |uri: &str| Hyperlink {
+            uri: uri.to_owned(),
+            id: None,
+        };
+        // 2000 links survive a collection, so the next one is far off.
+        for _ in 0..2000 {
+            t.hyperlinks.insert(plain("x"));
+        }
+        t.hyperlinks.retain(&[true; 2000]);
+        // Fill the byte budget with links no cell uses.
+        let big = "u".repeat((MAX_HYPERLINK_BYTES - 2000) / 2);
+        t.hyperlinks.insert(plain(&big));
+        t.hyperlinks.insert(plain(&big));
+        for _ in 0..MIN_GC_INTERVAL {
+            assert_eq!(t.hyperlinks.insert(plain("y")), None);
+        }
+        assert!(!t.hyperlinks.wants_gc());
+        t.advance(b"\x1b]8;;http://new\x1b\\L");
+        assert_eq!(uri_at(&t, 0, 0).as_deref(), Some("http://new"));
+        assert!(t.hyperlinks.bytes() < 100);
+    }
+
+    #[test]
+    fn a_table_full_of_live_links_is_not_collected_on_every_link() {
+        use crate::hyperlink::MAX_HYPERLINK_BYTES;
+        // Every cell of a 64x32 screen links to its own longest URI: that
+        // fills the byte budget exactly.
+        let mut t = Terminal::new(TermSize::new(64, 32), Default::default());
+        let cells = MAX_HYPERLINK_BYTES / MAX_URI_BYTES;
+        assert_eq!(cells, 64 * 32);
+        let mut input = Vec::new();
+        for i in 0..cells {
+            let uri = format!("{i:0width$}", width = MAX_URI_BYTES);
+            input.extend_from_slice(format!("\x1b]8;;{uri}\x1b\\L").as_bytes());
+        }
+        t.advance(&input);
+        assert_eq!(t.hyperlinks.bytes(), MAX_HYPERLINK_BYTES);
+        // Further links do not fit, and since collecting frees nothing it
+        // runs once per MIN_GC_INTERVAL of them, not for each.
+        let mut most = 0;
+        for _ in 0..3 * MIN_GC_INTERVAL {
+            t.advance(b"\x1b]8;;http://x\x1b\\\x1b]8;;\x1b\\");
+            assert_eq!(t.cursor.pen.hyperlink(), None);
+            most = most.max(t.hyperlinks.inserts_since_gc());
+        }
+        assert_eq!(most, MIN_GC_INTERVAL - 1);
+        assert_eq!(t.hyperlinks.len(), cells);
+        assert_eq!(t.hyperlinks.bytes(), MAX_HYPERLINK_BYTES);
     }
 
     #[test]
