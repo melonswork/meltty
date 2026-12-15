@@ -193,6 +193,12 @@ main thread ── winit event loop (App)
   (`Config::set_system_appearance`) when it starts, reloads and when the
   system's appearance changes (winit's `ThemeChanged` on macOS, the XDG
   settings portal on Linux: `platform/appearance_linux.rs`).
+- Theme files (`theme/file.rs`): a `theme` that is a path, or the name of
+  a file in `themes/` next to the config file, is read in meltty's,
+  Alacritty's, iTerm2's, kitty's or Ghostty's format (capped at 1 MiB,
+  never panicking on a bad file). The loader lists the files it read
+  (`LoadedConfig::theme_files`) and the watcher watches their
+  directories, so an edited theme reloads the config.
 - Keybindings map key combos (`"cmd+shift+d"`, `"ctrl+shift+o"`) to actions
   or `{ send_text = "…" }`. Defaults are per platform (see ADR 0005);
   every default is rebindable or unbindable (`"none"`).

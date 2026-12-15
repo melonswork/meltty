@@ -1378,6 +1378,7 @@ dependencies = [
  "meltty-input",
  "notify",
  "regex",
+ "roxmltree",
  "serde",
  "serde_ignored",
  "serde_path_to_error",

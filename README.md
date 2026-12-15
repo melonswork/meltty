@@ -29,7 +29,8 @@ reports an error. Made with `meltty --snapshot` by
   with the tab bar in one row (the window buttons, the tabs, "+"; the
   default on macOS), a transparent one or none at all.
 - **Themes**: a light and a dark theme that follow the system's
-  appearance, live.
+  appearance, live; theme files of your own, iTerm2 `.itermcolors`,
+  kitty, Ghostty and Alacritty themes imported as they are.
 - **Images**: the kitty graphics protocol (including Unicode placeholders
   and animation), iTerm2 inline images (`imgcat`) and sixel, in one image
   store with a memory limit.

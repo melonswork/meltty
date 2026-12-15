@@ -21,6 +21,9 @@
 # and "dark" pick one. Entries in [colors] override single colours of
 # whichever theme is in effect. The built-in themes, light | dark:
 @THEMES@
+# A theme can also be a file: a path, or the name of a file in the themes
+# directory next to this file (meltty's TOML, iTerm2 .itermcolors, kitty,
+# Ghostty or Alacritty themes).
 # theme = { mode = "system", light = "meltty Light", dark = "meltty Dark" }
 # e.g. theme = "Catppuccin Mocha"
 

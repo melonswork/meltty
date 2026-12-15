@@ -37,7 +37,7 @@ use crate::keys;
 use crate::path::{expand_tilde, home_dir};
 use crate::platform::Platform;
 use crate::schema::{Colors, Config};
-use crate::theme::{self, Appearance, ThemeColors, ThemeInfo, ThemeMode, ThemeSetting};
+use crate::theme::{self, Appearance, ThemeColors, ThemeMode, ThemeSetting};
 use crate::util::{did_you_mean, did_you_mean_ignoring_case, toml_string};
 
 /// Config files larger than this are rejected (a real one is a few KiB).
@@ -154,6 +154,9 @@ pub struct LoadedConfig {
     /// Warnings and errors, in file order. Each has already been handled
     /// (ignored or replaced by a default); show them to the user.
     pub diagnostics: Vec<Diagnostic>,
+    /// The theme files `theme` named (read or not), so that a change to
+    /// them can reload the config.
+    pub theme_files: Vec<PathBuf>,
 }
 
 impl LoadedConfig {
@@ -162,6 +165,7 @@ impl LoadedConfig {
         LoadedConfig {
             config: Config::default_for(platform),
             diagnostics: Vec::new(),
+            theme_files: Vec::new(),
         }
     }
 
@@ -240,12 +244,30 @@ pub fn parse(src: &str) -> Result<LoadedConfig, ConfigError> {
 /// Fails only on a TOML syntax error; every other problem becomes a
 /// diagnostic (see the [module docs](self) for the fallback rules).
 pub fn parse_for(src: &str, platform: Platform) -> Result<LoadedConfig, ConfigError> {
+    parse_in(src, platform, None)
+}
+
+/// Parse the text of the config file at `path` (see [`parse_for`]): theme
+/// files are found next to it.
+pub fn parse_at(src: &str, platform: Platform, path: &Path) -> Result<LoadedConfig, ConfigError> {
+    parse_in(src, platform, path.parent()).map_err(|e| e.with_path(path))
+}
+
+/// [`parse_for`] with theme files looked up in `dir` (the config file's
+/// directory), if known.
+fn parse_in(
+    src: &str,
+    platform: Platform,
+    dir: Option<&Path>,
+) -> Result<LoadedConfig, ConfigError> {
     let doc = DeTable::parse(src).map_err(|e| syntax_error(src, &e))?;
     let user: Table = src.parse().map_err(|e| syntax_error(src, &e))?;
     let mut loader = Loader {
         src,
         doc: doc.get_ref(),
+        dir,
         diagnostics: Vec::new(),
+        theme_files: Vec::new(),
     };
     let config = loader.load(user, platform);
     let mut diagnostics = loader.diagnostics;
@@ -254,6 +276,7 @@ pub fn parse_for(src: &str, platform: Platform) -> Result<LoadedConfig, ConfigEr
     Ok(LoadedConfig {
         config,
         diagnostics,
+        theme_files: loader.theme_files,
     })
 }
 
@@ -268,7 +291,7 @@ pub fn load(path: &Path) -> Result<LoadedConfig, ConfigError> {
 pub fn load_for(path: &Path, platform: Platform) -> Result<LoadedConfig, ConfigError> {
     match read_config_file(path)? {
         None => Ok(LoadedConfig::defaults(platform)),
-        Some(src) => parse_for(&src, platform).map_err(|e| e.with_path(path)),
+        Some(src) => parse_at(&src, platform, path),
     }
 }
 
@@ -459,7 +482,7 @@ fn remove_path(table: &mut Table, keys: &[&str]) -> bool {
 
 /// Deep-merge `user` into `base`: tables merge key by key, anything else
 /// replaces.
-fn merge(base: &mut Table, user: &Table) {
+pub(crate) fn merge(base: &mut Table, user: &Table) {
     for (k, v) in user {
         match (base.get_mut(k), v) {
             (Some(Value::Table(b)), Value::Table(u)) => merge(b, u),
@@ -527,7 +550,11 @@ fn tidy_message(msg: &str) -> String {
 struct Loader<'a> {
     src: &'a str,
     doc: &'a DeTable<'a>,
+    /// The config file's directory, where `themes/` is.
+    dir: Option<&'a Path>,
     diagnostics: Vec<Diagnostic>,
+    /// The theme files named.
+    theme_files: Vec<PathBuf>,
 }
 
 /// One keybinding entry: the combo and its action (`None` unbinds).
@@ -620,7 +647,9 @@ impl Loader<'_> {
         let mut quiet = Loader {
             src: self.src,
             doc: self.doc,
+            dir: self.dir,
             diagnostics: Vec::new(),
+            theme_files: Vec::new(),
         };
         let light = quiet
             .deserialize(
@@ -654,8 +683,8 @@ impl Loader<'_> {
         let path = [key("theme")];
         match value {
             Value::String(name) => match self.theme_named(&path, &name, "the default themes") {
-                Some((info, colors)) => {
-                    base.theme = ThemeSetting::Single(info.name.to_owned());
+                Some((name, colors)) => {
+                    base.theme = ThemeSetting::Single(name);
                     ThemeColors::both(colors)
                 }
                 None => base.theme_colors.clone(),
@@ -700,8 +729,8 @@ impl Loader<'_> {
                         );
                         continue;
                     };
-                    if let Some((info, found)) = self.theme_named(&at, name, &fallback) {
-                        *slot.0 = info.name.to_owned();
+                    if let Some((name, found)) = self.theme_named(&at, name, &fallback) {
+                        *slot.0 = name;
                         *slot.1 = found;
                     }
                 }
@@ -722,26 +751,46 @@ impl Loader<'_> {
         }
     }
 
-    /// The theme `name` (at `path`), or an error that `fallback` is used.
+    /// The theme `name` (at `path`): its display name and colours, or an
+    /// error that `fallback` is used. Built-in themes come first, then
+    /// theme files.
     fn theme_named(
         &mut self,
         path: &[Seg],
         name: &str,
         fallback: &str,
-    ) -> Option<(&'static ThemeInfo, Colors)> {
-        let found = theme::lookup(name);
-        if found.is_none() {
+    ) -> Option<(String, Colors)> {
+        if let Some((info, colors)) = theme::lookup(name) {
+            return Some((info.name.to_owned(), colors));
+        }
+        let Some(file) = theme::file::resolve(name, self.dir) else {
             let names = theme::builtin_themes().iter().map(|t| t.name);
+            let files = self.dir.map(|dir| {
+                format!(
+                    ", nor a file in {}",
+                    dir.join(theme::file::THEMES_DIR).display()
+                )
+            });
             self.invalid(
                 path,
                 format_args!(
-                    "unknown theme `{name}`{}; using {fallback} (the built-in themes are \
-                     listed in docs/CONFIG.md)",
+                    "unknown theme `{name}`{}; using {fallback} (not a built-in theme{}; the \
+                     built-in themes are listed in docs/CONFIG.md)",
                     did_you_mean_ignoring_case(name, names),
+                    files.unwrap_or_default(),
                 ),
             );
+            return None;
+        };
+        let loaded = theme::file::load_theme_file(&file);
+        self.theme_files.push(file);
+        match loaded {
+            Ok(colors) => Some((name.to_owned(), colors)),
+            Err(e) => {
+                self.invalid(path, format_args!("{e}; using {fallback}"));
+                None
+            }
         }
-        found
     }
 
     /// Deserialize `user` merged over `base`. Each value serde rejects is
@@ -1379,6 +1428,69 @@ mod tests {
             good_dark.config.theme_colors.dark,
             theme::builtin_theme("Nord").unwrap()
         );
+    }
+
+    /// A kitty theme file: Nord's colours under another name.
+    fn nord_as_kitty() -> String {
+        let nord = theme::builtin_theme("Nord").unwrap();
+        let mut text = format!(
+            "foreground {}\nbackground {}\n",
+            nord.foreground, nord.background
+        );
+        let ansi = nord
+            .normal
+            .to_array()
+            .into_iter()
+            .chain(nord.bright.to_array());
+        for (i, c) in ansi.enumerate() {
+            text.push_str(&format!("color{i} {c}\n"));
+        }
+        text
+    }
+
+    #[test]
+    fn themes_from_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        std::fs::create_dir(&themes).unwrap();
+        std::fs::write(themes.join("Arctic Pro.conf"), nord_as_kitty()).unwrap();
+        std::fs::write(themes.join("broken.conf"), "foreground #fff\n").unwrap();
+        let config = dir.path().join("meltty.toml");
+        let nord = theme::builtin_theme("Nord").unwrap();
+        let load = |src: &str| {
+            std::fs::write(&config, src).unwrap();
+            load_for(&config, Platform::Linux).unwrap()
+        };
+
+        // By name from themes/, by a path relative to the config file.
+        for name in ["arctic-pro", "themes/Arctic Pro.conf"] {
+            let loaded = load(&format!("theme = \"{name}\"\n"));
+            assert!(loaded.diagnostics.is_empty(), "{:?}", messages(&loaded));
+            assert_eq!(loaded.config.theme, ThemeSetting::Single(name.into()));
+            assert_eq!(loaded.config.colors.normal, nord.normal);
+            assert_eq!(loaded.config.colors.background, nord.background);
+        }
+        // In a light/dark pair.
+        let loaded = load("theme = { mode = \"dark\", dark = \"Arctic Pro\" }\n");
+        assert_eq!(loaded.config.colors.bright, nord.bright);
+
+        let loaded = load("theme = \"broken\"\n");
+        let m = &messages(&loaded)[0];
+        assert!(m.contains("broken.conf: missing background, color0"), "{m}");
+        assert!(m.ends_with("; using the default themes"), "{m}");
+        assert_eq!(loaded.config.theme, ThemeSetting::default());
+
+        let loaded = load("theme = { light = \"gone.toml\" }\n");
+        let m = &messages(&loaded)[0];
+        assert!(m.contains("theme.light: cannot read"), "{m}");
+        assert!(m.ends_with("; using `meltty Light`"), "{m}");
+
+        let loaded = load("theme = \"Arctic\"\n");
+        let m = &messages(&loaded)[0];
+        assert!(m.contains("nor a file in"), "{m}");
+
+        // Without a config file there is no themes/ directory.
+        assert!(ok("theme = \"arctic-pro\"\n").has_errors());
     }
 
     #[test]

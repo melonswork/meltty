@@ -325,6 +325,66 @@ published palettes; tab bar, search and progress colours are derived
 from them. The names of earlier versions (`meltty-dark`, `gruvbox-dark`,
 `tokyo-night` …) still work.
 
+#### Theme files
+
+A theme can also come from a file, anywhere `theme` takes a name (also
+as `light` or `dark`):
+
+- a path: `theme = "~/themes/Dracula Pro.itermcolors"`; a relative path
+  is relative to the config file's directory;
+- a file in the `themes` directory next to the config file
+  (`~/.config/meltty/themes/`), by its name without the extension:
+  `themes/Dracula Pro.itermcolors` is `theme = "Dracula Pro"`. Built-in
+  themes are looked up first, so a file named like one is reached by its
+  path only.
+
+meltty reads these formats, told apart by the extension or, without a
+known one, by the contents:
+
+| Format | Usually | Example |
+| --- | --- | --- |
+| meltty's own | `.toml` | the keys of [`[colors]`](#colors) at the top level, below |
+| Alacritty | `.toml` | `[colors.primary]`, `[colors.normal]`, `[colors.bright]`, `[colors.cursor]`, `[colors.selection]` |
+| iTerm2 | `.itermcolors` | the XML property list iTerm2 exports (sRGB, Display P3 or calibrated colours) |
+| kitty | `.conf` | `foreground #f8f8f2`, `color0 #21222c` … |
+| Ghostty | no extension | `background = 282a36`, `palette = 0=#21222c` … |
+
+Every theme file needs the foreground, the background and the 16 ANSI
+colours; the cursor, cursor text and selection colours are taken when
+the file has them, and everything else (tab bar, search, progress) is
+derived as for the built-in themes. meltty's own format is the
+`[colors]` table on its own (or in a `[colors]` table), so a theme file
+can set the tab bar, search and progress colours too:
+
+```toml
+# ~/.config/meltty/themes/Ember.toml
+foreground = "#e6d5c3"
+background = "#1c1714"
+cursor = "#f0a35e"                    # optional
+selection_background = "#4a3a30"     # optional
+
+[normal]
+black = "#2a221d"
+red = "#e0675a"
+# … green, yellow, blue, magenta, cyan, white
+
+[bright]
+black = "#6e5d52"
+# … the other seven
+
+[tab_bar]                             # optional, like [colors.tab_bar]
+background = "#14100e"
+```
+
+A theme file that cannot be read or lacks a colour is reported like any
+other invalid value, and the default theme is used in its place. Editing
+a theme file, or adding the one `theme` names, reloads the config like
+editing the config file does.
+
+Dracula PRO is a paid theme, so it is not built in: it comes with
+iTerm2, kitty and Alacritty versions, any of which works copied into
+`themes/` (`theme = "Dracula Pro Blade"` for `Dracula Pro Blade.itermcolors`).
+
 ## `[cursor]`
 
 Programs can change the cursor style and blinking (DECSCUSR); these are

@@ -18,6 +18,7 @@
 //! palettes, not [`Colors`].
 
 mod data;
+pub mod file;
 mod setting;
 
 use std::collections::BTreeMap;

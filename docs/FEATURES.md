@@ -92,6 +92,7 @@ not done (with the reason).
 | Triggers (regex on output → highlight / notify / bell) | [x] |
 | Minimum contrast | [x] |
 | Separate colours for light and dark mode | [x] `theme = { mode = "system", light = …, dark = … }`, switched live (macOS; Linux through the XDG settings portal) |
+| Color presets: import `.itermcolors` | [x] theme files in `themes/` or by path: iTerm2 `.itermcolors`, kitty, Ghostty, Alacritty and meltty's own TOML, reloaded when edited |
 | Confirm before closing a pane with a running process | [x] |
 | Profiles | [-] one config file; opinionated |
 | Accessibility (VoiceOver, screen readers) | [-] not in v1: everything is drawn with wgpu, so there is no accessibility tree (ADR 0001) |
