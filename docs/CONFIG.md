@@ -569,6 +569,7 @@ bar).
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
 | `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
+| `super+p` | `command_palette` | Super as macOS's Command; GNOME may take it first, see [Command palette](#command-palette) |
 | `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
 | `ctrl+shift+a` | `select_all` | |
 | `shift+insert` | `paste_selection` | The primary selection, as in xterm and VTE |
@@ -666,6 +667,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+shift+e` | `toggle_timestamps` | iTerm2's Show Timestamps |
 | `cmd+z` | `undo_close` | iTerm2's Undo Close |
 | `cmd+alt+f` | `password_manager` | iTerm2's Password Manager |
+| `cmd+p` | `command_palette` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
@@ -712,6 +714,7 @@ unbound like the rest. Without inherited defaults
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
 | `paste_history` | Choose a recently copied or pasted text to paste |
 | `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
+| `command_palette` | Find a command by typing part of its name, and run it, see [Command palette](#command-palette) |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
@@ -793,6 +796,43 @@ shows at the bottom right of the pane. The view follows the cursor.
 
 Other key combos work as usual (text they would send to the program is
 dropped); pasting leaves copy mode.
+
+### Command palette
+
+`command_palette` (`cmd+p` on macOS, `super+p` on Linux) lists every
+action that takes no argument, by its title, and "Go to Tab" for each
+tab of the window, in a box at the top of the window. Typing filters
+the list: the letters of the query must appear in the title in that
+order ("spr" finds Split Pane Right, "nt" New Tab), and the best
+matches come first, word starts and letters next to each other
+counting most; an action's config name (`split_right`) and a few search
+words (Split Pane Right is also "vertical") match too. The keys bound
+to each command in `[keybindings]` show at the right. With nothing
+typed, the commands run last come first, then the rest
+alphabetically.
+
+| Key | Does |
+| --- | --- |
+| typing, pasting, an input method | edit the query (`left`, `right`, selecting with shift, and the platform's word and line keys work as in a text field) |
+| `up` `down` (`ctrl+p` `ctrl+n`), `page_up` `page_down`, `home` `end` (`cmd+up` `cmd+down` on macOS, `ctrl+home` `ctrl+end` on Linux) | choose |
+| `enter`, a click | run the chosen command in the pane that had the focus, as its keys would |
+| `escape`, `ctrl+c`, `ctrl+g`, the palette's key again, a click outside | close |
+
+The wheel scrolls the list. Other key combos close the palette and work
+as usual (`paste` pastes into the query, and text a binding would send
+to the program is dropped): nothing typed in the palette reaches a
+program. Opening it closes the paste history and the password manager;
+the search bar stays.
+
+On Linux, GNOME binds Super+P to switching displays (and some desktops
+open their launcher on Super alone), so the desktop may take the key
+before meltty sees it. Bind the palette to another key, or free Super+P
+in the desktop's settings:
+
+```toml
+[keybindings.linux]
+"ctrl+alt+shift+p" = "command_palette"
+```
 
 ### Paste history
 

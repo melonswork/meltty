@@ -1,0 +1,291 @@
+//! The command palette in a window (`command_palette`): a box at the top
+//! of the window listing every action and the window's tabs; `enter`
+//! runs the chosen one in the pane that had the focus when it opened,
+//! through the same [`TermWindow::perform`] as its keys.
+//!
+//! While it is open it takes the keys, input method text and pastes
+//! before anything else, and nothing typed reaches a program: keys it
+//! does not use go to the keybindings only (closing it first), and text
+//! a binding would send is dropped.
+
+use meltty_config::{Action, Platform};
+
+use super::TermWindow;
+use super::overlays::OverlayKey;
+use crate::actions::Request;
+use crate::app::Shared;
+use crate::command_palette::layout::PaletteLayout;
+use crate::command_palette::{Command, CommandPalette, Entry, PaletteKey, shortcut_chips};
+use crate::input::keyboard::Keystroke;
+use crate::paint::command_palette::{PaletteColors, PalettePaint};
+use crate::pane::PaneId;
+
+/// The palette of a window.
+#[derive(Debug)]
+pub(super) struct Palette {
+    /// The pane focused when it opened: commands run there.
+    pane: PaneId,
+    palette: CommandPalette,
+    /// Where it was drawn last, for the mouse.
+    layout: Option<PaletteLayout>,
+    /// The row a left press went down on: releasing it there runs it.
+    pressed: Option<usize>,
+}
+
+impl Palette {
+    /// What to draw, in `colors`, if the palette fits the window.
+    pub(super) fn paint(&self, colors: PaletteColors) -> Option<PalettePaint<'_>> {
+        Some(PalettePaint {
+            layout: self.layout?,
+            view: self.palette.view(),
+            colors,
+        })
+    }
+}
+
+impl TermWindow {
+    /// Whether the command palette is open (it takes the keys).
+    pub(super) fn palette_has_keyboard(&self) -> bool {
+        self.overlays.palette.is_some()
+    }
+
+    /// Open the command palette (`command_palette`), or close it. It
+    /// replaces the paste history and the password manager; the search
+    /// bar stays.
+    pub fn command_palette(&mut self, shared: &Shared) {
+        if self.overlays.palette.is_some() {
+            self.close_palette();
+            return;
+        }
+        self.close_history();
+        self.close_passwords();
+        let entries = self.palette_entries(shared);
+        let mac = Platform::current() == Platform::MacOs;
+        let palette = CommandPalette::new(entries, shared.recent_commands.names(), mac);
+        self.overlays.palette = Some(Palette {
+            pane: self.mux.focused_pane(),
+            palette,
+            layout: None,
+            pressed: None,
+        });
+        self.window.request_redraw();
+    }
+
+    /// The palette's commands: every action without an argument, then
+    /// going to each tab, with the keys bound to them.
+    fn palette_entries(&mut self, shared: &Shared) -> Vec<Entry> {
+        let keybindings = &shared.settings.config.keybindings;
+        let platform = Platform::current();
+        let chips = |action: &Action| shortcut_chips(keybindings, action, platform);
+        let mut entries: Vec<Entry> = Action::simple()
+            .map(|action| Entry::action(action.clone(), chips(action)))
+            .collect();
+        self.tab_bar.update_titles(&self.mux, &self.panes);
+        let views = self.tab_bar.views(self.mux.active());
+        for (i, (tab, view)) in self.mux.tabs().iter().zip(&views).enumerate() {
+            let goto = u16::try_from(i + 1).map_or(Vec::new(), |n| chips(&Action::GotoTab(n)));
+            entries.push(Entry::tab(tab.id(), view.title, goto));
+        }
+        entries
+    }
+
+    /// Close the palette.
+    pub(super) fn close_palette(&mut self) {
+        if self.overlays.palette.take().is_some() {
+            self.window.request_redraw();
+        }
+    }
+
+    /// A key while the palette is open.
+    pub(super) fn palette_key(&mut self, stroke: &Keystroke, shared: &mut Shared) -> OverlayKey {
+        let key = &stroke.key;
+        let raw = self.mouse_mods() | key.mods;
+        let Some(open) = &mut self.overlays.palette else {
+            return OverlayKey::Pass;
+        };
+        match open.palette.key(key, raw) {
+            PaletteKey::Redraw => self.window.request_redraw(),
+            PaletteKey::Swallowed => {}
+            PaletteKey::Close => self.close_palette(),
+            PaletteKey::Run(command) => {
+                return OverlayKey::Handled(self.run_palette_command(command, shared));
+            }
+            PaletteKey::Bindings => {
+                let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
+                match binding.map(|b| &b.action) {
+                    // Nothing typed in the palette reaches a program.
+                    None | Some(Action::SendText(_)) => {}
+                    // Into the query; its own key closes it.
+                    Some(Action::Paste | Action::PasteSelection | Action::CommandPalette) => {
+                        return OverlayKey::BindingsOnly;
+                    }
+                    Some(_) => {
+                        self.close_palette();
+                        return OverlayKey::BindingsOnly;
+                    }
+                }
+            }
+        }
+        OverlayKey::Handled(None)
+    }
+
+    /// Close the palette and run `command` in the pane it opened on, as
+    /// its keys would.
+    fn run_palette_command(&mut self, command: Command, shared: &mut Shared) -> Option<Request> {
+        let open = self.overlays.palette.take()?;
+        self.window.request_redraw();
+        if open.pane != self.mux.focused_pane()
+            && self.panes.contains_key(&open.pane)
+            && self.mux.focus_pane(open.pane).is_ok()
+        {
+            self.relayout();
+        }
+        let action = match command {
+            Command::Action(action) => {
+                shared.recent_commands.record(action.name());
+                action
+            }
+            Command::Tab(tab) => {
+                let index = self.mux.index_of(tab)?;
+                Action::GotoTab(u16::try_from(index + 1).ok()?)
+            }
+        };
+        log::debug!("command palette → {action}");
+        self.perform(&action, shared)
+    }
+
+    /// Text an input method committed (`Some`) or is composing, for the
+    /// palette's query.
+    pub(super) fn palette_ime(&mut self, commit: Option<&str>, preedit: Option<&str>) {
+        let Some(open) = &mut self.overlays.palette else {
+            return;
+        };
+        match commit {
+            Some(text) => {
+                open.palette.insert(text);
+            }
+            None => open.palette.set_preedit(preedit),
+        }
+        self.window.request_redraw();
+    }
+
+    /// Pasted text, for the palette's query.
+    pub(super) fn palette_paste(&mut self, text: &str) {
+        if let Some(open) = &mut self.overlays.palette
+            && open.palette.insert(text)
+        {
+            self.window.request_redraw();
+        }
+    }
+
+    /// Before a frame: where the palette goes in a window `size` big
+    /// whose panes start `top` pixels down, and how many rows it shows.
+    /// What to draw comes from [`Palette::paint`].
+    pub(super) fn place_palette(&mut self, size: (u32, u32), top: f32) {
+        let m = *self.fonts.metrics();
+        let scale = self.fonts.system().scale_factor();
+        let Some(open) = &mut self.overlays.palette else {
+            return;
+        };
+        if !self.panes.contains_key(&open.pane) {
+            // Its pane is gone: so is what it would run on.
+            self.overlays.palette = None;
+            return;
+        }
+        let wanted = open.palette.len().max(1);
+        let cell = (m.cell_width, m.cell_height);
+        open.layout = PaletteLayout::new(size, top, cell, scale, wanted);
+        if let Some(layout) = &open.layout {
+            open.palette.set_shown(layout.rows);
+        }
+    }
+
+    /// Where the palette's caret is, for the input method's candidate
+    /// window: the start of the query field.
+    pub(super) fn palette_ime_area(&self) -> Option<(i32, i32, u32, u32)> {
+        let layout = self.overlays.palette.as_ref()?.layout?;
+        let (cw, ch) = layout.cell;
+        let y = layout.field.y + (layout.field.height - ch) / 2.0;
+        Some((layout.text_x as i32, y as i32, cw as u32, ch as u32))
+    }
+
+    /// The pointer moved to `(x, y)`. Returns whether the palette is
+    /// under it (the panes below must not see it).
+    pub(super) fn palette_pointer(&mut self, x: f32, y: f32) -> bool {
+        let Some(open) = &mut self.overlays.palette else {
+            return false;
+        };
+        let Some(layout) = open.layout else {
+            return false;
+        };
+        let row = layout.row_at(x, y);
+        if open.palette.hover(row) {
+            self.window.request_redraw();
+        }
+        layout.contains(x, y)
+    }
+
+    /// The pointer left the window.
+    pub(super) fn palette_pointer_left(&mut self) {
+        if let Some(open) = &mut self.overlays.palette
+            && open.palette.hover(None)
+        {
+            self.window.request_redraw();
+        }
+    }
+
+    /// A button press (`pressed`) or release at `(x, y)` while the
+    /// palette is open; `left` for the left button, which runs the row it
+    /// is pressed and released on. Returns `None` when it is not the
+    /// palette's (a press outside closes it, and goes on to what is
+    /// under it), else what running a clicked command asks of the
+    /// application.
+    pub(super) fn palette_button(
+        &mut self,
+        left: bool,
+        pressed: bool,
+        (x, y): (f32, f32),
+        shared: &mut Shared,
+    ) -> Option<Option<Request>> {
+        let open = self.overlays.palette.as_mut()?;
+        let layout = open.layout?;
+        if !layout.contains(x, y) {
+            if pressed {
+                self.close_palette();
+            }
+            return None;
+        }
+        if !left {
+            return Some(None);
+        }
+        let row = layout.row_at(x, y);
+        if pressed {
+            open.pressed = row;
+            return Some(None);
+        }
+        let Some(row) = row.filter(|&r| open.pressed.take() == Some(r)) else {
+            return Some(None);
+        };
+        let Some(command) = open.palette.click(row) else {
+            return Some(None);
+        };
+        Some(self.run_palette_command(command, shared))
+    }
+
+    /// The wheel turned `lines` (positive is up) over `(x, y)`. Returns
+    /// whether the palette took it.
+    pub(super) fn palette_wheel(&mut self, lines: i32, x: f32, y: f32) -> bool {
+        let Some(open) = &mut self.overlays.palette else {
+            return false;
+        };
+        if !open.layout.is_some_and(|l| l.contains(x, y)) {
+            return false;
+        }
+        if open.palette.scroll(lines) {
+            let row = open.layout.and_then(|l| l.row_at(x, y));
+            open.palette.hover(row);
+            self.window.request_redraw();
+        }
+        true
+    }
+}

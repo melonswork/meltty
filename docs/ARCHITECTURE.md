@@ -252,9 +252,12 @@ integration tests can drive the painter and panes directly):
   bars on a reload),
   `progress.rs` keeps the progress programs report (OSC 9;4) and animates
   it. `overlays.rs` routes keys, IME text and pastes to the modes that
-  take the keyboard from a pane's program, in order: the paste history
-  picker (`history.rs`), the search bar (`find.rs`) and copy mode
-  (`copy.rs`). `events.rs` handles the terminal events beyond the
+  take the keyboard from a pane's program, in order: the command palette
+  over the whole window (`command_palette.rs`: builds its entries, runs
+  the chosen one through `perform` on the pane it opened on, takes the
+  mouse over its box), the password manager (`passwords.rs`), the paste
+  history picker (`history.rs`), the search bar (`find.rs`) and copy
+  mode (`copy.rs`). `events.rs` handles the terminal events beyond the
   basics: clipboard access (`osc52.rs`, as `terminal.osc52` allows) and
   desktop notifications (`notifications.rs`); `shell.rs` what the OSC 133
   marks drive (copying the last output, notifying about long commands);
@@ -352,7 +355,8 @@ integration tests can drive the painter and panes directly):
   `cursor.rs` the cursor and IME preedit; `highlight.rs` marks the
   selection, search matches and hovered links on snapshot rows (rows
   whose marks change are rebuilt); `overlay.rs` the boxes over a pane
-  (search bar, lists, copy mode's cursor); `timestamps.rs` the strip of
+  (search bar, lists, copy mode's cursor); `command_palette.rs` the
+  command palette, in a layer over everything else; `timestamps.rs` the strip of
   row times (`toggle_timestamps`, formatted by `crate::timestamps` with
   the C library's `localtime_r`/`strftime`); `ui.rs` window-level drawing
   (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar, the

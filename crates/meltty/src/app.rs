@@ -30,6 +30,7 @@ use winit::window::WindowId;
 use crate::actions::Request;
 use crate::cli::Cli;
 use crate::clipboard::Clipboard;
+use crate::command_palette::recent::RecentCommands;
 use crate::config::{self, Changes, Settings};
 use crate::hotkey::{self, Hotkey};
 use crate::io::Notify;
@@ -140,6 +141,8 @@ pub struct Shared {
     pub notifier: Notifier,
     /// Secure keyboard entry.
     pub secure_input: SecureInput,
+    /// The commands run from the command palette last.
+    pub recent_commands: RecentCommands,
     /// The password manager's store on its thread, started when first
     /// used.
     passwords: Option<worker::StoreWorker>,
@@ -263,6 +266,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             background,
             notifier: Notifier::new(notification_sink(event_loop.create_proxy())),
             secure_input: SecureInput::default(),
+            recent_commands: RecentCommands::new(),
             passwords: None,
             proxy: event_loop.create_proxy(),
         },

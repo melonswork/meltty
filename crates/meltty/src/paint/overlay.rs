@@ -126,14 +126,14 @@ impl Palette {
 }
 
 /// Text laid out in cells, drawn at a pixel origin.
-struct TextLine<'p, 'a> {
-    painter: &'p mut CellPainter<'a>,
-    glyphs: &'p mut Vec<GlyphInst>,
+pub(super) struct TextLine<'p, 'a> {
+    pub painter: &'p mut CellPainter<'a>,
+    pub glyphs: &'p mut Vec<GlyphInst>,
 }
 
 impl TextLine<'_, '_> {
     /// Lay out `text` from cell `col`; returns the column after it.
-    fn text(&mut self, text: &str, col: usize, color: Rgb) -> Result<usize, AtlasReset> {
+    pub fn text(&mut self, text: &str, col: usize, color: Rgb) -> Result<usize, AtlasReset> {
         let mut col = col;
         for g in text.graphemes(true) {
             let width = g.width().clamp(1, 2);
@@ -145,7 +145,11 @@ impl TextLine<'_, '_> {
     }
 
     /// Underline cells `cols`.
-    fn underline(&mut self, cols: std::ops::Range<usize>, color: Rgb) -> Result<(), AtlasReset> {
+    pub fn underline(
+        &mut self,
+        cols: std::ops::Range<usize>,
+        color: Rgb,
+    ) -> Result<(), AtlasReset> {
         for col in cols {
             self.painter
                 .decoration_glyph(Decoration::Underline, col, color, self.glyphs)?;
@@ -155,13 +159,13 @@ impl TextLine<'_, '_> {
 }
 
 /// Width of `text` in cells.
-fn cells(text: &str) -> usize {
+pub(super) fn cells(text: &str) -> usize {
     text.graphemes(true).map(|g| g.width().clamp(1, 2)).sum()
 }
 
 /// The first graphemes of `text` that fit in `cols` cells, with `…` at
 /// the end if it was cut.
-fn head(text: &str, cols: usize) -> std::borrow::Cow<'_, str> {
+pub(super) fn head(text: &str, cols: usize) -> std::borrow::Cow<'_, str> {
     if cells(text) <= cols {
         return text.into();
     }

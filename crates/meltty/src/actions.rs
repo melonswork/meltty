@@ -100,6 +100,8 @@ pub enum Command {
     UndoClose,
     /// Open or close the password manager.
     PasswordManager,
+    /// Open or close the command palette.
+    CommandPalette,
     /// Something for the application.
     App(Request),
     /// Needs a terminal feature that does not exist yet (named here).
@@ -163,6 +165,7 @@ pub fn command(action: &Action) -> Command {
         Action::ToggleTimestamps => C::ToggleTimestamps,
         Action::UndoClose => C::UndoClose,
         Action::PasswordManager => C::PasswordManager,
+        Action::CommandPalette => C::CommandPalette,
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
@@ -225,6 +228,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::ToggleTimestamps => window.toggle_timestamps(&shared.settings.config),
         Command::UndoClose => window.undo_close(),
         Command::PasswordManager => window.password_manager(shared),
+        Command::CommandPalette => window.command_palette(shared),
         Command::App(request) => return Some(request),
         Command::Unavailable(needs) => not_available_yet(action, needs),
     }
@@ -301,6 +305,7 @@ mod tests {
             (Action::ToggleTimestamps, Command::ToggleTimestamps),
             (Action::UndoClose, Command::UndoClose),
             (Action::PasswordManager, Command::PasswordManager),
+            (Action::CommandPalette, Command::CommandPalette),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),

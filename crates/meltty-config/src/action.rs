@@ -207,6 +207,8 @@ actions! {
         => "Undo Close" ["reopen", "restore", "bring back", "closed pane", "closed tab"],
     PasswordManager = "password_manager": "Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it"
         => "Open Password Manager" ["keychain", "secret", "login", "credentials"],
+    CommandPalette = "command_palette": "Find a command by typing part of its name, and run it"
+        => "Show Command Palette" ["commands", "actions", "run", "search"],
     ReloadConfig = "reload_config": "Re-read the config file now"
         => "Reload Config" ["configuration", "settings", "refresh"],
     OpenConfigFile = "open_config_file": "Open the config file in the default editor (created if missing)"

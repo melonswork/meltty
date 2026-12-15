@@ -15,6 +15,7 @@
 //! cached instance is stale; the frame is simply built again.
 
 pub mod cells;
+pub mod command_palette;
 mod contrast;
 pub mod cursor;
 pub mod decor;
@@ -130,6 +131,8 @@ pub struct FrameParams<'a> {
     pub decor: decor::DecorParams,
     /// Show when each row was written (`toggle_timestamps`).
     pub timestamps: Option<timestamps::Timestamps<'a>>,
+    /// The command palette, over everything else.
+    pub palette: Option<&'a command_palette::PalettePaint<'a>>,
 }
 
 /// What building the last frame cost.
@@ -341,6 +344,11 @@ impl Painter {
         }
         if let Some(chrome) = params.chrome {
             tab_bar::paint_chrome(&mut ui, &mut painter, chrome, &mut self.chrome)?;
+        }
+        if let Some(palette) = params.palette {
+            // A layer of its own: over the chrome and every pane's boxes.
+            let mut layer = self.scene.layer(None);
+            command_palette::paint_palette(&mut layer, &mut painter, palette, &mut self.glyphs)?;
         }
         Ok(())
     }

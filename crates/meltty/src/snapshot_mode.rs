@@ -333,6 +333,7 @@ fn run_layout(
             format,
             now: unix_now(),
         }),
+        palette: None,
     };
     let mut painter = Painter::new();
     painter.build(renderer, fonts, &mut paints, &frame);
@@ -433,6 +434,7 @@ pub fn render_terminal_with(
         chrome: Some(&chrome),
         decor: DecorParams::new(config),
         timestamps,
+        palette: None,
     };
     let mut panes = [PanePaint {
         render,

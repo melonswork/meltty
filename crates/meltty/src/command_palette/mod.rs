@@ -17,15 +17,17 @@
 
 use std::ops::Range;
 
-use meltty_config::Action;
-use meltty_input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
+use meltty_config::{Action, Keybindings, Platform};
+use meltty_input::{Key, KeyCombo, KeyEvent, KeyState, Modifiers, NamedKey};
 use meltty_mux::TabId;
 
+use crate::tabs::title::{key_name, modifier_names};
 use crate::text_field::{FieldKey, TextField};
 use fuzzy::Matcher;
 
 pub mod fuzzy;
 pub mod layout;
+pub mod recent;
 
 /// Longest query, in bytes.
 pub const MAX_QUERY: usize = 256;
@@ -108,6 +110,41 @@ impl Entry {
     pub fn name(&self) -> Option<&'static str> {
         (!self.name.is_empty()).then_some(self.name)
     }
+}
+
+/// The chips that show `combo` on `platform`: one per modifier, then
+/// the key (`⇧` `⌘` `D` on macOS, `Ctrl` `Shift` `E` elsewhere).
+pub fn key_chips(combo: &KeyCombo, platform: Platform) -> Vec<String> {
+    modifier_names(combo.mods, platform)
+        .map(str::to_owned)
+        .chain([key_name(combo.key, platform)])
+        .collect()
+}
+
+/// The combo bound to `action` that the palette shows: on macOS one
+/// with Command if there is one (as menus show them), then the one with
+/// the fewest modifiers. `None` when nothing is bound to it.
+pub fn shown_shortcut(
+    keybindings: &Keybindings,
+    action: &Action,
+    platform: Platform,
+) -> Option<KeyCombo> {
+    let mac = platform == Platform::MacOs;
+    keybindings.combos_for(action).min_by_key(|c| {
+        let command = c.mods.contains(Modifiers::SUPER);
+        (mac && !command, c.mods.bits().count_ones())
+    })
+}
+
+/// The chips of [`shown_shortcut`], none when nothing is bound.
+pub fn shortcut_chips(
+    keybindings: &Keybindings,
+    action: &Action,
+    platform: Platform,
+) -> Vec<String> {
+    shown_shortcut(keybindings, action, platform)
+        .map(|combo| key_chips(&combo, platform))
+        .unwrap_or_default()
 }
 
 /// What the palette made of a key.
@@ -315,7 +352,18 @@ impl CommandPalette {
         {
             best = Some(s - KEYWORD_PENALTY);
             if !title_matched {
-                let marks = self.scratch.iter().filter(|&&p| p < title_chars);
+                // Words of the query found in the title, not single
+                // letters that happen to be there.
+                let positions = &self.scratch;
+                let in_run = |i: usize| {
+                    let p = positions[i];
+                    let next = positions.get(i + 1) == Some(&(p + 1));
+                    let prev = i > 0 && positions[i - 1] + 1 == p;
+                    p < title_chars && (next || prev)
+                };
+                let marks = (0..positions.len())
+                    .filter(|&i| in_run(i))
+                    .map(|i| positions[i]);
                 self.marks.extend(marks);
             }
         }
@@ -569,6 +617,15 @@ mod tests {
         let row = p.view().rows[0];
         assert_eq!(row.title, "Split Pane Right");
         assert_eq!(row.marks, [0, 1, 2, 3, 4, 5]);
+        // Single letters a keyword match found in the title are not.
+        let p = typed("tab");
+        let row = p
+            .view()
+            .rows
+            .iter()
+            .find(|r| r.title == "Scroll to Top")
+            .copied();
+        assert_eq!(row.map(|r| r.marks), Some(&[] as &[usize]));
     }
 
     #[test]
@@ -676,6 +733,90 @@ mod tests {
         assert_eq!(p.click(2), Some(third));
         assert_eq!(p.click(4), None, "not shown");
         assert!(p.hover(None));
+    }
+
+    #[test]
+    fn key_chips_per_platform() {
+        let chips = |s: &str, platform| key_chips(&s.parse().unwrap(), platform);
+        assert_eq!(chips("cmd+shift+d", Platform::MacOs), ["⇧", "⌘", "D"]);
+        assert_eq!(
+            chips("ctrl+alt+shift+z", Platform::MacOs),
+            ["⌃", "⌥", "⇧", "Z"]
+        );
+        assert_eq!(chips("cmd+shift+enter", Platform::MacOs), ["⇧", "⌘", "↩"]);
+        assert_eq!(
+            chips("ctrl+shift+e", Platform::Linux),
+            ["Ctrl", "Shift", "E"]
+        );
+        assert_eq!(chips("super+p", Platform::Linux), ["Super", "P"]);
+        assert_eq!(chips("alt+left", Platform::Linux), ["Alt", "←"]);
+        assert_eq!(chips("shift+pageup", Platform::Linux), ["Shift", "PgUp"]);
+        assert_eq!(chips("f11", Platform::Linux), ["F11"]);
+    }
+
+    #[test]
+    fn the_chips_show_the_key_the_platform_would() {
+        let mac = Keybindings::defaults(Platform::MacOs);
+        let linux = Keybindings::defaults(Platform::Linux);
+        let chips = |k: &Keybindings, a: Action, p| shortcut_chips(k, &a, p);
+        let mac_chips = |a| chips(&mac, a, Platform::MacOs);
+        let linux_chips = |a| chips(&linux, a, Platform::Linux);
+        // Command first on macOS (ctrl+minus is bound there too).
+        assert_eq!(mac_chips(Action::DecreaseFontSize), ["⌘", "-"]);
+        assert_eq!(mac_chips(Action::ToggleFullscreen), ["⌃", "⌘", "F"]);
+        assert_eq!(mac_chips(Action::SplitRight), ["⌘", "D"]);
+        assert_eq!(mac_chips(Action::CloseWindow), ["⌃", "⇧", "Q"]);
+        assert_eq!(mac_chips(Action::CommandPalette), ["⌘", "P"]);
+        // The fewest modifiers on Linux.
+        assert_eq!(linux_chips(Action::NextPane), ["Ctrl", "Tab"]);
+        assert_eq!(linux_chips(Action::SplitRight), ["Ctrl", "Shift", "E"]);
+        assert_eq!(linux_chips(Action::CommandPalette), ["Super", "P"]);
+        assert!(linux_chips(Action::Quit).is_empty(), "unbound");
+        // The user's [keybindings] count.
+        let mut custom = Keybindings::defaults(Platform::Linux);
+        custom.unbind("super+p".parse().unwrap());
+        custom.bind("ctrl+alt+shift+p".parse().unwrap(), Action::CommandPalette);
+        assert_eq!(
+            chips(&custom, Action::CommandPalette, Platform::Linux),
+            ["Ctrl", "Alt", "Shift", "P"]
+        );
+        custom.unbind("ctrl+alt+shift+p".parse().unwrap());
+        assert!(chips(&custom, Action::CommandPalette, Platform::Linux).is_empty());
+    }
+
+    #[test]
+    fn running_an_entry_does_what_its_keys_do() {
+        for platform in Platform::ALL {
+            let keys = Keybindings::defaults(platform);
+            for action in Action::simple() {
+                let chips = shortcut_chips(&keys, action, platform);
+                let entry = Entry::action(action.clone(), chips);
+                let mut p = CommandPalette::new(vec![entry], &[], true);
+                let run = p.key(&named(NamedKey::Enter), NONE);
+                assert_eq!(run, PaletteKey::Run(Command::Action(action.clone())));
+                // The keys it shows run the same action.
+                if let Some(combo) = shown_shortcut(&keys, action, platform) {
+                    let event = crate::script::key_event(combo);
+                    let bound = keys.lookup(&event).map(|b| &b.action);
+                    assert_eq!(bound, Some(action), "{platform}: {combo}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_palettes_own_key_and_escape_close_it() {
+        let mut p = CommandPalette::new(every_action(), &[], true);
+        let mut cmd_p = char_key('p');
+        cmd_p.text = None;
+        // The window looks the key up: `command_palette` closes it.
+        assert_eq!(p.key(&cmd_p, CMD), PaletteKey::Bindings);
+        let keys = Keybindings::defaults(Platform::MacOs);
+        let mut bound = cmd_p.clone();
+        bound.mods = CMD;
+        let action = keys.lookup(&bound).map(|b| &b.action);
+        assert_eq!(action, Some(&Action::CommandPalette));
+        assert_eq!(p.key(&named(NamedKey::Escape), NONE), PaletteKey::Close);
     }
 
     #[test]
