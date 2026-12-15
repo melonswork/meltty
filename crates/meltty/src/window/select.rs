@@ -1,10 +1,12 @@
-//! The selection in a window: selecting with the mouse (drag, double and
-//! triple click, Alt for a block, Shift to extend, scrolling while the
-//! drag is outside the pane), copying it (also on select, and to the
-//! primary selection), and the keyboard actions that select (everything,
-//! the last command's output).
+//! The selection in a window: selecting with the mouse (drag, double
+//! click for a word or a smart unit such as a URL, triple click for a
+//! line, Alt for a block, Shift to extend, scrolling while the drag is
+//! outside the pane), copying it (also on select, and to the primary
+//! selection), and the keyboard actions that select (everything, the last
+//! command's output).
 //!
-//! The decisions are pure functions in [`crate::input::selection`].
+//! The decisions are pure functions in [`crate::input::selection`] and
+//! [`crate::input::smart`].
 
 use std::time::Instant;
 
@@ -16,6 +18,7 @@ use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::input::mouse::{CellPos, cell_in};
 use crate::input::selection::{AUTOSCROLL_INTERVAL, Gesture, autoscroll_lines, gesture, side};
+use crate::input::smart;
 use crate::pane::PaneId;
 
 /// A selection being made with the mouse.
@@ -95,10 +98,16 @@ impl TermWindow {
         match gesture(clicks, mods, term.selection().is_some()) {
             Gesture::Start(ty) => term.start_selection(ty, point, side),
             Gesture::Extend => term.update_selection(point, side),
-            Gesture::Word => {
-                term.start_selection(SelectionType::Semantic, point, side);
-                word = term.selection_range().map(|r| (r.start, r.end));
-            }
+            Gesture::Word => match smart::unit_at(&term, point) {
+                Some((start, end)) => {
+                    term.select(SelectionType::Simple, start, end);
+                    word = Some((start, end));
+                }
+                None => {
+                    term.start_selection(SelectionType::Semantic, point, side);
+                    word = term.selection_range().map(|r| (r.start, r.end));
+                }
+            },
         }
         drop(term);
         self.pointer.selecting = Some(Selecting {

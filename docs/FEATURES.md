@@ -42,7 +42,7 @@ not done (with the reason).
 | Broadcast input to all panes in a tab | [x] |
 | Find with regex, highlights, next/previous | [ ] |
 | Copy mode (keyboard selection) | [ ] |
-| Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [ ] |
+| Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
 | Copy on select, paste history | [ ] |
 | cmd+click URLs and file paths | [ ] |
 | OSC 8 hyperlinks | [ ] |
