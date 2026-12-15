@@ -40,14 +40,16 @@ use crate::paint::cursor::Preedit;
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::tab_bar::{ChromePaint, TabBarPaint};
+use crate::paint::timestamps::Timestamps;
 use crate::paint::{FrameParams, Painter, PanePaint, images};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::secure_input;
-use crate::snapshot_mode::write_scene_png;
+use crate::snapshot_mode::{unix_now, write_scene_png};
 use crate::tabs::ChromeColors;
 use crate::tabs::progress::animates;
+use crate::timestamps::TimeFormat;
 
 mod appearance;
 mod bell;
@@ -299,6 +301,9 @@ pub struct TermWindow {
     flashes: HashMap<PaneId, Instant>,
     /// When the bell rang last.
     last_bell: Option<Instant>,
+    /// While timestamps are shown (`toggle_timestamps`), how they are
+    /// written.
+    timestamps: Option<TimeFormat>,
 }
 
 impl std::fmt::Debug for TermWindow {
@@ -426,6 +431,7 @@ impl TermWindow {
             clipboard_access: HashMap::new(),
             flashes: HashMap::new(),
             last_bell: None,
+            timestamps: None,
         };
         this.spawn_pane(pane, launch, shared)?;
         this.window.request_redraw();
@@ -1080,6 +1086,18 @@ impl TermWindow {
         self.window.set_minimized(true);
     }
 
+    /// Show or hide when each line was written, in every pane of the
+    /// window (`toggle_timestamps`).
+    pub fn toggle_timestamps(&mut self, config: &Config) {
+        self.timestamps = match self.timestamps {
+            Some(_) => None,
+            None => Some(TimeFormat::new(
+                config.terminal.timestamps_format.as_deref(),
+            )),
+        };
+        self.window.request_redraw();
+    }
+
     // --- timers ---
 
     fn cursor_blinks(&self) -> bool {
@@ -1254,6 +1272,10 @@ impl TermWindow {
                 .then(|| config::term_rgb(config.colors.progress.paused)),
             chrome: Some(&chrome),
             decor: DecorParams::new(config),
+            timestamps: self.timestamps.as_ref().map(|format| Timestamps {
+                format,
+                now: unix_now(),
+            }),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);

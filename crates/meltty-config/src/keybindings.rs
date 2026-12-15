@@ -269,6 +269,7 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+shift+m", SetMark),
         ("ctrl+shift+space", CopyMode),
         ("ctrl+shift+h", PasteHistory),
+        ("ctrl+shift+d", ToggleTimestamps),
         ("alt+1", GotoTab(1)),
         ("alt+2", GotoTab(2)),
         ("alt+3", GotoTab(3)),
@@ -342,6 +343,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+shift+m", SetMark),
         ("cmd+shift+c", CopyMode),
         ("cmd+shift+h", PasteHistory),
+        ("cmd+shift+e", ToggleTimestamps),
         ("cmd+alt+i", ToggleBroadcastInput),
         ("cmd+shift+i", RenameTab),
         ("cmd+ctrl+f", ToggleFullscreen),
@@ -456,13 +458,14 @@ mod tests {
             ("alt+shift+m", SetMark),
             ("ctrl+shift+space", CopyMode),
             ("ctrl+shift+h", PasteHistory),
+            ("ctrl+shift+d", ToggleTimestamps),
             ("alt+1", GotoTab(1)),
             ("alt+9", GotoTab(9)),
             ("ctrl+shift+,", OpenConfigFile),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 59);
+        assert_eq!(t.len(), 60);
         // The only Super-key binding on Linux is Terminator's.
         let super_combos: Vec<_> = t
             .iter()
@@ -555,6 +558,7 @@ mod tests {
             ("cmd+shift+m", SetMark),
             ("cmd+shift+c", CopyMode),
             ("cmd+shift+h", PasteHistory),
+            ("cmd+shift+e", ToggleTimestamps),
             ("cmd+alt+i", ToggleBroadcastInput),
             ("cmd+shift+i", RenameTab),
             ("cmd+ctrl+f", ToggleFullscreen),
@@ -574,7 +578,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 63);
+        assert_eq!(t.len(), 32 + 64);
     }
 
     #[test]

@@ -40,6 +40,8 @@ Headless rendering (no window):
                                    split_right,split_down,focus_pane_left;
                                    every pane gets the --input bytes or
                                    runs -e
+      --timestamps                 Show when each line was written
+                                   (toggle_timestamps)
 ";
 
 /// Parsed command line.
@@ -78,6 +80,8 @@ pub struct SnapshotArgs {
     pub scale: f32,
     /// `--layout`: pane and tab commands applied before rendering.
     pub layout: Vec<LayoutCommand>,
+    /// `--timestamps`: show when each line was written.
+    pub timestamps: bool,
 }
 
 impl SnapshotArgs {
@@ -91,6 +95,7 @@ impl SnapshotArgs {
             wait: Duration::from_millis(5000),
             scale: 2.0,
             layout: Vec::new(),
+            timestamps: false,
         }
     }
 }
@@ -119,6 +124,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
     let mut wait = None;
     let mut scale = None;
     let mut layout = None;
+    let mut timestamps = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
@@ -168,6 +174,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
                 scale = Some(s);
             }
             "--layout" => layout = Some(parse_layout(&value(&name)?)?),
+            "--timestamps" => timestamps = true,
             _ => return Err(CliError(format!("unexpected argument {name:?}"))),
         }
     }
@@ -178,6 +185,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
         ("--wait-ms", wait.is_some()),
         ("--scale", scale.is_some()),
         ("--layout", layout.is_some()),
+        ("--timestamps", timestamps),
     ];
     match snapshot_out {
         Some(out) => {
@@ -197,6 +205,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
                 snap.scale = scale;
             }
             snap.layout = layout.unwrap_or_default();
+            snap.timestamps = timestamps;
             cli.snapshot = Some(snap);
         }
         None => {
@@ -312,6 +321,9 @@ mod tests {
         assert_eq!((snap.cols, snap.rows), (100, 30));
         assert_eq!(snap.input, Some(PathBuf::from("f")));
         assert!(snap.layout.is_empty());
+        assert!(!snap.timestamps);
+        let snap = args(&["--snapshot", "o.png", "--timestamps"]);
+        assert!(snap.unwrap().snapshot.unwrap().timestamps);
 
         let snap = args(&[
             "--snapshot",
@@ -347,5 +359,6 @@ mod tests {
         assert!(args(&["--snapshot", "o", "--layout", "copy"]).is_err());
         assert!(args(&["--snapshot", "o", "--layout", "split_sideways"]).is_err());
         assert!(args(&["--snapshot", "o", "--layout", "sleep=5"]).is_err());
+        assert!(args(&["--timestamps"]).is_err(), "needs --snapshot");
     }
 }

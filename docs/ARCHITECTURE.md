@@ -305,7 +305,9 @@ integration tests can drive the painter and panes directly):
   `cursor.rs` the cursor and IME preedit; `highlight.rs` marks the
   selection, search matches and hovered links on snapshot rows (rows
   whose marks change are rebuilt); `overlay.rs` the boxes over a pane
-  (search bar, lists, copy mode's cursor); `ui.rs` window-level drawing
+  (search bar, lists, copy mode's cursor); `timestamps.rs` the strip of
+  row times (`toggle_timestamps`, formatted by `crate::timestamps` with
+  the C library's `localtime_r`/`strftime`); `ui.rs` window-level drawing
   (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar and
   progress bars; `fonts.rs` salts each window's glyph keys so windows
   share one atlas; `text_size.rs` draws kitty text sizing characters one
@@ -315,7 +317,8 @@ integration tests can drive the painter and panes directly):
   and the banner of questions and notices; `contrast.rs`
   `colors.minimum_contrast`.
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
-  [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]`
+  [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]
+  [--timestamps]`
   renders headlessly with the real painter; `--layout split_right,…`
   splits the area first and paints every pane like a window, with the
   tab bar when the actions open tabs. Progress (OSC 9;4) in the input is

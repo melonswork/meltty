@@ -41,8 +41,9 @@ reports an error. Made with `meltty --snapshot` by
   (prompt marks, jump to prompt, select the last output, notify when a long
   command ends), marks, triggers, notifications, tab colours, tab names,
   OSC 52 clipboard with a read policy, Option as Meta, minimum contrast,
-  secure keyboard entry, a global hotkey, fullscreen, transparency and
-  blur, file drops, confirm before closing a running program.
+  secure keyboard entry, timestamps (when each line was written), a
+  global hotkey, fullscreen, transparency and blur, file drops, confirm
+  before closing a running program.
 - **Keys**: every shortcut can be rebound or removed, the application
   menu's too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.
@@ -186,6 +187,7 @@ removed in `[keybindings]`.
 | Find, next, previous | `cmd+f`, `cmd+g`, `cmd+shift+g` | `ctrl+shift+f`, then Enter / Shift+Enter |
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |
+| Show when each line was written | `cmd+shift+e` | `ctrl+shift+d` |
 | Previous / next prompt | `cmd+shift+up` / `cmd+shift+down` | `alt+shift+up` / `alt+shift+down` |
 | Select and copy the last output | `cmd+shift+a` | `alt+shift+a` |
 | Set a mark | `cmd+shift+m` | `alt+shift+m` |
@@ -287,7 +289,7 @@ several busy panes shows the most urgent state.
 - Window blur is macOS only, and only macOS shows progress outside the
   window (on the Dock icon).
 - No profiles, session restoration, tmux control mode integration,
-  timestamps, password manager, badges or status bar.
+  password manager, badges or status bar.
 - Text sizing does not draw parts of a character (the protocol's `x`,
   `y`, `c` and `r` keys).
 - Keys inside copy mode, the search bar and the paste history list are

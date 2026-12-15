@@ -292,6 +292,11 @@
 # 0 to 65536. Images not on screen are evicted first; 0 turns images off.
 # image_memory_limit_mb = 320
 
+# How toggle_timestamps writes the time each line was written, as for
+# strftime (at most 32 bytes). Unset: "%H:%M:%S", with the date
+# ("%b %d %H:%M:%S") for lines written on another day.
+# e.g. timestamps_format = "%H:%M"
+
 
 # Mouse, selection and links.
 # [mouse]

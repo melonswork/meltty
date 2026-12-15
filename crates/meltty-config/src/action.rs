@@ -119,6 +119,7 @@ actions! {
     Minimize = "minimize": "Minimize the window to the Dock or task bar",
     ToggleBroadcastInput = "toggle_broadcast_input": "Send typed input to every pane in the tab, or stop",
     ToggleSecureInput = "toggle_secure_input": "Turn secure keyboard entry on or off (macOS)",
+    ToggleTimestamps = "toggle_timestamps": "Show or hide when each line was written, at the right of the panes",
     ReloadConfig = "reload_config": "Re-read the config file now",
     OpenConfigFile = "open_config_file": "Open the config file in the default editor (created if missing)",
 }

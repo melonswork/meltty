@@ -86,7 +86,7 @@ const ERROR: Rgb = Rgb {
 };
 
 /// `a` moved towards `b` by `t` (0–1).
-fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub(super) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let channel = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     Rgb {
         r: channel(a.r, b.r),

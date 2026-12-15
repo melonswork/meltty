@@ -851,6 +851,15 @@ pub struct TerminalConfig {
     /// evicted first. 0 disables images.
     #[serde(deserialize_with = "image_memory")]
     pub image_memory_limit_mb: u32,
+    /// How `toggle_timestamps` writes the time of each line, as for
+    /// `strftime`; `None` is `%H:%M:%S`, with the date for lines written
+    /// on another day.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "timestamps_format"
+    )]
+    pub timestamps_format: Option<String>,
 }
 
 impl Default for TerminalConfig {
@@ -871,6 +880,7 @@ impl Default for TerminalConfig {
             notifications: true,
             notify_command_after_ms: 0,
             image_memory_limit_mb: 320,
+            timestamps_format: None,
         }
     }
 }
@@ -1060,6 +1070,21 @@ fn nonempty_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> 
         Err(de::Error::custom("must not be empty"))
     } else {
         Ok(s)
+    }
+}
+
+/// Longest `terminal.timestamps_format`, in bytes.
+pub const MAX_TIMESTAMPS_FORMAT: usize = 32;
+
+fn timestamps_format<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let s = String::deserialize(d)?;
+    if s.trim().is_empty() || s.len() > MAX_TIMESTAMPS_FORMAT || s.chars().any(char::is_control) {
+        Err(de::Error::custom(format_args!(
+            "invalid timestamps format {s:?}, expected a strftime format of at most \
+             {MAX_TIMESTAMPS_FORMAT} bytes such as \"%H:%M:%S\""
+        )))
+    } else {
+        Ok(Some(s))
     }
 }
 

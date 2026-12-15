@@ -496,6 +496,7 @@ fn ime_preedit_is_drawn_at_the_cursor() {
         broadcast: None,
         chrome: None,
         decor: Default::default(),
+        timestamps: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -556,6 +557,7 @@ fn broadcast_input_outlines_the_panes() {
         broadcast: Some(outline),
         chrome: None,
         decor: Default::default(),
+        timestamps: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -645,6 +647,7 @@ fn render_tab_bar(
         broadcast: None,
         chrome: Some(&chrome),
         decor: Default::default(),
+        timestamps: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);

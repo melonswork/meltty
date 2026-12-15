@@ -94,6 +94,8 @@ pub enum Command {
     ToggleFullscreen,
     /// Minimize the window.
     Minimize,
+    /// Show or hide when each line was written.
+    ToggleTimestamps,
     /// Something for the application.
     App(Request),
     /// Needs a terminal feature that does not exist yet (named here).
@@ -154,6 +156,7 @@ pub fn command(action: &Action) -> Command {
         Action::ReloadConfig => C::App(Request::ReloadConfig),
         Action::OpenConfigFile => C::App(Request::OpenConfigFile),
         Action::ToggleSecureInput => C::App(Request::ToggleSecureInput),
+        Action::ToggleTimestamps => C::ToggleTimestamps,
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
@@ -213,6 +216,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         }
         Command::ToggleFullscreen => window.toggle_fullscreen(),
         Command::Minimize => window.minimize(),
+        Command::ToggleTimestamps => window.toggle_timestamps(&shared.settings.config),
         Command::App(request) => return Some(request),
         Command::Unavailable(needs) => not_available_yet(action, needs),
     }
@@ -286,6 +290,7 @@ mod tests {
             (Action::Copy, Command::Copy),
             (Action::SelectAll, Command::SelectAll),
             (Action::Minimize, Command::Minimize),
+            (Action::ToggleTimestamps, Command::ToggleTimestamps),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),

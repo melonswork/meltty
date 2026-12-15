@@ -89,7 +89,7 @@ not done (with the reason).
 | Confirm before closing a pane with a running process | [x] |
 | Profiles | [-] one config file; opinionated |
 | Accessibility (VoiceOver, screen readers) | [-] not in v1: everything is drawn with wgpu, so there is no accessibility tree (ADR 0001) |
-| Timestamps (when each line was written) | [-] rows keep no time; a prompt that shows the time, and the command durations in `notify_command_after_ms`, cover the common uses |
+| Timestamps (when each line was written) | [x] `toggle_timestamps` (cmd+shift+e / ctrl+shift+d) shows each line's time at the right of the panes, with the date for older lines; rows keep the time through scrolling, the scrollback and reflow; `terminal.timestamps_format` |
 | Password manager | [-] secrets stay in the system keychain or a password manager; meltty never stores them (secure keyboard entry protects typing them) |
 | Session restoration on relaunch, undo close | [-] the shells end with meltty, so restoring layouts and directories would only bring back fresh shells; tmux or zellij keep sessions |
 | tmux integration, instant replay, Python API, AI, badges, annotations, status bar | [-] out of scope (minimal chrome, not needed) |

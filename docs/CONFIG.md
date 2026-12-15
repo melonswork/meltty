@@ -290,6 +290,7 @@ the values a reset returns to.
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux, where a click focuses the pane and raises the window on X11 (Wayland does not let meltty raise it: the compositor is asked for attention instead). At most 5 per pane in 10 seconds. |
 | `notify_command_after_ms` | integer, 0–86400000 | `0` | Send a desktop notification when a command that ran at least this many milliseconds finishes in a pane without focus (a background tab, another window, or meltty in the background), with its exit status and how long it took. Needs the shell's OSC 133 marks (see `shell_integration`) and `notifications`. `0` turns it off. |
 | `image_memory_limit_mb` | integer, 0–65536 | `320` | Memory for images per pane (kitty graphics protocol, iTerm2 inline images, sixel), in MB of decoded pixels and of image data still being received: images are evicted to make room before data arrives or is decoded, and an image that does not fit next to the transfers in progress is refused. Least recently used images that are not on screen are evicted first. `0` turns images off. The same amount is also the budget of image textures on the GPU, shared by all panes and windows: images drawn recently stay there, others are uploaded again when they are drawn. So images can take up to the limit once per pane plus once more on the GPU. |
+| `timestamps_format` | string | unset | How `toggle_timestamps` writes the time each line was last written to, as for `strftime` (`%H` hours, `%M` minutes, `%S` seconds, `%d` day, `%b` month name, `%Y` year …), at most 32 bytes. Unset: `%H:%M:%S`, with the date (`%b %d %H:%M:%S`) for lines written on another day. Times are local; lines nothing was written to (blank lines, cleared screens) have none. |
 
 ### Shell integration
 
@@ -515,6 +516,7 @@ bar).
 | `alt+shift+m` | `set_mark` | |
 | `ctrl+shift+space` | `copy_mode` | |
 | `ctrl+shift+h` | `paste_history` | |
+| `ctrl+shift+d` | `toggle_timestamps` | |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
 | `alt+2` | `{ goto_tab = 2 }` | |
 | `alt+3` | `{ goto_tab = 3 }` | |
@@ -594,6 +596,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+shift+m` | `set_mark` | A stop for the prompt jumps (iTerm2) |
 | `cmd+shift+c` | `copy_mode` | |
 | `cmd+shift+h` | `paste_history` | |
+| `cmd+shift+e` | `toggle_timestamps` | iTerm2's Show Timestamps |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
@@ -663,6 +666,7 @@ unbound like the rest. Without inherited defaults
 | `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
 | `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the application menu's Secure Keyboard Entry item |
+| `toggle_timestamps` | Show or hide when each line was written, at the right of the panes (in this window, like iTerm2's Show Timestamps) |
 | `reload_config` | Re-read the config file now |
 | `open_config_file` | Open the config file in the default editor (created if missing) |
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |

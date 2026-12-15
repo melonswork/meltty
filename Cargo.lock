@@ -1346,6 +1346,7 @@ dependencies = [
  "block2 0.6.2",
  "env_logger",
  "global-hotkey",
+ "libc",
  "log",
  "meltty-config",
  "meltty-font",

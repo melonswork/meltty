@@ -12,6 +12,7 @@ use super::{Blink, TermWindow};
 use crate::app::Shared;
 use crate::config::{self, Changes};
 use crate::platform;
+use crate::timestamps::TimeFormat;
 
 impl TermWindow {
     /// Apply the configuration in `shared` that replaced `old`.
@@ -72,6 +73,11 @@ impl TermWindow {
         platform::configure_window(&self.window, config);
         if changes.layout {
             self.relayout();
+        }
+        if self.timestamps.is_some() {
+            self.timestamps = Some(TimeFormat::new(
+                config.terminal.timestamps_format.as_deref(),
+            ));
         }
         // Without a desktop appearance, the background decides.
         self.refresh_color_scheme(shared);

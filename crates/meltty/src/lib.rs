@@ -27,5 +27,6 @@ pub mod secure_input;
 pub mod shell_integration;
 pub mod snapshot_mode;
 pub mod tabs;
+pub mod timestamps;
 pub mod triggers;
 pub mod window;
