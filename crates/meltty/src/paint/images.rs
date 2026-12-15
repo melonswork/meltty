@@ -25,8 +25,8 @@ use meltty_term::graphics::{ImageDraw, ImagePixels};
 static ORPHANS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
 /// The GPU image budget for `config`: the terminal's image memory limit
-/// (one terminal's worth; images not drawn recently are evicted first
-/// and uploaded again when needed).
+/// (one terminal's worth, shared by every pane and window; images not
+/// drawn recently are evicted first and uploaded again when needed).
 pub fn gpu_budget(config: &Config) -> u64 {
     u64::from(config.terminal.image_memory_limit_mb) << 20
 }
