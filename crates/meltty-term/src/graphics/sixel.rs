@@ -237,6 +237,38 @@ impl Canvas {
         true
     }
 
+    /// Take the pixels as a `w × h` image, pixels outside the allocation
+    /// unset. The allocation is reused when it is at least `w` wide (rows
+    /// then only move towards its start), so finishing an image does not
+    /// need memory for a second copy of it.
+    fn take(&mut self, w: u32, h: u32) -> Vec<u8> {
+        let stride = self.stride as usize * 4;
+        let (row, h) = (w as usize * 4, h as usize);
+        let rows = (self.rows as usize).min(h);
+        let mut pixels = std::mem::take(&mut self.pixels);
+        if stride == 0 {
+            return vec![0; h * row];
+        }
+        if row > stride {
+            // Declared wider than anything drawn (raster attributes after
+            // the first sixel): the rows spread out.
+            let mut out = vec![0; h * row];
+            for (src, dst) in pixels.chunks_exact(stride).zip(out.chunks_exact_mut(row)) {
+                dst[..stride].copy_from_slice(src);
+            }
+            return out;
+        }
+        if row < stride {
+            for y in 1..rows {
+                pixels.copy_within(y * stride..y * stride + row, y * row);
+            }
+        }
+        pixels.truncate(rows * row);
+        pixels.resize(h * row, 0);
+        pixels.shrink_to_fit();
+        pixels
+    }
+
     /// Set pixels `x0..x1` of row `y` (inside the allocation) to `color`.
     #[inline]
     fn fill(&mut self, y: u32, x0: u32, x1: u32, color: [u8; 4]) {
@@ -502,18 +534,7 @@ impl Decoder {
         if w == 0 || h == 0 {
             return None;
         }
-        let mut rgba = vec![0u8; w as usize * h as usize * 4];
-        let copy = w.min(canvas.stride) as usize * 4;
-        if copy > 0 {
-            for (src, dst) in canvas
-                .pixels
-                .chunks_exact(canvas.stride as usize * 4)
-                .zip(rgba.chunks_exact_mut(w as usize * 4))
-            {
-                dst[..copy].copy_from_slice(&src[..copy]);
-            }
-        }
-        canvas.pixels = Vec::new();
+        let mut rgba = canvas.take(w, h);
         let opaque = if self.transparent {
             rgba.as_chunks::<4>().0.iter().all(|px| px[3] != 0)
         } else {
@@ -763,6 +784,60 @@ mod tests {
         d.feed(&data);
         let img = d.finish().unwrap();
         assert_eq!((img.width, img.height), (1, MAX_SIZE));
+    }
+
+    /// `finish` lays the canvas out again in place: every pixel must end
+    /// up where copying them one by one puts it.
+    #[test]
+    fn finish_keeps_every_pixel_where_it_was() {
+        let cases: [&[u8]; 6] = [
+            // Grown in steps: allocated wider and taller than drawn.
+            b"#1!7~-#2!3~$#3!5F",
+            // Declared, then drawn less.
+            b"\"1;1;5;4#1!3~",
+            // Declared after drawing: wider and taller than allocated.
+            b"#1!3~-#2!2~\"1;1;100;20#3",
+            // Grown wider than the first allocation.
+            b"#1!70~-!2~$#2!80N",
+            // Exactly the declared size.
+            b"\"1;1;8;12#1!8~-#2!8~",
+            // Declared shorter than drawn.
+            b"\"1;1;4;3#1!4~-!4~",
+        ];
+        for data in cases {
+            // A transparent background leaves unset pixels as they are.
+            let mut d = Decoder::new(1, &Settings::default(), 64 << 20);
+            d.feed(data);
+            let canvas = d.canvas.clone();
+            let img = d.finish().unwrap();
+            for y in 0..img.height {
+                for x in 0..img.width {
+                    let want = if x < canvas.stride && y < canvas.rows {
+                        let i = (y * canvas.stride + x) as usize * 4;
+                        canvas.pixels[i..i + 4].try_into().unwrap()
+                    } else {
+                        [0; 4]
+                    };
+                    assert_eq!(px(&img, x, y), want, "{data:?} at {x},{y}");
+                }
+            }
+            assert_eq!(img.rgba.len(), img.rgba.capacity(), "{data:?}");
+        }
+    }
+
+    /// The image keeps the canvas allocation: finishing a big sixel does
+    /// not briefly need twice its memory.
+    #[test]
+    fn finish_reuses_the_canvas_allocation() {
+        let mut d = Decoder::new(0, &Settings::default(), 64 << 20);
+        d.feed(b"\"1;1;100;60#1");
+        for _ in 0..10 {
+            d.feed(b"!100~-");
+        }
+        let canvas = d.canvas.pixels.as_ptr();
+        let img = d.finish().unwrap();
+        assert_eq!((img.width, img.height), (100, 60));
+        assert_eq!(img.rgba.as_ptr(), canvas);
     }
 
     #[test]
