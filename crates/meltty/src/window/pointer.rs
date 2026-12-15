@@ -287,16 +287,19 @@ impl TermWindow {
         }
     }
 
-    /// The pointer shape for `hit`: whether the pane's program takes the
-    /// mouse decides between a text cursor and an arrow.
+    /// The pointer shape for `hit`: the shape the pane's program asked
+    /// for, else whether it takes the mouse decides between a text cursor
+    /// and an arrow. Shift (the reporting bypass) ignores both.
     fn icon_for(&self, hit: Hit) -> CursorIcon {
-        let reporting = match hit {
-            Hit::Pane(pane, _) => self.panes.get(&pane).is_some_and(|p| {
-                reports(&p.mouse_modes, self.mouse_mods().contains(Modifiers::SHIFT))
+        let shift = self.mouse_mods().contains(Modifiers::SHIFT);
+        let (reporting, requested) = match hit {
+            Hit::Pane(pane, _) => self.panes.get(&pane).map_or((false, None), |p| {
+                let requested = p.pointer_shape.filter(|_| !shift);
+                (reports(&p.mouse_modes, shift), requested)
             }),
-            _ => false,
+            _ => (false, None),
         };
-        mouse::pointer_icon(hit, reporting)
+        mouse::pointer_icon(hit, reporting, requested)
     }
 
     fn set_pointer_icon(&mut self, icon: CursorIcon) {

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use meltty_config::Config;
 use meltty_input::MouseModes;
 use meltty_pty::{ExitStatus, Program, Pty, PtySize, SpawnError, SpawnOptions};
-use meltty_term::{TermEvent, TermSize, Terminal};
+use meltty_term::{PointerShape, TermEvent, TermSize, Terminal};
 use parking_lot::FairMutex;
 
 use crate::config;
@@ -89,6 +89,9 @@ pub struct Pane {
     pub mouse_modes: MouseModes,
     /// The alternate screen is active, from [`TermEvent::AlternateScreen`].
     pub alt_screen: bool,
+    /// The pointer shape the program asked for (OSC 22), from
+    /// [`TermEvent::PointerShapeChanged`].
+    pub pointer_shape: Option<PointerShape>,
     /// Set once the child exited.
     pub exit_status: Option<ExitStatus>,
     /// The painter's copy of the visible rows and its caches.
@@ -154,6 +157,7 @@ impl Pane {
             process_name: None,
             mouse_modes,
             alt_screen,
+            pointer_shape: None,
             exit_status: None,
             render: PaneRender::default(),
             preedit: None,

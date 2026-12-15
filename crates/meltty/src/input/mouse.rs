@@ -14,12 +14,14 @@
 //!   when the program asked ([`reports`]); holding Shift bypasses
 //!   reporting.
 //! - [`pointer_icon`]: a text cursor over panes, an arrow over panes whose
-//!   program takes the mouse, a resize cursor over dividers.
+//!   program takes the mouse, the shape a program asked for (OSC 22), a
+//!   resize cursor over dividers.
 // TODO(term): drag-selecting text (and copy on select, double/triple
 // click) once the terminal has a selection API.
 
 use meltty_input::{MouseButton, MouseModes, MouseProtocol, uses_alternate_scroll};
 use meltty_mux::{Axis, Layout, Point, Rect, Size};
+use meltty_term::PointerShape;
 use winit::window::CursorIcon;
 
 use crate::pane::PaneId;
@@ -176,11 +178,13 @@ pub fn button(button: winit::event::MouseButton) -> Option<MouseButton> {
 }
 
 /// The pointer shape for what is under it: `reporting` says whether the
-/// program in the pane takes the mouse.
-pub fn pointer_icon(hit: Hit, reporting: bool) -> CursorIcon {
+/// program in the pane takes the mouse, `requested` is the shape it asked
+/// for with OSC 22 (which wins).
+pub fn pointer_icon(hit: Hit, reporting: bool, requested: Option<PointerShape>) -> CursorIcon {
     match hit {
         Hit::Divider(Axis::Horizontal) => CursorIcon::ColResize,
         Hit::Divider(Axis::Vertical) => CursorIcon::RowResize,
+        Hit::Pane(..) if requested.is_some() => requested.map_or(CursorIcon::Default, program_icon),
         Hit::Pane(..) if !reporting => CursorIcon::Text,
         Hit::Pane(..) | Hit::Nothing => CursorIcon::Default,
     }
@@ -188,7 +192,13 @@ pub fn pointer_icon(hit: Hit, reporting: bool) -> CursorIcon {
 
 /// The resize cursor while dragging a divider of a split along `axis`.
 pub fn drag_icon(axis: Axis) -> CursorIcon {
-    pointer_icon(Hit::Divider(axis), false)
+    pointer_icon(Hit::Divider(axis), false, None)
+}
+
+/// The system pointer for a shape a program asked for: both are named
+/// after the CSS `cursor` values.
+pub fn program_icon(shape: PointerShape) -> CursorIcon {
+    shape.name().parse().unwrap_or_default()
 }
 
 /// The mouse buttons held, as a small set.
@@ -350,14 +360,61 @@ mod tests {
     fn pointer_shapes() {
         let cell = CellPos::default();
         let pane = Hit::Pane(PaneId::next(), cell);
-        assert_eq!(pointer_icon(pane, false), CursorIcon::Text);
-        assert_eq!(pointer_icon(pane, true), CursorIcon::Default);
+        assert_eq!(pointer_icon(pane, false, None), CursorIcon::Text);
+        assert_eq!(pointer_icon(pane, true, None), CursorIcon::Default);
+        let hand = Some(PointerShape::Pointer);
+        assert_eq!(pointer_icon(pane, true, hand), CursorIcon::Pointer);
         assert_eq!(
-            pointer_icon(Hit::Divider(Axis::Horizontal), false),
+            pointer_icon(Hit::Divider(Axis::Vertical), false, hand),
+            CursorIcon::RowResize,
+            "dividers keep theirs"
+        );
+        assert_eq!(
+            pointer_icon(Hit::Divider(Axis::Horizontal), false, None),
             CursorIcon::ColResize
         );
         assert_eq!(drag_icon(Axis::Vertical), CursorIcon::RowResize);
-        assert_eq!(pointer_icon(Hit::Nothing, false), CursorIcon::Default);
+        assert_eq!(pointer_icon(Hit::Nothing, false, None), CursorIcon::Default);
+    }
+
+    #[test]
+    fn every_program_shape_has_a_system_pointer() {
+        let names = [
+            "alias",
+            "cell",
+            "copy",
+            "crosshair",
+            "e-resize",
+            "ew-resize",
+            "grab",
+            "grabbing",
+            "help",
+            "move",
+            "n-resize",
+            "ne-resize",
+            "nesw-resize",
+            "no-drop",
+            "not-allowed",
+            "ns-resize",
+            "nw-resize",
+            "nwse-resize",
+            "pointer",
+            "progress",
+            "s-resize",
+            "se-resize",
+            "sw-resize",
+            "text",
+            "vertical-text",
+            "w-resize",
+            "wait",
+            "zoom-in",
+            "zoom-out",
+        ];
+        for name in names {
+            let shape = PointerShape::from_name(name).expect(name);
+            assert_ne!(program_icon(shape), CursorIcon::Default, "{name}");
+        }
+        assert_eq!(program_icon(PointerShape::Default), CursorIcon::Default);
     }
 
     #[test]

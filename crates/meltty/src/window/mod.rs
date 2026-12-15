@@ -432,6 +432,12 @@ impl TermWindow {
                         pane.alt_screen = on;
                     }
                 }
+                TermEvent::PointerShapeChanged(shape) => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.pointer_shape = shape;
+                    }
+                    self.refresh_pointer(shared);
+                }
                 _ => {}
             }
         }
