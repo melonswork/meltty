@@ -611,10 +611,14 @@ letter. In the bar:
 | typing, pasting, an input method | edit the query; matches in view are highlighted as you type |
 | `enter`, `up` | next match up into the scrollback (`find_next`) |
 | `shift+enter`, `down` | previous match, back down (`find_previous`) |
-| `alt+r` | toggle regular expressions |
-| `alt+c` | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
+| `alt+r`, `cmd+alt+r` | toggle regular expressions |
+| `alt+c`, `cmd+alt+c` | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
 | `backspace`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character, a word, everything |
 | `escape` | close the bar and select the current match |
+
+On macOS, where Option types characters unless `macos.option_as_alt`
+makes it Alt, Option+R and Option+C type their characters (`ć` on Polish
+Pro); use `cmd+alt+r` and `cmd+alt+c` there.
 
 Searches wrap around at both ends. The counter shows which match is
 current, counting from the newest, and how many there are ("3/17").
