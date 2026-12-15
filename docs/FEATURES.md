@@ -38,6 +38,10 @@ not done (with the reason).
 7. **Minimal chrome**
    - [x] no toolbars/scrollbars; tab bar only with ≥ 2 tabs; thin dividers
    - [x] macOS transparent titlebar option, borderless option
+   - [x] unified title row (title bar and tab bar in one row, like
+     iTerm2's compact themes): window buttons, tabs or the title, "+";
+     client-side decorations on Linux (`window.decorations = "unified"`,
+     the default on macOS)
 8. **Most iTerm2 features, opinionated** (see below)
    - [x] every key rebindable, the application menu's too (the keys inside
      copy mode, the search bar and the lists are fixed)
@@ -74,6 +78,7 @@ not done (with the reason).
 | Tab progress bars (OSC 9;4) | [x] |
 | Tab colors (OSC 6 tab color escape) | [x] |
 | Name a tab (Terminator's edit tab title) | [x] |
+| Tab shortcuts shown on the tabs (⌘1 …) | [x] `tabs.show_shortcuts`, on by default on macOS |
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [x] |
 | New tab/pane in the same directory | [x] |
 | Clipboard escape (OSC 52) with a read/write policy | [x] |

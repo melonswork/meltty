@@ -1,15 +1,21 @@
-//! macOS: Option as Alt, transparent title bars, `open`, the Dock tile.
+//! macOS: Option as Alt, transparent and unified title bars, `open`, the
+//! Dock tile.
 
 mod dock;
+mod titlebar;
 
 pub use dock::Dock;
+pub use titlebar::TitleButtons;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use meltty_config::Config;
 use meltty_config::schema::{Decorations, OptionAsAlt as ConfigOptionAsAlt};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSWindow, NSWindowStyleMask};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSUserDefaults, ns_string};
 use winit::event::Modifiers;
 use winit::event_loop::EventLoopBuilder;
 use winit::keyboard::{ModifiersKeyState, ModifiersState};
@@ -19,6 +25,7 @@ use winit::platform::macos::{
 use winit::window::{Window, WindowAttributes};
 
 use crate::input::keyboard::RawKey;
+use crate::layout::TitleBar;
 
 /// Event loop settings. `background`: do not activate the app when it
 /// starts (scripted debug runs leave the keyboard focus where it is).
@@ -32,7 +39,7 @@ pub fn event_loop<T>(builder: &mut EventLoopBuilder<T>, background: bool) {
 pub fn window_attributes(attributes: WindowAttributes, config: &Config) -> WindowAttributes {
     let attributes = attributes.with_option_as_alt(option_as_alt(config));
     match config.window.decorations {
-        Decorations::Transparent => attributes
+        Decorations::Transparent | Decorations::Unified => attributes
             .with_titlebar_transparent(true)
             .with_title_hidden(true)
             .with_fullsize_content_view(true),
@@ -56,18 +63,111 @@ pub fn focus_window(window: &Window) {
 /// Undecorated windows keep their resize edges.
 pub const UNDECORATED_EDGE_RESIZE: bool = false;
 
-/// Height of the title bar a transparent one leaves over the content, in
-/// logical points: the panes start below it, out of the window buttons'
-/// way. Zero for other decorations.
-pub fn titlebar_inset(config: &Config) -> f32 {
+/// The title bar of windows opened with `config`: transparent ones and
+/// unified rows are over the content (and as high as the system's).
+pub fn title_bar(config: &Config) -> TitleBar {
     match config.window.decorations {
-        Decorations::Transparent => TITLEBAR_HEIGHT,
-        Decorations::Full | Decorations::None => 0.0,
+        Decorations::Transparent => TitleBar::Transparent(titlebar_height()),
+        Decorations::Unified => TitleBar::Unified(titlebar_height()),
+        Decorations::Full | Decorations::None => TitleBar::Native,
     }
 }
 
-/// The standard title bar height of macOS 11 and later.
-const TITLEBAR_HEIGHT: f32 = 28.0;
+/// Whether the system draws a title bar and border for `decorations`:
+/// all but `none` (transparent and unified ones are the system's too).
+pub fn system_decorations(decorations: Decorations) -> bool {
+    decorations != Decorations::None
+}
+
+/// The title bar a window with `current` has after the configuration
+/// asked for `target` (`redecorated`: winit has just switched the
+/// system's decorations on or off, which leaves a plain title bar or
+/// none). Transparent and unified title bars are one window style and
+/// switch at once; to or from a plain title bar the style is set when
+/// the window opens, so it applies to new windows.
+pub fn switched_title_bar(current: TitleBar, target: TitleBar, redecorated: bool) -> TitleBar {
+    let over_content = |t: TitleBar| matches!(t, TitleBar::Transparent(_) | TitleBar::Unified(_));
+    if redecorated {
+        TitleBar::Native
+    } else if over_content(current) == over_content(target) {
+        target
+    } else {
+        current
+    }
+}
+
+/// The system draws the window buttons of a unified row (the traffic
+/// lights); meltty does not.
+pub const DRAWS_WINDOW_BUTTONS: bool = false;
+
+/// The longest time between the clicks of a double click, as set in the
+/// system settings.
+pub fn double_click_interval() -> Duration {
+    Duration::try_from_secs_f64(NSEvent::doubleClickInterval())
+        .unwrap_or(Duration::from_millis(500))
+}
+
+/// Double-clicking a title bar does what the system settings say
+/// (Desktop & Dock: zoom, which is the default, minimise or nothing).
+pub fn title_double_click(window: &Window) {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let action = defaults
+        .stringForKey(ns_string!("AppleActionOnDoubleClick"))
+        .map(|s| s.to_string());
+    let legacy_minimize = defaults.boolForKey(ns_string!("AppleMiniaturizeOnDoubleClick"));
+    match double_click_action(action.as_deref(), legacy_minimize) {
+        TitleClick::Zoom => {
+            if let Some(ns) = titlebar::ns_window(window) {
+                ns.zoom(None);
+            }
+        }
+        TitleClick::Minimize => window.set_minimized(true),
+        TitleClick::Nothing => {}
+    }
+}
+
+/// What a double click on the title bar does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TitleClick {
+    Zoom,
+    Minimize,
+    Nothing,
+}
+
+/// The double click action for the `AppleActionOnDoubleClick` setting
+/// (`Maximize`, `Fill`, `Minimize`, `None`), or without it the older
+/// `AppleMiniaturizeOnDoubleClick` switch. "Fill" (macOS 15) has no
+/// public API; zooming comes closest.
+fn double_click_action(action: Option<&str>, legacy_minimize: bool) -> TitleClick {
+    match action {
+        Some("Minimize") => TitleClick::Minimize,
+        Some("None") => TitleClick::Nothing,
+        Some(_) => TitleClick::Zoom,
+        None if legacy_minimize => TitleClick::Minimize,
+        None => TitleClick::Zoom,
+    }
+}
+
+/// Height of the system's title bar in logical points, as AppKit lays it
+/// out (28 until macOS 15, 32 from macOS 26 on).
+pub fn titlebar_height() -> f32 {
+    const FALLBACK: f32 = 28.0;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return FALLBACK;
+    };
+    let content = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 300.0));
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable;
+    let frame = NSWindow::frameRectForContentRect_styleMask(content, style, mtm);
+    let height = (frame.size.height - content.size.height) as f32;
+    if (1.0..=200.0).contains(&height) {
+        height
+    } else {
+        FALLBACK
+    }
+}
 
 /// Apply settings that can change while the window is open.
 pub fn configure_window(window: &Window, config: &Config) {
@@ -156,4 +256,25 @@ pub fn set_primary_selection(_clipboard: &mut arboard::Clipboard, _text: &str) {
 /// Text of the primary selection: the clipboard on macOS.
 pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
     clipboard.get_text().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_double_clicks_follow_the_system_setting() {
+        assert_eq!(double_click_action(None, false), TitleClick::Zoom);
+        assert_eq!(
+            double_click_action(Some("Maximize"), false),
+            TitleClick::Zoom
+        );
+        assert_eq!(double_click_action(Some("Fill"), true), TitleClick::Zoom);
+        assert_eq!(
+            double_click_action(Some("Minimize"), false),
+            TitleClick::Minimize
+        );
+        assert_eq!(double_click_action(Some("None"), true), TitleClick::Nothing);
+        assert_eq!(double_click_action(None, true), TitleClick::Minimize);
+    }
 }

@@ -52,7 +52,8 @@ zeroize = "1.9.2"
 # The password manager's store: Keychain generic passwords.
 security-framework = "3.7.0"
 # objc2 crates at the versions arboard already uses: the Dock tile's progress
-# bar, notifications, the bell, the application menu and Caps Lock.
+# bar, notifications, the bell, the application menu, Caps Lock and the
+# title bar.
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
@@ -63,6 +64,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSGeometry",
     "NSObject",
     "NSString",
+    "NSUserDefaults",
 ] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -92,6 +94,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSMenuItem",
     "NSResponder",
     "NSView",
+    "NSWindow",
+    "NSButton",
+    "NSToolbar",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

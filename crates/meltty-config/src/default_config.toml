@@ -93,9 +93,10 @@
 # blur = false
 
 # Title bar: "full" (system title bar), "transparent" (macOS: the terminal
-# extends under a transparent title bar; elsewhere like "full") or "none"
-# (no title bar or border).
-# decorations = "full"
+# extends under a transparent title bar; elsewhere like "full"), "unified"
+# (one row is the title bar and the tab bar: window buttons, tabs or the
+# title, and "+") or "none" (no title bar or border).
+# decorations = @DECORATIONS@
 
 # Size of new windows in cells: columns 10 to 1000, lines 2 to 1000.
 # columns = 100
@@ -130,6 +131,10 @@
 # Show the progress programs report (OSC 9;4) as a bar on their tab (on
 # their pane while the tab bar is hidden).
 # show_progress = true
+
+# Show the shortcut of each of the first nine tabs on it, dimmed, where
+# there is room (goto_tab: cmd+1 on macOS, alt+1 on Linux).
+# show_shortcuts = @SHOW_SHORTCUTS@
 
 
 # Split panes.

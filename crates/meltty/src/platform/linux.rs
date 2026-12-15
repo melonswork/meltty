@@ -1,11 +1,13 @@
 //! Linux (X11 and Wayland): application id, the primary selection,
-//! `xdg-open`.
+//! `xdg-open`, the unified title row as client-side decorations.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use arboard::{GetExtLinux, LinuxClipboardKind, SetExtLinux};
 use meltty_config::Config;
+use meltty_config::schema::Decorations;
 use winit::event::Modifiers;
 use winit::event_loop::{ActiveEventLoop, EventLoopBuilder};
 use winit::keyboard::ModifiersState;
@@ -14,6 +16,8 @@ use winit::platform::x11::WindowAttributesExtX11;
 use winit::window::{Window, WindowAttributes};
 
 use crate::input::keyboard::{self, RawKey};
+use crate::layout::TitleBar;
+use crate::platform::ButtonsExtent;
 
 /// The application id (Wayland) and WM_CLASS (X11).
 const APP_ID: &str = "meltty";
@@ -76,9 +80,64 @@ pub fn focus_window(window: &Window) {
 /// frame that has them is gone), so meltty starts resizes from its own.
 pub const UNDECORATED_EDGE_RESIZE: bool = true;
 
-/// Linux title bars are never over the content.
-pub fn titlebar_inset(_config: &Config) -> f32 {
-    0.0
+/// Lowest a unified title row gets, in logical pixels: about as high as
+/// window managers draw their title bars.
+const ROW_HEIGHT: f32 = 32.0;
+
+/// The title bar of windows opened with `config`: the window manager's,
+/// or a unified row meltty draws in place of its decorations.
+/// Transparent title bars are macOS's: here they are plain ones.
+pub fn title_bar(config: &Config) -> TitleBar {
+    match config.window.decorations {
+        Decorations::Unified => TitleBar::Unified(ROW_HEIGHT),
+        Decorations::Full | Decorations::Transparent | Decorations::None => TitleBar::Native,
+    }
+}
+
+/// Whether the window manager decorates windows for `decorations`: not
+/// for `none`, nor for `unified`, whose row meltty draws itself.
+pub fn system_decorations(decorations: Decorations) -> bool {
+    !matches!(decorations, Decorations::None | Decorations::Unified)
+}
+
+/// The title bar a window with `current` has after the configuration
+/// asked for `target` (`redecorated`: winit has just switched the window
+/// manager's decorations on or off). The row needs nothing but the
+/// decorations off, so every switch applies at once.
+pub fn switched_title_bar(_current: TitleBar, target: TitleBar, _redecorated: bool) -> TitleBar {
+    target
+}
+
+/// meltty draws the minimise, maximise and close buttons of a unified
+/// row.
+pub const DRAWS_WINDOW_BUTTONS: bool = true;
+
+/// The longest time between the clicks of a double click (meltty's, as
+/// for selecting words).
+pub fn double_click_interval() -> Duration {
+    crate::input::selection::MULTI_CLICK
+}
+
+/// Double-clicking the title row maximises the window, or restores it.
+pub fn title_double_click(window: &Window) {
+    window.set_maximized(!window.is_maximized());
+}
+
+/// The window buttons of the system: on Linux, meltty draws them in the
+/// row instead.
+#[derive(Debug)]
+pub struct TitleButtons;
+
+impl TitleButtons {
+    /// Nothing to keep in place: meltty draws the buttons.
+    pub fn new(_window: &Window) -> TitleButtons {
+        TitleButtons
+    }
+
+    /// No system buttons take room in the row.
+    pub fn place(&mut self, _needed: f32, _fullscreen: bool) -> Option<ButtonsExtent> {
+        None
+    }
 }
 
 /// Apply settings that can change while the window is open.

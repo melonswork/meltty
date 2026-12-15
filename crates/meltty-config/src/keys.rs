@@ -123,7 +123,10 @@ mod tests {
     #[test]
     fn records_struct_fields_in_order() {
         let fields = struct_fields::<TabsConfig>();
-        assert_eq!(fields, ["visibility", "position", "show_progress"]);
+        assert_eq!(
+            fields,
+            ["visibility", "position", "show_progress", "show_shortcuts"]
+        );
         let top = keys_of("").unwrap();
         assert_eq!(top.first(), Some(&"theme"));
         assert!(top.contains(&KEYBINDINGS));

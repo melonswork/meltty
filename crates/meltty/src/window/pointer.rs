@@ -133,6 +133,9 @@ impl TermWindow {
         self.pointer.pos = None;
         self.pointer.last_motion = None;
         self.clear_hover();
+        if self.title_row.hover.take().is_some() {
+            self.window.request_redraw();
+        }
     }
 
     /// Report motion over `pane` at `pos` if its program asked for motion
@@ -265,6 +268,12 @@ impl TermWindow {
         shared: &Shared,
     ) {
         let config = &shared.settings.config;
+        if let (Some(point), Some(row)) = (self.pointer.pos, self.row_layout(config))
+            && row.rect.contains(point)
+        {
+            // The title row scrolls nothing.
+            return;
+        }
         let cell = self.cell_size();
         // The pane under the pointer, else the focused one.
         let hit = self.pointer.pos.map_or(Hit::Nothing, |point| {
@@ -464,14 +473,16 @@ impl TermWindow {
         request
     }
 
-    /// The pointer moved: panes, dividers, then a tab being dragged.
+    /// The pointer moved: panes, dividers, then a tab being dragged and
+    /// the buttons of a unified title row.
     pub(super) fn pointer_moved(&mut self, position: PhysicalPosition<f64>, shared: &Shared) {
         self.cursor_moved(position, shared);
         self.drag_tab(shared);
+        self.hover_title_row(&shared.settings.config);
     }
 
-    /// A mouse button: the edges of an undecorated window first, then the
-    /// tab bar, then the panes.
+    /// A mouse button: the edges of an undecorated window first, then a
+    /// unified title row, the tab bar, then the panes.
     pub(super) fn mouse_button(
         &mut self,
         state: ElementState,
@@ -489,6 +500,9 @@ impl TermWindow {
                 log::debug!("window: cannot resize from the edge: {e}");
             }
             return None;
+        }
+        if let BarInput::Handled(request) = self.title_row_button(state, button, shared) {
+            return request;
         }
         if let BarInput::Handled(request) = self.tab_bar_button(state, button, shared) {
             return request;

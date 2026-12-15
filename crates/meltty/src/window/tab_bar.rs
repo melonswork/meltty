@@ -1,4 +1,5 @@
-//! A window's tab bar: whether it is shown and where, the titles it shows
+//! A window's tab bar (on its own, or in a unified title row, see
+//! `title_row.rs`): whether it is shown and where, the titles it shows
 //! (kept fresh along with the window title, see
 //! [`TermWindow::update_title`]; a name given with `rename_tab` comes
 //! first), and the mouse on it: a click activates a tab, a middle click
@@ -11,7 +12,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use meltty_config::Config;
+use meltty_config::{Config, Platform};
 use meltty_mux::TabId;
 use meltty_term::{Progress, Rgb};
 use winit::event::{ElementState, MouseButton};
@@ -19,7 +20,7 @@ use winit::event::{ElementState, MouseButton};
 use super::TermWindow;
 use crate::actions::Request;
 use crate::app::Shared;
-use crate::layout;
+use crate::layout::{self, ChromeLayout, TopChrome};
 use crate::pane::{Pane, PaneId};
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::title::tab_title;
@@ -40,6 +41,8 @@ pub(super) struct TabBarState {
     colors: Vec<Option<Rgb>>,
     /// The mark of every tab, by index, as last drawn.
     marks: Vec<Option<Mark>>,
+    /// The shortcut labels of the first tabs, by index (empty: none).
+    shortcuts: Vec<String>,
     /// Output in background tabs before this is not activity: panes
     /// redraw when they are resized.
     pub(super) quiet_until: Option<Instant>,
@@ -83,6 +86,7 @@ impl Default for TabBarState {
             progress: Vec::new(),
             colors: Vec::new(),
             marks: Vec::new(),
+            shortcuts: Vec::new(),
             quiet_until: None,
             drag: None,
             epoch: Instant::now(),
@@ -169,8 +173,23 @@ impl TabBarState {
                 progress: self.progress.get(index).copied().flatten(),
                 color: self.colors.get(index).copied().flatten(),
                 mark: self.marks.get(index).copied().flatten(),
+                shortcut: self
+                    .shortcuts
+                    .get(index)
+                    .filter(|s| !s.is_empty())
+                    .map(String::as_str),
             })
             .collect()
+    }
+
+    /// Take the shortcut labels of the tabs from `config`'s keybindings,
+    /// or none without `tabs.show_shortcuts`.
+    pub(super) fn set_shortcuts(&mut self, config: &Config) {
+        self.shortcuts = if config.tabs.show_shortcuts {
+            title::tab_shortcuts(&config.keybindings, Platform::current())
+        } else {
+            Vec::new()
+        };
     }
 
     /// Set the progress of every tab, by index.
@@ -191,21 +210,35 @@ impl TermWindow {
         }
     }
 
-    /// The title bar over the content, in logical points (none in
-    /// fullscreen, where it hides).
-    pub(super) fn titlebar_inset(&self) -> f32 {
-        if self.fullscreen { 0.0 } else { self.titlebar }
+    /// What is over the content at the top: a transparent title bar or
+    /// a unified title row, as fullscreen and the tabs leave them.
+    pub(super) fn top_chrome(&self, config: &Config) -> TopChrome {
+        self.title_bar.top(
+            config,
+            self.mux.len(),
+            self.fullscreen,
+            self.fonts.system().scale_factor(),
+            self.fonts.metrics().cell_height,
+        )
     }
 
-    /// Where the tab bar and its tabs are, while it is shown.
-    pub(super) fn tab_bar_layout(&self, config: &Config) -> Option<BarLayout> {
-        let rect = layout::tab_bar_rect(
+    /// Where the window chrome is now.
+    pub(super) fn chrome_layout(&self, config: &Config) -> ChromeLayout {
+        ChromeLayout::new(
             config,
             self.surface.size(),
             self.fonts.system().scale_factor(),
-            self.titlebar_inset(),
+            self.top_chrome(config),
             self.tab_bar_height(config),
-        )?;
+        )
+    }
+
+    /// Where the tabs are while they are shown: in the tab bar, or in a
+    /// unified title row.
+    pub(super) fn tab_bar_layout(&self, config: &Config) -> Option<BarLayout> {
+        let Some(rect) = self.chrome_layout(config).tab_bar else {
+            return self.row_layout(config)?.tabs;
+        };
         Some(BarLayout::new(
             rect,
             self.mux.len(),

@@ -242,7 +242,10 @@ integration tests can drive the painter and panes directly):
   applies a reloaded config, `tab_bar.rs` decides where the tab bar goes,
   keeps tab titles fresh (and the names `rename_tab` gives, which
   `confirm.rs` asks for in its question bar) and handles clicks and drags
-  on it,
+  on it, `title_row.rs` the rest of the unified title row (fitting the
+  title bar to it, "+" and the window buttons meltty draws on Linux,
+  moving and zooming the window from its empty space, switching title
+  bars on a reload),
   `progress.rs` keeps the progress programs report (OSC 9;4) and animates
   it. `overlays.rs` routes keys, IME text and pastes to the modes that
   take the keyboard from a pane's program, in order: the paste history
@@ -266,12 +269,16 @@ integration tests can drive the painter and panes directly):
   the paste history; the window glue only applies what they decide.
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
-- `layout.rs`: pure window geometry (padding, title bar inset, tab bar,
-  cell-snapped tiles) and `LayoutCommand`s (split, focus, resize, zoom,
-  tabs …) applied to the mux model; the window and `--layout` snapshots
-  share it.
-- `tabs/`: pure tab logic: titles and ellipsizing (`title.rs`), tab bar
-  geometry and hit testing (`bar.rs`), combining and animating progress
+- `layout.rs`: pure window geometry (padding, the title bar over the
+  content or the unified title row, tab bar, cell-snapped tiles, the
+  size of a new window) and `LayoutCommand`s (split, focus, resize,
+  zoom, tabs …) applied to the mux model; the window and `--layout`
+  snapshots share it.
+- `tabs/`: pure tab logic: titles, ellipsizing and shortcut labels
+  (`title.rs`), tab bar geometry and hit testing (`bar.rs`), the unified
+  title row's geometry, hit testing and double clicks (`row.rs`: the
+  title bar and the tab bar in one row, with the system's window buttons
+  on macOS and meltty's own on Linux), combining and animating progress
   (`progress.rs`), and what each pane contributes to its tab
   (`PaneChrome`).
 - `actions.rs`: every config `Action` → a `Command`, and one `perform`
@@ -293,11 +300,16 @@ integration tests can drive the painter and panes directly):
 - `platform/`: one interface (`mod.rs`) over the platform specifics in
   `macos.rs` and `linux.rs` (window attributes, Option as Alt, lock
   states, opening files and links, the primary selection, raising a
-  window with the launcher's startup token, the cache directory). macOS
-  also has `macos/dock.rs` (progress on the Dock tile), `macos_app.rs`
-  (the application menu with its Quit, Hide and Secure Keyboard Entry
-  items and their key equivalents, the alert sound, hiding the app) and
-  `secure_input_macos.rs`; `notify_{macos,linux}.rs` are below.
+  window with the launcher's startup token, the cache directory, the
+  title bar a window has and what a double click on it does; on Linux a
+  unified row replaces the window manager's decorations). macOS also has
+  `macos/dock.rs` (progress on the Dock tile), `macos/titlebar.rs` (the
+  system's window buttons in a unified row: where they are, the taller
+  title bar a big font gets, and a content view that does not let tab
+  drags move the window), `macos_app.rs` (the application menu with its
+  Quit, Hide and Secure Keyboard Entry items and their key equivalents,
+  the alert sound, hiding the app) and `secure_input_macos.rs`;
+  `notify_{macos,linux}.rs` are below.
 - `hotkey.rs`: the global `hotkey` (the `global-hotkey` crate: Carbon on
   macOS, a key grab on the X11 root window; nothing on Wayland).
   `secure_input.rs`: secure keyboard entry, switched off whenever meltty
@@ -330,14 +342,14 @@ integration tests can drive the painter and panes directly):
   (search bar, lists, copy mode's cursor); `timestamps.rs` the strip of
   row times (`toggle_timestamps`, formatted by `crate::timestamps` with
   the C library's `localtime_r`/`strftime`); `ui.rs` window-level drawing
-  (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar and
-  progress bars; `fonts.rs` salts each window's glyph keys so windows
-  share one atlas; `text_size.rs` draws kitty text sizing characters one
-  row of their block at a time (scaled glyphs clipped to the row);
-  `images.rs` uploads the images placed in a pane and draws them by
-  z-index; `decor.rs` prompt marks, trigger highlights, the visual bell
-  and the banner of questions and notices; `contrast.rs`
-  `colors.minimum_contrast`.
+  (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar, the
+  unified title row and progress bars; `fonts.rs` salts each window's
+  glyph keys so windows share one atlas; `text_size.rs` draws kitty text
+  sizing characters one row of their block at a time (scaled glyphs
+  clipped to the row); `images.rs` uploads the images placed in a pane
+  and draws them by z-index; `decor.rs` prompt marks, trigger
+  highlights, the visual bell and the banner of questions and notices;
+  `contrast.rs` `colors.minimum_contrast`.
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
   [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]
   [--timestamps]`

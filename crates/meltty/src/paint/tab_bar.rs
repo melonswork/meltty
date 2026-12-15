@@ -1,4 +1,5 @@
-//! Window chrome on the UI layer: the tab bar and progress bars.
+//! Window chrome on the UI layer: the tab bar, the unified title row and
+//! progress bars.
 //!
 //! The bar is a strip in `colors.tab_bar.background`; the active tab is
 //! filled with `active_background` (the terminal background by default,
@@ -8,11 +9,18 @@
 //! new output (in the title colour) or the bell (in the paused-progress
 //! colour).
 //! Titles are centred and ellipsized, drawn with the window's font on the
-//! cell grid like terminal text. A tab's progress (OSC 9;4) is a thin bar
-//! under its title; without a tab bar, a pane's progress is a thin bar
-//! along its top edge.
+//! cell grid like terminal text. The shortcut that goes to a tab
+//! (`tabs.show_shortcuts`) is dimmed at its right where there is room. A
+//! tab's progress (OSC 9;4) is a thin bar under its title; without a tab
+//! bar, a pane's progress is a thin bar along its top edge.
+//!
+//! A unified title row is painted like the bar, with its tabs or, without
+//! them, the window title centred (on the active tab's colour, with its
+//! progress under it); then "+" and the window buttons meltty draws (on
+//! Linux) as thin strokes, on a round highlight while the pointer is on
+//! them. The titles of an inactive window's row fade.
 
-use meltty_render::{AtlasReset, Layer, Quad, Rect};
+use meltty_render::{AtlasReset, Color, Layer, Quad, Rect};
 use meltty_term::{Progress, Rgb};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -20,8 +28,15 @@ use super::cells::{CellPainter, GlyphInst, rgb};
 use crate::layout;
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::progress;
-use crate::tabs::title::{ellipsize, grapheme_cells};
+use crate::tabs::row::{RowButton, RowLayout};
+use crate::tabs::title::{ellipsize, grapheme_cells, text_cells};
 use crate::tabs::{ChromeColors, Mark, TabView};
+
+/// Cells of title a tab must keep to show its shortcut too.
+const MIN_TITLE_BESIDE_SHORTCUT: usize = 4;
+
+/// How much a tab's shortcut fades into the tab.
+const SHORTCUT_FADE: f32 = 0.5;
 
 /// The tab bar of a frame.
 #[derive(Debug, Clone, Copy)]
@@ -33,6 +48,27 @@ pub struct TabBarPaint<'a> {
     /// A strip to paint in the bar's colour too: what is above a bar at
     /// the top, under a transparent title bar.
     pub above: Option<Rect>,
+}
+
+/// The unified title row of a frame.
+#[derive(Debug, Clone, Copy)]
+pub struct RowPaint<'a> {
+    /// Where everything in it is.
+    pub layout: &'a RowLayout,
+    /// Every tab of the window, by index, when the row shows tabs.
+    pub tabs: &'a [TabView<'a>],
+    /// The window title, shown when the row has no tabs.
+    pub title: &'a str,
+    /// The active tab's colour: the row's, when it shows the title.
+    pub color: Option<Rgb>,
+    /// The active tab's progress, under the title.
+    pub progress: Option<Progress>,
+    /// The button under the pointer, highlighted.
+    pub hover: Option<RowButton>,
+    /// The button held down, highlighted more.
+    pub pressed: Option<RowButton>,
+    /// The window is not the active one: the titles fade.
+    pub dim: bool,
 }
 
 /// A progress bar on a pane, drawn when the tab bar is hidden.
@@ -48,6 +84,8 @@ pub struct PaneBar {
 /// The window chrome of a frame.
 #[derive(Debug, Clone, Copy)]
 pub struct ChromePaint<'a> {
+    /// The unified title row, when there is one.
+    pub row: Option<RowPaint<'a>>,
     /// The tab bar, when it is shown.
     pub tab_bar: Option<TabBarPaint<'a>>,
     /// Progress bars on panes.
@@ -73,8 +111,24 @@ pub fn paint_chrome(
     chrome: &ChromePaint<'_>,
     scratch: &mut Scratch,
 ) -> Result<(), AtlasReset> {
+    if let Some(row) = &chrome.row {
+        paint_row(layer, painter, row, chrome, scratch)?;
+    }
     if let Some(bar) = &chrome.tab_bar {
-        paint_tab_bar(layer, painter, bar, chrome, scratch)?;
+        if let Some(above) = bar.above {
+            layer.background(above, rgb(chrome.colors.background));
+        }
+        let rect = layout::rect(bar.layout.rect);
+        layer.background(rect, rgb(chrome.colors.background));
+        paint_tabs(
+            layer,
+            painter,
+            bar.layout,
+            bar.tabs,
+            &chrome.colors,
+            chrome,
+            scratch,
+        )?;
     }
     for pane in chrome.pane_bars {
         paint_progress(layer, pane.rect, pane.progress, chrome, None);
@@ -107,26 +161,23 @@ fn paint_progress(
     }
 }
 
-/// Draw the tab bar.
-fn paint_tab_bar(
+/// Draw the tabs of a bar (or a row) in `colors`, over its background.
+fn paint_tabs(
     layer: &mut Layer<'_>,
     painter: &mut CellPainter<'_>,
-    bar: &TabBarPaint<'_>,
+    bar: &BarLayout,
+    tabs: &[TabView<'_>],
+    colors: &ChromeColors,
     chrome: &ChromePaint<'_>,
     scratch: &mut Scratch,
 ) -> Result<(), AtlasReset> {
-    let colors = &chrome.colors;
     let m = painter.metrics();
     let (cw, ch) = (m.cell_width as f32, m.cell_height as f32);
     let line = m.box_thickness.max(1) as f32;
     let thickness = bar::progress_thickness(m.cell_height) as f32;
-    if let Some(above) = bar.above {
-        layer.background(above, rgb(colors.background));
-    }
-    layer.background(layout::rect(bar.layout.rect), rgb(colors.background));
     let separator = colors.foreground.mix(colors.background, 0.7);
-    for (index, rect) in bar.layout.shown() {
-        let Some(tab) = bar.tabs.get(index) else {
+    for (index, rect) in bar.shown() {
+        let Some(tab) = tabs.get(index) else {
             continue;
         };
         let rect = layout::rect(rect);
@@ -135,16 +186,32 @@ fn paint_tab_bar(
             layer.background(rect, rgb(background));
         }
         let plain = |t: &TabView<'_>| !t.active && t.color.is_none();
-        let after_plain = index > bar.layout.first && bar.tabs.get(index - 1).is_some_and(plain);
+        let after_plain = index > bar.first && tabs.get(index - 1).is_some_and(plain);
         if plain(tab) && after_plain {
             let height = (rect.height / 2.0).round();
             let y = rect.y + ((rect.height - height) / 2.0).round();
             layer.background(Rect::new(rect.x, y, line, height), rgb(separator));
         }
         let room = ((rect.width - 2.0 * cw) / cw).floor().max(0.0) as usize;
-        let cells = ellipsize(tab.title, room, &mut scratch.title);
-        let x = (rect.x + (rect.width - cells as f32 * cw) / 2.0).round();
+        // The shortcut, where it leaves room for some of the title.
+        let shortcut = tab
+            .shortcut
+            .map(|label| (label, text_cells(label)))
+            .filter(|&(_, cells)| room >= cells + 1 + MIN_TITLE_BESIDE_SHORTCUT);
+        let title_room = shortcut.map_or(room, |(_, cells)| room - cells - 1);
+        let cells = ellipsize(tab.title, title_room, &mut scratch.title);
+        let mut x = (rect.x + (rect.width - cells as f32 * cw) / 2.0).round();
         let y = (rect.y + (rect.height - ch) / 2.0).round();
+        if let Some((label, label_cells)) = shortcut {
+            let label_x = (rect.x + rect.width - (label_cells as f32 + 1.0) * cw).round();
+            // Centred unless that would run into the shortcut.
+            x = x.min(label_x - cw - cells as f32 * cw).max(rect.x + cw);
+            let dim = foreground.mix(background, SHORTCUT_FADE);
+            title_glyphs(painter, label, dim, &mut scratch.glyphs)?;
+            for g in &scratch.glyphs {
+                layer.glyph(label_x + g.x, y + g.y, g.glyph, g.color);
+            }
+        }
         title_glyphs(painter, &scratch.title, foreground, &mut scratch.glyphs)?;
         for g in &scratch.glyphs {
             layer.glyph(x + g.x, y + g.y, g.glyph, g.color);
@@ -178,6 +245,137 @@ fn paint_tab_bar(
         }
     }
     Ok(())
+}
+
+/// Draw a unified title row.
+fn paint_row(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    row: &RowPaint<'_>,
+    chrome: &ChromePaint<'_>,
+    scratch: &mut Scratch,
+) -> Result<(), AtlasReset> {
+    let colors = if row.dim {
+        chrome.colors.dimmed()
+    } else {
+        chrome.colors
+    };
+    let rect = layout::rect(row.layout.rect);
+    let m = painter.metrics();
+    let (cw, ch) = (m.cell_width as f32, m.cell_height as f32);
+    let showing_tabs = row.layout.tabs.as_ref();
+    // The title on the active tab's colour, as one tab would show it.
+    let (background, foreground) = match (showing_tabs, row.color) {
+        (None, Some(color)) => colors.tab(true, Some(color)),
+        _ => (colors.background, colors.active_foreground),
+    };
+    layer.background(rect, rgb(background));
+    if let Some(tabs) = showing_tabs {
+        paint_tabs(layer, painter, tabs, row.tabs, &colors, chrome, scratch)?;
+    } else {
+        let room = layout::rect(row.layout.title);
+        let cells = ellipsize(
+            row.title,
+            ((room.width - 2.0 * cw) / cw).floor().max(0.0) as usize,
+            &mut scratch.title,
+        );
+        let x = row.layout.title_x(cells as u32, m.cell_width) as f32;
+        let y = (rect.y + (rect.height - ch) / 2.0).round();
+        title_glyphs(painter, &scratch.title, foreground, &mut scratch.glyphs)?;
+        for g in &scratch.glyphs {
+            layer.glyph(x + g.x, y + g.y, g.glyph, g.color);
+        }
+        if let Some(progress) = row.progress {
+            // Under the title, a little wider than it.
+            let thickness = bar::progress_thickness(m.cell_height) as f32;
+            let width = (cells.max(12) as f32 * cw).min(room.width);
+            let centre = x + cells as f32 * cw / 2.0;
+            let left = (centre - width / 2.0).clamp(room.x, room.x + room.width - width);
+            let bar = Rect::new(
+                left.round(),
+                rect.y + rect.height - 2.0 * thickness,
+                width.round(),
+                thickness,
+            );
+            let track = progress::color(progress.state, &colors).mix(background, 0.75);
+            paint_progress(layer, bar, progress, chrome, Some(track));
+        }
+    }
+    // The buttons in the inactive titles' colour, or on a tab colour in
+    // the title's, which reads on it.
+    let ink = if background == colors.background {
+        colors.foreground.mix(background, 0.1)
+    } else {
+        foreground
+    };
+    for button in [
+        RowButton::NewTab,
+        RowButton::Minimize,
+        RowButton::Maximize,
+        RowButton::Close,
+    ] {
+        let Some(area) = row.layout.button(button) else {
+            continue;
+        };
+        let area = layout::rect(area);
+        // A square in the middle of the button, a line high and wide.
+        let side = (ch * 1.25).round().min(area.width).min(area.height);
+        let square = Rect::new(
+            (area.x + (area.width - side) / 2.0).round(),
+            (area.y + (area.height - side) / 2.0).round(),
+            side,
+            side,
+        );
+        let highlight = if row.pressed == Some(button) {
+            Some(0.7)
+        } else if row.hover == Some(button) {
+            Some(0.85)
+        } else {
+            None
+        };
+        if let Some(fade) = highlight {
+            let fill = colors.foreground.mix(background, fade);
+            layer.overlay_quad(Quad::new(square, rgb(fill)).with_corner_radius(side / 2.0));
+        }
+        paint_button_icon(layer, button, square, ink, m.cell_height);
+    }
+    Ok(())
+}
+
+/// The icon of a row button in the middle of `square`: thin strokes
+/// about half as wide as it.
+fn paint_button_icon(layer: &mut Layer<'_>, button: RowButton, square: Rect, ink: Rgb, ch: u32) {
+    let stroke = (ch as f32 / 14.0).round().max(1.0);
+    let size = (square.width * 0.5 / 2.0).round() * 2.0;
+    let x = (square.x + (square.width - size) / 2.0).round();
+    let y = (square.y + (square.height - size) / 2.0).round();
+    let mid = |start: f32| (start + (size - stroke) / 2.0).round();
+    let color = rgb(ink);
+    match button {
+        RowButton::NewTab => {
+            layer.overlay(Rect::new(x, mid(y), size, stroke), color);
+            layer.overlay(Rect::new(mid(x), y, stroke, size), color);
+        }
+        RowButton::Minimize => {
+            layer.overlay(Rect::new(x, mid(y), size, stroke), color);
+        }
+        RowButton::Maximize => {
+            let outline = Rect::new(x, y, size, size);
+            layer.overlay_quad(Quad::new(outline, Color::TRANSPARENT).with_border(stroke, color));
+        }
+        RowButton::Close => {
+            // Two diagonals of round dots, a pixel apart: a smooth line.
+            let dot = stroke + 0.5;
+            let steps = (size - dot).max(1.0) as u32;
+            for i in 0..=steps {
+                let t = i as f32;
+                for dx in [t, size - dot - t] {
+                    let point = Rect::new(x + dx, y + t, dot, dot);
+                    layer.overlay_quad(Quad::new(point, color).with_corner_radius(dot / 2.0));
+                }
+            }
+        }
+    }
 }
 
 /// The glyphs of `title` on consecutive cells from column 0.

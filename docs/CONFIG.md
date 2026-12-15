@@ -121,13 +121,54 @@ them). An invalid regular expression is reported and the whole
 | `padding` | number, or `{ x, y }`, 0–1000 | `{ x = 6, y = 4 }` | Space between the window edge and the terminal grid: `x` left and right, `y` top and bottom. One number sets both (`padding = 8`). |
 | `opacity` | float, 0–1 | `1.0` | Background opacity; text stays opaque. |
 | `blur` | bool | `false` | Blur what is behind a translucent window. macOS only. |
-| `decorations` | `"full"`, `"transparent"`, `"none"` | `"full"` | `full`: the system title bar and border. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's 28 pt plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges (on Linux, where the window manager drops its frame with the edges, meltty itself resizes the window when its edges or corners are dragged); moving it takes the window manager's own gesture, such as Super+drag on Linux. A live reload switches between `none` and the others; a change to or from `transparent` applies to new windows. |
+| `decorations` | `"full"`, `"transparent"`, `"unified"`, `"none"` | `"unified"` (macOS), `"full"` (Linux) | `full`: the system title bar and border. `unified`: one row at the top is the title bar and the tab bar, like iTerm2's compact themes (see [The unified title row](#the-unified-title-row)); on Linux meltty draws it in place of the window manager's decorations. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's height, 28 pt or 32 pt from macOS 26 on, plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges (on Linux, where the window manager drops its frame with the edges, meltty itself resizes the window when its edges or corners are dragged); moving it takes the window manager's own gesture, such as Super+drag on Linux. A live reload switches between `none` and the others, and on macOS between `transparent` and `unified`; a change to or from `transparent` or `unified` otherwise applies to new windows (on Linux every change applies at once). |
 | `columns` | integer, 10–1000 | `100` | Width of a new window in cells. |
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
 | `confirm_close` | bool | `true` | Ask before closing a window, tab or pane (or quitting) while a shell in it runs another program: a bar over the bottom of the focused pane names the programs; Enter or `y` closes, Escape or `n` keeps them. |
 | `undo_close_seconds` | integer, 0–3600 | `5` | How long a pane or tab closed with `close_pane`, `close_tab` or a middle click on the tab bar keeps running, hidden, so `undo_close` can bring it back where it was (with its scrollback and running programs). After that its programs are hung up (SIGHUP), as closing does at once with `0`. Panes whose program exits, and the last pane of a window (which closes the window), are not kept. At most 16 closes per window are kept; closing more ends the oldest. |
 | `restore_session` | bool | `true` | Save the open windows and open them again at the next launch, see [Session restoration](#session-restoration). |
+
+### The unified title row
+
+With `decorations = "unified"` the title bar and the tab bar are one row,
+so the window spends one row of chrome instead of two. From the left:
+
+- on macOS, the system's window buttons (close, minimise, zoom), in the
+  middle of the row's height; the tabs start right of them, as far from
+  them as the buttons are from the window's edge;
+- the tabs, as in the tab bar (`[tabs]`): click one to go to it, drag it
+  to move it, middle-click it to close it (asking first while programs
+  run in it); colours, progress, activity and bell marks and the
+  shortcut hints (`show_shortcuts`) work as there;
+- `+`, which opens a tab;
+- on Linux, minimise, maximise (or restore) and close buttons that
+  meltty draws; close asks first like closing the window does
+  (`confirm_close`).
+
+Pressing anywhere else in the row and dragging moves the window. A double
+click there does what the system says: on macOS the "Double-click a
+window's title bar to" setting (Desktop & Dock: zoom, the default,
+minimise or nothing; "fill" zooms), on Linux it maximises the window or
+restores it. The row is as high as the system's title bar (32 pt from
+macOS 26 on, 28 pt before; 32 px on Linux) while a line of text fits in
+it; for a bigger font macOS gets a 40 pt title bar (an empty toolbar in
+the compact style), and a font too big even for that makes the row as
+high as the tab bar would be, with the window buttons in its top 40 pt.
+While the window is not the active one the row's titles fade, like the
+system's title bars.
+
+Where the tab bar would be hidden (one tab with `tabs.visibility =
+"auto"`, or `"never"`), the row stays, as the title bar: it shows the
+window title in the middle, on the tab's colour if a program set one,
+with the tab's progress under it, and still has `+` and moves the window.
+With `tabs.position = "bottom"` the row at the top shows the title and
+the tabs are in a tab bar at the bottom. In fullscreen there are no
+window buttons and the tabs start at the left edge; a row with no tabs
+to show is hidden there, so a fullscreen window with one tab is all
+panes. On Linux the window manager's frame is gone, so meltty resizes
+the window from its edges, as with `none`. The headless `--snapshot`
+mode draws the plain tab bar, not the row.
 
 ### Session restoration
 
@@ -154,10 +195,13 @@ are never saved, and nothing but the shell is started again.
 | `visibility` | `"auto"`, `"always"`, `"never"` | `"auto"` | When the tab bar is shown. `auto`: only when the window has two or more tabs. Tabs work from the keyboard either way. |
 | `position` | `"top"`, `"bottom"` | `"top"` | Where the tab bar is. |
 | `show_progress` | bool | `true` | Draw the progress that programs report with OSC 9;4 (normal, error, paused, indeterminate) as a bar on their tab, or along the top of their pane while the tab bar is hidden, and, on macOS, over the Dock icon. |
+| `show_shortcuts` | bool | `true` (macOS), `false` (Linux) | Show the key combo that goes to each of the first nine tabs (`goto_tab`), dimmed at the right of the tab, where the tab has room for it beside a few cells of its title: `⌘1` on macOS, `Alt+1` on Linux, or whatever `[keybindings]` binds instead. |
 
 The tab bar spans the window's width, one line of text high (it follows
 the font size), above the panes (below a transparent title bar, clear of
-the window buttons) or below them. A tab is named after its focused pane:
+the window buttons) or below them. With `window.decorations =
+"unified"` the tabs at the top are in the title row instead (see [The
+unified title row](#the-unified-title-row)). A tab is named after its focused pane:
 the title its program set (OSC 0/2), else the program in the foreground,
 else the last part of the directory the shell reported (OSC 7). A name
 given with `rename_tab` comes first, in the tab bar and the window title:
@@ -805,8 +849,10 @@ have no store at all.
 | `font.size` | `13.0` | `11.0` |
 | `mouse.copy_on_select` | `true` | `false` (the primary selection is always set) |
 | `mouse.url_modifier` | `"cmd"` | `"ctrl"` |
+| `window.decorations` | `"unified"` | `"full"` |
 | `window.blur` | supported | ignored |
 | `window.decorations = "transparent"` | transparent title bar, full-size content | same as `"full"` |
+| `window.decorations = "unified"` | the system's window buttons in the row, a taller title bar for big fonts | client-side decorations: meltty draws minimise, maximise and close, resizes from the edges |
 | `[macos]` | applies | ignored |
 | `[keybindings.macos]` / `[keybindings.linux]` | the `macos` table applies | the `linux` table applies |
 | Default keybindings | both-platforms set + [macOS set](#macos-only) | both-platforms set + [Linux set](#linux-only) |
