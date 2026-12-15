@@ -144,12 +144,14 @@ main thread ── winit event loop (App)
 
 ## Fonts (meltty-font)
 
-- Discovery with `fontdb` (system fonts + config paths), rasterization and
-  shaping with `swash`; COLRv1 colour glyphs, which swash cannot draw, are
-  walked with `skrifa` and drawn with `tiny-skia` (`colr.rs`). Fallback
-  chain: configured family → configured fallbacks → platform
-  emoji/symbol/CJK families → scan of all faces by coverage (cached per
-  codepoint).
+- Discovery with `fontdb` (the system font directories; on Linux the ones
+  fontconfig's configuration lists, whose `monospace` choice is read too),
+  cached in an on-disk index keyed by the directories' modification
+  times. Rasterization and shaping with `swash`; COLRv1 colour glyphs,
+  which swash cannot draw, are walked with `skrifa` and drawn with
+  `tiny-skia` (`colr.rs`). Fallback chain: configured family →
+  configured fallbacks → platform emoji/symbol/CJK families → scan of all
+  faces by coverage (cached per codepoint).
 - Cell metrics from the primary font (advance of `M`/`0`, ascent+descent+gap
   × line-height factor), all values in physical pixels.
 - Box drawing and block elements (U+2500–U+259F), legacy computing
@@ -206,6 +208,10 @@ main thread ── winit event loop (App)
 The binary is a thin `main.rs` over the `meltty_app` library (so
 integration tests can drive the painter and panes directly):
 
+- `cli.rs`: the command line (hand-rolled; `-e` takes the rest).
+  `config.rs`: loads the config and turns it into the other crates'
+  settings (terminal, fonts, program to run), says what a reload changed
+  and words the notices for problems in the file.
 - `app.rs`: the winit `ApplicationHandler`, `UserEvent`s from pane threads
   and the config watcher, the windows and the state they share (`Shared`:
   config, renderer and its glyph atlas, font index, clipboard). It loads
@@ -230,7 +236,12 @@ integration tests can drive the painter and panes directly):
   it. `overlays.rs` routes keys, IME text and pastes to the modes that
   take the keyboard from a pane's program, in order: the paste history
   picker (`history.rs`), the search bar (`find.rs`) and copy mode
-  (`copy.rs`).
+  (`copy.rs`). `events.rs` handles the terminal events beyond the
+  basics: clipboard access (`osc52.rs`, as `terminal.osc52` allows) and
+  desktop notifications (`notifications.rs`); `shell.rs` what the OSC 133
+  marks drive (copying the last output, notifying about long commands);
+  `bell.rs` the bell; `appearance.rs` the dark or light appearance that
+  programs ask for (`CSI ? 996 n`, mode 2031).
 - `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the
   search bar (query editing, incremental search and match counting with
   a time budget per frame), vi-style copy mode (motions on the grid) and
@@ -246,10 +257,13 @@ integration tests can drive the painter and panes directly):
   (`progress.rs`), and what each pane contributes to its tab
   (`PaneChrome`).
 - `actions.rs`: every config `Action` → a `Command`, and one `perform`
-  that carries it out in a window; actions the terminal cannot support yet
-  log "not available yet". `prompts.rs` finds the OSC 133 prompt marks
+  that carries it out in a window (every action is implemented; one
+  waiting for a terminal feature would map to `Command::Unavailable` and
+  log "not available yet"). `prompts.rs` finds the OSC 133 prompt marks
   and OSC 1337 marks the prompt jumps scroll to.
-- `input/`: winit → input model; `mouse.rs` has the pure mouse decisions
+- `input/`: winit → input model; `keyboard.rs` converts key events (with
+  what Option types when it is not Alt, the US-layout key for bindings on
+  other layouts, lock states), `mouse.rs` has the pure mouse decisions
   (hit testing, cell mapping, wheel routing and accumulation, pointer
   shapes), `selection.rs` click counting and selection gestures,
   `smart.rs` the units a double click selects (URLs, emails, quoted
@@ -257,9 +271,19 @@ integration tests can drive the painter and panes directly):
   typed input (keys, input method text, pastes) encoded for each pane
   that receives it with that pane's own modes (broadcast input).
 - `pane.rs` (terminal + PTY + painter state), `io.rs` (reader thread,
-  wake-up coalescing, synchronized output hold), `clipboard.rs`,
-  `platform/{macos,linux}.rs` (`macos/dock.rs`: progress on the Dock
-  tile).
+  wake-up coalescing, synchronized output hold), `clipboard.rs`.
+- `platform/`: one interface (`mod.rs`) over the platform specifics in
+  `macos.rs` and `linux.rs` (window attributes, Option as Alt, lock
+  states, opening files and links, the primary selection, raising a
+  window with the launcher's startup token, the cache directory). macOS
+  also has `macos/dock.rs` (progress on the Dock tile), `macos_app.rs`
+  (the application menu with its Quit, Hide and Secure Keyboard Entry
+  items and their key equivalents, the alert sound, hiding the app) and
+  `secure_input_macos.rs`; `notify_{macos,linux}.rs` are below.
+- `hotkey.rs`: the global `hotkey` (the `global-hotkey` crate: Carbon on
+  macOS, a key grab on the X11 root window; nothing on Wayland).
+  `secure_input.rs`: secure keyboard entry, switched off whenever meltty
+  loses the focus.
 - `triggers.rs`: `[[triggers]]`, run by each pane's reader thread on
   the lines a parsed slice completed (text copied under the terminal
   lock, matched after it); highlights are read by the painter every
@@ -282,7 +306,11 @@ integration tests can drive the painter and panes directly):
   (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar and
   progress bars; `fonts.rs` salts each window's glyph keys so windows
   share one atlas; `text_size.rs` draws kitty text sizing characters one
-  row of their block at a time (scaled glyphs clipped to the row).
+  row of their block at a time (scaled glyphs clipped to the row);
+  `images.rs` uploads the images placed in a pane and draws them by
+  z-index; `decor.rs` prompt marks, trigger highlights, the visual bell
+  and the banner of questions and notices; `contrast.rs`
+  `colors.minimum_contrast`.
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
   [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]`
   renders headlessly with the real painter; `--layout split_right,…`
@@ -305,7 +333,10 @@ binary, `meltty.desktop` and the icons (`packaging/linux`,
 `packaging/icon`) under `PREFIX` (default `~/.local`; `DESTDIR` for
 packages). The desktop entry gives meltty its name and icon in
 launchers, taskbars and notifications; on Wayland, where a window only
-carries the app id `meltty`, it is the only source of the icon.
+carries the app id `meltty`, it is the only source of the icon. `mise
+run icon` regenerates `packaging/macos/meltty.icns` and
+`packaging/linux/meltty.png` from `packaging/icon/meltty.svg` (it needs
+`rsvg-convert`).
 
 On Linux meltty loads these libraries when it starts (desktop installs
 have them): libxkbcommon; libX11, libXcursor, libXrandr, libXi and
