@@ -88,7 +88,7 @@ pub fn beep() {
 
 /// Open `path` with the desktop's handler.
 pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
-    Command::new("xdg-open").arg(path).spawn().map(drop)
+    super::spawn_reaped(Command::new("xdg-open").arg(path))
 }
 
 /// Open a web or mail `url` with the desktop's handler.

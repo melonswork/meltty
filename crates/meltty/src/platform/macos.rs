@@ -95,7 +95,7 @@ pub const OLD_BASH: &[&str] = &["/bin/bash"];
 
 /// Open `path` in the default text editor.
 pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
-    Command::new("open").arg("-t").arg(path).spawn().map(drop)
+    super::spawn_reaped(Command::new("open").arg("-t").arg(path))
 }
 
 /// Open a web or mail `url` in the default browser or mail program.
