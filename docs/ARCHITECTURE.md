@@ -198,10 +198,16 @@ integration tests can drive the painter and panes directly):
   zoom are per window), keyboard/IME state, cursor blink and redraw
   scheduling. `panes.rs` starts and closes panes and reports focus
   changes, `pointer.rs` the mouse (wheel, reports, click focus, divider
-  drags, pointer shape), `reconfigure.rs` applies a reloaded config.
-- `layout.rs`: pure window geometry (padding, title bar inset, cell-snapped
-  tiles) and `LayoutCommand`s (split, focus, resize, zoom, tabs …) applied
-  to the mux model; the window and `--layout` snapshots share it.
+  drags, pointer shape), `reconfigure.rs` applies a reloaded config,
+  `tab_bar.rs` decides where the tab bar goes and keeps tab titles
+  fresh.
+- `layout.rs`: pure window geometry (padding, title bar inset, tab bar,
+  cell-snapped tiles) and `LayoutCommand`s (split, focus, resize, zoom,
+  tabs …) applied to the mux model; the window and `--layout` snapshots
+  share it.
+- `tabs/`: pure tab logic: titles and ellipsizing (`title.rs`), tab bar
+  geometry and hit testing (`bar.rs`), and what each pane contributes to
+  its tab (`PaneChrome`).
 - `actions.rs`: every config `Action` → a `Command`, and one `perform`
   that carries it out in a window; actions the terminal cannot support yet
   log "not available yet". `prompts.rs` finds the OSC 133 prompt marks
@@ -216,9 +222,9 @@ integration tests can drive the painter and panes directly):
   row generation) with resolved colours under the lock; `cells.rs` builds
   and caches per-row instances (merged backgrounds, glyphs, decorations);
   `cursor.rs` the cursor and IME preedit; `ui.rs` window-level drawing
-  (dividers, broadcast outlines, and the hooks for the tab bar, progress
-  bars and search); `fonts.rs` salts each window's glyph keys so windows
-  share one atlas.
+  (dividers, broadcast outlines, and the hooks for progress bars and
+  search); `tab_bar.rs` the tab bar; `fonts.rs` salts each window's
+  glyph keys so windows share one atlas.
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
   [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]`
   renders headlessly with the real painter; `--layout split_right,…`

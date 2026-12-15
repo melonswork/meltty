@@ -18,4 +18,5 @@ pub mod platform;
 pub mod prompts;
 pub mod script;
 pub mod snapshot_mode;
+pub mod tabs;
 pub mod window;

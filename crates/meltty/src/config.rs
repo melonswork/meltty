@@ -80,7 +80,8 @@ pub fn report(loaded: &LoadedConfig, path: &Path) {
 pub struct Changes {
     /// The fonts must be reconfigured (and the panes laid out again).
     pub fonts: bool,
-    /// The panes must be laid out again (padding, dividers, title bar).
+    /// The panes must be laid out again (padding, dividers, title bar,
+    /// tab bar).
     pub layout: bool,
     /// The terminals get new settings: colours, scrollback length, cursor
     /// style.
@@ -102,7 +103,9 @@ impl Changes {
             layout: fonts
                 || old.window.padding != new.window.padding
                 || old.panes.divider_width != new.panes.divider_width
-                || old.window.decorations != new.window.decorations,
+                || old.window.decorations != new.window.decorations
+                || old.tabs.visibility != new.tabs.visibility
+                || old.tabs.position != new.tabs.position,
             terminal: term_config(old) != term_config(new),
             transparency: old.window.opacity != new.window.opacity
                 || old.window.blur != new.window.blur,
@@ -274,6 +277,13 @@ mod tests {
         new.window.padding.x = 20.0;
         let c = Changes::between(&old, &new);
         assert!(c.layout && !c.fonts);
+
+        let mut new = old.clone();
+        new.tabs.visibility = meltty_config::schema::TabBarVisibility::Always;
+        assert!(Changes::between(&old, &new).layout);
+        let mut new = old.clone();
+        new.tabs.position = meltty_config::schema::TabBarPosition::Bottom;
+        assert!(Changes::between(&old, &new).layout);
 
         let mut new = old.clone();
         new.colors.background = meltty_config::Rgb::new(1, 2, 3);

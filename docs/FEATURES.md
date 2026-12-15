@@ -23,7 +23,7 @@ not done (with the reason).
 6. **Pane splits with Terminator shortcuts**
    - [x] split right/down, close, directional focus, resize, zoom, tabs — ADR 0005
 7. **Minimal chrome**
-   - [ ] no toolbars/scrollbars; tab bar only with ≥ 2 tabs; thin dividers
+   - [x] no toolbars/scrollbars; tab bar only with ≥ 2 tabs; thin dividers
    - [x] macOS transparent titlebar option, borderless option
 8. **Most iTerm2 features, opinionated** (see below)
    - [ ] every key rebindable

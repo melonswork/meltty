@@ -12,6 +12,7 @@
 //! window system.
 
 use meltty_config::Config;
+use meltty_config::schema::TabBarPosition;
 use meltty_font::CellMetrics;
 use meltty_mux::{Axis, Direction, LayoutParams, PaneLayout, Size, Tab};
 use meltty_render::Rect;
@@ -24,7 +25,8 @@ pub type Mux = meltty_mux::Window<PaneId>;
 
 /// The mux layout parameters of a window `size` physical pixels big at
 /// display `scale`: the window minus its padding (and `titlebar` logical
-/// points at the top, under a transparent title bar), dividers of the
+/// points at the top, under a transparent title bar, and a tab bar
+/// `tab_bar` physical pixels high, see [`tab_bar_rect`]), dividers of the
 /// configured width, panes at least 2×1 cells, splits snapped to the cell
 /// grid.
 pub fn layout_params(
@@ -33,22 +35,75 @@ pub fn layout_params(
     size: (u32, u32),
     scale: f32,
     titlebar: f32,
+    tab_bar: u32,
 ) -> LayoutParams {
     let (width, height) = size;
     let pad_x = px(config.window.padding.x, scale);
     let pad_y = px(config.window.padding.y, scale);
-    let top = pad_y + px(titlebar, scale);
+    let (bar_top, bar_bottom) = match config.tabs.position {
+        TabBarPosition::Top => (tab_bar, 0),
+        TabBarPosition::Bottom => (0, tab_bar),
+    };
+    let top = pad_y + px(titlebar, scale) + bar_top;
     LayoutParams {
         area: meltty_mux::Rect::new(
             pad_x as i32,
             top as i32,
             width.saturating_sub(2 * pad_x),
-            height.saturating_sub(top + pad_y),
+            height.saturating_sub(top + pad_y + bar_bottom),
         ),
         divider: px(config.panes.divider_width, scale),
         min_pane: Size::new(metrics.cell_width * 2, metrics.cell_height),
         cell: Some(Size::new(metrics.cell_width, metrics.cell_height)),
         padding: 0,
+    }
+}
+
+/// Where the tab bar of a window `size` physical pixels big goes when it
+/// is `height` physical pixels high (`None` for 0: no bar): across the
+/// whole width, at the top below a transparent title bar (`titlebar`
+/// logical points, so it stays clear of the window buttons) or at the
+/// bottom, as `tabs.position` says.
+pub fn tab_bar_rect(
+    config: &Config,
+    size: (u32, u32),
+    scale: f32,
+    titlebar: f32,
+    height: u32,
+) -> Option<meltty_mux::Rect> {
+    if height == 0 {
+        return None;
+    }
+    let (width, window_height) = size;
+    let y = match config.tabs.position {
+        TabBarPosition::Top => px(titlebar, scale),
+        TabBarPosition::Bottom => window_height.saturating_sub(height),
+    };
+    Some(meltty_mux::Rect::new(
+        0,
+        i32::try_from(y).unwrap_or(i32::MAX),
+        width,
+        height.min(window_height),
+    ))
+}
+
+/// The part of a window `size` big that pane tiles may cover: all of it
+/// but the tab bar (and what is above a bar at the top).
+pub fn pane_bounds(
+    config: &Config,
+    size: (u32, u32),
+    bar: Option<meltty_mux::Rect>,
+) -> meltty_mux::Rect {
+    let (width, height) = size;
+    match (bar, config.tabs.position) {
+        (None, _) => meltty_mux::Rect::new(0, 0, width, height),
+        (Some(bar), TabBarPosition::Top) => {
+            let top = bar.bottom().max(0);
+            meltty_mux::Rect::new(0, top, width, height.saturating_sub(top as u32))
+        }
+        (Some(bar), TabBarPosition::Bottom) => {
+            meltty_mux::Rect::new(0, 0, width, bar.y.clamp(0, height as i32) as u32)
+        }
     }
 }
 
@@ -75,15 +130,21 @@ pub fn rect(r: meltty_mux::Rect) -> Rect {
 /// A pane's tile, extended over the window padding where it touches the
 /// edge of the pane area, so a pane background reaches the window edge.
 pub fn tile(r: meltty_mux::Rect, area: meltty_mux::Rect, width: u32, height: u32) -> Rect {
-    let left = if r.x <= area.x { 0 } else { r.x };
-    let top = if r.y <= area.y { 0 } else { r.y };
+    tile_in(r, area, meltty_mux::Rect::new(0, 0, width, height))
+}
+
+/// A pane's tile, extended over the window padding up to `bounds` where
+/// it touches the edge of the pane area (see [`pane_bounds`]).
+pub fn tile_in(r: meltty_mux::Rect, area: meltty_mux::Rect, bounds: meltty_mux::Rect) -> Rect {
+    let left = if r.x <= area.x { bounds.x } else { r.x };
+    let top = if r.y <= area.y { bounds.y } else { r.y };
     let right = if r.right() >= area.right() {
-        width as i32
+        bounds.right()
     } else {
         r.right()
     };
     let bottom = if r.bottom() >= area.bottom() {
-        height as i32
+        bounds.bottom()
     } else {
         r.bottom()
     };
@@ -263,9 +324,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn padding_and_title_bar_inset_the_panes() {
-        let metrics = CellMetrics {
+    fn test_metrics() -> CellMetrics {
+        CellMetrics {
             cell_width: 10,
             cell_height: 20,
             baseline: 15,
@@ -278,15 +338,64 @@ mod tests {
             ascent: 14.0,
             descent: 4.0,
             advance: 10.0,
-        };
+        }
+    }
+
+    #[test]
+    fn padding_and_title_bar_inset_the_panes() {
+        let metrics = test_metrics();
         let mut config = Config::default();
         config.window.padding.x = 5.0;
         config.window.padding.y = 4.0;
-        let p = layout_params(&config, &metrics, (1000, 800), 2.0, 0.0);
+        let p = layout_params(&config, &metrics, (1000, 800), 2.0, 0.0, 0);
         assert_eq!(p.area, meltty_mux::Rect::new(10, 8, 980, 784));
-        let p = layout_params(&config, &metrics, (1000, 800), 2.0, 28.0);
+        let p = layout_params(&config, &metrics, (1000, 800), 2.0, 28.0, 0);
         assert_eq!(p.area, meltty_mux::Rect::new(10, 64, 980, 728));
         assert_eq!(p.cell, Some(Size::new(10, 20)));
+    }
+
+    #[test]
+    fn the_tab_bar_takes_its_height_at_the_top_or_bottom() {
+        let mut config = Config::default();
+        config.window.padding.x = 5.0;
+        config.window.padding.y = 4.0;
+        let metrics = CellMetrics {
+            cell_width: 10,
+            cell_height: 20,
+            ..test_metrics()
+        };
+        let size = (1000, 800);
+        let p = layout_params(&config, &metrics, size, 2.0, 28.0, 30);
+        assert_eq!(p.area, meltty_mux::Rect::new(10, 94, 980, 698));
+        let bar = tab_bar_rect(&config, size, 2.0, 28.0, 30);
+        assert_eq!(bar, Some(meltty_mux::Rect::new(0, 56, 1000, 30)));
+        assert_eq!(
+            pane_bounds(&config, size, bar),
+            meltty_mux::Rect::new(0, 86, 1000, 714)
+        );
+        assert_eq!(tab_bar_rect(&config, size, 2.0, 28.0, 0), None);
+
+        config.tabs.position = TabBarPosition::Bottom;
+        let p = layout_params(&config, &metrics, size, 2.0, 0.0, 30);
+        assert_eq!(p.area, meltty_mux::Rect::new(10, 8, 980, 754));
+        let bar = tab_bar_rect(&config, size, 2.0, 28.0, 30);
+        assert_eq!(bar, Some(meltty_mux::Rect::new(0, 770, 1000, 30)));
+        assert_eq!(
+            pane_bounds(&config, size, bar),
+            meltty_mux::Rect::new(0, 0, 1000, 770)
+        );
+        assert_eq!(
+            pane_bounds(&config, size, None),
+            meltty_mux::Rect::new(0, 0, 1000, 800)
+        );
+    }
+
+    #[test]
+    fn tiles_stop_at_the_tab_bar() {
+        let area = meltty_mux::Rect::new(10, 94, 980, 698);
+        let bounds = meltty_mux::Rect::new(0, 86, 1000, 714);
+        let t = tile_in(area, area, bounds);
+        assert_eq!((t.x, t.y, t.width, t.height), (0.0, 86.0, 1000.0, 714.0));
     }
 
     fn spawned(outcome: Outcome) -> PaneId {

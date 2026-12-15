@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use meltty_config::schema::{Bell, Decorations, StartupMode};
+use meltty_config::schema::{Bell, Decorations, StartupMode, TabBarPosition};
 use meltty_config::{Action, Config};
 use meltty_input::{KeyEvent, KeyState, encode_key, encode_paste, encode_text};
 use meltty_mux::{LayoutParams, Tab};
@@ -33,17 +33,21 @@ use crate::input::keyboard::{self, RawKey, SwallowedKeys};
 use crate::layout::{self, Mux};
 use crate::paint::cursor::Preedit;
 use crate::paint::fonts::Fonts;
+use crate::paint::tab_bar::{ChromePaint, TabBarPaint};
 use crate::paint::{FrameParams, Painter, PanePaint};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
+use crate::tabs::ChromeColors;
 
 mod panes;
 mod pointer;
 mod reconfigure;
+mod tab_bar;
 
 use pointer::Pointer;
+use tab_bar::TabBarState;
 
 /// Title of windows whose program set none.
 const DEFAULT_TITLE: &str = "meltty";
@@ -139,6 +143,8 @@ pub struct TermWindow {
     title_check: TitleCheck,
     /// The mouse.
     pointer: Pointer,
+    /// The tab bar.
+    tab_bar: TabBarState,
     /// The window focus and focused pane last brought up to date by
     /// [`TermWindow::sync_focus`].
     synced_focus: (bool, PaneId),
@@ -261,6 +267,7 @@ impl TermWindow {
             synced_focus: (false, pane),
             title_check: TitleCheck::default(),
             pointer: Pointer::default(),
+            tab_bar: TabBarState::default(),
             sync_deadline: None,
             layout_dirty: false,
             titlebar,
@@ -314,13 +321,13 @@ impl TermWindow {
     // --- layout ---
 
     fn layout_params(&self, config: &Config) -> LayoutParams {
-        let titlebar = if self.fullscreen { 0.0 } else { self.titlebar };
         layout::layout_params(
             config,
             self.fonts.metrics(),
             self.surface.size(),
             self.fonts.system().scale_factor(),
-            titlebar,
+            self.titlebar_inset(),
+            self.tab_bar_height(config),
         )
     }
 
@@ -384,7 +391,7 @@ impl TermWindow {
 
     /// New output in `pane`.
     pub fn on_wake(&mut self, pane: PaneId) {
-        if pane == self.mux.focused_pane() {
+        if pane == self.mux.focused_pane() || self.names_a_tab(pane) {
             // Output often means another program took over the terminal.
             self.title_check.request(Instant::now());
         }
@@ -438,6 +445,14 @@ impl TermWindow {
                     }
                     self.refresh_pointer(shared);
                 }
+                TermEvent::CwdChanged(cwd) => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.chrome.cwd = Some(cwd.path);
+                    }
+                    if self.names_a_tab(id) {
+                        self.window.request_redraw();
+                    }
+                }
                 _ => {}
             }
         }
@@ -460,6 +475,9 @@ impl TermWindow {
             && pane.title.is_none()
         {
             pane.process_name = pane.foreground_name();
+        }
+        if self.refresh_tab_processes() {
+            self.window.request_redraw();
         }
         self.title_check.done(Instant::now());
         // While a new shell starts, the title it replaces stays.
@@ -799,10 +817,15 @@ impl TermWindow {
             return Ok(FrameStatus::Skipped);
         };
         let params = self.layout_params(config);
+        let bar = self.tab_bar_layout(config);
+        if bar.is_some() {
+            self.tab_bar.update_titles(&self.mux, &self.panes);
+        }
         let tab = self.mux.active_tab();
         let layout = tab.layout(&params);
         let focused = tab.focused();
         let (width, height) = self.surface.size();
+        let bounds = layout::pane_bounds(config, (width, height), bar.as_ref().map(|b| b.rect));
         let single = layout.panes.len() == 1;
         let mut paints = Vec::with_capacity(layout.panes.len());
         for pane in self.panes.values_mut() {
@@ -813,7 +836,7 @@ impl TermWindow {
             let is_focused = pane.id() == focused;
             paints.push(PanePaint {
                 render: &mut pane.render,
-                tile: layout::tile(place.rect, params.area, width, height),
+                tile: layout::tile_in(place.rect, params.area, bounds),
                 origin: (place.content.x as f32, place.content.y as f32),
                 focused: self.focused && is_focused,
                 active: single || is_focused,
@@ -825,6 +848,16 @@ impl TermWindow {
             .iter()
             .map(|d| layout::rect(d.rect))
             .collect();
+        let views = self.tab_bar.views(self.mux.active());
+        let chrome = ChromePaint {
+            tab_bar: bar.as_ref().map(|layout| TabBarPaint {
+                layout,
+                tabs: &views,
+                above: (layout.rect.y > 0 && config.tabs.position == TabBarPosition::Top)
+                    .then(|| Rect::new(0.0, 0.0, width as f32, layout.rect.y as f32)),
+            }),
+            colors: ChromeColors::new(config),
+        };
         let frame = FrameParams {
             background: config::term_rgb(config.colors.background),
             opacity: config.window.opacity,
@@ -836,6 +869,7 @@ impl TermWindow {
             ligatures: config.font.ligatures,
             broadcast: (tab.is_broadcasting() && !single)
                 .then(|| config::term_rgb(config.colors.progress.paused)),
+            chrome: Some(&chrome),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);
@@ -896,18 +930,24 @@ impl TermWindow {
     }
 }
 
-/// The inner size for `window.columns × window.lines` cells plus padding
-/// and a transparent title bar.
+/// The inner size for `window.columns × window.lines` cells plus padding,
+/// a transparent title bar and a tab bar shown for one tab.
 fn initial_size(config: &Config, fonts: &Fonts, titlebar: f32) -> PhysicalSize<u32> {
     let m = fonts.metrics();
     let scale = fonts.system().scale_factor();
     let cols = u32::from(config.window.columns.max(2));
     let rows = u32::from(config.window.lines.max(1));
+    let tab_bar = if config.tabs.visibility.is_visible(1) {
+        crate::tabs::bar::height(m.cell_height)
+    } else {
+        0
+    };
     PhysicalSize::new(
         cols * m.cell_width + 2 * layout::px(config.window.padding.x, scale),
         rows * m.cell_height
             + 2 * layout::px(config.window.padding.y, scale)
-            + layout::px(titlebar, scale),
+            + layout::px(titlebar, scale)
+            + tab_bar,
     )
 }
 

@@ -20,6 +20,7 @@ use crate::io::{self, IoShared, Notify, OutputHandler};
 use crate::paint::cursor::Preedit;
 use crate::paint::{self, PaneRender};
 use crate::platform;
+use crate::tabs::PaneChrome;
 
 /// Identifies a pane. Unique in the process (panes can move between
 /// windows), allocated by [`PaneId::next`].
@@ -98,6 +99,8 @@ pub struct Pane {
     pub render: PaneRender,
     /// Text being composed with an input method, shown at the cursor.
     pub preedit: Option<Preedit>,
+    /// What the pane shows in the tab bar.
+    pub chrome: PaneChrome,
 }
 
 impl fmt::Debug for Pane {
@@ -161,6 +164,7 @@ impl Pane {
             exit_status: None,
             render: PaneRender::default(),
             preedit: None,
+            chrome: PaneChrome::default(),
         })
     }
 

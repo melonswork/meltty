@@ -384,6 +384,7 @@ fn ime_preedit_is_drawn_at_the_cursor() {
         divider_color: background,
         ligatures: false,
         broadcast: None,
+        chrome: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -442,6 +443,7 @@ fn broadcast_input_outlines_the_panes() {
         divider_color: background,
         ligatures: false,
         broadcast: Some(outline),
+        chrome: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);

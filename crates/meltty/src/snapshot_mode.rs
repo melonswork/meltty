@@ -9,9 +9,11 @@
 //!
 //! With `--layout` the `--size` area is split first, exactly as a window
 //! of that size would be ([`crate::layout`]), and every pane gets the
-//! input (or runs the command) at its own size: dividers, dimming and the
-//! focused pane are painted as in a window.
+//! input (or runs the command) at its own size: dividers, dimming, the
+//! focused pane and, with several tabs, the tab bar are painted as in a
+//! window.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read};
 use std::path::Path;
@@ -33,8 +35,12 @@ use crate::config::{self, Settings};
 use crate::io::{MAX_PARSE_CHUNK, Notify};
 use crate::layout::{self, Mux, Outcome};
 use crate::paint::fonts::Fonts;
+use crate::paint::tab_bar::{ChromePaint, TabBarPaint};
 use crate::paint::{FrameParams, FrameStats, Painter, PanePaint, PaneRender, update_snapshot};
 use crate::pane::{Pane, PaneId, PaneLaunch};
+use crate::tabs::bar::{self, BarLayout};
+use crate::tabs::title::tab_title;
+use crate::tabs::{ChromeColors, TabView};
 
 /// Largest `--input` file read.
 const MAX_INPUT: u64 = 256 << 20;
@@ -74,7 +80,15 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
 
     let mut renderer = Renderer::new_headless(RendererOptions::default())?;
     if !args.layout.is_empty() {
-        return run_layout(args, &mut renderer, &mut fonts, config, make_term, start);
+        return run_layout(
+            cli,
+            args,
+            &mut renderer,
+            &mut fonts,
+            config,
+            make_term,
+            start,
+        );
     }
     let term = make_term(size)?;
     let mut render = PaneRender::default();
@@ -107,6 +121,7 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
 /// Snapshot of a split layout: the panes of the active tab after
 /// `args.layout`, each with its own terminal from `make_term`.
 fn run_layout(
+    cli: &Cli,
     args: &SnapshotArgs,
     renderer: &mut Renderer,
     fonts: &mut Fonts,
@@ -120,7 +135,7 @@ fn run_layout(
         u32::from(args.cols) * m.cell_width + 2 * layout::px(config.window.padding.x, scale);
     let height =
         u32::from(args.rows) * m.cell_height + 2 * layout::px(config.window.padding.y, scale);
-    let params = layout::layout_params(config, &m, (width, height), scale, 0.0);
+    let params = layout::layout_params(config, &m, (width, height), scale, 0.0, 0);
     let mut mux = Mux::new(Tab::new(PaneId::next()));
     for &command in &args.layout {
         if let Outcome::Close(panes) = layout::apply(&mut mux, command, &params) {
@@ -131,22 +146,87 @@ fn run_layout(
             }
         }
     }
+    // The window grows by the tab bar of the tabs the commands opened.
+    let bar_height = if config.tabs.visibility.is_visible(mux.len()) {
+        bar::height(m.cell_height)
+    } else {
+        0
+    };
+    let height = height + bar_height;
+    let size = (width, height);
+    let params = layout::layout_params(config, &m, size, scale, 0.0, bar_height);
+    let bar = layout::tab_bar_rect(config, size, scale, 0.0, bar_height)
+        .map(|rect| BarLayout::new(rect, mux.len(), mux.active(), m.cell_width));
+    let bounds = layout::pane_bounds(config, size, bar.as_ref().map(|b| b.rect));
     let tab = mux.active_tab();
     let layout = tab.layout(&params);
     let focused = tab.focused();
     let single = layout.panes.len() == 1;
+    let mut terms = HashMap::new();
+    for place in &layout.panes {
+        terms.insert(place.pane, make_term(layout::term_size(place, &m))?);
+    }
+    if bar.is_some() {
+        // The panes that name the other tabs.
+        for other in mux.tabs() {
+            let pane = other.focused();
+            if let (false, Some(place)) = (
+                terms.contains_key(&pane),
+                other.layout(&params).pane(pane).copied(),
+            ) {
+                terms.insert(pane, make_term(layout::term_size(&place, &m))?);
+            }
+        }
+    }
+    let program = cli
+        .command
+        .as_ref()
+        .and_then(|c| c.first())
+        .and_then(|p| Path::new(p).file_name())
+        .map(|p| p.to_string_lossy().into_owned());
+    let titles: Vec<String> = mux
+        .tabs()
+        .iter()
+        .map(|t| {
+            let term = terms.get(&t.focused()).map(|term| term.lock());
+            let title = term.as_ref().and_then(|t| t.title());
+            let cwd = term
+                .as_ref()
+                .and_then(|t| t.working_directory())
+                .map(|wd| wd.path.as_path());
+            tab_title(title, program.as_deref(), cwd, None).into_owned()
+        })
+        .collect();
+    let views: Vec<TabView<'_>> = titles
+        .iter()
+        .enumerate()
+        .map(|(index, title)| TabView {
+            title,
+            active: index == mux.active(),
+        })
+        .collect();
+    let chrome = ChromePaint {
+        tab_bar: bar.as_ref().map(|layout| TabBarPaint {
+            layout,
+            tabs: &views,
+            above: None,
+        }),
+        colors: ChromeColors::new(config),
+    };
     let mut panes = Vec::with_capacity(layout.panes.len());
     for place in &layout.panes {
-        let term = make_term(layout::term_size(place, &m))?;
+        let Some(term) = terms.get(&place.pane) else {
+            continue;
+        };
         let mut render = PaneRender::default();
-        update_snapshot(&term, &mut render);
+        update_snapshot(term, &mut render);
         panes.push((place, render));
     }
     let mut paints: Vec<PanePaint<'_>> = panes
         .iter_mut()
         .map(|(place, render)| PanePaint {
             render,
-            tile: layout::tile(place.rect, params.area, width, height),
+            tile: layout::tile_in(place.rect, params.area, bounds),
             origin: (place.content.x as f32, place.content.y as f32),
             focused: place.pane == focused,
             active: single || place.pane == focused,
@@ -169,6 +249,7 @@ fn run_layout(
         ligatures: config.font.ligatures,
         broadcast: (tab.is_broadcasting() && !single)
             .then(|| config::term_rgb(config.colors.progress.paused)),
+        chrome: Some(&chrome),
     };
     let mut painter = Painter::new();
     painter.build(renderer, fonts, &mut paints, &frame);
@@ -221,6 +302,7 @@ pub fn render_terminal(
         divider_color: config::term_rgb(config.colors.divider),
         ligatures: config.font.ligatures,
         broadcast: None,
+        chrome: None,
     };
     let mut panes = [PanePaint {
         render,

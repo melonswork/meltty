@@ -95,6 +95,15 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 | `position` | `"top"`, `"bottom"` | `"top"` | Where the tab bar is. |
 | `show_progress` | bool | `true` | Draw the progress that programs report with OSC 9;4 (normal, error, paused, indeterminate) as a bar on their tab. |
 
+The tab bar spans the window's width, one line of text high (it follows
+the font size), above the panes (below a transparent title bar, clear of
+the window buttons) or below them. A tab is named after its focused pane:
+the title its program set (OSC 0/2), else the program in the foreground,
+else the last part of the directory the shell reported (OSC 7). Long
+titles end with `…`. Tabs share the width equally; when they would get
+narrower than 10 cells, the bar shows as many as fit around the active
+tab. Its colours are `[colors.tab_bar]`.
+
 ## `[panes]`
 
 | Key | Type | Default | Description |

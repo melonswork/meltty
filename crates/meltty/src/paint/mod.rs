@@ -7,7 +7,7 @@
 //! 2. [`Painter::build`] turns snapshots into the scene without any lock:
 //!    one layer per pane (background, cached row instances, images), one
 //!    layer on top of it for the cursor and IME preedit, and the window's
-//!    UI layer (dividers, dimming, tab bar hooks).
+//!    UI layer (dividers, dimming, the tab bar).
 //!
 //! When the glyph atlas fills up and is reset while building, every
 //! cached instance is stale; the frame is simply built again.
@@ -17,6 +17,7 @@ pub mod cursor;
 pub mod fonts;
 pub mod images;
 pub mod snapshot;
+pub mod tab_bar;
 pub mod ui;
 
 use std::time::{Duration, Instant};
@@ -31,6 +32,7 @@ use cells::{CellPainter, GlyphInst, Scratch, emit_row, rgb};
 use cursor::{CursorLook, Preedit, paint_cursor, paint_preedit};
 use fonts::Fonts;
 use snapshot::PaneSnapshot;
+use tab_bar::ChromePaint;
 
 /// A pane's painting state, kept between frames.
 #[derive(Debug, Default)]
@@ -96,6 +98,8 @@ pub struct FrameParams<'a> {
     /// While input is broadcast to every pane of the tab, the colour of the
     /// outline that marks them.
     pub broadcast: Option<Rgb>,
+    /// The tab bar.
+    pub chrome: Option<&'a ChromePaint<'a>>,
 }
 
 /// What building the last frame cost.
@@ -118,6 +122,7 @@ pub struct Painter {
     scene: Scene,
     scratch: Scratch,
     glyphs: Vec<GlyphInst>,
+    chrome: tab_bar::Scratch,
     stats: FrameStats,
 }
 
@@ -239,6 +244,9 @@ impl Painter {
             }
             ui::paint_progress(&mut ui, pane.tile);
             ui::paint_search(&mut ui, pane.tile);
+        }
+        if let Some(chrome) = params.chrome {
+            tab_bar::paint_chrome(&mut ui, &mut painter, chrome, &mut self.chrome)?;
         }
         Ok(())
     }
