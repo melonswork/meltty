@@ -72,7 +72,8 @@ main thread ── winit event loop (App)
   │     wake-ups are coalesced with an AtomicBool "dirty" flag; during
   │     synchronized output (mode 2026) wake-ups are held until the update
   │     ends or a 150 ms timeout passes
-  ├── per pane: PTY writer thread (channel of byte buffers → write_all)
+  ├── per pane: PTY writer thread (channel of byte buffers → write_all,
+  │     each buffer wiped afterwards: input can be a password)
   └── per pane: child waiter (reports exit → PaneExited)
 ```
 

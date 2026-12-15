@@ -6,6 +6,8 @@ use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use zeroize::Zeroizing;
+
 use crate::pty::Shared;
 use crate::sys;
 
@@ -15,7 +17,9 @@ use crate::sys;
 /// Writes never block: the bytes go to an unbounded queue drained by the
 /// PTY's writer thread, which waits whenever the child does not read its
 /// input fast enough. Bytes from one call are written contiguously and
-/// calls are written in order.
+/// calls are written in order. Input can be a password (typed at a
+/// prompt, or sent by meltty's password manager): the writer thread
+/// wipes every buffer once it is written or dropped.
 #[derive(Clone)]
 pub struct PtyWriter {
     tx: Sender<Vec<u8>>,
@@ -50,9 +54,18 @@ pub(crate) fn channel() -> (PtyWriter, Receiver<Vec<u8>>) {
 }
 
 /// The writer thread: writes every queued buffer to the master until the
-/// PTY is closed or the terminal hangs up.
+/// PTY is closed or the terminal hangs up. Every buffer is wiped
+/// afterwards, also those still queued then.
 pub(crate) fn write_loop(master: &OwnedFd, shared: &Shared, rx: &Receiver<Vec<u8>>) {
+    write_queued(master, shared, rx);
+    for buf in rx.try_iter() {
+        drop(Zeroizing::new(buf));
+    }
+}
+
+fn write_queued(master: &OwnedFd, shared: &Shared, rx: &Receiver<Vec<u8>>) {
     while let Ok(buf) = rx.recv() {
+        let buf = Zeroizing::new(buf);
         if shared.is_closed() {
             return;
         }
