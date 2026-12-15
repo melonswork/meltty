@@ -415,9 +415,13 @@ impl Terminal {
         let mouse = self.mouse;
         let style = self.cursor_style;
         let pointer = self.pointer_shape();
+        let colors_changed = self.palette != self.config.palette;
         self.reset_state();
         self.set_progress(None);
         self.pointer_shape_maybe_changed(pointer);
+        if colors_changed {
+            self.push_event(TermEvent::ColorsChanged);
+        }
         if was_alt {
             self.push_event(TermEvent::AlternateScreen(false));
         }
