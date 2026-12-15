@@ -166,10 +166,8 @@ pub struct App {
     _watcher: Option<ConfigWatcher>,
     /// The progress of all windows on the Dock tile.
     dock: platform::Dock,
-    /// A meltty window has the keyboard focus.
-    focused: bool,
-    /// When meltty last lost the keyboard focus (see [`hotkey::hides`]).
-    focus_lost: Option<Instant>,
+    /// Whether meltty is in front, for the hotkey.
+    focus: hotkey::Focus,
     /// The global hotkey (`hotkey`), once one is configured.
     hotkey: Option<Hotkey>,
     /// Global hotkeys work here (not on Wayland); known once running.
@@ -243,8 +241,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         error: None,
         _watcher: watcher,
         dock: platform::Dock::new(),
-        focused: false,
-        focus_lost: None,
+        focus: hotkey::Focus::default(),
         hotkey: None,
         hotkeys_supported: false,
         gpu_failures: 0,
@@ -333,7 +330,7 @@ impl App {
     /// The hotkey: hide meltty if it has the focus, else bring it to the
     /// front.
     fn hotkey_pressed(&mut self) {
-        if hotkey::hides(self.focused, self.focus_lost, Instant::now()) {
+        if self.focus.hides(Instant::now()) {
             if !platform::hide_application() {
                 for window in self.windows.values() {
                     window.set_visible(false);
@@ -710,10 +707,8 @@ impl ApplicationHandler<UserEvent> for App {
         if let WindowEvent::Focused(focused) = event {
             if focused {
                 self.active_window = Some(id);
-            } else if self.focused {
-                self.focus_lost = Some(Instant::now());
             }
-            self.focused = focused;
+            self.focus.set(focused, Instant::now());
             self.shared.secure_input.set_focused(focused);
         }
         let Some(window) = self.windows.get_mut(&id) else {

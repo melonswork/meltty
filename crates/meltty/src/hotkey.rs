@@ -86,11 +86,34 @@ impl Hotkey {
 /// presses the hotkey within this time.
 const GRAB_GRACE: Duration = Duration::from_millis(300);
 
-/// Whether a hotkey press at `now` hides meltty (rather than bringing it
-/// to the front): a meltty window has the focus, or had it until
-/// `focus_lost`, just before the press.
-pub fn hides(focused: bool, focus_lost: Option<Instant>, now: Instant) -> bool {
-    focused || focus_lost.is_some_and(|lost| now.saturating_duration_since(lost) < GRAB_GRACE)
+/// meltty's keyboard focus as the hotkey sees it: a press hides meltty
+/// while it is in front and brings it to the front otherwise.
+#[derive(Debug, Default)]
+pub struct Focus {
+    /// A meltty window has the keyboard focus.
+    focused: bool,
+    /// When meltty last lost the keyboard focus.
+    lost: Option<Instant>,
+}
+
+impl Focus {
+    /// A meltty window got (`true`) or lost the keyboard focus at `now`.
+    pub fn set(&mut self, focused: bool, now: Instant) {
+        if self.focused && !focused {
+            self.lost = Some(now);
+        }
+        self.focused = focused;
+    }
+
+    /// Whether a hotkey press at `now` hides meltty (rather than bringing
+    /// it to the front): a meltty window has the focus, or had it until
+    /// just before the press.
+    pub fn hides(&self, now: Instant) -> bool {
+        self.focused
+            || self
+                .lost
+                .is_some_and(|lost| now.saturating_duration_since(lost) < GRAB_GRACE)
+    }
 }
 
 /// The `global-hotkey` form of `combo`, if its key has a fixed position
@@ -205,21 +228,30 @@ mod tests {
         );
     }
 
+    /// `ms` milliseconds after `start`.
+    fn at(start: Instant, ms: u64) -> Instant {
+        start + Duration::from_millis(ms)
+    }
+
     #[test]
     fn a_press_hides_meltty_while_it_has_the_focus() {
-        let now = Instant::now();
-        assert!(hides(true, None, now));
-        assert!(!hides(false, None, now));
+        let t = Instant::now();
+        let mut focus = Focus::default();
+        assert!(!focus.hides(t));
+        focus.set(true, at(t, 10));
+        assert!(focus.hides(at(t, 1000)));
     }
 
     #[test]
     fn the_focus_taken_by_the_hotkeys_own_grab_still_counts() {
-        let now = Instant::now();
-        let lost = |ms| now.checked_sub(Duration::from_millis(ms));
+        let t = Instant::now();
+        let mut focus = Focus::default();
+        focus.set(true, t);
         // X11: the grab's focus loss comes 10-50 ms before the press.
-        assert!(hides(false, lost(20), now));
+        focus.set(false, at(t, 1000));
+        assert!(focus.hides(at(t, 1020)));
         // Gone to another app a while ago: bring meltty back.
-        assert!(!hides(false, lost(2000), now));
+        assert!(!focus.hides(at(t, 3000)));
     }
 
     #[test]
