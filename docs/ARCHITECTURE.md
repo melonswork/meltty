@@ -318,7 +318,7 @@ integration tests can drive the painter and panes directly):
 - `passwords/`: the password manager. `PasswordStore` is the store
   (`keychain.rs` on macOS with `security-framework`, `secret_service.rs`
   on Linux with the `secret-service` crate, `MemoryStore` for tests and
-  `MELTTY_TEST_PASSWORD_STORE`); `picker.rs` the overlay's pure state
+  `MELTTY_TEST_PASSWORD_STORE` in debug builds); `picker.rs` the overlay's pure state
   (filter, add/edit form, delete question). Passwords are `Zeroizing`
   strings and never logged; `window/passwords.rs` types one into its
   pane as text, past the paste history.

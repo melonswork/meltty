@@ -6,8 +6,8 @@
 //! - Linux: the Secret Service (GNOME Keyring, KWallet, KeePassXC) with
 //!   the attribute `application=meltty` ([`secret_service`]).
 //! - Tests and scripted runs: [`MemoryStore`], chosen with
-//!   [`TEST_STORE_ENV`], so they never touch the user's real store (an
-//!   unsigned build reading the Keychain asks for access).
+//!   [`TEST_STORE_ENV`] in debug builds, so they never touch the user's
+//!   real store (an unsigned build reading the Keychain asks for access).
 //!
 //! Passwords are [`Secret`]s, wiped when dropped, and never logged.
 
@@ -30,7 +30,7 @@ pub type Secret = Zeroizing<String>;
 /// Environment variable choosing the in-memory store, for tests and
 /// scripted runs only: `memory` (empty) or `memory:ACCOUNT,ACCOUNT…`
 /// (with the password `secret-ACCOUNT` each). Nothing is kept after
-/// meltty quits.
+/// meltty quits. Release builds ignore it (see [`test_store_spec`]).
 pub const TEST_STORE_ENV: &str = "MELTTY_TEST_PASSWORD_STORE";
 
 /// Name of the Keychain service and value of the Secret Service
@@ -77,21 +77,36 @@ pub trait PasswordStore {
     fn delete(&mut self, account: &str) -> Result<(), StoreError>;
 }
 
-/// The store to use: the test store when [`TEST_STORE_ENV`] is set, none
-/// in scripted runs (`background`) without it, else the system's.
+/// The store to use: the test store when [`TEST_STORE_ENV`] is set in a
+/// debug build, none in scripted runs (`background`) without it, else the
+/// system's.
 pub fn open_store(background: bool) -> Box<dyn PasswordStore> {
-    match std::env::var(TEST_STORE_ENV) {
-        Ok(spec) if !spec.is_empty() => match MemoryStore::from_spec(&spec) {
+    let spec = std::env::var(TEST_STORE_ENV).ok();
+    match test_store_spec(spec, cfg!(debug_assertions)) {
+        Some(spec) => match MemoryStore::from_spec(&spec) {
             Some(store) => Box::new(store),
             None => Box::new(Unavailable(format!(
                 "{TEST_STORE_ENV} must be `memory` or `memory:ACCOUNT,…`"
             ))),
         },
-        _ if background => Box::new(Unavailable(format!(
+        None if background => Box::new(Unavailable(format!(
             "no store in scripted runs ({TEST_STORE_ENV})"
         ))),
-        _ => system_store(),
+        None => system_store(),
     }
+}
+
+/// The test store [`TEST_STORE_ENV`] asks for (its value `spec`), in a
+/// `debug` build only: a release build always uses the system's store,
+/// whatever the environment says, as a store whose passwords anyone can
+/// guess must never stand in for it unnoticed.
+fn test_store_spec(spec: Option<String>, debug: bool) -> Option<String> {
+    let spec = spec.filter(|s| !s.is_empty())?;
+    if !debug {
+        log::warn!("{TEST_STORE_ENV} is ignored: it is for tests, in debug builds");
+        return None;
+    }
+    Some(spec)
 }
 
 #[cfg(target_os = "macos")]
@@ -212,6 +227,15 @@ mod tests {
         assert_eq!(*password_text(b"secret".to_vec()).unwrap(), "secret");
         assert!(password_text(vec![0xff, 0xfe]).is_err());
         assert!(password_text(vec![b'x'; MAX_PASSWORD + 1]).is_err());
+    }
+
+    #[test]
+    fn only_debug_builds_take_the_test_store() {
+        let spec = || Some("memory:a".to_owned());
+        assert_eq!(test_store_spec(spec(), true), spec());
+        assert_eq!(test_store_spec(spec(), false), None);
+        assert_eq!(test_store_spec(Some(String::new()), true), None);
+        assert_eq!(test_store_spec(None, true), None);
     }
 
     #[test]

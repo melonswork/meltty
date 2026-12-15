@@ -839,7 +839,8 @@ would send to the program is dropped.
 For tests and scripted runs only, the environment variable
 `MELTTY_TEST_PASSWORD_STORE=memory` (or `memory:ACCOUNT,ACCOUNT`, each
 with the password `secret-ACCOUNT`) keeps the accounts in memory instead
-of the system store; scripted runs (`MELTTY_DEBUG_ACTIONS`) without it
+of the system store, in debug builds (release builds ignore it, with a
+warning in the log); scripted runs (`MELTTY_DEBUG_ACTIONS`) without it
 have no store at all.
 
 ## Platform differences
