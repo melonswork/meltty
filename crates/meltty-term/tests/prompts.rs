@@ -328,3 +328,14 @@ fn commands_record_how_long_they_ran() {
     t.advance(b"\x1b]133;A\x07$ \x1b]133;D;1\x07");
     assert_eq!(t.last_command().unwrap().duration(), None);
 }
+
+#[test]
+fn a_second_d_does_not_replace_the_last_command() {
+    let input = [cycle("ls", "a\r\n", 0).as_bytes(), b"\x1b]133;D;0\x07"].concat();
+    let (t, events) = feed(20, 6, &input);
+    assert_eq!(events, [TermEvent::CommandFinished { exit_code: Some(0) }]);
+    assert!(t.last_command().unwrap().output.is_some(), "still ls");
+    let (t, events) = feed(20, 6, b"\x1b]133;D;1\x07");
+    assert!(events.is_empty(), "no command in progress");
+    assert!(t.last_command().is_none());
+}

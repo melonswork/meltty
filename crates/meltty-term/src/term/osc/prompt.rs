@@ -152,9 +152,13 @@ impl Terminal {
     /// `D`: the command finished. It becomes the last command if it
     /// produced output or has an exit status; otherwise (an empty command
     /// line) it is dropped. A failure marks its prompt row
-    /// ([`RowFlags::FAILED`]).
+    /// ([`RowFlags::FAILED`]). A `D` without a command in progress (a
+    /// second one, when two integrations are loaded) is ignored, so it
+    /// cannot replace the real last command.
     fn command_end(&mut self, exit_code: Option<i32>) {
-        let mut command = self.command.take().unwrap_or_default();
+        let Some(mut command) = self.command.take() else {
+            return;
+        };
         if command.output.is_none() && exit_code.is_none() {
             return;
         }
