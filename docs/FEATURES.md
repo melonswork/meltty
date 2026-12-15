@@ -49,7 +49,7 @@ not done (with the reason).
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [ ] |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [ ] |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [ ] |
-| Tab progress bars (OSC 9;4) | [ ] |
+| Tab progress bars (OSC 9;4) | [x] |
 | Tab colors (OSC 6 tab color escape) | [ ] |
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [ ] |
 | New tab/pane in the same directory | [x] |

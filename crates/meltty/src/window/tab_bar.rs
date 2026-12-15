@@ -7,8 +7,10 @@
 //! `paint/tab_bar.rs`.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use meltty_config::Config;
+use meltty_term::Progress;
 use winit::event::{ElementState, MouseButton};
 
 use super::TermWindow;
@@ -27,8 +29,16 @@ pub(super) struct TabBarState {
     home: Option<PathBuf>,
     /// The title of every tab, by index, as last drawn.
     titles: Vec<String>,
+    /// The progress of every tab, by index, as last drawn.
+    progress: Vec<Option<Progress>>,
     /// The left button went down on a tab (the active one now).
     drag: Option<TabDrag>,
+    /// When indeterminate progress animations start.
+    pub(super) epoch: Instant,
+    /// The last frame drew indeterminate progress.
+    pub(super) animating: bool,
+    /// When the next animation frame is due.
+    pub(super) next_frame: Option<Instant>,
 }
 
 /// A press on a tab, which becomes a drag that moves the tab once the
@@ -57,7 +67,11 @@ impl Default for TabBarState {
                 .filter(|h| !h.is_empty())
                 .map(PathBuf::from),
             titles: Vec::new(),
+            progress: Vec::new(),
             drag: None,
+            epoch: Instant::now(),
+            animating: false,
+            next_frame: None,
         }
     }
 }
@@ -88,7 +102,8 @@ impl TabBarState {
     }
 
     /// The tabs as the bar shows them (titles from the last
-    /// [`TabBarState::update_titles`]).
+    /// [`TabBarState::update_titles`], progress from the last
+    /// [`TabBarState::set_progress`]).
     pub(super) fn views(&self, active: usize) -> Vec<TabView<'_>> {
         self.titles
             .iter()
@@ -96,8 +111,15 @@ impl TabBarState {
             .map(|(index, title)| TabView {
                 title,
                 active: index == active,
+                progress: self.progress.get(index).copied().flatten(),
             })
             .collect()
+    }
+
+    /// Set the progress of every tab, by index.
+    pub(super) fn set_progress(&mut self, progress: impl IntoIterator<Item = Option<Progress>>) {
+        self.progress.clear();
+        self.progress.extend(progress);
     }
 }
 

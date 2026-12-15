@@ -93,7 +93,7 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 | --- | --- | --- | --- |
 | `visibility` | `"auto"`, `"always"`, `"never"` | `"auto"` | When the tab bar is shown. `auto`: only when the window has two or more tabs. Tabs work from the keyboard either way. |
 | `position` | `"top"`, `"bottom"` | `"top"` | Where the tab bar is. |
-| `show_progress` | bool | `true` | Draw the progress that programs report with OSC 9;4 (normal, error, paused, indeterminate) as a bar on their tab. |
+| `show_progress` | bool | `true` | Draw the progress that programs report with OSC 9;4 (normal, error, paused, indeterminate) as a bar on their tab, or along the top of their pane while the tab bar is hidden. |
 
 The tab bar spans the window's width, one line of text high (it follows
 the font size), above the panes (below a transparent title bar, clear of
@@ -104,6 +104,15 @@ titles end with `…`. Tabs share the width equally; when they would get
 narrower than 10 cells, the bar shows as many as fit around the active
 tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
 middle-click it to close it with its panes, drag it to move it.
+
+Progress (OSC 9;4) is a thin bar under the tab's title, in
+`[colors.progress]`: filled to the percentage, a whole bar for an error
+or pause without one, a sliding segment while indeterminate. A tab with
+several reporting panes shows the most urgent state (error, paused,
+normal, indeterminate) with their average percentage. Progress goes
+when the program removes it, when the shell shows its next prompt (OSC
+133 `A`, or, without prompt marks, when the job that reported it leaves
+the foreground) and when the pane closes.
 
 ## `[panes]`
 
@@ -165,7 +174,8 @@ The 16 ANSI colours: `normal` is 0–7, `bright` is 8–15.
 
 ### `[colors.progress]`
 
-Tab progress bars, by the state a program reports with OSC 9;4.
+Progress bars (on tabs, or on panes without a tab bar), by the state a
+program reports with OSC 9;4.
 
 | Key | Default | Description |
 | --- | --- | --- |

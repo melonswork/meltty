@@ -215,6 +215,12 @@ impl Pane {
             .filter(|name| !platform::is_session_helper(name))
     }
 
+    /// The job in the foreground (its process group), `None` while the
+    /// shell is.
+    pub fn foreground_job(&self) -> Option<u32> {
+        self.pty.foreground_job()
+    }
+
     /// The title to show for this pane: the one the program set, else the
     /// foreground program's name.
     pub fn display_title(&self) -> Option<&str> {

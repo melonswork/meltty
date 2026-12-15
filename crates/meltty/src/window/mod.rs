@@ -40,9 +40,11 @@ use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
 use crate::tabs::ChromeColors;
+use crate::tabs::progress::animates;
 
 mod panes;
 mod pointer;
+mod progress;
 mod reconfigure;
 mod tab_bar;
 
@@ -395,6 +397,7 @@ impl TermWindow {
             // Output often means another program took over the terminal.
             self.title_check.request(Instant::now());
         }
+        self.check_progress_owner(pane);
         if self.visible(pane) {
             self.window.request_redraw();
         } else if let Some(pane) = self.panes.get(&pane) {
@@ -445,6 +448,7 @@ impl TermWindow {
                     }
                     self.refresh_pointer(shared);
                 }
+                TermEvent::ProgressChanged(progress) => self.on_progress(id, progress),
                 TermEvent::CwdChanged(cwd) => {
                     if let Some(pane) = self.panes.get_mut(&id) {
                         pane.chrome.cwd = Some(cwd.path);
@@ -773,6 +777,7 @@ impl TermWindow {
     /// The next time [`TermWindow::on_timer`] must run, if any.
     pub fn next_deadline(&mut self, now: Instant) -> Option<Instant> {
         let mut next = earliest(self.sync_deadline, self.title_check.due);
+        next = earliest(next, self.progress_deadline(now));
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
             let interval = self.blink.interval?;
             let blink = *self.blink.next.get_or_insert(now + interval);
@@ -792,6 +797,7 @@ impl TermWindow {
         if self.title_check.due.is_some_and(|d| d <= now) {
             self.update_title();
         }
+        self.progress_timer(now);
         if self.sync_deadline.is_some_and(|d| d <= now) {
             self.sync_deadline = None;
             self.window.request_redraw();
@@ -820,6 +826,10 @@ impl TermWindow {
         let bar = self.tab_bar_layout(config);
         if bar.is_some() {
             self.tab_bar.update_titles(&self.mux, &self.panes);
+            let progress: Vec<_> = (0..self.mux.len())
+                .map(|i| self.tab_progress(i).filter(|_| config.tabs.show_progress))
+                .collect();
+            self.tab_bar.set_progress(progress);
         }
         let tab = self.mux.active_tab();
         let layout = tab.layout(&params);
@@ -827,6 +837,12 @@ impl TermWindow {
         let (width, height) = self.surface.size();
         let bounds = layout::pane_bounds(config, (width, height), bar.as_ref().map(|b| b.rect));
         let single = layout.panes.len() == 1;
+        let pane_bars = if bar.is_none() {
+            self.pane_bars(config, &layout, |r| layout::tile_in(r, params.area, bounds))
+        } else {
+            Vec::new()
+        };
+        let phase = self.progress_phase(Instant::now());
         let mut paints = Vec::with_capacity(layout.panes.len());
         for pane in self.panes.values_mut() {
             let Some(place) = layout.pane(pane.id()) else {
@@ -849,6 +865,10 @@ impl TermWindow {
             .map(|d| layout::rect(d.rect))
             .collect();
         let views = self.tab_bar.views(self.mux.active());
+        let animating = bar.as_ref().is_some_and(|b| {
+            b.shown()
+                .any(|(i, _)| views.get(i).is_some_and(|v| animates(v.progress)))
+        }) || pane_bars.iter().any(|b| animates(Some(b.progress)));
         let chrome = ChromePaint {
             tab_bar: bar.as_ref().map(|layout| TabBarPaint {
                 layout,
@@ -856,7 +876,9 @@ impl TermWindow {
                 above: (layout.rect.y > 0 && config.tabs.position == TabBarPosition::Top)
                     .then(|| Rect::new(0.0, 0.0, width as f32, layout.rect.y as f32)),
             }),
+            pane_bars: &pane_bars,
             colors: ChromeColors::new(config),
+            phase,
         };
         let frame = FrameParams {
             background: config::term_rgb(config.colors.background),
@@ -874,6 +896,7 @@ impl TermWindow {
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);
         drop(paints);
+        self.tab_bar.animating = animating;
         let stats = self.painter.stats();
         log::trace!(
             "frame: {}/{} rows built in {:?}",

@@ -27,7 +27,7 @@ use meltty_pty::ExitStatus;
 use meltty_render::{
     FrameStatus, OffscreenTarget, Rect, Renderer, RendererOptions, RgbaImage, Scene,
 };
-use meltty_term::{TermEvent, TermSize, Terminal};
+use meltty_term::{Progress, TermEvent, TermSize, Terminal};
 use parking_lot::{Condvar, FairMutex, Mutex};
 
 use crate::cli::{Cli, SnapshotArgs};
@@ -35,15 +35,20 @@ use crate::config::{self, Settings};
 use crate::io::{MAX_PARSE_CHUNK, Notify};
 use crate::layout::{self, Mux, Outcome};
 use crate::paint::fonts::Fonts;
-use crate::paint::tab_bar::{ChromePaint, TabBarPaint};
+use crate::paint::tab_bar::{ChromePaint, PaneBar, TabBarPaint};
 use crate::paint::{FrameParams, FrameStats, Painter, PanePaint, PaneRender, update_snapshot};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::tabs::bar::{self, BarLayout};
+use crate::tabs::progress;
 use crate::tabs::title::tab_title;
 use crate::tabs::{ChromeColors, TabView};
 
 /// Largest `--input` file read.
 const MAX_INPUT: u64 = 256 << 20;
+
+/// Where a snapshot catches indeterminate progress in its animation: the
+/// middle, so the sliding segment is whole.
+const SNAPSHOT_PHASE: f32 = 0.5;
 
 /// Run the snapshot mode.
 pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Result<()> {
@@ -184,25 +189,49 @@ fn run_layout(
         .and_then(|c| c.first())
         .and_then(|p| Path::new(p).file_name())
         .map(|p| p.to_string_lossy().into_owned());
-    let titles: Vec<String> = mux
+    let tabs: Vec<(String, Option<Progress>)> = mux
         .tabs()
         .iter()
         .map(|t| {
-            let term = terms.get(&t.focused()).map(|term| term.lock());
-            let title = term.as_ref().and_then(|t| t.title());
-            let cwd = term
-                .as_ref()
-                .and_then(|t| t.working_directory())
-                .map(|wd| wd.path.as_path());
-            tab_title(title, program.as_deref(), cwd, None).into_owned()
+            let title = {
+                let term = terms.get(&t.focused()).map(|term| term.lock());
+                let title = term.as_ref().and_then(|t| t.title());
+                let cwd = term
+                    .as_ref()
+                    .and_then(|t| t.working_directory())
+                    .map(|wd| wd.path.as_path());
+                tab_title(title, program.as_deref(), cwd, None).into_owned()
+            };
+            let progress = progress::aggregate(
+                t.panes()
+                    .iter()
+                    .filter_map(|p| terms.get(p)?.lock().progress()),
+            );
+            (title, progress.filter(|_| config.tabs.show_progress))
         })
         .collect();
-    let views: Vec<TabView<'_>> = titles
+    let views: Vec<TabView<'_>> = tabs
         .iter()
         .enumerate()
-        .map(|(index, title)| TabView {
+        .map(|(index, (title, progress))| TabView {
             title,
             active: index == mux.active(),
+            progress: *progress,
+        })
+        .collect();
+    // Without a tab bar, progress goes on the panes.
+    let thickness = bar::progress_thickness(m.cell_height) as f32;
+    let pane_bars: Vec<PaneBar> = layout
+        .panes
+        .iter()
+        .filter(|_| bar.is_none() && config.tabs.show_progress)
+        .filter_map(|place| {
+            let progress = terms.get(&place.pane)?.lock().progress()?;
+            let tile = layout::tile_in(place.rect, params.area, bounds);
+            Some(PaneBar {
+                rect: Rect::new(tile.x, tile.y, tile.width, thickness),
+                progress,
+            })
         })
         .collect();
     let chrome = ChromePaint {
@@ -211,7 +240,9 @@ fn run_layout(
             tabs: &views,
             above: None,
         }),
+        pane_bars: &pane_bars,
         colors: ChromeColors::new(config),
+        phase: SNAPSHOT_PHASE,
     };
     let mut panes = Vec::with_capacity(layout.panes.len());
     for place in &layout.panes {
@@ -291,6 +322,24 @@ pub fn render_terminal(
     let snap = &render.snapshot;
     let width = (snap.cols as f32 * m.cell_width as f32 + 2.0 * pad_x) as u32;
     let height = (snap.rows.len() as f32 * m.cell_height as f32 + 2.0 * pad_y) as u32;
+    // A single pane has no tab bar: its progress goes along its top.
+    let thickness = bar::progress_thickness(m.cell_height) as f32;
+    let pane_bars: Vec<PaneBar> = term
+        .lock()
+        .progress()
+        .filter(|_| config.tabs.show_progress)
+        .map(|progress| PaneBar {
+            rect: Rect::new(0.0, 0.0, width as f32, thickness),
+            progress,
+        })
+        .into_iter()
+        .collect();
+    let chrome = ChromePaint {
+        tab_bar: None,
+        pane_bars: &pane_bars,
+        colors: ChromeColors::new(config),
+        phase: SNAPSHOT_PHASE,
+    };
     let mut painter = Painter::new();
     let params = FrameParams {
         background: config::term_rgb(config.colors.background),
@@ -302,7 +351,7 @@ pub fn render_terminal(
         divider_color: config::term_rgb(config.colors.divider),
         ligatures: config.font.ligatures,
         broadcast: None,
-        chrome: None,
+        chrome: Some(&chrome),
     };
     let mut panes = [PanePaint {
         render,

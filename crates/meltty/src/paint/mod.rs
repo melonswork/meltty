@@ -7,7 +7,7 @@
 //! 2. [`Painter::build`] turns snapshots into the scene without any lock:
 //!    one layer per pane (background, cached row instances, images), one
 //!    layer on top of it for the cursor and IME preedit, and the window's
-//!    UI layer (dividers, dimming, the tab bar).
+//!    UI layer (dividers, dimming, the tab bar, progress bars).
 //!
 //! When the glyph atlas fills up and is reset while building, every
 //! cached instance is stale; the frame is simply built again.
@@ -98,7 +98,7 @@ pub struct FrameParams<'a> {
     /// While input is broadcast to every pane of the tab, the colour of the
     /// outline that marks them.
     pub broadcast: Option<Rgb>,
-    /// The tab bar.
+    /// The tab bar and progress bars.
     pub chrome: Option<&'a ChromePaint<'a>>,
 }
 
@@ -242,7 +242,6 @@ impl Painter {
             if let Some(color) = params.broadcast {
                 ui::paint_outline(&mut ui, pane.tile, color, outline);
             }
-            ui::paint_progress(&mut ui, pane.tile);
             ui::paint_search(&mut ui, pane.tile);
         }
         if let Some(chrome) = params.chrome {
