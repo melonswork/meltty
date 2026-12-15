@@ -22,6 +22,7 @@ mod decode;
 mod delete;
 mod file;
 mod kitty;
+mod placeholder;
 mod placement;
 mod put;
 mod shm;
@@ -29,7 +30,11 @@ mod store;
 
 use std::sync::Arc;
 
+use crate::row::Row;
+use placeholder::Run;
 use store::{ImageSet, MAX_IMAGES};
+
+pub use placeholder::PLACEHOLDER;
 
 pub(crate) use decode::IndexedPalette;
 pub(crate) use kitty::Context;
@@ -41,6 +46,10 @@ pub const MAX_DIMENSION: u32 = 10_000;
 /// Placements with a z-index below this are drawn under the cell
 /// backgrounds (kitty: below -1,073,741,824).
 pub const BELOW_BACKGROUND_Z: i32 = i32::MIN / 2;
+
+/// Z-index of images shown by Unicode placeholders: below the text, so
+/// the cursor is drawn over them (like kitty).
+const PLACEHOLDER_Z: i32 = -1;
 
 /// Most transmitted bytes accepted for one image (kitty's limit; the
 /// memory limit can lower it).
@@ -144,6 +153,11 @@ pub(crate) struct Graphics {
     payload: Vec<u8>,
     /// What was drawn last, to tell visible placements from others.
     last_view: Option<View>,
+    /// Placeholder runs of the frame being listed (reused).
+    runs: Vec<Run>,
+    /// Top-left placeholder cell (viewport row, column) of each virtual
+    /// placement shown, by (image key, placement serial) (reused).
+    shown_virtual: Vec<(u64, u64, i64, i64)>,
 }
 
 impl Graphics {
@@ -156,6 +170,8 @@ impl Graphics {
             loading: None,
             payload: Vec::new(),
             last_view: None,
+            runs: Vec::new(),
+            shown_virtual: Vec::new(),
         }
     }
 
@@ -338,20 +354,77 @@ impl Graphics {
     // ----- drawing -----------------------------------------------------------------
 
     /// The placements visible in `view`, in drawing order (by z-index,
-    /// then image, then placement age).
-    pub fn draws(&mut self, view: View, out: &mut Vec<ImageDraw>) {
+    /// then image, then placement age), including the images Unicode
+    /// placeholders in `rows` (the visible rows) show.
+    pub fn draws<'a>(
+        &mut self,
+        view: View,
+        rows: impl Iterator<Item = &'a Row>,
+        out: &mut Vec<ImageDraw>,
+    ) {
         out.clear();
         self.last_view = Some(view);
+        let Graphics {
+            screens,
+            runs,
+            shown_virtual,
+            ..
+        } = self;
+        let set = &screens[view.screen as usize];
+        if set.images.is_empty() {
+            return;
+        }
         let cell = view.cell;
-        let height = view.rows as f64 * f64::from(cell.h);
-        let set = self.set(view.screen);
         let mut order: Vec<(i32, u64, u64, ImageDraw)> = Vec::new();
+
+        runs.clear();
+        shown_virtual.clear();
+        let has_virtual = set
+            .images
+            .iter()
+            .any(|img| img.placements.iter().any(|p| p.is_virtual));
+        if has_virtual {
+            for (y, row) in rows.enumerate() {
+                if row.cells().iter().any(|c| c.c == PLACEHOLDER) {
+                    placeholder::scan_row(row.cells(), y, runs);
+                }
+            }
+        }
+        for (n, run) in runs.iter().enumerate() {
+            let Some(i) = set.by_id(run.image_id) else {
+                continue;
+            };
+            let img = &set.images[i];
+            let Some(vp) = img
+                .placements
+                .iter()
+                .find(|p| p.is_virtual && (run.placement_id == 0 || p.id == run.placement_id))
+            else {
+                continue;
+            };
+            let (row, col) = (run.row as i64, run.col as i64);
+            match shown_virtual
+                .iter_mut()
+                .find(|v| (v.0, v.1) == (img.key, vp.serial))
+            {
+                Some(v) => {
+                    v.2 = v.2.min(row);
+                    v.3 = v.3.min(col);
+                }
+                None => shown_virtual.push((img.key, vp.serial, row, col)),
+            }
+            if let Some(draw) = cell_image(img, vp, run, cell) {
+                order.push((PLACEHOLDER_Z, img.key, n as u64, draw));
+            }
+        }
+
+        let height = view.rows as f64 * f64::from(cell.h);
         for img in &set.images {
             for p in &img.placements {
                 if p.is_virtual {
                     continue;
                 }
-                let Some((line, col)) = resolve(set, p) else {
+                let Some((line, col)) = resolve(set, p, shown_virtual, view.top) else {
                     continue;
                 };
                 let row = (line - view.top) as f64;
@@ -378,7 +451,7 @@ impl Graphics {
                 order.push((p.z, img.key, p.serial, draw));
             }
         }
-        order.sort_unstable_by_key(|&(z, key, serial, _)| (z, key, serial));
+        order.sort_by_key(|&(z, key, serial, _)| (z, key, serial));
         out.extend(order.into_iter().map(|(.., d)| d));
     }
 
@@ -421,9 +494,16 @@ impl Graphics {
     }
 }
 
-/// The top-left cell of a placement, following relative placements to
-/// their root. `None` if an ancestor is missing or virtual.
-fn resolve(set: &ImageSet, p: &placement::Placement) -> Option<(i64, i64)> {
+/// The top-left cell (absolute line, column) of a placement, following
+/// relative placements to their root. A virtual root is where its
+/// placeholders are (`shown_virtual`, viewport rows below `top`). `None` if
+/// an ancestor is missing, or virtual and not shown.
+fn resolve(
+    set: &ImageSet,
+    p: &placement::Placement,
+    shown_virtual: &[(u64, u64, i64, i64)],
+    top: i64,
+) -> Option<(i64, i64)> {
     let mut current = p;
     let (mut dx, mut dy) = (0i64, 0i64);
     for _ in 0..=put::PARENT_DEPTH_LIMIT {
@@ -434,8 +514,70 @@ fn resolve(set: &ImageSet, p: &placement::Placement) -> Option<(i64, i64)> {
         dy += i64::from(parent.dy);
         current = set.placement(parent.image, parent.placement)?;
         if current.is_virtual {
-            return None;
+            let &(.., row, col) = shown_virtual
+                .iter()
+                .find(|v| (v.0, v.1) == (parent.image, parent.placement))?;
+            return Some((top + row + dy, col + dx));
         }
     }
     None
+}
+
+/// The part of `img` the placeholder cells of `run` show: the image is
+/// fit into the virtual placement's box of cells (keeping its aspect
+/// ratio, centred, like kitty), and the run shows the part of that box
+/// under its cells. Positions are relative to the viewport.
+fn cell_image(
+    img: &store::Image,
+    vp: &placement::Placement,
+    run: &Run,
+    cell: CellSize,
+) -> Option<ImageDraw> {
+    let (iw, ih) = (f64::from(img.width), f64::from(img.height));
+    let (cw, ch) = (f64::from(cell.w), f64::from(cell.h));
+    let cols = if vp.cols != 0 {
+        f64::from(vp.cols)
+    } else {
+        (iw / cw).ceil()
+    };
+    let rows = if vp.rows != 0 {
+        f64::from(vp.rows)
+    } else {
+        (ih / ch).ceil()
+    };
+    let (box_w, box_h) = (cols * cw, rows * ch);
+    let (scale, ox, oy) = if iw * box_h > ih * box_w {
+        let scale = box_w / iw;
+        (scale, 0.0, (box_h - ih * scale) / 2.0)
+    } else {
+        let scale = box_h / ih;
+        (scale, (box_w - iw * scale) / 2.0, 0.0)
+    };
+    // The run's cells and the image, in box coordinates.
+    let x0 = f64::from(run.img_col) * cw;
+    let y0 = f64::from(run.img_row) * ch;
+    let (x1, y1) = (x0 + f64::from(run.len) * cw, y0 + ch);
+    let left = x0.max(ox);
+    let top = y0.max(oy);
+    let right = x1.min(ox + iw * scale);
+    let bottom = y1.min(oy + ih * scale);
+    if right <= left || bottom <= top {
+        return None;
+    }
+    Some(ImageDraw {
+        image: img.key,
+        src: ImageRect {
+            x: ((left - ox) / scale) as f32,
+            y: ((top - oy) / scale) as f32,
+            width: ((right - left) / scale) as f32,
+            height: ((bottom - top) / scale) as f32,
+        },
+        dst: ImageRect {
+            x: (run.col as f64 * cw + left - x0) as f32,
+            y: (run.row as f64 * ch + top - y0) as f32,
+            width: (right - left) as f32,
+            height: (bottom - top) as f32,
+        },
+        z: PLACEHOLDER_Z,
+    })
 }

@@ -155,9 +155,11 @@ impl Terminal {
     // ----- drawing ------------------------------------------------------------------------
 
     /// The image placements visible in the viewport of the active screen,
-    /// in drawing order, into `out` (cleared first). Positions are in
-    /// pixels relative to the top-left corner of the cell grid, using the
-    /// cell size of the last [`resize`](Terminal::resize).
+    /// and the images its Unicode placeholder cells
+    /// ([`PLACEHOLDER`](crate::graphics::PLACEHOLDER)) show, in drawing
+    /// order, into `out` (cleared first). Positions are in pixels relative
+    /// to the top-left corner of the cell grid, using the cell size of the
+    /// last [`resize`](Terminal::resize).
     ///
     /// Returns when the next animation frame is due, if any image is
     /// animating (call again then).
@@ -169,7 +171,13 @@ impl Terminal {
             rows: self.rows(),
             cell: self.cell_size(),
         };
-        self.graphics.draws(view, out);
+        let grid = if self.alt_active {
+            &self.alternate
+        } else {
+            &self.primary
+        };
+        let rows = grid.viewport().map(|(_, row)| row);
+        self.graphics.draws(view, rows, out);
         None
     }
 

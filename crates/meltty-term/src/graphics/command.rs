@@ -356,6 +356,9 @@ fn placement_keys(cmd: &Command, out: &mut String) {
     if cmd.cursor_movement == 1 {
         out.push_str(",C=1");
     }
+    if cmd.unicode == 1 {
+        out.push_str(",U=1");
+    }
     if cmd.z != 0 {
         let _ = write!(out, ",z={}", cmd.z);
     }
@@ -426,7 +429,7 @@ mod tests {
     #[test]
     fn feature_query_keys_follow_kitty() {
         let q = |s: &str| supported_keys(&p(s).unwrap().0);
-        assert_eq!(q("e=T,s=1,v=1,f=24"), ",e=T,f=24,s=1,v=1");
+        assert_eq!(q("e=T,s=1,v=1,f=24,U=1"), ",e=T,f=24,s=1,v=1,U=1");
         assert_eq!(
             q("e=T,s=1,v=1,f=24,t=d,C=1,z=-3,N=1"),
             ",e=T,t=d,f=24,s=1,v=1,N=1,C=1,z=-3"

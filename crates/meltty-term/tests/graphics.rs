@@ -347,8 +347,8 @@ fn query_checks_without_storing() {
 fn feature_queries() {
     let mut t = new_term(80, 24);
     assert_eq!(
-        send(&mut t, "a=q,i=31,e=T,s=1,v=1,f=24", &[]),
-        ans("i=31,e=T,f=24,s=1,v=1;OK")
+        send(&mut t, "a=q,i=31,e=T,s=1,v=1,f=24,U=1", &[]),
+        ans("i=31,e=T,f=24,s=1,v=1,U=1;OK")
     );
     assert_eq!(
         send(&mut t, "a=q,i=31,e=T,s=1,v=1,f=24,t=d,C=1,z=-3,N=1", &[]),
@@ -1287,4 +1287,246 @@ fn split_sequences_work() {
     });
     assert_eq!(cursor(&whole), cursor(&bytewise));
     let _ = CELL_W;
+}
+
+// ----- Unicode placeholders ------------------------------------------------------------
+
+const PH: &str = "\u{10EEEE}";
+
+/// A placeholder cell with diacritics for `marks` (row, column, high byte).
+fn ph(marks: &[char]) -> String {
+    let mut s = String::from(PH);
+    s.extend(marks);
+    s
+}
+
+const D0: char = '\u{305}';
+const D1: char = '\u{30D}';
+const D2: char = '\u{30E}';
+
+#[test]
+fn placeholders_show_their_part_of_the_image() {
+    let mut t = new_term(20, 5);
+    // 20×40 px = 2×2 cells, with a 2×2 virtual placement.
+    send(
+        &mut t,
+        "a=T,U=1,i=42,f=24,s=20,v=40,c=2,r=2,q=2",
+        &rgb(20, 40),
+    );
+    assert!(draws(&mut t).is_empty(), "virtual placements draw nothing");
+    assert_eq!(cursor(&t), (0, 0), "virtual placements leave the cursor");
+    let text = format!(
+        "\x1b[38;5;42m{}{}\r\n{}{}\x1b[39m",
+        ph(&[D0, D0]),
+        ph(&[D0, D1]),
+        ph(&[D1, D0]),
+        ph(&[D1, D1])
+    );
+    t.advance(text.as_bytes());
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 2);
+    assert_eq!(d[0].src, rect(0.0, 0.0, 20.0, 20.0));
+    assert_eq!(d[0].dst, rect(0.0, 0.0, 20.0, 20.0));
+    assert_eq!(d[1].src, rect(0.0, 20.0, 20.0, 20.0));
+    assert_eq!(d[1].dst, rect(0.0, 20.0, 20.0, 20.0));
+    assert!(d.iter().all(|d| d.z == -1));
+    assert_eq!(pixels(&mut t, &d[0]).len(), 20 * 40 * 4);
+}
+
+#[test]
+fn placeholders_move_with_the_text() {
+    let mut t = new_term(20, 5);
+    send(
+        &mut t,
+        "a=T,U=1,i=7,f=24,s=10,v=20,c=1,r=1,q=2",
+        &rgb(10, 20),
+    );
+    t.advance(format!("\x1b[38;5;7m  {}", ph(&[])).as_bytes());
+    assert_eq!(draws(&mut t)[0].dst, rect(20.0, 0.0, 10.0, 20.0));
+    // Insert two lines above: the image moves down.
+    t.advance(b"\x1b[1;1H\x1b[2L");
+    assert_eq!(draws(&mut t)[0].dst, rect(20.0, 40.0, 10.0, 20.0));
+    // Scroll it into the scrollback and back into view.
+    t.advance(b"\x1b[5;1H\n\n\n\n");
+    assert!(draws(&mut t).is_empty());
+    t.scroll_display(Scroll::Delta(3));
+    assert_eq!(draws(&mut t)[0].dst, rect(20.0, 20.0, 10.0, 20.0));
+    // Overwriting the placeholder removes the image.
+    t.scroll_display(Scroll::Bottom);
+    t.advance(b"\x1b[1;1H\x1b[2J");
+    assert!(draws(&mut t).is_empty());
+}
+
+#[test]
+fn placeholders_infer_rows_and_columns() {
+    let mut t = new_term(20, 5);
+    send(
+        &mut t,
+        "a=T,U=1,i=42,f=24,s=30,v=40,c=3,r=2,q=2",
+        &rgb(30, 40),
+    );
+    // Only the first cell of each row has a row diacritic.
+    let text = format!(
+        "\x1b[38;5;42m{}{PH}{PH}\r\n{}{PH}{PH}",
+        ph(&[D0]),
+        ph(&[D1])
+    );
+    t.advance(text.as_bytes());
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 2);
+    assert_eq!(d[0].dst, rect(0.0, 0.0, 30.0, 20.0));
+    assert_eq!(d[1].src, rect(0.0, 20.0, 30.0, 20.0));
+}
+
+#[test]
+fn placeholder_images_keep_their_aspect_ratio() {
+    let mut t = new_term(20, 5);
+    // 40×20 px into a 2×2 cell box (20×40 px): 20×10 px, centred.
+    send(
+        &mut t,
+        "a=T,U=1,i=1,f=24,s=40,v=20,c=2,r=2,q=2",
+        &rgb(40, 20),
+    );
+    let text = format!("\x1b[38;5;1m{}{PH}\r\n{}{PH}", ph(&[D0, D0]), ph(&[D1, D0]));
+    t.advance(text.as_bytes());
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 2);
+    assert_eq!(d[0].src, rect(0.0, 0.0, 40.0, 10.0));
+    assert_eq!(d[0].dst, rect(0.0, 15.0, 20.0, 5.0));
+    assert_eq!(d[1].src, rect(0.0, 10.0, 40.0, 10.0));
+    assert_eq!(d[1].dst, rect(0.0, 20.0, 20.0, 5.0));
+}
+
+#[test]
+fn placeholder_size_defaults_to_the_natural_size() {
+    let mut t = new_term(20, 5);
+    // 15×30 px: 2×2 cells by default, fit by height and centred.
+    send(&mut t, "a=T,U=1,i=1,f=24,s=15,v=30,q=2", &rgb(15, 30));
+    t.advance(format!("\x1b[38;5;1m{}{PH}", ph(&[D0, D0])).as_bytes());
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 1);
+    // Box 20×40, scale 4/3: 20×40 px image.
+    assert_eq!(d[0].dst, rect(0.0, 0.0, 20.0, 20.0));
+    assert_eq!(d[0].src, rect(0.0, 0.0, 15.0, 15.0));
+}
+
+#[test]
+fn placeholders_with_high_id_bytes_and_rgb_ids() {
+    let mut t = new_term(20, 5);
+    let id = 42 + (2 << 24);
+    send(
+        &mut t,
+        &format!("a=T,U=1,i={id},f=24,s=10,v=20,q=2"),
+        &rgb(10, 20),
+    );
+    t.advance(format!("\x1b[38;5;42m{}", ph(&[D0, D0, D2])).as_bytes());
+    assert_eq!(draws(&mut t).len(), 1);
+    // Without the high byte it is image 42, which does not exist.
+    t.advance(format!("\r\n{}", ph(&[D0, D0])).as_bytes());
+    assert_eq!(draws(&mut t).len(), 1);
+    // A 24-bit id in an RGB colour.
+    let id = 0x01_0203;
+    send(
+        &mut t,
+        &format!("a=T,U=1,i={id},f=24,s=10,v=20,q=2"),
+        &rgb(10, 20),
+    );
+    t.advance(format!("\r\n\x1b[38;2;1;2;3m{}", ph(&[])).as_bytes());
+    assert_eq!(draws(&mut t).len(), 2);
+}
+
+#[test]
+fn placeholder_placement_ids_come_from_the_underline_colour() {
+    let mut t = new_term(20, 5);
+    send(&mut t, "a=t,i=5,f=24,s=10,v=20,q=2", &rgb(10, 20));
+    send(&mut t, "a=p,U=1,i=5,p=1,c=1,r=1,q=2", &[]);
+    send(&mut t, "a=p,U=1,i=5,p=2,c=2,r=2,q=2", &[]);
+    t.advance(format!("\x1b[38;5;5;58;5;2m{}", ph(&[D0, D0])).as_bytes());
+    let d = draws(&mut t);
+    // Placement 2 is two cells wide: the image is scaled to 20×40.
+    assert_eq!(d[0].dst, rect(0.0, 0.0, 10.0, 20.0));
+    assert_eq!(d[0].src, rect(0.0, 0.0, 5.0, 10.0));
+    t.advance(format!("\r\n\x1b[58;5;1m{}", ph(&[D0, D0])).as_bytes());
+    let d = draws(&mut t);
+    assert_eq!(d[1].src, rect(0.0, 0.0, 10.0, 20.0));
+    // An unknown placement id shows nothing.
+    t.advance(format!("\r\n\x1b[58;5;3m{}", ph(&[D0, D0])).as_bytes());
+    assert_eq!(draws(&mut t).len(), 2);
+}
+
+#[test]
+fn placeholders_need_a_virtual_placement() {
+    let mut t = new_term(20, 5);
+    put_rgb(&mut t, "i=9,q=2", 10, 20);
+    t.advance(format!("\r\n\x1b[38;5;9m{}", ph(&[D0, D0])).as_bytes());
+    assert_eq!(draws(&mut t).len(), 1, "only the real placement");
+    send(&mut t, "a=p,U=1,i=9,q=2", &[]);
+    assert_eq!(draws(&mut t).len(), 2);
+    // Deleting by id removes virtual placements too.
+    send(&mut t, "a=d,d=i,i=9", &[]);
+    assert!(draws(&mut t).is_empty());
+}
+
+#[test]
+fn deleting_visible_placements_keeps_virtual_ones() {
+    let mut t = new_term(20, 5);
+    send(&mut t, "a=T,U=1,i=9,f=24,s=10,v=20,q=2", &rgb(10, 20));
+    t.advance(format!("\x1b[38;5;9m{}", ph(&[])).as_bytes());
+    for d in [
+        "a",
+        "A",
+        "c",
+        "p,x=1,y=1",
+        "x,x=1",
+        "y,y=1",
+        "z,z=0",
+        "q,x=1,y=1,z=0",
+    ] {
+        send(&mut t, &format!("a=d,d={d}"), &[]);
+        assert_eq!(draws(&mut t).len(), 1, "d={d}");
+    }
+}
+
+#[test]
+fn relative_placements_follow_placeholders() {
+    let mut t = new_term(20, 5);
+    send(&mut t, "a=T,U=1,i=1,p=1,f=24,s=10,v=20,q=2", &rgb(10, 20));
+    transmit_cell(&mut t, 2);
+    assert_eq!(send(&mut t, "a=p,i=2,P=1,Q=1,H=2,V=1", &[]), ans("i=2;OK"));
+    // Not shown while no placeholder is.
+    assert!(draws(&mut t).is_empty());
+    t.advance(format!("\x1b[2;4H\x1b[38;5;1m{}", ph(&[])).as_bytes());
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 2);
+    let child = d.iter().find(|d| d.z == 0).unwrap();
+    assert_eq!(child.dst, rect(50.0, 40.0, 10.0, 20.0));
+    // The cursor did not move for the relative placement.
+    assert_eq!(cursor(&t), (4, 1));
+}
+
+#[test]
+fn virtual_placements_cannot_be_relative() {
+    let mut t = new_term(20, 5);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    transmit_cell(&mut t, 2);
+    assert_eq!(
+        send(&mut t, "a=p,i=2,U=1,P=1", &[]),
+        ans("i=2;EINVAL:Put command creating a virtual placement cannot refer to a parent")
+    );
+}
+
+#[test]
+fn placeholder_cells_keep_their_diacritics() {
+    let config = TermConfig {
+        grapheme_clustering: false,
+        ..TermConfig::default()
+    };
+    for config in [TermConfig::default(), config] {
+        let mut t = new_term_with(20, 5, config);
+        t.advance(ph(&[D1, D0, D2]).as_bytes());
+        let c = common::cell(&t, 0, 0);
+        assert_eq!(c.c, '\u{10EEEE}');
+        assert_eq!(c.grapheme_tail(), "\u{30D}\u{305}\u{30E}");
+        assert_eq!(cursor(&t), (1, 0));
+    }
 }
