@@ -504,6 +504,32 @@ mod tests {
         }
     }
 
+    /// Short names and the names other ports use select a variant.
+    #[test]
+    fn aliases_select_their_variant() {
+        for (alias, name) in [
+            ("Gruvbox Light", "Gruvbox Light Medium"),
+            ("everforest-dark", "Everforest Dark Medium"),
+            ("GitHub Dark", "GitHub Dark Default"),
+            ("Kanagawa", "Kanagawa Wave"),
+            ("Material", "Material Oceanic"),
+            ("Monokai", "Monokai Classic"),
+            ("Monokai Pro Octagon", "Monokai Octagon"),
+            ("rose-pine-main", "Rosé Pine"),
+            ("Rose Pine Moon", "Rosé Pine Moon"),
+            ("catppuccin frappe", "Catppuccin Frappé"),
+            ("Night Owl Light", "Light Owl"),
+            ("Dracula Alucard", "Alucard"),
+            ("One Darker", "One Dark Darker"),
+        ] {
+            assert_eq!(
+                builtin_theme_info(alias).map(|t| t.name),
+                Some(name),
+                "{alias}"
+            );
+        }
+    }
+
     /// meltty's own themes: AA contrast for text colours and UI text.
     #[test]
     fn meltty_themes_have_good_contrast() {
@@ -623,14 +649,132 @@ mod tests {
 
     #[test]
     fn ports_keep_their_published_palettes() {
-        let s = builtin_theme("Solarized Dark").unwrap();
-        assert_eq!(s.background, c(0x002b36));
-        assert_eq!(s.normal.blue, c(0x268bd2));
-        assert_eq!(s.bright.red, c(0xcb4b16));
-        let d = builtin_theme("Dracula").unwrap();
-        assert_eq!(d.background, c(0x282a36));
-        assert_eq!(d.normal.magenta, c(0xff79c6));
-        let g = builtin_theme("Gruvbox Dark Medium").unwrap();
-        assert_eq!(g.bright.yellow, c(0xfabd2f));
+        // A few colours of every family, as its source (docs/THEMES.md)
+        // publishes them.
+        let pins: &[(&str, &str, u32)] = &[
+            ("Ayu Light", "background", 0xf8f9fa),
+            ("Ayu Light", "yellow", 0xe7a100),
+            ("Ayu Dark", "red", 0xf06b73),
+            ("Ayu Dark", "cursor", 0xe6b450),
+            ("Ayu Mirage", "bright green", 0xd5ff80),
+            ("Catppuccin Latte", "blue", 0x1e66f5),
+            ("Catppuccin Frappé", "background", 0x303446),
+            ("Catppuccin Macchiato", "foreground", 0xcad3f5),
+            ("Catppuccin Mocha", "background", 0x1e1e2e),
+            ("Catppuccin Mocha", "bright red", 0xf37799),
+            ("Catppuccin Mocha", "selection", 0xf5e0dc),
+            ("Alucard", "background", 0xfffbeb),
+            ("Alucard", "red", 0xcb3a2a),
+            ("Dracula", "background", 0x282a36),
+            ("Dracula", "magenta", 0xff79c6),
+            ("Dracula Soft", "red", 0xee6666),
+            ("Dracula Soft", "foreground", 0xf6f6f4),
+            ("Everforest Light Hard", "background", 0xfffbef),
+            ("Everforest Dark Medium", "background", 0x2d353b),
+            ("Everforest Dark Medium", "green", 0xa7c080),
+            ("Everforest Dark Soft", "selection", 0x5c3f4f),
+            ("Flexoki Light", "red", 0xd14d41),
+            ("Flexoki Dark", "red", 0xaf3029),
+            ("GitHub Light Default", "red", 0xcf222e),
+            ("GitHub Light Colorblind", "red", 0xbc4c00),
+            ("GitHub Light High Contrast", "foreground", 0x010409),
+            ("GitHub Dark Default", "background", 0x0d1117),
+            ("GitHub Dark Default", "blue", 0x58a6ff),
+            ("GitHub Dark Dimmed", "background", 0x212830),
+            ("GitHub Dark Tritanopia", "green", 0x58a6ff),
+            ("Gruvbox Light Medium", "background", 0xfbf1c7),
+            ("Gruvbox Light Medium", "bright red", 0x9d0006),
+            ("Gruvbox Dark Hard", "background", 0x1d2021),
+            ("Gruvbox Dark Medium", "bright yellow", 0xfabd2f),
+            ("Iceberg Light", "background", 0xe8e9ec),
+            ("Iceberg Dark", "red", 0xe27878),
+            ("Kanagawa Lotus", "background", 0xf2ecbc),
+            ("Kanagawa Wave", "red", 0xc34043),
+            ("Kanagawa Dragon", "background", 0x181616),
+            ("Material Lighter", "background", 0xfafafa),
+            ("Material Oceanic", "background", 0x263238),
+            ("Material Palenight", "blue", 0x82aaff),
+            ("Material Deep Ocean", "red", 0xdc6068),
+            ("Modus Operandi", "red", 0xa60000),
+            ("Modus Operandi Tinted", "background", 0xfbf7f0),
+            ("Modus Vivendi", "blue", 0x2fafff),
+            ("Modus Vivendi Tinted", "background", 0x0d0e1c),
+            ("Monokai Classic", "background", 0x272822),
+            ("Monokai Classic", "red", 0xf92672),
+            ("Monokai Octagon", "background", 0x282a3a),
+            ("Monokai Ristretto", "background", 0x2c2525),
+            ("Light Owl", "blue", 0x288ed7),
+            ("Night Owl", "background", 0x011627),
+            ("Night Owl", "red", 0xef5350),
+            ("Dayfox", "background", 0xf6f2ee),
+            ("Nightfox", "red", 0xc94f6d),
+            ("Carbonfox", "background", 0x161616),
+            ("Nord", "background", 0x2e3440),
+            ("Nord", "bright cyan", 0x8fbcbb),
+            ("One Light", "blue", 0x4078f2),
+            ("One Dark", "background", 0x282c34),
+            ("One Dark", "green", 0x98c379),
+            ("One Dark Deep", "background", 0x1a212e),
+            ("PaperColor Light", "red", 0xaf0000),
+            ("PaperColor Dark", "background", 0x1c1c1c),
+            ("Rosé Pine Dawn", "background", 0xfaf4ed),
+            ("Rosé Pine", "red", 0xeb6f92),
+            ("Rosé Pine Moon", "background", 0x232136),
+            ("Selenized Light", "background", 0xfbf3db),
+            ("Selenized Dark", "red", 0xfa5750),
+            ("Selenized Black", "background", 0x181818),
+            ("Solarized Light", "foreground", 0x657b83),
+            ("Solarized Dark", "background", 0x002b36),
+            ("Solarized Dark", "blue", 0x268bd2),
+            ("Solarized Dark", "bright red", 0xcb4b16),
+            ("Tokyo Night Day", "background", 0xe1e2e7),
+            ("Tokyo Night Light", "background", 0xd6d8df),
+            ("Tokyo Night", "blue", 0x7aa2f7),
+            ("Tokyo Night Storm", "background", 0x24283b),
+            ("Tokyo Night Moon", "background", 0x222436),
+            ("Tomorrow", "foreground", 0x4d4d4c),
+            ("Tomorrow Night", "red", 0xcc6666),
+            ("Tomorrow Night Eighties", "background", 0x2d2d2d),
+            ("Tomorrow Night Blue", "background", 0x002451),
+            ("Tomorrow Night Bright", "red", 0xd54e53),
+            ("Zenburn", "background", 0x3f3f3f),
+            ("Zenburn", "foreground", 0xdcdccc),
+            ("Zenburn", "red", 0x705050),
+            ("Zenburn", "bright blue", 0x94bff3),
+        ];
+        fn pick(t: &Colors, what: &str) -> Rgb {
+            let ansi = |name: &str, colors: &AnsiColors| {
+                let i = [
+                    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+                ]
+                .iter()
+                .position(|n| *n == name)
+                .unwrap();
+                colors.to_array()[i]
+            };
+            match what {
+                "foreground" => t.foreground,
+                "background" => t.background,
+                "cursor" => t.cursor,
+                "selection" => t.selection_background,
+                _ => match what.strip_prefix("bright ") {
+                    Some(name) => ansi(name, &t.bright),
+                    None => ansi(what, &t.normal),
+                },
+            }
+        }
+        for &(name, what, want) in pins {
+            let t = builtin_theme(name).unwrap_or_else(|| panic!("no theme {name}"));
+            assert_eq!(pick(&t, what), c(want), "{name}: {what}");
+        }
+        // Every family is pinned.
+        for t in builtin_themes().iter().filter(|t| t.family != "meltty") {
+            assert!(
+                pins.iter()
+                    .any(|(name, ..)| builtin_theme_info(name).unwrap().family == t.family),
+                "{} has no pinned colours",
+                t.family
+            );
+        }
     }
 }

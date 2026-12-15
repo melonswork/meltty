@@ -312,18 +312,41 @@ The built-in themes, by family:
 | Family | Light | Dark |
 | --- | --- | --- |
 | meltty | `meltty Light` | `meltty Dark` |
-| Catppuccin | | `Catppuccin Mocha` |
-| Dracula | | `Dracula` |
-| Gruvbox | | `Gruvbox Dark Medium` |
-| Nord | | `Nord` |
+| Ayu | `Ayu Light` | `Ayu Dark`, `Ayu Mirage` |
+| Catppuccin | `Catppuccin Latte` | `Catppuccin Frappé`, `Catppuccin Macchiato`, `Catppuccin Mocha` |
+| Dracula | `Alucard` | `Dracula`, `Dracula Soft` |
+| Everforest | `Everforest Light Hard`, `Everforest Light Medium`, `Everforest Light Soft` | `Everforest Dark Hard`, `Everforest Dark Medium`, `Everforest Dark Soft` |
+| Flexoki | `Flexoki Light` | `Flexoki Dark` |
+| GitHub | `GitHub Light Default`, `GitHub Light High Contrast`, `GitHub Light Colorblind`, `GitHub Light Tritanopia` | `GitHub Dark Default`, `GitHub Dark Dimmed`, `GitHub Dark High Contrast`, `GitHub Dark Colorblind`, `GitHub Dark Tritanopia` |
+| Gruvbox | `Gruvbox Light Hard`, `Gruvbox Light Medium`, `Gruvbox Light Soft` | `Gruvbox Dark Hard`, `Gruvbox Dark Medium`, `Gruvbox Dark Soft` |
+| Iceberg | `Iceberg Light` | `Iceberg Dark` |
+| Kanagawa | `Kanagawa Lotus` | `Kanagawa Wave`, `Kanagawa Dragon` |
+| Material | `Material Lighter` | `Material Oceanic`, `Material Darker`, `Material Palenight`, `Material Ocean`, `Material Deep Ocean` |
+| Modus | `Modus Operandi`, `Modus Operandi Tinted`, `Modus Operandi Deuteranopia`, `Modus Operandi Tritanopia` | `Modus Vivendi`, `Modus Vivendi Tinted`, `Modus Vivendi Deuteranopia`, `Modus Vivendi Tritanopia` |
+| Monokai |  | `Monokai Classic`, `Monokai Octagon`, `Monokai Ristretto` |
+| Night Owl | `Light Owl` | `Night Owl` |
+| Nightfox | `Dayfox`, `Dawnfox` | `Nightfox`, `Duskfox`, `Nordfox`, `Terafox`, `Carbonfox` |
+| Nord |  | `Nord` |
+| One | `One Light` | `One Dark`, `One Dark Darker`, `One Dark Cool`, `One Dark Deep`, `One Dark Warm`, `One Dark Warmer` |
+| PaperColor | `PaperColor Light` | `PaperColor Dark` |
+| Rosé Pine | `Rosé Pine Dawn` | `Rosé Pine`, `Rosé Pine Moon` |
+| Selenized | `Selenized Light`, `Selenized White` | `Selenized Dark`, `Selenized Black` |
 | Solarized | `Solarized Light` | `Solarized Dark` |
-| Tokyo Night | | `Tokyo Night` |
+| Tokyo Night | `Tokyo Night Day`, `Tokyo Night Light` | `Tokyo Night`, `Tokyo Night Storm`, `Tokyo Night Moon` |
+| Tomorrow | `Tomorrow` | `Tomorrow Night`, `Tomorrow Night Eighties`, `Tomorrow Night Blue`, `Tomorrow Night Bright` |
+| Zenburn |  | `Zenburn` |
 
 meltty's own themes are designed for it: every text colour has at least
-WCAG AA contrast (4.5:1) on the background. The others keep their
-published palettes; tab bar, search and progress colours are derived
-from them. The names of earlier versions (`meltty-dark`, `gruvbox-dark`,
-`tokyo-night` …) still work.
+WCAG AA contrast (4.5:1) on the background. The others are ports of each
+theme's own terminal colours (its kitty, iTerm2 or VS Code terminal
+port, or the palette in its main repository; sources and licences in
+[THEMES.md](THEMES.md)); tab bar, search and progress colours are
+derived from them. A few have a shorter name too: `Gruvbox Dark` and
+`Gruvbox Light` (Medium), `Everforest Dark` and `Everforest Light`
+(Medium), `GitHub Dark` and `GitHub Light` (Default), `Kanagawa` (Wave),
+`Iceberg` (Dark), `Material` (Oceanic), `Monokai` (Classic),
+`Rosé Pine Main`. The names of earlier versions (`meltty-dark`,
+`gruvbox-dark`, `tokyo-night` …) still work.
 
 #### Theme files
 
