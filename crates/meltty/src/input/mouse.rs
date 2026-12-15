@@ -19,8 +19,6 @@
 //!   resize cursor over dividers.
 //! - [`resize_edge`]: the edge or corner an undecorated window is resized
 //!   from where the window manager gives it none (Linux).
-// TODO(term): drag-selecting text (and copy on select, double/triple
-// click) once the terminal has a selection API.
 
 use meltty_input::{MouseButton, MouseModes, MouseProtocol, uses_alternate_scroll};
 use meltty_mux::{Axis, Layout, Point, Rect, Size};
