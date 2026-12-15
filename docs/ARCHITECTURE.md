@@ -269,7 +269,9 @@ integration tests can drive the painter and panes directly):
   written (`SessionFile`: a second after a change, every 30 s, on quit,
   atomically) and `WindowSetup`, what a new or restored window opens
   with. `window/session.rs` captures a window; `app.rs` saves and, at
-  launch, restores.
+  launch, restores. `state_file.rs` reads and writes such state files:
+  only regular files, never waiting on one, written atomically through a
+  temporary file, readable by the user only.
 - `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the
   search bar (query editing, incremental search and match counting with
   a time budget per frame), vi-style copy mode (motions on the grid) and

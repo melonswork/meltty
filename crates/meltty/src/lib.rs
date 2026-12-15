@@ -29,6 +29,7 @@ pub mod secure_input;
 pub mod session;
 pub mod shell_integration;
 pub mod snapshot_mode;
+pub mod state_file;
 pub mod tabs;
 pub mod text_field;
 pub mod timestamps;
