@@ -125,7 +125,8 @@ a Debian image with the pinned toolchain, Mesa's software Vulkan driver
 (lavapipe), Xvfb, a headless weston, D-Bus with a notification daemon,
 common fonts and bash, zsh and fish
 ([`packaging/linux/Dockerfile.test`](packaging/linux/Dockerfile.test)).
-Extra arguments run something else there, with the checkout at `/src`:
+Extra arguments run something else there, in the checkout (mounted at
+the same path as on the host):
 
 ```sh
 mise run test:linux                                   # cargo test --workspace
@@ -145,10 +146,13 @@ DOCKER_CONTEXT=colima-meltty-linux mise run test:linux
 colima stop meltty-linux
 ```
 
-Builds go to Docker volumes (`meltty-linux-target` and cargo's
-downloads), so later runs only rebuild what changed. The container runs
-as a user with uid 1000 and only writes to the checkout what you tell it
-to.
+Each checkout keeps its builds in a Docker volume of its own
+(`meltty-linux-target-` with the checkout's directory name and a checksum
+of its path), so later runs only rebuild what changed and worktrees never
+run each other's test binaries; cargo's downloads are shared. `docker
+volume ls --filter name=meltty-linux-target` lists the volumes, `docker
+volume rm` drops one. The container runs as a user with uid 1000 and only
+writes to the checkout what you tell it to.
 
 ## Configuration
 

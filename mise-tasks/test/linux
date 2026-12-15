@@ -8,14 +8,27 @@ set -euo pipefail
 # colima, Docker on Linux): the docker CLI's DOCKER_HOST, DOCKER_CONTEXT
 # or current context picks it.
 #
-# The checkout is mounted at /src (files written there appear in it);
-# the target directory and cargo's downloads live in named volumes, so
-# later runs only rebuild what changed (`docker volume rm
-# meltty-linux-target` starts over). The container's architecture is the
-# Docker host's: aarch64 on Apple silicon, x86_64 elsewhere.
+# The checkout is mounted at its own path (files written there appear in
+# it). Its target directory lives in a named volume of its own, so later
+# runs only rebuild what changed; cargo's downloads are shared by all
+# checkouts. A checkout never sees another's builds: cargo goes by file
+# times, so a shared target directory would hand an older checkout the
+# test binaries of a newer one, and parallel runs would wait for each
+# other. `docker volume ls --filter name=meltty-linux-target` lists them.
+# The container's architecture is the Docker host's: aarch64 on Apple
+# silicon, x86_64 elsewhere.
 
 image=meltty-linux-test
 root=${MISE_PROJECT_ROOT:-$(pwd)}
+if [[ $root == *,* ]]; then
+  echo "test:linux: cannot mount a checkout whose path has a comma: $root" >&2
+  exit 1
+fi
+# The checkout's directory name for people, a checksum of its path to
+# keep checkouts of the same name apart.
+name=$(basename "$root")
+sum=$(printf %s "$root" | cksum)
+target=meltty-linux-target-${name//[^A-Za-z0-9_.-]/-}-${sum%% *}
 
 echo "test:linux: building the $image image (minutes the first time)" >&2
 docker build --quiet --tag "$image" \
@@ -28,11 +41,12 @@ tty=()
 if [[ -t 0 && -t 1 ]]; then
   tty=(--interactive --tty)
 fi
+echo "test:linux: builds go to the volume $target" >&2
 # No core files: a crashing test would leave hundreds of megabytes in the
 # checkout.
 exec docker run --rm --init ${tty[@]+"${tty[@]}"} --ulimit core=0 \
-  --mount "type=bind,src=$root,dst=/src" \
-  --mount type=volume,src=meltty-linux-target,dst=/target \
+  --mount "type=bind,src=$root,dst=$root" --workdir "$root" \
+  --mount "type=volume,src=$target,dst=/target" \
   --mount type=volume,src=meltty-linux-cargo-registry,dst=/usr/local/cargo/registry \
   --mount type=volume,src=meltty-linux-cargo-git,dst=/usr/local/cargo/git \
   --env RUST_BACKTRACE=1 \

@@ -39,4 +39,3 @@ USER tester
 ENV CARGO_TARGET_DIR=/target \
     LANG=en_US.UTF-8 \
     XDG_RUNTIME_DIR=/tmp/runtime-tester
-WORKDIR /src
