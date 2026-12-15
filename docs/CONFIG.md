@@ -417,7 +417,10 @@ table decides, so the result is deterministic):
 2. The character Shift produces, with Shift consumed: Cmd+Shift+= on a US
    layout matches `cmd+plus`.
 3. The key at the same position on the US layout, for non-Latin layouts:
-   Ctrl+Shift+С on a Russian layout matches `ctrl+shift+c`.
+   Ctrl+Shift+С on a Russian layout matches `ctrl+shift+c`. Only keys that
+   type a non-ASCII character, and the number row, match this way, so
+   AZERTY's Cmd+& matches `cmd+1` but its Cmd+A (the US Q key) does not
+   match `cmd+q`.
 
 An explicitly unbound (`"none"`) combo stops the search. Caps Lock and Num
 Lock are ignored. Key releases never trigger bindings. Write shifted
