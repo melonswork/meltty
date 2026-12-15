@@ -230,10 +230,11 @@ impl Grid {
         let rows = self.block_rows(index, x);
         let left = x.saturating_sub(usize::from(m.x));
         let right = (left + m.cols()).min(self.cols);
-        let generation = self.generation;
+        let (generation, time) = (self.generation, self.write_time);
         for (by, r) in rows.enumerate() {
             let row = &mut self.lines[r];
             row.generation = generation;
+            row.time = time;
             for (bx, cell) in row.cells[left..right].iter_mut().enumerate() {
                 let bx = u8::try_from(bx).unwrap_or(u8::MAX);
                 if continues(cell, &reference, bx, by) {

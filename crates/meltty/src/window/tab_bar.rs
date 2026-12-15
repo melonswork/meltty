@@ -325,7 +325,7 @@ impl TermWindow {
                 if self.ask_before_closing_tab(index, shared) {
                     return BarInput::Handled(None);
                 }
-                BarInput::Handled(self.close_tab(index))
+                BarInput::Handled(self.close_tab(index, shared))
             }
             _ => BarInput::Handled(None),
         }
@@ -352,21 +352,17 @@ impl TermWindow {
             && to != from
             && self.mux.move_tab(from, to).is_ok()
         {
+            self.layout_changed = true;
             self.window.request_redraw();
         }
     }
 
     /// Close tab `index` with all its panes. Returns a request to close
     /// the window if it was the last tab.
-    fn close_tab(&mut self, index: usize) -> Option<Request> {
+    fn close_tab(&mut self, index: usize, shared: &Shared) -> Option<Request> {
         let panes = self.mux.tab(index)?.panes();
-        for pane in panes {
-            log::info!("{pane}: closed");
-            if self.close_pane(pane) {
-                return Some(Request::CloseWindow);
-            }
-        }
-        None
+        self.close_by_user(panes, &shared.settings.config)
+            .then_some(Request::CloseWindow)
     }
 }
 

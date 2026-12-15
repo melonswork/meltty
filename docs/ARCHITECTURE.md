@@ -72,8 +72,13 @@ main thread ── winit event loop (App)
   │     wake-ups are coalesced with an AtomicBool "dirty" flag; during
   │     synchronized output (mode 2026) wake-ups are held until the update
   │     ends or a 150 ms timeout passes
-  ├── per pane: PTY writer thread (channel of byte buffers → write_all)
-  └── per pane: child waiter (reports exit → PaneExited)
+  ├── per pane: PTY writer thread (channel of byte buffers → write_all,
+  │     each buffer wiped once written or dropped unwritten: input can be
+  │     a password)
+  ├── per pane: child waiter (reports exit → PaneExited)
+  └── password store thread, once the password manager opens: runs the
+        store's calls (which can wait for an unlock or access prompt) and
+        sends the replies to the main thread via EventLoopProxy
 ```
 
 - `Terminal` lives in `Arc<FairMutex<Terminal>>`. The reader parses in bounded
@@ -111,6 +116,9 @@ main thread ── winit event loop (App)
   the width grows again). Every line has a stable **absolute line index**
   (monotonic counter of lines ever scrolled off + row) so images, marks,
   selections and search hits can be anchored to text and survive scrolling.
+  Every row also records when text was last written into it (`Row::time`,
+  Unix seconds read once per `advance`, one store per row written, the
+  newest of a line's rows after a reflow) for the timestamps view.
 - Cells are small (target ≤ 24 bytes) and rare data lives in an optional
   copy-on-write extra (`Option<Arc<CellExtra>>`, so one pen can be stamped onto
   many cells without allocating): grapheme cluster tail (combining marks, ZWJ sequences, VS16),
@@ -194,7 +202,11 @@ main thread ── winit event loop (App)
 - A window has tabs; a tab has a binary split tree of panes with ratios.
 - Operations: split (right/down), close, directional focus by geometry,
   next/previous, resize by keyboard or mouse drag on dividers, zoom (maximize
-  one pane, Terminator's "toggle zoom"), equalize, broadcast input.
+  one pane, Terminator's "toggle zoom"), equalize, broadcast input, and
+  reopening a closed pane where it was (`Tab::place_of` before the close,
+  `Tab::reopen` after: next to what is left of its sibling subtree), and
+  saving a layout as plain data and rebuilding it (`SplitTree`, for
+  session restoration).
 - New panes/tabs start in the focused pane's working directory (OSC 7 when
   it names this host, else the foreground process's cwd).
 - Pane ids are always allocated by the caller (the binary). Closing the
@@ -224,7 +236,10 @@ integration tests can drive the painter and panes directly):
   the panes it owns (in every tab), its own `FontSystem` (scale and font
   zoom are per window), keyboard/IME state, cursor blink and redraw
   scheduling. `panes.rs` starts and closes panes and reports focus
-  changes, `pointer.rs` the mouse (wheel, reports, click focus, divider
+  changes, `undo.rs` closes panes and tabs the user closes into the
+  window's `undo_close::ClosedPanes` (alive, hidden, their events
+  dropped, hung up when `window.undo_close_seconds` is over) and puts
+  them back for `undo_close`, `pointer.rs` the mouse (wheel, reports, click focus, divider
   drags, pointer shape, resizing undecorated windows from their edges on
   Linux), `select.rs` mouse selection, copying and
   autoscroll, `links.rs` hovering and opening links, `reconfigure.rs`
@@ -245,6 +260,13 @@ integration tests can drive the painter and panes directly):
   marks drive (copying the last output, notifying about long commands);
   `bell.rs` the bell; `appearance.rs` the dark or light appearance that
   programs ask for (`CSI ? 996 n`, mode 2031).
+- `session.rs`: session restoration: the state file's format (serde,
+  checked when read back: sizes, counts, ratios, names, directories),
+  where it is (`platform::state_dir`, `MELTTY_SESSION_FILE`), when it is
+  written (`SessionFile`: a second after a change, every 30 s, on quit,
+  atomically) and `WindowSetup`, what a new or restored window opens
+  with. `window/session.rs` captures a window; `app.rs` saves and, at
+  launch, restores.
 - `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the
   search bar (query editing, incremental search and match counting with
   a time budget per frame), vi-style copy mode (motions on the grid) and
@@ -295,7 +317,16 @@ integration tests can drive the painter and panes directly):
 - `hotkey.rs`: the global `hotkey` (the `global-hotkey` crate: Carbon on
   macOS, a key grab on the X11 root window; nothing on Wayland).
   `secure_input.rs`: secure keyboard entry, switched off whenever meltty
-  loses the focus.
+  loses the focus, held on while the password manager is open.
+- `passwords/`: the password manager. `PasswordStore` is the store
+  (`keychain.rs` on macOS with `security-framework`, `secret_service.rs`
+  on Linux with the `secret-service` crate, `MemoryStore` for tests and
+  `MELTTY_TEST_PASSWORD_STORE` in debug builds); `worker.rs` runs it on a
+  thread of its own, the requests the picker makes and their replies
+  matched by ticket; `picker.rs` the overlay's pure state (filter,
+  add/edit form, delete question, waiting for a reply). Passwords are
+  `Zeroizing` strings and never logged; `window/passwords.rs` types one
+  into its pane as text, past the paste history.
 - `triggers.rs`: `[[triggers]]`, run by each pane's reader thread on
   the lines a parsed slice completed (text copied under the terminal
   lock, matched after it); highlights are read by the painter every
@@ -314,7 +345,9 @@ integration tests can drive the painter and panes directly):
   `cursor.rs` the cursor and IME preedit; `highlight.rs` marks the
   selection, search matches and hovered links on snapshot rows (rows
   whose marks change are rebuilt); `overlay.rs` the boxes over a pane
-  (search bar, lists, copy mode's cursor); `ui.rs` window-level drawing
+  (search bar, lists, copy mode's cursor); `timestamps.rs` the strip of
+  row times (`toggle_timestamps`, formatted by `crate::timestamps` with
+  the C library's `localtime_r`/`strftime`); `ui.rs` window-level drawing
   (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar, the
   unified title row and progress bars; `fonts.rs` salts each window's
   glyph keys so windows share one atlas; `text_size.rs` draws kitty text
@@ -338,7 +371,8 @@ integration tests can drive the painter and panes directly):
   [--settings-page NAME] [--steps STEPS]` draws it headlessly after
   playing scripted input (writing to the `--config` file).
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
-  [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]`
+  [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]
+  [--timestamps]`
   renders headlessly with the real painter; `--layout split_right,…`
   splits the area first and paints every pane like a window, with the
   tab bar when the actions open tabs. Progress (OSC 9;4) in the input is

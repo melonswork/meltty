@@ -9,7 +9,9 @@
 //! D-Bus calls block, so a worker thread shows and closes notifications.
 //! Clicks, button presses and closes are awaited on a thread per
 //! notification, at most [`MAX_WAITERS`] at a time; notifications beyond
-//! that are shown without reporting them.
+//! that are shown without reporting them. They are awaited on the
+//! connection that showed the notification: servers such as dunst send
+//! these signals to that connection alone.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -17,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 
 use meltty_term::{NotificationTimeout, Urgency};
-use notify_rust::{ActionResponse, Hint, NotificationHandle, Timeout};
+use notify_rust::{Hint, NotificationHandle, NotificationResponse, Timeout};
 
 use crate::notify::{Backend, Feedback, FeedbackSink, Toast};
 
@@ -51,7 +53,7 @@ pub fn notification_backend(sink: FeedbackSink) -> Box<dyn Backend> {
 /// The worker: shows and closes notifications in order.
 fn run(jobs: &mpsc::Receiver<Job>, sink: &FeedbackSink) {
     let waiters = Arc::new(AtomicUsize::new(0));
-    let mut handles: BTreeMap<u64, NotificationHandle> = BTreeMap::new();
+    let mut handles: BTreeMap<u64, Arc<NotificationHandle>> = BTreeMap::new();
     let mut markup = None;
     for job in jobs {
         match job {
@@ -60,7 +62,8 @@ fn run(jobs: &mpsc::Receiver<Job>, sink: &FeedbackSink) {
                 let Some(handle) = show(&toast, markup) else {
                     continue;
                 };
-                watch(handle.id(), toast.key, sink, &waiters);
+                let handle = Arc::new(handle);
+                watch(&handle, toast.key, sink, &waiters);
                 handles.insert(toast.key, handle);
                 while handles.len() > MAX_HANDLES {
                     handles.pop_first();
@@ -68,7 +71,7 @@ fn run(jobs: &mpsc::Receiver<Job>, sink: &FeedbackSink) {
             }
             Job::Close(key) => {
                 if let Some(handle) = handles.remove(&key) {
-                    handle.close();
+                    pollster::block_on(handle.close_async());
                 }
             }
         }
@@ -144,38 +147,46 @@ fn show(toast: &Toast, markup: bool) -> Option<NotificationHandle> {
     }
 }
 
-/// Report what happens to notification `id` (shown as `key`) on a thread
-/// of its own, if fewer than [`MAX_WAITERS`] are waiting.
-fn watch(id: u32, key: u64, sink: &FeedbackSink, waiters: &Arc<AtomicUsize>) {
+/// Report what happens to the notification shown as `key` on a thread of
+/// its own, if fewer than [`MAX_WAITERS`] are waiting.
+fn watch(
+    handle: &Arc<NotificationHandle>,
+    key: u64,
+    sink: &FeedbackSink,
+    waiters: &Arc<AtomicUsize>,
+) {
     if waiters.fetch_add(1, Ordering::Relaxed) >= MAX_WAITERS {
         waiters.fetch_sub(1, Ordering::Relaxed);
         return;
     }
-    let (sink, count) = (sink.clone(), waiters.clone());
+    let (handle, sink, count) = (handle.clone(), sink.clone(), waiters.clone());
     let spawned = std::thread::Builder::new()
         .name("notification".into())
         .spawn(move || {
-            let result = notify_rust::handle_action(id, |response| {
-                let feedback = match response {
-                    ActionResponse::Custom("default") => Feedback::Activated { key, button: None },
-                    ActionResponse::Custom(action) => match action.parse() {
-                        Ok(n) => Feedback::Activated {
-                            key,
-                            button: Some(n),
-                        },
-                        Err(_) => return,
-                    },
-                    ActionResponse::Closed(_) => Feedback::Closed { key },
-                };
-                sink(feedback);
-            });
-            if let Err(e) = result {
-                log::debug!("notification {key}: {e}");
-            }
+            // On the connection that showed it (see the module docs).
+            pollster::block_on(handle.wait_for_action_async(|response| {
+                if let Some(feedback) = feedback(key, response) {
+                    sink(feedback);
+                }
+            }));
             count.fetch_sub(1, Ordering::Relaxed);
         });
     if spawned.is_err() {
         waiters.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// What `response` to the notification shown as `key` means: buttons are
+/// the actions named `1`, `2`, ….
+fn feedback(key: u64, response: &NotificationResponse) -> Option<Feedback> {
+    match response {
+        NotificationResponse::Default => Some(Feedback::Activated { key, button: None }),
+        NotificationResponse::Action(action) => Some(Feedback::Activated {
+            key,
+            button: Some(action.parse().ok()?),
+        }),
+        NotificationResponse::Closed(_) => Some(Feedback::Closed { key }),
+        NotificationResponse::Reply(_) => None,
     }
 }
 
@@ -224,5 +235,24 @@ mod tests {
         );
         assert_eq!(escape_markup("plain text, ünïcödé"), "plain text, ünïcödé");
         assert_eq!(escape_markup("&amp;"), "&amp;amp;");
+    }
+
+    #[test]
+    fn clicks_buttons_and_closes_become_feedback() {
+        use notify_rust::CloseReason;
+        let activated = |button| Some(Feedback::Activated { key: 7, button });
+        assert_eq!(feedback(7, &NotificationResponse::Default), activated(None));
+        assert_eq!(
+            feedback(7, &NotificationResponse::Action("2".into())),
+            activated(Some(2))
+        );
+        assert_eq!(
+            feedback(7, &NotificationResponse::Closed(CloseReason::Dismissed)),
+            Some(Feedback::Closed { key: 7 })
+        );
+        assert_eq!(
+            feedback(7, &NotificationResponse::Action("inline-reply".into())),
+            None
+        );
     }
 }

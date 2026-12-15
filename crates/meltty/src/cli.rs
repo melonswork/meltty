@@ -25,6 +25,8 @@ Options:
   -d, --working-directory DIR      Start in DIR (default: the current
                                    directory)
       --config PATH                Read the configuration from PATH
+      --no-restore                 Open a new window instead of the windows
+                                   open when meltty last quit
       --print-default-config       Print the default configuration and exit
   -V, --version                    Print the version and exit
   -h, --help                       Print this help and exit
@@ -42,6 +44,8 @@ Headless rendering (no window):
                                    split_right,split_down,focus_pane_left;
                                    every pane gets the --input bytes or
                                    runs -e
+      --timestamps                 Show when each line was written
+                                   (toggle_timestamps)
       --settings-snapshot OUT.png  Render the settings window to a PNG and
                                    exit; changes made by --steps are
                                    written to the --config file
@@ -63,6 +67,8 @@ pub struct Cli {
     pub working_directory: Option<PathBuf>,
     /// `--config PATH`.
     pub config: Option<PathBuf>,
+    /// `--no-restore`: do not restore the session.
+    pub no_restore: bool,
     /// `--print-default-config`.
     pub print_default_config: bool,
     /// `--version`.
@@ -92,6 +98,8 @@ pub struct SnapshotArgs {
     pub scale: f32,
     /// `--layout`: pane and tab commands applied before rendering.
     pub layout: Vec<LayoutCommand>,
+    /// `--timestamps`: show when each line was written.
+    pub timestamps: bool,
 }
 
 impl SnapshotArgs {
@@ -105,6 +113,7 @@ impl SnapshotArgs {
             wait: Duration::from_millis(5000),
             scale: 2.0,
             layout: Vec::new(),
+            timestamps: false,
         }
     }
 }
@@ -167,6 +176,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
     let mut settings_out = None;
     let mut settings_page = None;
     let mut steps = None;
+    let mut timestamps = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
@@ -197,6 +207,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
             }
             "--config" => cli.config = Some(PathBuf::from(value(&name)?)),
             "--print-default-config" => cli.print_default_config = true,
+            "--no-restore" => cli.no_restore = true,
             "-V" | "--version" => cli.version = true,
             "-h" | "--help" => cli.help = true,
             "--snapshot" => snapshot_out = Some(PathBuf::from(value(&name)?)),
@@ -235,6 +246,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
                     .ok_or_else(|| CliError(format!("--steps: invalid text {v:?}")))?;
                 steps = Some(script::parse(text).map_err(|e| CliError(format!("--steps: {e}")))?);
             }
+            "--timestamps" => timestamps = true,
             _ => return Err(CliError(format!("unexpected argument {name:?}"))),
         }
     }
@@ -284,6 +296,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
         ("--wait-ms", wait.is_some()),
         ("--scale", scale.is_some()),
         ("--layout", layout.is_some()),
+        ("--timestamps", timestamps),
     ];
     match snapshot_out {
         Some(out) => {
@@ -302,6 +315,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
                 snap.scale = scale;
             }
             snap.layout = layout.unwrap_or_default();
+            snap.timestamps = timestamps;
             cli.snapshot = Some(snap);
         }
         None => {
@@ -397,6 +411,8 @@ mod tests {
     fn flags() {
         let cli = args(&["--version", "--print-default-config", "--config=/x.toml"]).unwrap();
         assert!(cli.version && cli.print_default_config);
+        assert!(!cli.no_restore);
+        assert!(args(&["--no-restore"]).unwrap().no_restore);
         assert_eq!(cli.config, Some(PathBuf::from("/x.toml")));
         assert!(args(&["-h"]).unwrap().help);
         assert!(args(&["--bogus"]).is_err());
@@ -432,6 +448,9 @@ mod tests {
         assert_eq!((snap.cols, snap.rows), (100, 30));
         assert_eq!(snap.input, Some(PathBuf::from("f")));
         assert!(snap.layout.is_empty());
+        assert!(!snap.timestamps);
+        let snap = args(&["--snapshot", "o.png", "--timestamps"]);
+        assert!(snap.unwrap().snapshot.unwrap().timestamps);
 
         let snap = args(&[
             "--snapshot",
@@ -514,5 +533,6 @@ mod tests {
         assert!(args(&["--snapshot", "o", "--layout", "copy"]).is_err());
         assert!(args(&["--snapshot", "o", "--layout", "split_sideways"]).is_err());
         assert!(args(&["--snapshot", "o", "--layout", "sleep=5"]).is_err());
+        assert!(args(&["--timestamps"]).is_err(), "needs --snapshot");
     }
 }

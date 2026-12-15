@@ -2,12 +2,14 @@
 //! the real painter into an offscreen target. Tests skip (pass with a
 //! note) on machines without a GPU.
 
+mod common;
+
 use meltty_app::config;
 use meltty_app::paint::PaneRender;
 use meltty_app::paint::fonts::Fonts;
 use meltty_app::snapshot_mode::{feed, render_terminal};
 use meltty_config::{Config, LoadedConfig, Platform};
-use meltty_render::{RenderError, Renderer, RendererOptions, RgbaImage};
+use meltty_render::RgbaImage;
 use meltty_term::{Rgb, TermSize, Terminal};
 use parking_lot::FairMutex;
 
@@ -24,14 +26,7 @@ impl Shot {
     /// Render the bytes `input(cell width, cell height)` returns in a
     /// `cols × rows` terminal, or `None` without GPU.
     fn new(input: impl FnOnce(u32, u32) -> Vec<u8>, cols: u16, rows: u16) -> Option<Shot> {
-        let mut renderer = match Renderer::new_headless(RendererOptions::default()) {
-            Ok(r) => r,
-            Err(RenderError::NoAdapter(e)) => {
-                eprintln!("skipping: no GPU adapter ({e})");
-                return None;
-            }
-            Err(e) => panic!("creating the renderer failed: {e}"),
-        };
+        let mut renderer = common::gpu()?;
         let config: Config = LoadedConfig::defaults(Platform::current()).config;
         let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
         let m = *fonts.metrics();

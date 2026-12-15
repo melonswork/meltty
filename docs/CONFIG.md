@@ -126,6 +126,8 @@ them). An invalid regular expression is reported and the whole
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
 | `confirm_close` | bool | `true` | Ask before closing a window, tab or pane (or quitting) while a shell in it runs another program: a bar over the bottom of the focused pane names the programs; Enter or `y` closes, Escape or `n` keeps them. |
+| `undo_close_seconds` | integer, 0–3600 | `5` | How long a pane or tab closed with `close_pane`, `close_tab` or a middle click on the tab bar keeps running, hidden, so `undo_close` can bring it back where it was (with its scrollback and running programs). After that its programs are hung up (SIGHUP), as closing does at once with `0`. Panes whose program exits, and the last pane of a window (which closes the window), are not kept. At most 16 closes per window are kept; closing more ends the oldest. |
+| `restore_session` | bool | `true` | Save the open windows and open them again at the next launch, see [Session restoration](#session-restoration). |
 
 ### The unified title row
 
@@ -167,6 +169,25 @@ to show is hidden there, so a fullscreen window with one tab is all
 panes. On Linux the window manager's frame is gone, so meltty resizes
 the window from its edges, as with `none`. The headless `--snapshot`
 mode draws the plain tab bar, not the row.
+
+### Session restoration
+
+With `restore_session` on, meltty saves its windows to a state file and
+opens them again when it starts without `-e`/`--command`,
+`-d`/`--working-directory` or `--no-restore`: the same windows (where they
+were and how big, maximized or fullscreen), tabs (with the names given
+with `rename_tab`), splits and focus, with a fresh login shell in each
+pane, started in the directory the pane was in (as OSC 7 reported it,
+else its program's). Scrollback, command lines and the programs that ran
+are never saved, and nothing but the shell is started again.
+
+| | |
+| --- | --- |
+| File | `~/Library/Application Support/meltty/session.json` on macOS; `$XDG_STATE_HOME/meltty/session.json` on Linux, or `~/.local/state/meltty/session.json` when `XDG_STATE_HOME` is unset or not absolute. Only the user can read it. |
+| One process | The first meltty process to start has the session: it locks `session.json.lock` next to the file until it quits. Another started while it runs (from a launcher or the command line, or with `open -n` on macOS) opens one new window, does not restore the session (that would open the first one's windows twice) and does not save its own windows over it. |
+| Override | The environment variable `MELTTY_SESSION_FILE` names another file (meant for tests and scripted runs). Scripted runs (`MELTTY_DEBUG_ACTIONS`) neither read nor write a session file unless it is set. |
+| When it is saved | About a second after windows, tabs or splits change, every 30 seconds (directories change without that), and when meltty quits. Closing the last window keeps it in the session like quitting does; when the last pane of the last window closes or its program exits, the saved session is emptied, so the next launch opens one new window. |
+| Restoring | Directories that no longer exist start in the configured or home directory; windows whose saved place is on no display go where new windows go. A file that is corrupt, of another version, larger than 1 MiB or not a regular file (a FIFO, a device) is ignored (logged) and one new window opens; at most 32 windows of 64 tabs of 32 panes each, and 128 panes in all, are restored (each pane starts a shell on a pseudo-terminal, of which the system has a few hundred). |
 
 ## `[tabs]`
 
@@ -334,6 +355,7 @@ the values a reset returns to.
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux, where a click focuses the pane and raises the window on X11 (Wayland does not let meltty raise it: the compositor is asked for attention instead). At most 5 per pane in 10 seconds. |
 | `notify_command_after_ms` | integer, 0–86400000 | `0` | Send a desktop notification when a command that ran at least this many milliseconds finishes in a pane without focus (a background tab, another window, or meltty in the background), with its exit status and how long it took. Needs the shell's OSC 133 marks (see `shell_integration`) and `notifications`. `0` turns it off. |
 | `image_memory_limit_mb` | integer, 0–65536 | `320` | Memory for images per pane (kitty graphics protocol, iTerm2 inline images, sixel), in MB of decoded pixels and of image data still being received: images are evicted to make room before data arrives or is decoded, and an image that does not fit next to the transfers in progress is refused. Least recently used images that are not on screen are evicted first. `0` turns images off. The same amount is also the budget of image textures on the GPU, shared by all panes and windows: images drawn recently stay there, others are uploaded again when they are drawn. So images can take up to the limit once per pane plus once more on the GPU. |
+| `timestamps_format` | string | unset | How `toggle_timestamps` writes the time each line was last written to, as for `strftime` (`%H` hours, `%M` minutes, `%S` seconds, `%d` day, `%b` month name, `%Y` year …), at most 32 bytes. Unset: `%H:%M:%S`, with the date (`%b %d %H:%M:%S`) for lines written on another day. Times are local; lines nothing was written to (blank lines, cleared screens) have none. |
 
 ### Shell integration
 
@@ -559,6 +581,9 @@ bar).
 | `alt+shift+m` | `set_mark` | |
 | `ctrl+shift+space` | `copy_mode` | |
 | `ctrl+shift+h` | `paste_history` | |
+| `ctrl+shift+d` | `toggle_timestamps` | |
+| `ctrl+alt+shift+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom`; `ctrl+alt+z` reaches programs (`ESC ^Z`) |
+| `ctrl+alt+shift+f` | `password_manager` | iTerm2's cmd+alt+f; `ctrl+alt+f` reaches programs (`ESC ^F`, Emacs's C-M-f) |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
 | `alt+2` | `{ goto_tab = 2 }` | |
 | `alt+3` | `{ goto_tab = 3 }` | |
@@ -638,6 +663,9 @@ unbound like the rest. Without inherited defaults
 | `cmd+shift+m` | `set_mark` | A stop for the prompt jumps (iTerm2) |
 | `cmd+shift+c` | `copy_mode` | |
 | `cmd+shift+h` | `paste_history` | |
+| `cmd+shift+e` | `toggle_timestamps` | iTerm2's Show Timestamps |
+| `cmd+z` | `undo_close` | iTerm2's Undo Close |
+| `cmd+alt+f` | `password_manager` | iTerm2's Password Manager |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
@@ -656,6 +684,7 @@ unbound like the rest. Without inherited defaults
 | `close_pane` | Close the focused pane (its tab and window when it is the last one) |
 | `new_tab` | Open a new tab |
 | `close_tab` | Close the current tab and all its panes |
+| `undo_close` | Bring back the pane or tab closed last, within window.undo_close_seconds: a pane where it was in its tab (next to what is left of its neighbours if the tab changed since, in a tab of its own if the tab is gone), a tab where it was in the tab bar |
 | `new_window` | Open a new window |
 | `close_window` | Close the current window and all its tabs |
 | `quit` | Quit meltty |
@@ -682,6 +711,7 @@ unbound like the rest. Without inherited defaults
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
 | `paste_history` | Choose a recently copied or pasted text to paste |
+| `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
@@ -707,6 +737,7 @@ unbound like the rest. Without inherited defaults
 | `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
 | `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the application menu's Secure Keyboard Entry item |
+| `toggle_timestamps` | Show or hide when each line was written, at the right of the panes (in this window, like iTerm2's Show Timestamps) |
 | `reload_config` | Re-read the config file now |
 | `open_config_file` | Open the config file in the default editor (created if missing) |
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |
@@ -771,6 +802,47 @@ newest first, in the middle of the focused pane: `up` and `down` (or
 `ctrl+p`, `ctrl+n`), `page_up`, `page_down`, `home` and `end` choose,
 `enter` pastes (bracketed when the program asked for it) and `escape`
 closes. Other key combos close the list and work as usual.
+
+### Password manager
+
+`password_manager` lists the accounts meltty keeps in the system's secret
+store, in the middle of the focused pane, like iTerm2's Password Manager:
+
+| | |
+| --- | --- |
+| macOS | Keychain generic passwords with the service `meltty` (Keychain Access shows them as "meltty"). The first time a build of meltty reads one, macOS may ask whether it may. |
+| Linux | The Secret Service (GNOME Keyring, KWallet, KeePassXC): items with the attributes `application=meltty` and `account=NAME`. A locked collection shows the service's unlock prompt. |
+| Waiting | The store is used on a thread of its own: while it works or the system asks for access, the list says it waits for the store and the windows keep drawing; `escape` closes it meanwhile. |
+
+| Key | Does |
+| --- | --- |
+| typing, pasting, an input method | filter the accounts (the name contains the text, any case) |
+| `up` `down` (`ctrl+p` `ctrl+n`), `page_up` `page_down`, `home` `end` | choose |
+| `enter` | type the password into the pane |
+| `shift+enter` | type the password, then Enter |
+| `ctrl+a` | add an account (named by the filter, if any): its name, then the password, drawn as bullets; `tab` switches fields, `enter` saves, `escape` goes back |
+| `ctrl+e` | edit the chosen account: rename it, or type a new password (left empty, the password stays) |
+| `ctrl+d`, `delete` | delete the chosen account, after a yes: `y`, or `enter` once an arrow key or `tab` chose "Delete" ("Keep" is chosen first, so `ctrl+d` then `enter` deletes nothing); `n` or `escape` keeps it |
+| `backspace`, `ctrl+u` | delete a character, the whole filter or field |
+| `escape` | close |
+
+The password is typed into that pane only (also while broadcasting
+input), as typed text in the program's keyboard mode, never pasted: it
+does not go into the paste history, is never logged, and meltty wipes
+its copies once sent (in the overlay's form too). Passwords must be
+text without control characters (a newline would press Enter halfway),
+at most 1024 bytes; account names at most 256 bytes. Pasting into the
+list or the form is not recorded in the paste history either. While the
+list is open, secure keyboard entry is on (macOS), whatever
+`toggle_secure_input` says. Other key combos work as usual; text they
+would send to the program is dropped.
+
+For tests and scripted runs only, the environment variable
+`MELTTY_TEST_PASSWORD_STORE=memory` (or `memory:ACCOUNT,ACCOUNT`, each
+with the password `secret-ACCOUNT`) keeps the accounts in memory instead
+of the system store, in debug builds (release builds ignore it, with a
+warning in the log); scripted runs (`MELTTY_DEBUG_ACTIONS`) without it
+have no store at all.
 
 ## Platform differences
 

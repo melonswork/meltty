@@ -514,6 +514,8 @@ const OPTIONS: &[OptionInfo] = &[
     row("window.lines", Window, "New windows", "Lines", "The height of a new window, in cells.", int(2, 1000, 1)),
     row("window.startup_mode", Window, "New windows", "Open as", "How new windows open.", Pick(STARTUP_MODES)),
     row("window.confirm_close", Window, "Closing", "Confirm close", "Ask before closing a window, tab or pane whose shell runs another program.", Bool),
+    row("window.undo_close_seconds", Window, "Closing", "Undo close", "Seconds a closed pane or tab keeps running, hidden, for undo_close; 0 ends it at once.", int(0, 3600, 1)),
+    row("window.restore_session", Window, "Closing", "Restore windows", "Open the windows, tabs, splits and directories of the last session at launch.", Bool),
     // Tabs
     row("tabs.visibility", Tabs, "Tab bar", "Show the tab bar", "Tabs work from the keyboard either way.", Pick(TAB_VISIBILITY)),
     row("tabs.position", Tabs, "Tab bar", "Position", "Above or below the panes.", Pick(TAB_POSITIONS)),
@@ -532,6 +534,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("terminal.scrollback_lines", Terminal, "Behaviour", "Scrollback", "Lines of scrollback per pane.", int(0, 1_000_000, 1000)),
     row("terminal.confirm_paste", Terminal, "Behaviour", "Confirm paste", "Ask before pasting line breaks or control characters without bracketed paste.", Bool),
     row("terminal.osc52", Terminal, "Behaviour", "Clipboard access", "What programs may do with the clipboard (OSC 52).", Pick(OSC52)),
+    row("terminal.timestamps_format", Terminal, "Behaviour", "Timestamp format", "How toggle_timestamps writes the time of a line, as for strftime; unset: %H:%M:%S.", text(true, "%H:%M:%S")),
     // Mouse
     row("mouse.hide_while_typing", Mouse, "Mouse", "Hide while typing", "Hide the pointer while typing; it comes back when moved.", Bool),
     row("mouse.copy_on_select", Mouse, "Mouse", "Copy on select", "Copy selected text to the clipboard right away.", Bool),

@@ -4,18 +4,18 @@ mod common;
 
 use std::cell::Cell;
 
-use common::{assert_pixel, assert_region, blend, gpu, gpu_with, render, render_with_status};
+use common::{Gpu, assert_pixel, assert_region, blend, gpu, gpu_with, render, render_with_status};
 use meltty_render::{
     AtlasGlyph, AtlasOptions, AtlasReset, ClipRect, Color, FrameStatus, GlyphBitmap, GlyphFormat,
     OffscreenTarget, Rect, Renderer, RendererOptions, Scene, TextRendering,
 };
 
 /// A renderer without text weight adjustments, so coverage blends exactly.
-fn gpu_plain() -> Option<Renderer> {
+fn gpu_plain() -> Option<Gpu> {
     gpu_plain_with(RendererOptions::default())
 }
 
-fn gpu_plain_with(options: RendererOptions) -> Option<Renderer> {
+fn gpu_plain_with(options: RendererOptions) -> Option<Gpu> {
     let mut gpu = gpu_with(options)?;
     gpu.set_text_rendering(TextRendering::PLAIN);
     Some(gpu)

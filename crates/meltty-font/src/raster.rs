@@ -452,7 +452,11 @@ mod tests {
                 b.left >= 0 && b.left as u32 + b.width <= m.cell_width,
                 "{b:?}"
             );
-            assert!(b.data.contains(&255), "solid stems");
+            // Dark stems. Unhinted, a stem under two pixels wide may
+            // straddle a pixel edge and stay short of full coverage
+            // (DejaVu Sans Mono at Linux's default 14.7 px peaks at 244).
+            let darkest = b.data.iter().copied().max().unwrap_or(0);
+            assert!(darkest >= 224, "stems at scale {scale}: {darkest}, {b:?}");
             heights.push(b.height as f32);
         }
         assert!((heights[1] / heights[0] - 2.0).abs() < 0.3, "{heights:?}");

@@ -1,7 +1,9 @@
 //! Secure keyboard entry (macOS): while it is on and a meltty window has
 //! the keyboard focus, other programs cannot read what is typed (event
 //! taps, keyloggers). Like iTerm2's, it is switched off whenever meltty
-//! loses the focus, so it never blocks typing elsewhere.
+//! loses the focus, so it never blocks typing elsewhere. The user turns
+//! it on (`toggle_secure_input`); the password manager holds it on while
+//! it is open.
 
 use crate::platform;
 
@@ -13,6 +15,8 @@ pub const TITLE_MARK: &str = "[secure]";
 pub struct SecureInput {
     /// The user turned it on.
     wanted: bool,
+    /// The password manager is open somewhere.
+    held: bool,
     /// The system's secure input is enabled by meltty right now.
     active: bool,
     /// A meltty window has the keyboard focus.
@@ -41,6 +45,15 @@ impl SecureInput {
         self.wanted
     }
 
+    /// Hold it on whatever the user chose (`true`), or stop holding it:
+    /// the password manager is open.
+    pub fn set_held(&mut self, held: bool) {
+        if held != self.held {
+            self.held = held;
+            self.apply();
+        }
+    }
+
     /// A meltty window gained (`true`) or every one lost the focus.
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
@@ -48,7 +61,7 @@ impl SecureInput {
     }
 
     fn apply(&mut self) {
-        let want = self.wanted && self.focused;
+        let want = (self.wanted || self.held) && self.focused;
         if want != self.active {
             platform::set_secure_input(want);
             self.active = want;
@@ -82,5 +95,16 @@ mod tests {
         assert!(!s.active);
         assert!(!s.toggle());
         assert!(!s.active);
+    }
+
+    #[test]
+    fn held_while_the_password_manager_is_open() {
+        let mut s = SecureInput::default();
+        s.set_held(true);
+        // Holding it does not turn the user's switch on.
+        assert!(!s.is_on());
+        assert!(s.held);
+        s.set_held(false);
+        assert!(!s.held && !s.active);
     }
 }

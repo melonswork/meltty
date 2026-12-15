@@ -42,9 +42,11 @@ reports an error. Made with `meltty --snapshot` by
   (prompt marks, jump to prompt, select the last output, notify when a long
   command ends), marks, triggers, notifications, tab colours, tab names,
   each tab's shortcut on it, OSC 52 clipboard with a read policy, Option
-  as Meta, minimum contrast, secure keyboard entry, a global hotkey,
-  fullscreen, transparency and blur, file drops, confirm before closing a
-  running program.
+  as Meta, minimum contrast, secure keyboard entry, timestamps (when each
+  line was written), a global hotkey, fullscreen, transparency and blur,
+  file drops, confirm before closing a running program, undo close,
+  session restoration (windows, tabs, splits and directories), a password
+  manager on the Keychain or the Secret Service.
 - **Keys**: every shortcut can be rebound or removed, the application
   menu's too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.
@@ -98,6 +100,11 @@ fontconfig's fonts; desktop installs have all of them. The package names
 per distribution are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#building-and-installing).
 
+It has been run on Debian 13 (aarch64) under X11 (Xvfb) and Wayland
+(weston), with bash, zsh and fish, Mesa's software Vulkan driver and
+dunst for notifications, in the container described below; what was
+checked is listed in [docs/FEATURES.md](docs/FEATURES.md#linux).
+
 ### From a checkout
 
 ```sh
@@ -108,12 +115,58 @@ mise run bench            # parser and renderer benchmarks
 ```
 
 ```
-meltty [-e COMMAND [ARGS...]] [-d DIR] [--config PATH]
+meltty [-e COMMAND [ARGS...]] [-d DIR] [--config PATH] [--no-restore]
 meltty --print-default-config
 meltty --snapshot OUT.png [--size COLSxROWS] (--input FILE | -e COMMAND ...)
 ```
 
+Started without `-e`, `-d` or `--no-restore`, meltty opens the windows,
+tabs and splits that were open when it quit, with fresh shells in the
+same directories (`window.restore_session`; nothing else is saved).
 `--snapshot` renders headlessly into a PNG (see `meltty --help`).
+
+### Testing on Linux from any machine
+
+`mise run test:linux` runs the workspace tests on Linux in a container:
+a Debian image with the pinned toolchain, Mesa's software Vulkan driver
+(lavapipe), Xvfb, a headless weston, D-Bus with a notification daemon,
+common fonts and bash, zsh and fish
+([`packaging/linux/Dockerfile.test`](packaging/linux/Dockerfile.test)).
+A command after `--` runs there instead, in the checkout (mounted at the
+same path as on the host):
+
+```sh
+mise run test:linux                                       # cargo test --workspace
+mise run test:linux -- cargo clippy --workspace --all-targets -- -D warnings
+mise run test:linux -- bash                               # a shell
+```
+
+mise keeps the first `--` for itself: without it, a command's own `--`
+(the one before clippy's `-D warnings`) would be dropped.
+
+It uses whichever Docker engine the `docker` command talks to (Docker
+Desktop, colima, Docker on Linux), so `DOCKER_HOST` and `DOCKER_CONTEXT`
+pick another one. With [colima](https://github.com/abiosoft/colima) on a
+Mac, a separate profile keeps it apart from other containers (it mounts
+your home directory; add `--mount PATH:w` for a checkout elsewhere):
+
+```sh
+colima start meltty-linux --cpu 6 --memory 10 --vm-type vz --mount-type virtiofs
+DOCKER_CONTEXT=colima-meltty-linux mise run test:linux
+colima stop meltty-linux
+```
+
+`colima start` also makes its profile the current Docker context;
+`docker context use NAME` with the name `docker context show` gave
+before switches back.
+
+Each checkout keeps its builds in a Docker volume of its own
+(`meltty-linux-target-` with the checkout's directory name and a checksum
+of its path), so later runs only rebuild what changed and worktrees never
+run each other's test binaries; cargo's downloads are shared. `docker
+volume ls --filter name=meltty-linux-target` lists the volumes, `docker
+volume rm` drops one. The container runs as a user with uid 1000 and only
+writes to the checkout what you tell it to.
 
 ## Configuration
 
@@ -171,6 +224,7 @@ removed in `[keybindings]`.
 | --- | --- | --- |
 | Split right / down | `cmd+d` / `cmd+shift+d` | `ctrl+shift+e` / `ctrl+shift+o` |
 | Close pane | `cmd+w` | `ctrl+shift+w` |
+| Bring back the pane or tab closed last | `cmd+z` | `ctrl+alt+shift+z` |
 | Focus pane left/right/up/down | `cmd+alt+arrows` | `alt+arrows` |
 | Next / previous pane | `cmd+]` / `cmd+[` | `ctrl+shift+n` / `ctrl+shift+p`, `ctrl+tab` / `ctrl+shift+tab` |
 | Resize pane | `cmd+ctrl+arrows` | `ctrl+shift+arrows` |
@@ -188,6 +242,8 @@ removed in `[keybindings]`.
 | Find, next, previous | `cmd+f`, `cmd+g`, `cmd+shift+g` | `ctrl+shift+f`, then Enter / Shift+Enter |
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |
+| Password manager | `cmd+alt+f` | `ctrl+alt+shift+f` |
+| Show when each line was written | `cmd+shift+e` | `ctrl+shift+d` |
 | Previous / next prompt | `cmd+shift+up` / `cmd+shift+down` | `alt+shift+up` / `alt+shift+down` |
 | Select and copy the last output | `cmd+shift+a` | `alt+shift+a` |
 | Set a mark | `cmd+shift+m` | `alt+shift+m` |
@@ -285,15 +341,17 @@ several busy panes shows the most urgent state.
   terminal.
 - On Wayland: dropped files are not accepted (winit 0.30 has no drag and
   drop there), there is no global hotkey, and a notification click cannot
-  raise the window.
+  raise the window. The clipboard needs the compositor's data-control
+  protocol (wlroots compositors, KDE) or XWayland.
 - Window blur is macOS only, and only macOS shows progress outside the
   window (on the Dock icon).
-- No profiles, session restoration, tmux control mode integration,
-  timestamps, password manager, badges or status bar.
+- No profiles, tmux control mode integration, badges or status bar.
+  Session restoration brings back the layout and directories with new
+  shells, not the programs or their output.
 - Text sizing does not draw parts of a character (the protocol's `x`,
   `y`, `c` and `r` keys).
-- Keys inside copy mode, the search bar and the paste history list are
-  fixed.
+- Keys inside copy mode, the search bar, the paste history list and the
+  password manager (its list, form and delete question) are fixed.
 - macOS and Linux only.
 
 ## Documentation
