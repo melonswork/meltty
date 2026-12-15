@@ -3,6 +3,7 @@
 mod common;
 
 use common::*;
+use meltty_term::{CursorShape, CursorStyle, TermConfig};
 
 fn reply_to(input: &[u8]) -> String {
     let (_, events) = feed(80, 24, input);
@@ -86,6 +87,27 @@ fn decrqss_cursor_style() {
             "DECSCUSR {n}"
         );
     }
+}
+
+#[test]
+fn decrqss_cursor_style_includes_the_att610_blink() {
+    assert_eq!(decrqss("\x1b[?12h", " q"), "\x1bP1$r1 q\x1b\\");
+    assert_eq!(decrqss("\x1b[6 q\x1b[?12h", " q"), "\x1bP1$r5 q\x1b\\");
+}
+
+#[test]
+fn decrqss_cursor_style_keeps_a_configured_blink_after_cnorm() {
+    let config = TermConfig {
+        cursor_style: CursorStyle {
+            shape: CursorShape::Block,
+            blinking: true,
+        },
+        ..TermConfig::default()
+    };
+    let query = b"\x1bP$q q\x1b\\";
+    let input = [&query[..], b"\x1b[?12l\x1b[?25h", &query[..]].concat();
+    let (_, events) = feed_into(|| new_term_with(80, 24, config.clone()), &input);
+    assert_eq!(replies(&events), "\x1bP1$r1 q\x1b\\".repeat(2));
 }
 
 #[test]

@@ -5,7 +5,9 @@ mod common;
 
 use common::*;
 use meltty_input::{MouseEncoding, MouseProtocol};
-use meltty_term::{CellFlags, ColorScheme, TermEvent, TermModes};
+use meltty_term::{
+    CellFlags, ColorScheme, CursorShape, CursorStyle, TermConfig, TermEvent, TermModes,
+};
 
 fn modes(input: &[u8]) -> TermModes {
     term(10, 4, input).modes()
@@ -122,6 +124,95 @@ fn att610_cursor_blink() {
     );
     let (_, events) = feed(10, 4, b"\x1b[?12l");
     assert!(events.is_empty(), "unchanged: no event");
+    let (t, events) = feed(10, 4, b"\x1b[?12h\x1b[?12l");
+    assert!(!t.cursor().style.blinking);
+    assert_eq!(events, [TermEvent::CursorStyleChanged(t.cursor().style)]);
+}
+
+fn blinking_block() -> TermConfig {
+    TermConfig {
+        cursor_style: CursorStyle {
+            shape: CursorShape::Block,
+            blinking: true,
+        },
+        ..TermConfig::default()
+    }
+}
+
+#[test]
+fn att610_reset_keeps_a_configured_blink() {
+    // terminfo's cnorm for xterm-256color, sent by vim and curses.
+    let (t, events) = feed_into(
+        || new_term_with(10, 4, blinking_block()),
+        b"\x1b[?12l\x1b[?25h",
+    );
+    assert!(t.cursor().style.blinking);
+    assert!(events.is_empty(), "nothing changed: {events:?}");
+    let (t, events) = feed_into(
+        || new_term_with(10, 4, blinking_block()),
+        b"\x1b[?12h\x1b[?12l",
+    );
+    assert!(t.cursor().style.blinking);
+    assert!(events.is_empty(), "set on top of a blink: {events:?}");
+}
+
+#[test]
+fn att610_reset_keeps_a_decscusr_blink() {
+    let t = term(10, 4, b"\x1b[5 q\x1b[?12l");
+    assert_eq!(
+        t.cursor().style,
+        CursorStyle {
+            shape: CursorShape::Bar,
+            blinking: true
+        }
+    );
+}
+
+#[test]
+fn decscusr_overrides_att610() {
+    let (t, events) = feed(10, 4, b"\x1b[?12h\x1b[6 q");
+    assert_eq!(
+        t.cursor().style,
+        CursorStyle {
+            shape: CursorShape::Bar,
+            blinking: false
+        }
+    );
+    assert_eq!(events, [TermEvent::CursorStyleChanged(t.cursor().style)]);
+    assert_eq!(decrqm(b"\x1b[?12h\x1b[6 q", "\x1b[?12$p"), "\x1b[?12;2$y");
+}
+
+#[test]
+fn decrqm_att610_reports_the_mode_not_the_blink() {
+    let reply =
+        |input: &[u8]| replies(&feed_into(|| new_term_with(10, 4, blinking_block()), input).1);
+    assert_eq!(reply(b"\x1b[?12$p"), "\x1b[?12;2$y");
+    assert_eq!(reply(b"\x1b[?12h\x1b[?12$p"), "\x1b[?12;1$y");
+}
+
+#[test]
+fn config_reload_keeps_att610() {
+    let mut t = term(10, 4, b"\x1b[?12h");
+    t.set_config(TermConfig {
+        cursor_style: CursorStyle {
+            shape: CursorShape::Bar,
+            blinking: false,
+        },
+        ..TermConfig::default()
+    });
+    let style = CursorStyle {
+        shape: CursorShape::Bar,
+        blinking: true,
+    };
+    assert_eq!(t.cursor().style, style);
+    let events: Vec<TermEvent> = t.drain_events().collect();
+    assert_eq!(events, [TermEvent::CursorStyleChanged(style)]);
+}
+
+#[test]
+fn ris_resets_att610() {
+    assert!(!term(10, 4, b"\x1b[?12h\x1bc").cursor().style.blinking);
+    assert_eq!(decrqm(b"\x1b[?12h\x1bc", "\x1b[?12$p"), "\x1b[?12;2$y");
 }
 
 #[test]

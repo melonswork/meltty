@@ -147,7 +147,7 @@ impl Terminal {
             b"r" => format!("{};{}r", self.scroll_top + 1, self.scroll_bottom + 1),
             b"s" => format!("{};{}s", self.margin_left + 1, self.margin_right + 1),
             b" q" => {
-                let style = self.cursor_style;
+                let style = self.shown_cursor_style();
                 let n = match style.shape {
                     CursorShape::Block => 2,
                     CursorShape::Underline => 4,

@@ -63,10 +63,9 @@ impl Terminal {
             7 => self.modes.set(TermModes::AUTOWRAP, on),
             9 => self.set_mouse_protocol(MouseProtocol::X10, on),
             12 => {
-                if self.cursor_style.blinking != on {
-                    self.cursor_style.blinking = on;
-                    self.push_event(TermEvent::CursorStyleChanged(self.cursor_style));
-                }
+                let style = self.shown_cursor_style();
+                self.cursor_blink_mode = on;
+                self.cursor_style_maybe_changed(style);
             }
             25 => self.modes.set(TermModes::SHOW_CURSOR, on),
             47 => self.set_alt_screen(on, false, false),
@@ -171,7 +170,7 @@ impl Terminal {
             6 => flag(TermModes::ORIGIN),
             7 => flag(TermModes::AUTOWRAP),
             9 => protocol(MouseProtocol::X10),
-            12 => ModeState::from(self.cursor_style.blinking),
+            12 => ModeState::from(self.cursor_blink_mode),
             25 => flag(TermModes::SHOW_CURSOR),
             47 | 1047 | 1049 => ModeState::from(self.alt_active),
             // 1048 only saves and restores; xterm reports it as reset.

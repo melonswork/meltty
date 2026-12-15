@@ -258,7 +258,7 @@ the values a reset returns to.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `style` | `"block"`, `"bar"`, `"underline"` | `"block"` | Cursor shape. |
-| `blink` | bool | `false` | Blink. |
+| `blink` | bool | `false` | Blink. Resetting mode 12 (`CSI ? 12 l`, part of the terminfo `cnorm` that vim and curses programs send) stops only a blink that setting mode 12 started, never this one or one chosen with DECSCUSR. |
 | `blink_interval_ms` | integer, 100–5000 | `500` | Blink half-period: how long the cursor stays on, then off. |
 | `unfocused` | `"hollow"`, `"unchanged"`, `"hidden"` | `"hollow"` | The cursor in a pane or window without focus: an outlined block, the same shape (never blinking), or not drawn. |
 
