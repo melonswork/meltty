@@ -202,6 +202,7 @@ the values a reset returns to.
 | `shell_args` | array of strings | `[]` | Arguments for `shell` (ignored when `shell` is unset). |
 | `term` | string | `"xterm-256color"` | Value of `TERM`. `COLORTERM=truecolor`, `TERM_PROGRAM=meltty` and `TERM_PROGRAM_VERSION` are always set. No spaces or control characters. |
 | `env` | table of strings | `{}` | Extra environment variables for the shell: `env = { EDITOR = "nvim" }`. Names must be non-empty without `=`; neither may contain NUL. |
+| `shell_integration` | bool | `true` | Load meltty's shell integration when the shell (not `-e` or a `shell` with `shell_args`) is zsh, bash or fish: it marks prompts, commands and their output with the exit status (OSC 133) and reports the working directory (OSC 7). Your own startup files are still read. See [Shell integration](#shell-integration). |
 | `working_directory` | string | unset | Directory the first shell of a window starts in. Unset: the home directory. A leading `~` is expanded. |
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
@@ -209,6 +210,31 @@ the values a reset returns to.
 | `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound, or nothing. |
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777). |
 | `image_memory_limit_mb` | integer, 0–65536 | `320` | Memory for images per pane (kitty graphics protocol, iTerm2 inline images, sixel), in MB. Least recently used images that are not on screen are evicted first. `0` turns images off. |
+
+### Shell integration
+
+meltty ships scripts for zsh, bash and fish in `shell-integration/` and,
+with `shell_integration = true`, loads them without any change to your
+startup files. They are written to
+`~/Library/Caches/meltty/shell-integration/` (macOS) or
+`$XDG_CACHE_HOME/meltty/shell-integration/` (Linux).
+
+- **zsh**: `ZDOTDIR` points at meltty's `.zshenv`, which restores your
+  `ZDOTDIR`, runs your `.zshenv` and loads the integration; zsh then reads
+  your `.zprofile`, `.zshrc` and `.zlogin` as usual.
+- **bash**: bash starts with `--posix` and `ENV` pointing at meltty's
+  script, which turns POSIX mode off again and reads the files bash would
+  have read (`/etc/profile` and the first of `~/.bash_profile`,
+  `~/.bash_login`, `~/.profile` for login shells, `~/.bashrc` otherwise).
+  Needs bash 4.4 or later for command output marks; macOS's `/bin/bash`
+  (3.2) is left alone.
+- **fish**: meltty adds its directory to `XDG_DATA_DIRS`, so fish loads
+  `vendor_conf.d/meltty-shell-integration.fish`. fish 4 marks prompts and
+  reports the directory itself, so the script only acts on fish 3.
+
+To use the integration elsewhere (over ssh, or with `-e`), source
+`zsh/meltty-integration.zsh`, `bash/meltty.bash` or
+`fish/vendor_conf.d/meltty-shell-integration.fish` from your startup file.
 
 ## `[mouse]`
 

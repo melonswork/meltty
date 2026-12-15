@@ -211,6 +211,10 @@ integration tests can drive the painter and panes directly):
 - `pane.rs` (terminal + PTY + painter state), `io.rs` (reader thread,
   wake-up coalescing, synchronized output hold), `clipboard.rs`,
   `platform/{macos,linux}.rs`.
+- `shell_integration.rs`: writes the scripts of `shell-integration/`
+  (built into the binary) to the cache directory and changes a shell's
+  spawn options so it loads them (zsh `ZDOTDIR`, bash `--posix` + `ENV`,
+  fish `XDG_DATA_DIRS`) without touching the user's startup files.
 - `paint/`: `snapshot.rs` copies changed rows (keyed by absolute line and
   row generation) with resolved colours under the lock; `cells.rs` builds
   and caches per-row instances (merged backgrounds, glyphs, decorations);

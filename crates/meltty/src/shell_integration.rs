@@ -1,0 +1,521 @@
+//! Automatic shell integration (`terminal.shell_integration`).
+//!
+//! The scripts in `shell-integration/` are built into the binary, written
+//! to the cache directory once per run, and loaded by changing how the
+//! shell starts, never by touching the user's startup files:
+//!
+//! - **zsh**: `ZDOTDIR` points at meltty's `.zshenv`, which puts the
+//!   user's `ZDOTDIR` back (from `MELTTY_ZSH_ZDOTDIR`), sources the user's
+//!   `.zshenv` and loads the integration;
+//! - **bash**: `--posix` with `ENV` pointing at meltty's script, which
+//!   leaves POSIX mode and reads the startup files bash would have read
+//!   (`MELTTY_BASH_INJECT` says whether it is a login shell);
+//! - **fish**: meltty's directory first in `XDG_DATA_DIRS`, so fish loads
+//!   its `vendor_conf.d` script, which takes the directory out again.
+//!
+//! Programs run with `-e`, or a `shell` with `shell_args`, are left alone.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use meltty_pty::{Program, SpawnOptions};
+
+use crate::platform;
+
+/// The scripts, by path below the installation directory.
+const SCRIPTS: &[(&str, &str)] = &[
+    (
+        "zsh/.zshenv",
+        include_str!("../../../shell-integration/zsh/.zshenv"),
+    ),
+    (
+        "zsh/meltty-integration.zsh",
+        include_str!("../../../shell-integration/zsh/meltty-integration.zsh"),
+    ),
+    (
+        "bash/meltty.bash",
+        include_str!("../../../shell-integration/bash/meltty.bash"),
+    ),
+    (
+        FISH_SCRIPT,
+        include_str!("../../../shell-integration/fish/vendor_conf.d/meltty-shell-integration.fish"),
+    ),
+];
+
+const FISH_SCRIPT: &str = "fish/vendor_conf.d/meltty-shell-integration.fish";
+
+/// The directory the scripts are installed in, written on first use:
+/// `<cache>/shell-integration/<hash of the scripts>`, so shells of an
+/// older meltty that is still running keep their own copy. `None` (logged
+/// once) if it cannot be written.
+pub fn installed() -> Option<&'static Path> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let Some(cache) = platform::cache_dir() else {
+            log::warn!("shell integration: no cache directory");
+            return None;
+        };
+        let dir = cache
+            .join("shell-integration")
+            .join(format!("{:016x}", scripts_hash()));
+        match install(&dir) {
+            Ok(()) => Some(dir),
+            Err(err) => {
+                log::warn!("shell integration: cannot write {}: {err}", dir.display());
+                None
+            }
+        }
+    })
+    .as_deref()
+}
+
+/// FNV-1a over the scripts' names and contents.
+fn scripts_hash() -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for (name, content) in SCRIPTS {
+        for byte in name.bytes().chain([0]).chain(content.bytes()) {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+/// Write the scripts below `dir`, each atomically (a temporary file
+/// renamed into place) and only if it differs.
+pub fn install(dir: &Path) -> io::Result<()> {
+    for (name, content) in SCRIPTS {
+        let path = dir.join(name);
+        if fs::read(&path).is_ok_and(|old| old == content.as_bytes()) {
+            continue;
+        }
+        let (Some(parent), Some(file)) = (path.parent(), path.file_name()) else {
+            continue; // Invariant: every name has a directory and a file.
+        };
+        fs::create_dir_all(parent)?;
+        let mut tmp = OsString::from(".");
+        tmp.push(file);
+        tmp.push(format!(".{}.tmp", std::process::id()));
+        let tmp = parent.join(tmp);
+        fs::write(&tmp, content)?;
+        fs::rename(&tmp, &path)?;
+    }
+    Ok(())
+}
+
+/// The shells meltty has an integration for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shell {
+    Zsh,
+    Bash,
+    Fish,
+}
+
+impl Shell {
+    /// The shell a path runs, by file name (`/bin/zsh`, `-bash`).
+    fn of(path: &Path) -> Option<Shell> {
+        let name = path.file_name()?.to_str()?.trim_start_matches('-');
+        match name {
+            "zsh" => Some(Shell::Zsh),
+            "bash" => Some(Shell::Bash),
+            "fish" => Some(Shell::Fish),
+            _ => None,
+        }
+    }
+}
+
+/// Change `options` to load the integration installed in `dir`, if they
+/// run zsh, bash or fish as the shell. `inherited` looks up meltty's own
+/// environment (the shell inherits it, under `options.env`). Returns
+/// whether anything changed.
+pub fn inject(
+    options: &mut SpawnOptions,
+    dir: &Path,
+    inherited: impl Fn(&str) -> Option<OsString>,
+) -> bool {
+    inject_unless(options, dir, inherited, platform::OLD_BASH)
+}
+
+/// [`inject`], leaving bash alone when it resolves to one of `old_bash`.
+fn inject_unless(
+    options: &mut SpawnOptions,
+    dir: &Path,
+    inherited: impl Fn(&str) -> Option<OsString>,
+    old_bash: &[&str],
+) -> bool {
+    let shell = match &options.program {
+        Program::DefaultShell => meltty_pty::default_shell(),
+        Program::Shell(path) => path.clone(),
+        Program::Command { .. } => return false,
+    };
+    let Some(kind) = Shell::of(&shell) else {
+        return false;
+    };
+    // What the shell will see: `terminal.env` over meltty's environment.
+    let var = |name: &str| {
+        options
+            .env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+            .or_else(|| inherited(name))
+    };
+    match kind {
+        Shell::Zsh => {
+            let user_zdotdir = var("ZDOTDIR");
+            set(options, "ZDOTDIR", dir.join("zsh").into_os_string());
+            set_or_remove(options, "MELTTY_ZSH_ZDOTDIR", user_zdotdir);
+        }
+        Shell::Bash => {
+            let path = resolve(&shell, var("PATH").as_deref());
+            let path = fs::canonicalize(&path).unwrap_or(path);
+            if old_bash.iter().any(|old| path == Path::new(old)) {
+                log::info!(
+                    "shell integration: {} is too old, not loaded",
+                    path.display()
+                );
+                return false;
+            }
+            let user_env = var("ENV");
+            let mode = if options.login_shell { "1 login" } else { "1" };
+            set(
+                options,
+                "ENV",
+                dir.join("bash/meltty.bash").into_os_string(),
+            );
+            set(options, "MELTTY_BASH_INJECT", mode.into());
+            set_or_remove(options, "MELTTY_BASH_ENV", user_env);
+            options.shell_args.insert(0, "--posix".into());
+        }
+        Shell::Fish => {
+            let user_dirs = var("XDG_DATA_DIRS").filter(|dirs| !dirs.is_empty());
+            let mut dirs = dir.as_os_str().to_owned();
+            dirs.push(":");
+            // The specification's default when it is unset.
+            dirs.push(
+                user_dirs
+                    .as_deref()
+                    .unwrap_or(OsStr::new("/usr/local/share:/usr/share")),
+            );
+            set(options, "XDG_DATA_DIRS", dirs);
+            set(
+                options,
+                "MELTTY_SHELL_INTEGRATION_XDG_DIR",
+                dir.as_os_str().to_owned(),
+            );
+        }
+    }
+    true
+}
+
+/// Set `name` for the shell, replacing a value from `terminal.env`.
+fn set(options: &mut SpawnOptions, name: &str, value: OsString) {
+    options.env.retain(|(key, _)| key != name);
+    options.env_remove.retain(|key| key != name);
+    options.env.push((name.into(), value));
+}
+
+/// Set `name`, or make sure the shell does not inherit it.
+fn set_or_remove(options: &mut SpawnOptions, name: &str, value: Option<OsString>) {
+    match value {
+        Some(value) => set(options, name, value),
+        None => {
+            options.env.retain(|(key, _)| key != name);
+            options.env_remove.push(name.into());
+        }
+    }
+}
+
+/// The file a shell path runs: as given if it contains `/`, else the
+/// first executable file of that name in `path` (`PATH`).
+fn resolve(shell: &Path, path: Option<&OsStr>) -> PathBuf {
+    if shell.components().count() > 1 || shell.is_absolute() {
+        return shell.to_owned();
+    }
+    path.into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|dir| dir.join(shell))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| shell.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn shell(path: &str) -> SpawnOptions {
+        SpawnOptions {
+            program: Program::Shell(path.into()),
+            ..SpawnOptions::default()
+        }
+    }
+
+    fn get<'a>(options: &'a SpawnOptions, name: &str) -> Option<&'a OsStr> {
+        let values: Vec<_> = options.env.iter().filter(|(k, _)| k == name).collect();
+        assert!(values.len() <= 1, "{name} set twice: {values:?}");
+        values.first().map(|(_, v)| v.as_os_str())
+    }
+
+    fn removes(options: &SpawnOptions, name: &str) -> bool {
+        options.env_remove.iter().any(|k| k == name)
+    }
+
+    fn nothing(_: &str) -> Option<OsString> {
+        None
+    }
+
+    #[test]
+    fn shells_are_recognised_by_file_name() {
+        assert_eq!(Shell::of(Path::new("/bin/zsh")), Some(Shell::Zsh));
+        assert_eq!(Shell::of(Path::new("-bash")), Some(Shell::Bash));
+        assert_eq!(
+            Shell::of(Path::new("/opt/homebrew/bin/fish")),
+            Some(Shell::Fish)
+        );
+        assert_eq!(Shell::of(Path::new("/bin/sh")), None);
+        assert_eq!(Shell::of(Path::new("/usr/bin/zsh-5.9")), None);
+    }
+
+    #[test]
+    fn zsh_gets_meltty_zdotdir_and_keeps_the_users() {
+        let dir = Path::new("/cache/si");
+        let mut options = shell("/bin/zsh");
+        assert!(inject_unless(&mut options, dir, nothing, &[]));
+        assert_eq!(get(&options, "ZDOTDIR"), Some(OsStr::new("/cache/si/zsh")));
+        assert!(removes(&options, "MELTTY_ZSH_ZDOTDIR"), "none to restore");
+
+        let inherited = |name: &str| (name == "ZDOTDIR").then(|| "/home/u/.zsh".into());
+        let mut options = shell("/bin/zsh");
+        inject_unless(&mut options, dir, inherited, &[]);
+        assert_eq!(
+            get(&options, "MELTTY_ZSH_ZDOTDIR"),
+            Some(OsStr::new("/home/u/.zsh"))
+        );
+
+        // `terminal.env` wins over the inherited value.
+        let mut options = shell("/bin/zsh");
+        options.env.push(("ZDOTDIR".into(), "/from/config".into()));
+        inject_unless(&mut options, dir, inherited, &[]);
+        assert_eq!(get(&options, "ZDOTDIR"), Some(OsStr::new("/cache/si/zsh")));
+        assert_eq!(
+            get(&options, "MELTTY_ZSH_ZDOTDIR"),
+            Some(OsStr::new("/from/config"))
+        );
+    }
+
+    #[test]
+    fn bash_starts_in_posix_mode_with_env() {
+        let dir = Path::new("/cache/si");
+        let mut options = shell("/usr/local/bin/bash");
+        assert!(inject_unless(&mut options, dir, nothing, &[]));
+        assert_eq!(options.shell_args, ["--posix"]);
+        assert_eq!(
+            get(&options, "ENV"),
+            Some(OsStr::new("/cache/si/bash/meltty.bash"))
+        );
+        assert_eq!(
+            get(&options, "MELTTY_BASH_INJECT"),
+            Some(OsStr::new("1 login"))
+        );
+        assert!(removes(&options, "MELTTY_BASH_ENV"));
+
+        let inherited = |name: &str| (name == "ENV").then(|| "/home/u/.shrc".into());
+        let mut options = SpawnOptions {
+            login_shell: false,
+            ..shell("bash")
+        };
+        inject_unless(&mut options, dir, inherited, &[]);
+        assert_eq!(get(&options, "MELTTY_BASH_INJECT"), Some(OsStr::new("1")));
+        assert_eq!(
+            get(&options, "MELTTY_BASH_ENV"),
+            Some(OsStr::new("/home/u/.shrc"))
+        );
+    }
+
+    #[test]
+    fn old_bash_is_left_alone() {
+        let mut options = shell("/bin/bash");
+        assert!(!inject_unless(
+            &mut options,
+            Path::new("/si"),
+            nothing,
+            &["/bin/bash"]
+        ));
+        assert!(options.env.is_empty() && options.shell_args.is_empty());
+        // Found through PATH as well.
+        let path = |name: &str| (name == "PATH").then(|| "/nonexistent:/bin".into());
+        let mut options = shell("bash");
+        if Path::new("/bin/bash").is_file() {
+            assert!(!inject_unless(
+                &mut options,
+                Path::new("/si"),
+                path,
+                &["/bin/bash"]
+            ));
+        }
+    }
+
+    #[test]
+    fn fish_finds_the_script_through_xdg_data_dirs() {
+        let dir = Path::new("/cache/si");
+        let mut options = shell("/usr/bin/fish");
+        assert!(inject_unless(&mut options, dir, nothing, &[]));
+        assert_eq!(
+            get(&options, "XDG_DATA_DIRS"),
+            Some(OsStr::new("/cache/si:/usr/local/share:/usr/share"))
+        );
+        assert_eq!(
+            get(&options, "MELTTY_SHELL_INTEGRATION_XDG_DIR"),
+            Some(OsStr::new("/cache/si"))
+        );
+        let inherited = |name: &str| (name == "XDG_DATA_DIRS").then(|| "/nix/share".into());
+        let mut options = shell("/usr/bin/fish");
+        inject_unless(&mut options, dir, inherited, &[]);
+        assert_eq!(
+            get(&options, "XDG_DATA_DIRS"),
+            Some(OsStr::new("/cache/si:/nix/share"))
+        );
+        assert!(
+            Path::new("/cache/si")
+                .join(FISH_SCRIPT)
+                .starts_with("/cache/si/fish")
+        );
+    }
+
+    #[test]
+    fn commands_and_other_shells_are_left_alone() {
+        let mut options = SpawnOptions {
+            program: Program::Command {
+                program: "zsh".into(),
+                args: vec!["-c".into(), "true".into()],
+            },
+            ..SpawnOptions::default()
+        };
+        assert!(!inject_unless(&mut options, Path::new("/si"), nothing, &[]));
+        let mut options = shell("/bin/sh");
+        assert!(!inject_unless(&mut options, Path::new("/si"), nothing, &[]));
+        assert!(options.env.is_empty() && options.env_remove.is_empty());
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "meltty-shell-integration-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn install_writes_every_script_once() {
+        let dir = temp_dir("install");
+        install(&dir).unwrap();
+        for (name, content) in SCRIPTS {
+            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), *content);
+        }
+        let zshenv = dir.join("zsh/.zshenv");
+        let before = fs::metadata(&zshenv).unwrap().modified().unwrap();
+        install(&dir).unwrap();
+        assert_eq!(fs::metadata(&zshenv).unwrap().modified().unwrap(), before);
+        fs::write(&zshenv, "stale").unwrap();
+        install(&dir).unwrap();
+        assert_eq!(fs::read_to_string(&zshenv).unwrap(), SCRIPTS[0].1);
+        let leftovers = fs::read_dir(dir.join("zsh"))
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The first of `candidates` that exists.
+    fn find(candidates: &[&str]) -> Option<PathBuf> {
+        candidates.iter().map(PathBuf::from).find(|p| p.is_file())
+    }
+
+    /// Run `options`' shell interactively with `script` (`-i -c`), in a
+    /// clean environment with `home` as `HOME`; returns stdout.
+    fn run(options: &SpawnOptions, home: &Path, script: &str) -> String {
+        let Program::Shell(shell) = &options.program else {
+            unreachable!("tests run shells")
+        };
+        let mut command = Command::new(shell);
+        command
+            .args(&options.shell_args)
+            .args(["-i", "-c", script])
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("TERM", "dumb")
+            .envs(options.env.iter().map(|(k, v)| (k, v)))
+            .stdin(std::process::Stdio::null());
+        let out = command.output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[test]
+    fn zsh_loads_the_integration_and_the_users_files() {
+        let Some(zsh) = find(&["/bin/zsh", "/usr/bin/zsh", "/opt/homebrew/bin/zsh"]) else {
+            return; // No zsh here.
+        };
+        let dir = temp_dir("zsh");
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(".zshenv"), "export FROM_ZSHENV=1\n").unwrap();
+        fs::write(home.join(".zshrc"), "FROM_ZSHRC=1\n").unwrap();
+        install(&dir.join("si")).unwrap();
+        let mut options = shell(zsh.to_str().unwrap());
+        inject_unless(&mut options, &dir.join("si"), nothing, &[]);
+        let out = run(
+            &options,
+            &home,
+            r#"print -r -- "$FROM_ZSHENV $FROM_ZSHRC ${ZDOTDIR-unset} $precmd_functions $preexec_functions""#,
+        );
+        assert_eq!(
+            out.trim(),
+            "1 1 unset _meltty_precmd_status _meltty_first_prompt _meltty_preexec"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn bash_loads_the_integration_and_the_users_files() {
+        let Some(bash) = find(&[
+            "/opt/homebrew/bin/bash",
+            "/usr/local/bin/bash",
+            "/usr/bin/bash",
+        ]) else {
+            return; // No bash 4+ at a known place.
+        };
+        let dir = temp_dir("bash");
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(".bashrc"), "FROM_BASHRC=1\n").unwrap();
+        fs::write(home.join(".bash_profile"), "FROM_PROFILE=1\n").unwrap();
+        install(&dir.join("si")).unwrap();
+        let script = r#"echo "${FROM_BASHRC-} ${FROM_PROFILE-} ${ENV-unset} $(set -o | grep -c 'posix.*on') ${PROMPT_COMMAND[*]}""#;
+        for (login, expected) in [
+            (false, "1  unset 0 _meltty_prompt_status; _meltty_prompt"),
+            (true, " 1 unset 0 _meltty_prompt_status; _meltty_prompt"),
+        ] {
+            let mut options = SpawnOptions {
+                login_shell: login,
+                ..shell(bash.to_str().unwrap())
+            };
+            inject_unless(&mut options, &dir.join("si"), nothing, &[]);
+            let out = run(&options, &home, script);
+            assert_eq!(out.trim_end_matches('\n'), expected, "login {login}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

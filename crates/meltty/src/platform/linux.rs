@@ -1,7 +1,7 @@
 //! Linux (X11 and Wayland): application id, the primary selection,
 //! `xdg-open`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use arboard::{GetExtLinux, LinuxClipboardKind, SetExtLinux};
@@ -42,6 +42,22 @@ pub fn alt_is_alt(_config: &Config, _modifiers: &Modifiers) -> bool {
 pub fn is_session_helper(_name: &str) -> bool {
     false
 }
+
+/// The directory for files meltty can recreate: `$XDG_CACHE_HOME/meltty`,
+/// else `~/.cache/meltty`.
+pub fn cache_dir() -> Option<PathBuf> {
+    let xdg = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute());
+    let base = match xdg {
+        Some(dir) => dir,
+        None => meltty_config::path::home_dir()?.join(".cache"),
+    };
+    Some(base.join("meltty"))
+}
+
+/// Shells too old for meltty's bash integration: none known by path.
+pub const OLD_BASH: &[&str] = &[];
 
 /// Open `path` with the desktop's handler.
 pub fn open_in_editor(path: &Path) -> std::io::Result<()> {

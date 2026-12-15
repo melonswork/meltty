@@ -20,6 +20,7 @@ use crate::io::{self, IoShared, Notify, OutputHandler};
 use crate::paint::cursor::Preedit;
 use crate::paint::{self, PaneRender};
 use crate::platform;
+use crate::shell_integration;
 
 /// Identifies a pane. Unique in the process (panes can move between
 /// windows), allocated by [`PaneId::next`].
@@ -296,7 +297,7 @@ fn spawn_options(
     size: TermSize,
 ) -> SpawnOptions {
     let terminal = &config.terminal;
-    SpawnOptions {
+    let mut options = SpawnOptions {
         program,
         login_shell,
         cwd: launch
@@ -311,7 +312,13 @@ fn spawn_options(
             .collect(),
         size: pty_size(size),
         ..SpawnOptions::default()
+    };
+    if terminal.shell_integration
+        && let Some(dir) = shell_integration::installed()
+    {
+        shell_integration::inject(&mut options, dir, |name| std::env::var_os(name));
     }
+    options
 }
 
 /// Whether `host` from an OSC 7 URL is this machine (`local`): no host,

@@ -1,6 +1,6 @@
 //! macOS: Option as Alt, transparent title bars, `open`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use meltty_config::Config;
@@ -79,6 +79,15 @@ pub fn alt_is_alt(config: &Config, modifiers: &Modifiers) -> bool {
 pub fn is_session_helper(name: &str) -> bool {
     name == "login"
 }
+
+/// The directory for files meltty can recreate: `~/Library/Caches/meltty`.
+pub fn cache_dir() -> Option<PathBuf> {
+    Some(meltty_config::path::home_dir()?.join("Library/Caches/meltty"))
+}
+
+/// Shells too old for meltty's bash integration: Apple's bash 3.2 does
+/// not read `ENV` in POSIX mode.
+pub const OLD_BASH: &[&str] = &["/bin/bash"];
 
 /// Open `path` in the default text editor.
 pub fn open_in_editor(path: &Path) -> std::io::Result<()> {

@@ -702,6 +702,9 @@ pub struct TerminalConfig {
     /// Extra environment variables for the shell.
     #[serde(deserialize_with = "deserialize_env")]
     pub env: BTreeMap<String, String>,
+    /// Load meltty's shell integration into zsh, bash and fish started as
+    /// the shell (prompt marks, exit status, working directory).
+    pub shell_integration: bool,
     /// Directory the first shell starts in; `None` is the home directory.
     /// A leading `~/` is expanded.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -732,6 +735,7 @@ impl Default for TerminalConfig {
             shell_args: Vec::new(),
             term: "xterm-256color".to_owned(),
             env: BTreeMap::new(),
+            shell_integration: true,
             working_directory: None,
             scrollback_lines: 10_000,
             grapheme_clustering: true,
