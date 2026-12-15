@@ -821,7 +821,7 @@ store, in the middle of the focused pane, like iTerm2's Password Manager:
 | `shift+enter` | type the password, then Enter |
 | `ctrl+a` | add an account (named by the filter, if any): its name, then the password, drawn as bullets; `tab` switches fields, `enter` saves, `escape` goes back |
 | `ctrl+e` | edit the chosen account: rename it, or type a new password (left empty, the password stays) |
-| `ctrl+d`, `delete` | delete the chosen account, after a yes (`y` or `enter`; `n` or `escape` keeps it) |
+| `ctrl+d`, `delete` | delete the chosen account, after a yes: `y`, or `enter` once an arrow key or `tab` chose "Delete" ("Keep" is chosen first, so `ctrl+d` then `enter` deletes nothing); `n` or `escape` keeps it |
 | `backspace`, `ctrl+u` | delete a character, the whole filter or field |
 | `escape` | close |
 

@@ -329,9 +329,11 @@ impl PasswordPicker {
     fn ask_delete(&mut self) -> PickerKey {
         match self.selected_account() {
             Some(account) => {
+                // Keep is chosen first: ctrl+d is also how programs are
+                // told input ended, and enter after it must not delete.
                 self.mode = Mode::Delete {
                     account: account.to_owned(),
-                    keep: false,
+                    keep: true,
                 };
                 PickerKey::Redraw
             }
@@ -762,13 +764,16 @@ mod tests {
         assert!(p.view().title.starts_with("Delete b"));
         typing(&mut p, &mut store, "n");
         assert_eq!(store.accounts().unwrap(), ["a", "b"]);
+        // "Keep" is chosen first: ctrl+d then enter keeps it.
         ctrl(&mut p, &mut store, 'd');
-        // Enter on "Keep" keeps it too.
-        press(&mut p, &mut store, named(NamedKey::ArrowDown));
-        assert_eq!(p.view().selected, 1);
+        assert_eq!(p.view().items[p.view().selected], "Keep");
         enter(&mut p, &mut store, false);
         assert_eq!(store.accounts().unwrap(), ["a", "b"]);
+        assert!(p.view().title.starts_with("Passwords"));
+        // Enter on "Delete" deletes it.
         ctrl(&mut p, &mut store, 'd');
+        press(&mut p, &mut store, named(NamedKey::ArrowUp));
+        assert_eq!(p.view().items[p.view().selected], "Delete");
         enter(&mut p, &mut store, false);
         assert_eq!(store.accounts().unwrap(), ["a"]);
         assert_eq!(p.view().items, ["a"]);
