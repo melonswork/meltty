@@ -52,6 +52,10 @@ pub fn default_config_toml_for(platform: Platform) -> String {
             "@URL_MODIFIER@",
             &toml_string(&modifiers_to_string(defaults.mouse.url_modifier, platform)),
         )
+        .replace(
+            "@DECORATIONS@",
+            &toml_string(defaults.window.decorations.name()),
+        )
         .replace("@PLATFORM@", platform.name())
         .replace("@KEYBINDINGS@", &keybinding_lines(platform))
 }

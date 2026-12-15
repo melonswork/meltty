@@ -26,8 +26,8 @@ reports an error. Made with `meltty --snapshot` by
   focused pane's directory.
 - **Minimal chrome**: no toolbars or scrollbars, a tab bar only once there
   are two tabs, thin dividers, dimmed inactive panes; a title bar unified
-  with the tab bar in one row (the window buttons, the tabs, "+"), a
-  transparent one or none at all.
+  with the tab bar in one row (the window buttons, the tabs, "+"; the
+  default on macOS), a transparent one or none at all.
 - **Images**: the kitty graphics protocol (including Unicode placeholders
   and animation), iTerm2 inline images (`imgcat`) and sixel, in one image
   store with a memory limit.

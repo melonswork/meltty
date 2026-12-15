@@ -40,7 +40,8 @@ not done (with the reason).
    - [x] macOS transparent titlebar option, borderless option
    - [x] unified title row (title bar and tab bar in one row, like
      iTerm2's compact themes): window buttons, tabs or the title, "+";
-     client-side decorations on Linux (`window.decorations = "unified"`)
+     client-side decorations on Linux (`window.decorations = "unified"`,
+     the default on macOS)
 8. **Most iTerm2 features, opinionated** (see below)
    - [x] every key rebindable, the application menu's too (the keys inside
      copy mode, the search bar and the lists are fixed)
