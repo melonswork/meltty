@@ -303,5 +303,5 @@ several busy panes shows the most urgent state.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates, threading,
   rendering, packaging.
 - [docs/adr/](docs/adr/): design decisions (no UI framework, own terminal
-  core, graphics protocols, fonts, keybindings).
+  core, graphics protocols, fonts, keybindings, the settings window).
 - [AGENTS.md](AGENTS.md): rules for working on the code.
