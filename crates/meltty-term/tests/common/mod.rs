@@ -163,7 +163,14 @@ pub fn dump(t: &Terminal) -> String {
 
 /// Structural invariants every grid must keep, whatever happened to it.
 pub fn check_grid(g: &Grid) {
-    assert!(g.history_len() <= g.max_history(), "history over its limit");
+    assert!(
+        g.history_len() <= g.history_limit(),
+        "history over its limit"
+    );
+    assert!(
+        g.history_limit() >= g.max_history(),
+        "limit below the configured one"
+    );
     assert!(
         g.display_offset() <= g.history_len(),
         "viewport past history"

@@ -9,6 +9,15 @@
 //! at the end of a row, and wide characters are never split. The cursor
 //! stays on the same character.
 //!
+//! A narrower width takes more rows for the same lines: the history keeps
+//! them all, up to its limit times the factor a row can grow by, and
+//! [`history_limit`](Grid::history_limit) stays raised to what it holds,
+//! so a pane made very narrow loses no scrollback. A wider width takes
+//! the history back towards its limit: it keeps at most
+//! [`WIDENING_SLACK`] times the cells it had (each line is rounded up to
+//! whole rows), dropping the oldest lines that do not fit before
+//! rewrapping them.
+//!
 //! # Height
 //!
 //! Blank rows below the cursor are dropped first. Then:
@@ -45,6 +54,12 @@ use super::Grid;
 use crate::cell::{Cell, CellFlags};
 use crate::point::Point;
 use crate::row::{Row, RowFlags};
+
+/// How many times the cells it had the history may take after a reflow
+/// to a wider width: rounding each line up to whole rows of the new width
+/// can take more cells than the old rows did, and a pane widened a column
+/// at a time (a divider dragged) must not lose lines at every step.
+const WIDENING_SLACK: usize = 2;
 
 /// The cursor as the grid sees it: a screen position and the pending
 /// wrap state.
@@ -186,6 +201,23 @@ impl Grid {
         cursor: &mut GridCursor,
         anchors: &mut [Option<Point>],
     ) {
+        let old_cols = self.cols;
+        // History rows to keep (see the module docs): a row becomes at
+        // most `ceil(old_cols / cols)` rows.
+        let keep = if cols < old_cols {
+            self.history_limit.saturating_mul(old_cols.div_ceil(cols))
+        } else {
+            let cells = self.history_len().saturating_mul(old_cols);
+            let cells = cells.saturating_mul(WIDENING_SLACK);
+            self.max_history.max(cells.div_ceil(cols))
+        };
+        if cols > old_cols && self.history_len() > keep {
+            let overflow = history_overflow(&self.lines, self.history_len(), old_cols, cols, keep);
+            self.lines.drain(..overflow);
+            self.dropped += overflow as u64;
+            self.display_offset = self.display_offset.min(self.history_len());
+        }
+
         let history = self.history_len();
         let cursor_idx = history + cursor.y;
 
@@ -253,9 +285,39 @@ impl Grid {
         cursor.y = cy - top;
         cursor.pending_wrap = pending;
         let viewport_top = new_viewport_top.map(|v| self.dropped + v as u64);
-        self.trim_history();
+        self.trim_history_to(keep);
+        self.history_limit = self.max_history.max(self.history_len());
         self.restore_viewport(viewport_top);
     }
+}
+
+/// How many rows to drop from the front of `lines`, whose first `history`
+/// rows are the history, so that the history rewrapped from `old` to
+/// `new` columns takes at most `keep` rows: whole logical lines, oldest
+/// first. A line of `k` rows takes at most about `ceil(k × old / new)`
+/// rows.
+fn history_overflow(
+    lines: &VecDeque<Row>,
+    history: usize,
+    old: usize,
+    new: usize,
+    keep: usize,
+) -> usize {
+    let mut total = 0usize;
+    let mut end = history;
+    while end > 0 {
+        let mut start = end - 1;
+        while start > 0 && lines[start - 1].is_wrapped() {
+            start -= 1;
+        }
+        let rows = (end - start).saturating_mul(old).div_ceil(new);
+        total = total.saturating_add(rows);
+        if total > keep {
+            return end;
+        }
+        end = start;
+    }
+    0
 }
 
 /// The positions reflow keeps track of, as indices into the old lines.

@@ -242,12 +242,94 @@ fn reflow_respects_scrollback_limit() {
         ..TermConfig::default()
     };
     let mut t = new_term_with(10, 2, config);
-    t.advance(b"abcdefghij\r\nk");
+    t.advance(b"abcdefghij\r\nklmnopqrst\r\nuvwxyz0123\r\nk");
+    assert_eq!(history(&t), ["abcdefghij", "klmnopqrst"]);
+    // A row becomes at most 5 rows: up to 2 × 5 rows of history are kept.
     t.resize(size(2, 2));
     check_invariants(&t);
-    assert_eq!(history(&t), ["ef", "gh"]);
-    assert_eq!(screen(&t), ["ij", "k"]);
-    assert_eq!(t.primary_grid().dropped_lines(), 2);
+    let narrow = ["ij", "kl", "mn", "op", "qr", "st", "uv", "wx", "yz", "01"];
+    assert_eq!(history(&t), narrow);
+    assert_eq!(screen(&t), ["23", "k"]);
+    assert_eq!(t.primary_grid().dropped_lines(), 4);
+    assert_eq!(t.primary_grid().history_limit(), 10);
+    // Back to 2 lines of history at the old width.
+    t.resize(size(10, 2));
+    check_invariants(&t);
+    assert_eq!(history(&t), ["ij", "klmnopqrst"]);
+    assert_eq!(screen(&t), ["uvwxyz0123", "k"]);
+    assert_eq!(t.primary_grid().history_limit(), 2);
+}
+
+#[test]
+fn narrowing_to_two_columns_keeps_the_scrollback() {
+    let config = TermConfig {
+        scrollback_lines: 100,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(40, 5, config);
+    for i in 0..300 {
+        t.advance(format!("\r\nline {i:03} {}", "x".repeat(i % 30)).as_bytes());
+    }
+    let history_before = history(&t);
+    let screen_before = screen(&t);
+    let lines_before = logical_lines(&t);
+    assert_eq!(history_before.len(), 100);
+
+    for cols in [2, 3, 7, 2] {
+        t.resize(size(cols, 5));
+        check_invariants(&t);
+        assert_eq!(logical_lines(&t), lines_before, "{cols} columns");
+    }
+    // The configuration is applied again (unchanged): nothing goes.
+    t.set_config(t.config().clone());
+    assert_eq!(logical_lines(&t), lines_before);
+    // A divider dragged back a column at a time.
+    for cols in 3..=40 {
+        t.resize(size(cols, 5));
+        check_invariants(&t);
+        assert_eq!(logical_lines(&t), lines_before, "{cols} columns");
+    }
+    assert_eq!(history(&t), history_before);
+    assert_eq!(screen(&t), screen_before);
+    assert_eq!(t.primary_grid().history_limit(), 100);
+}
+
+#[test]
+fn output_while_narrow_takes_the_place_of_old_rows() {
+    let config = TermConfig {
+        scrollback_lines: 100,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(40, 5, config);
+    for i in 0..200 {
+        t.advance(format!("\r\nline {i:03} {}", "x".repeat(20)).as_bytes());
+    }
+    t.resize(size(2, 5));
+    let limit = t.primary_grid().history_limit();
+    assert!(limit > 1000, "{limit}");
+    // Short lines, one row each, push the old rows out one for one.
+    for i in 0..5000 {
+        t.advance(format!("\r\n{}", i % 100).as_bytes());
+        assert!(t.primary_grid().history_len() <= limit);
+    }
+    check_invariants(&t);
+    // Wider: the newest lines, in at most twice the cells they took.
+    t.resize(size(40, 5));
+    check_invariants(&t);
+    let kept = history(&t);
+    assert_eq!(kept.len(), (2 * limit * 2).div_ceil(40));
+    assert!(kept.iter().all(|line| line.len() <= 2), "{kept:?}");
+    assert_eq!(kept.last().map(String::as_str), Some("94"));
+    assert_eq!(t.primary_grid().history_limit(), kept.len());
+    // Narrower again keeps them; the limit only drops when it changes.
+    t.resize(size(20, 5));
+    assert_eq!(history(&t).len(), kept.len());
+    t.set_config(TermConfig {
+        scrollback_lines: 50,
+        ..t.config().clone()
+    });
+    assert_eq!(history(&t).len(), 50);
+    assert_eq!(t.primary_grid().history_limit(), 50);
 }
 
 #[test]

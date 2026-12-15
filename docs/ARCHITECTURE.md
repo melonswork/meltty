@@ -101,9 +101,10 @@ main thread ── winit event loop (App)
   viewport/scrollback access, `modes()`, `cursor()`, selection API, regex
   search, hyperlink lookup, prompt marks, graphics state, dynamic colors.
 - Grid: rows of cells, scrollback as a ring buffer with a configurable line
-  limit. Every line has a stable **absolute line index** (monotonic counter of
-  lines ever scrolled off + row) so images, marks, selections and search hits
-  can be anchored to text and survive scrolling.
+  limit (a reflow to a narrower width keeps every line, in more rows, until
+  the width grows again). Every line has a stable **absolute line index**
+  (monotonic counter of lines ever scrolled off + row) so images, marks,
+  selections and search hits can be anchored to text and survive scrolling.
 - Cells are small (target ≤ 24 bytes) and rare data lives in an optional
   copy-on-write extra (`Option<Arc<CellExtra>>`, so one pen can be stamped onto
   many cells without allocating): grapheme cluster tail (combining marks, ZWJ sequences, VS16),
