@@ -298,7 +298,8 @@ impl TermWindow {
             return;
         };
         let mods = self.mouse_mods();
-        match wheel_target(&modes, alt_screen, mods.contains(Modifiers::SHIFT)) {
+        let shift = mods.contains(Modifiers::SHIFT);
+        match wheel_target(&modes, alt_screen, shift) {
             WheelTarget::Report => {
                 let steps = [
                     (dy, MouseButton::WheelUp, MouseButton::WheelDown),
@@ -313,23 +314,28 @@ impl TermWindow {
                 }
             }
             WheelTarget::AlternateScroll => {
-                let Some(p) = self.panes.get(&pane) else {
+                let lines = mouse::vertical_lines(dx, dy, shift);
+                let Some(p) = self.panes.get(&pane).filter(|_| lines != 0) else {
                     return;
                 };
-                let button = if dy > 0 {
+                let button = if lines > 0 {
                     MouseButton::WheelUp
                 } else {
                     MouseButton::WheelDown
                 };
                 let keyboard = p.term().lock().keyboard_modes();
                 self.input.clear();
-                if encode_alternate_scroll(button, dy.unsigned_abs(), &keyboard, &mut self.input) {
+                if encode_alternate_scroll(button, lines.unsigned_abs(), &keyboard, &mut self.input)
+                {
                     p.write(self.input.as_slice());
                 }
             }
             WheelTarget::Scrollback => {
+                let lines = mouse::vertical_lines(dx, dy, shift);
                 if let Some(p) = self.panes.get(&pane)
-                    && p.term().lock().scroll_display(Scroll::Delta(dy as isize))
+                    && p.term()
+                        .lock()
+                        .scroll_display(Scroll::Delta(lines as isize))
                 {
                     self.window.request_redraw();
                 }

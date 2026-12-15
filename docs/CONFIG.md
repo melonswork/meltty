@@ -318,7 +318,8 @@ To use the integration elsewhere (over ssh, or with `-e`), source
 
 The wheel scrolls the scrollback of the pane under the pointer. Programs
 that turn on mouse reporting (vim, htop, tmux) get clicks, drags, motion
-and the wheel instead; hold Shift to keep the mouse for meltty. Full-screen
+and the wheel instead; hold Shift to keep the mouse for meltty (Shift+wheel
+scrolls up and down, also on macOS, which makes it a sideways scroll). Full-screen
 programs that do not report the mouse (less, man) get the wheel as arrow
 keys (alternate scroll mode). Dragging a divider resizes the panes next to
 it; clicking a pane focuses it.
