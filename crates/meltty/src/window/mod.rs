@@ -486,8 +486,9 @@ impl TermWindow {
         if this.place_title_buttons()
             && let Some(old) = this.config_size
         {
-            // The title bar grew for the row: size the window for it.
-            let size = initial_size(config, &this.fonts, this.title_bar, 1);
+            // The title bar grew for the row: size the window for it, and
+            // for the tab bar a restored window's tabs show.
+            let size = initial_size(config, &this.fonts, this.title_bar, this.mux.len());
             if size != old {
                 let _ = this.window.request_inner_size(size);
                 this.config_size = Some(size);
