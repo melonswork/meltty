@@ -21,6 +21,8 @@ pollster = "1.0.3"
 # Examples only: a window to draw into and PNG output.
 winit = "0.30.13"
 png = "0.18.1"
+# Tests: one thread at a time on the GPU (tests/common).
+parking_lot.workspace = true
 
 [[bench]]
 name = "encode"
