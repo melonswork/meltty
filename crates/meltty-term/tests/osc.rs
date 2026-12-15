@@ -729,6 +729,18 @@ fn osc_9_4_ignores_unknown_states_and_repeats() {
 }
 
 #[test]
+fn the_owner_can_clear_the_progress() {
+    let mut t = term(20, 4, b"\x1b]9;4;1;60\x07");
+    t.drain_events().for_each(drop);
+    t.clear_progress();
+    assert_eq!(t.progress(), None);
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(events, [TermEvent::ProgressChanged(None)]);
+    t.clear_progress();
+    assert!(!t.has_events(), "nothing to clear");
+}
+
+#[test]
 fn reset_removes_progress() {
     let mut t = term(20, 4, b"\x1b]9;4;3\x07");
     t.drain_events().for_each(drop);

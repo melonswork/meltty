@@ -617,6 +617,13 @@ impl Terminal {
         self.progress
     }
 
+    /// Remove the progress indicator, as `OSC 9 ; 4 ; 0` would: for the
+    /// owner to call when the program that reported it is gone. Queues a
+    /// [`TermEvent::ProgressChanged`] if there was one.
+    pub fn clear_progress(&mut self) {
+        self.set_progress(None);
+    }
+
     /// The working directory the shell last reported (OSC 7), if any.
     /// It survives a reset: it belongs to the shell, not the screen.
     pub fn working_directory(&self) -> Option<&WorkingDirectory> {
