@@ -444,6 +444,35 @@ fn scrolling_a_region_under_the_selection_clears_it() {
 }
 
 #[test]
+fn line_selection_in_a_long_line_in_history_survives_output() {
+    // A 50-character line over five rows, then enough lines to push it
+    // into history.
+    let long = "0123456789".repeat(5);
+    let mut t = term(10, 3, format!("{long}\r\na\r\nb\r\nc").as_bytes());
+    select(&mut t, SelectionType::Lines, p(2, 3), p(2, 3));
+    for _ in 0..20 {
+        t.advance(b"\r\nmore output");
+    }
+    assert_eq!(t.selection_text().as_deref(), Some(long.as_str()));
+}
+
+#[test]
+fn line_selection_is_cleared_when_its_line_changes_on_the_screen() {
+    // A line still being written: its first rows are in history, its
+    // end on the screen.
+    let mut t = term(10, 2, "0123456789".repeat(4).as_bytes());
+    assert!(t.grid().screen_top_line() > 1);
+    select(&mut t, SelectionType::Lines, p(0, 3), p(0, 3));
+    for _ in 0..3 {
+        // Output that changes no row.
+        t.advance(b"\x1b[s\x1b[u");
+        assert!(t.selection().is_some());
+    }
+    t.advance(b"\x1b[2;1HX");
+    assert_eq!(t.selection(), None);
+}
+
+#[test]
 fn clear_selection() {
     let mut t = term(10, 4, b"one");
     text(&mut t, p(0, 0), p(0, 2));
