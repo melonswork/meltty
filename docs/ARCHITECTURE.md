@@ -231,7 +231,9 @@ integration tests can drive the painter and panes directly):
   (hit testing, cell mapping, wheel routing and accumulation, pointer
   shapes), `selection.rs` click counting and selection gestures,
   `smart.rs` the units a double click selects (URLs, emails, quoted
-  strings, paths), `drop.rs` shell quoting of dropped files.
+  strings, paths), `drop.rs` shell quoting of dropped files, `typed.rs`
+  typed input (keys, input method text, pastes) encoded for each pane
+  that receives it with that pane's own modes (broadcast input).
 - `pane.rs` (terminal + PTY + painter state), `io.rs` (reader thread,
   wake-up coalescing, synchronized output hold), `clipboard.rs`,
   `platform/{macos,linux}.rs` (`macos/dock.rs`: progress on the Dock

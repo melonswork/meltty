@@ -5,3 +5,4 @@ pub mod keyboard;
 pub mod mouse;
 pub mod selection;
 pub mod smart;
+pub mod typed;
