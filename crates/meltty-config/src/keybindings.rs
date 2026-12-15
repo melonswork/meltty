@@ -312,6 +312,8 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+alt+i", ToggleBroadcastInput),
         ("cmd+ctrl+f", ToggleFullscreen),
         ("cmd+,", OpenConfigFile),
+        ("cmd+h", Hide),
+        ("cmd+alt+h", HideOthers),
         ("cmd+q", Quit),
     ])
 }
@@ -461,6 +463,8 @@ mod tests {
             ("cmd+alt+i", ToggleBroadcastInput),
             ("cmd+ctrl+f", ToggleFullscreen),
             ("cmd+,", OpenConfigFile),
+            ("cmd+h", Hide),
+            ("cmd+alt+h", HideOthers),
             ("cmd+q", Quit),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
@@ -473,7 +477,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 29 + 52);
+        assert_eq!(t.len(), 29 + 54);
     }
 
     #[test]

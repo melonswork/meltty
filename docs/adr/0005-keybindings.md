@@ -67,6 +67,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+alt+i | toggle broadcast input to all panes in tab |
 | cmd+ctrl+f | fullscreen |
 | cmd+, | open config file |
+| cmd+h / cmd+alt+h | hide meltty / hide the other apps |
 | cmd+q | quit |
 
 `macos.option_as_alt` defaults to `"none"` so Option keeps producing

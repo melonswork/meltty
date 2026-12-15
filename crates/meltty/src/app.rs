@@ -378,6 +378,10 @@ impl App {
                     log::error!("cannot open a window: {e:#}");
                 }
             }
+            Request::Hide => {
+                platform::hide_application();
+            }
+            Request::HideOthers => platform::hide_other_applications(),
             Request::OpenConfigFile => self.open_config_file(),
             Request::ToggleSecureInput => {
                 let on = self.shared.secure_input.toggle();

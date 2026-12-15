@@ -180,5 +180,8 @@ pub fn hide_application() -> bool {
     false
 }
 
+/// Other applications are the desktop's business.
+pub fn hide_other_applications() {}
+
 /// Nothing app-wide to unhide.
 pub fn show_application() {}

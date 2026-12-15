@@ -537,6 +537,8 @@ send what shells and readline-style line editors understand.
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+,` | `open_config_file` | |
+| `cmd+h` | `hide` | |
+| `cmd+alt+h` | `hide_others` | |
 | `cmd+q` | `quit` | |
 
 ### Actions
@@ -551,6 +553,8 @@ send what shells and readline-style line editors understand.
 | `new_window` | Open a new window |
 | `close_window` | Close the current window and all its tabs |
 | `quit` | Quit meltty |
+| `hide` | Hide meltty's windows until it is activated again (macOS) |
+| `hide_others` | Hide the other applications (macOS) |
 | `focus_pane_left` | Focus the pane to the left |
 | `focus_pane_right` | Focus the pane to the right |
 | `focus_pane_up` | Focus the pane above |

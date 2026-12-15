@@ -71,6 +71,8 @@ actions! {
     NewWindow = "new_window": "Open a new window",
     CloseWindow = "close_window": "Close the current window and all its tabs",
     Quit = "quit": "Quit meltty",
+    Hide = "hide": "Hide meltty's windows until it is activated again (macOS)",
+    HideOthers = "hide_others": "Hide the other applications (macOS)",
     FocusPaneLeft = "focus_pane_left": "Focus the pane to the left",
     FocusPaneRight = "focus_pane_right": "Focus the pane to the right",
     FocusPaneUp = "focus_pane_up": "Focus the pane above",

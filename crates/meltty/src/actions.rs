@@ -27,6 +27,10 @@ pub enum Request {
     NewWindow,
     /// Quit meltty.
     Quit,
+    /// Hide meltty (macOS).
+    Hide,
+    /// Hide the other applications (macOS).
+    HideOthers,
     /// Open the config file in an editor (created if missing).
     OpenConfigFile,
     /// Read the config file again.
@@ -103,6 +107,8 @@ pub fn command(action: &Action) -> Command {
         Action::NewWindow => C::App(Request::NewWindow),
         Action::CloseWindow => C::App(Request::CloseWindow),
         Action::Quit => C::App(Request::Quit),
+        Action::Hide => C::App(Request::Hide),
+        Action::HideOthers => C::App(Request::HideOthers),
         Action::FocusPaneLeft => C::Layout(L::Focus(Direction::Left)),
         Action::FocusPaneRight => C::Layout(L::Focus(Direction::Right)),
         Action::FocusPaneUp => C::Layout(L::Focus(Direction::Up)),
@@ -254,6 +260,8 @@ mod tests {
         let cases = [
             (Action::NewWindow, Command::App(Request::NewWindow)),
             (Action::Quit, Command::App(Request::Quit)),
+            (Action::Hide, Command::App(Request::Hide)),
+            (Action::HideOthers, Command::App(Request::HideOthers)),
             (Action::ReloadConfig, Command::App(Request::ReloadConfig)),
             (
                 Action::OpenConfigFile,

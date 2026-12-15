@@ -99,6 +99,14 @@ pub fn hide_application() -> bool {
     true
 }
 
+/// Hide the other applications (cmd+alt+h).
+pub fn hide_other_applications() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    NSApplication::sharedApplication(mtm).hideOtherApplications(None);
+}
+
 /// Unhide the app and make it the active one.
 pub fn show_application() {
     let Some(mtm) = MainThreadMarker::new() else {
