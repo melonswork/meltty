@@ -283,6 +283,9 @@ dependencies = [
  "log",
  "meltty-input",
  "meltty-vt",
+ "regex",
+ "regex-syntax",
+ "thiserror",
  "unicode-segmentation",
  "unicode-width",
 ]
