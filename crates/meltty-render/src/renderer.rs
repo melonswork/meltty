@@ -97,9 +97,15 @@ pub enum FrameStatus {
     /// The frame was drawn without its glyphs: the scene holds glyphs from
     /// before a glyph atlas reset. Build the scene again and draw it.
     StaleGlyphs,
-    /// Nothing was drawn: the window has no area or is occluded, or the GPU
-    /// did not provide a frame in time. Draw again on the next redraw.
+    /// Nothing was drawn: the window has no area or is occluded. Draw
+    /// again on the next redraw request (the window system sends one
+    /// when that changes).
     Skipped,
+    /// Nothing was drawn: the GPU did not provide a frame in time (the
+    /// window may be hidden) or the surface kept changing while one was
+    /// acquired. Nothing may ask for another frame: draw again a little
+    /// later.
+    Retry,
 }
 
 /// Error and device-loss reports from wgpu callbacks.

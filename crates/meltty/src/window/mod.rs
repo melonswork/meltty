@@ -1103,7 +1103,7 @@ impl TermWindow {
             }
             // The atlas was reset after building: build and draw again.
             FrameStatus::StaleGlyphs => self.window.request_redraw(),
-            FrameStatus::Skipped => {}
+            FrameStatus::Skipped | FrameStatus::Retry => {}
         }
         self.update_ime_area(&layout);
         Ok(status)

@@ -368,8 +368,10 @@ impl Renderer {
     /// Reconfigures the surface first if it was resized or its options
     /// changed, and retries once if the surface turns out to be outdated or
     /// lost. Returns [`FrameStatus::Skipped`] without drawing while the
-    /// window has no area or is occluded, or when the GPU timed out:
-    /// draw again on the next redraw request.
+    /// window has no area or is occluded (draw again on the next redraw
+    /// request), and [`FrameStatus::Retry`] when the GPU timed out or the
+    /// surface was still outdated after the retry (draw again a little
+    /// later).
     ///
     /// With winit, call `Window::pre_present_notify` just before this.
     pub fn render(
@@ -394,9 +396,8 @@ impl Renderer {
                     surface.needs_configure = true;
                     texture
                 }
-                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                    return Ok(FrameStatus::Skipped);
-                }
+                wgpu::CurrentSurfaceTexture::Occluded => return Ok(FrameStatus::Skipped),
+                wgpu::CurrentSurfaceTexture::Timeout => return Ok(FrameStatus::Retry),
                 wgpu::CurrentSurfaceTexture::Outdated => {
                     surface.configure(&self.device);
                     continue;
@@ -426,7 +427,7 @@ impl Renderer {
             self.queue.present(texture);
             return Ok(status);
         }
-        Ok(FrameStatus::Skipped)
+        Ok(FrameStatus::Retry)
     }
 }
 
