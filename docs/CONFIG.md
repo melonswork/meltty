@@ -95,7 +95,7 @@ them). An invalid regular expression is reported and the whole
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `family` | string | `"Menlo"` (macOS), `"monospace"` (Linux) | Font family. `"monospace"` is the system's default monospace font. Must not be empty. |
+| `family` | string | `"Menlo"` (macOS), `"monospace"` (Linux) | Font family. `"monospace"` is the system's default monospace font: on Linux the first installed family fontconfig prefers for `monospace` (from its `<alias>` rules and `<match>` rules on `monospace`); when none is installed, and on macOS, the first installed of a list of common coding fonts (JetBrains Mono, SF Mono, Menlo, DejaVu Sans Mono …). Must not be empty. |
 | `bold_family` | string | unset | Family for bold text. Unset: the bold face of `family`. |
 | `italic_family` | string | unset | Family for italic text. Unset: the italic face of `family`. |
 | `bold_italic_family` | string | unset | Family for bold italic text. Unset: the bold italic face of `family`. |

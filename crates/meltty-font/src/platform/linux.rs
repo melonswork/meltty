@@ -137,21 +137,7 @@ pub(super) fn system_font_config() -> super::SystemFontConfig {
             merge(&mut fc, &dir.join("fontconfig/fonts.conf"));
         }
     }
-    let mut monospace = Vec::new();
-    for alias in &fc.aliases {
-        if alias.alias.eq_ignore_ascii_case("monospace") {
-            for name in alias
-                .prefer
-                .iter()
-                .chain(&alias.accept)
-                .chain(&alias.default)
-            {
-                if !monospace.contains(name) {
-                    monospace.push(name.clone());
-                }
-            }
-        }
-    }
+    let monospace = monospace_families(&fc);
     let mut files: Vec<PathBuf> = fc.config_files.into_iter().collect();
     files.sort();
     super::SystemFontConfig {
@@ -159,6 +145,67 @@ pub(super) fn system_font_config() -> super::SystemFontConfig {
         files,
         monospace,
     }
+}
+
+/// The families the configuration prefers for `monospace`, most preferred
+/// first: those `<match>` rules on `monospace` put in its place or before
+/// it (how most user configurations choose a font; `50-user.conf` is read
+/// before the system's aliases in `60-latin.conf`), then those of
+/// `<alias>` rules, in the order fontconfig reads them. Rules that also
+/// test something else (a language, say) are skipped.
+fn monospace_families(fc: &fontconfig_parser::FontConfig) -> Vec<String> {
+    use fontconfig_parser::{EditMode, Expression, MatchTarget, Property, TestCompare, Value};
+    let string = |e: &Expression| match e {
+        Expression::Simple(Value::String(s)) => Some(s.trim().to_owned()),
+        _ => None,
+    };
+    let is_monospace =
+        |e: &Expression| string(e).is_some_and(|s| s.eq_ignore_ascii_case("monospace"));
+    let mut families: Vec<String> = Vec::new();
+    for rule in &fc.matches {
+        let on_monospace = rule.target == MatchTarget::Pattern
+            && !rule.tests.is_empty()
+            && rule.tests.iter().all(|t| {
+                t.compare == TestCompare::Eq
+                    && matches!(&t.value, Property::Family(e) if is_monospace(e))
+            });
+        if !on_monospace {
+            continue;
+        }
+        for edit in &rule.edits {
+            let first = matches!(
+                edit.mode,
+                EditMode::Assign
+                    | EditMode::AssignReplace
+                    | EditMode::Prepend
+                    | EditMode::PrependFirst
+            );
+            if let (true, Property::Family(e)) = (first, &edit.value)
+                && let Some(name) = string(e)
+            {
+                families.push(name);
+            }
+        }
+    }
+    for alias in &fc.aliases {
+        if alias.alias.eq_ignore_ascii_case("monospace") {
+            families.extend(
+                alias
+                    .prefer
+                    .iter()
+                    .chain(&alias.accept)
+                    .chain(&alias.default)
+                    .cloned(),
+            );
+        }
+    }
+    let mut seen = Vec::with_capacity(families.len());
+    families.retain(|f| {
+        let new = !f.is_empty() && !seen.contains(f);
+        seen.push(f.clone());
+        new
+    });
+    families
 }
 
 fn merge(fc: &mut fontconfig_parser::FontConfig, path: &Path) {
@@ -173,4 +220,49 @@ pub(super) fn cache_dir() -> Option<PathBuf> {
     super::absolute(std::env::var_os("XDG_CACHE_HOME"))
         .or_else(|| super::home_dir().map(|h| h.join(".cache")))
         .map(|d| d.join("meltty"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn families(xml: &str) -> Vec<String> {
+        let dir = std::env::temp_dir().join(format!("meltty-fc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{}.conf", xml.len()));
+        std::fs::write(&file, xml).unwrap();
+        let mut fc = fontconfig_parser::FontConfig::default();
+        fc.merge_config(&file).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        monospace_families(&fc)
+    }
+
+    #[test]
+    fn monospace_comes_from_match_rules_then_aliases() {
+        let xml = r#"<?xml version="1.0"?>
+            <fontconfig>
+              <alias><family>monospace</family>
+                <prefer><family>DejaVu Sans Mono</family><family>Fira Code</family></prefer>
+                <default><family>Courier</family></default>
+              </alias>
+              <alias><family>sans-serif</family><prefer><family>Arial</family></prefer></alias>
+              <match target="pattern">
+                <test qual="any" name="family"><string>monospace</string></test>
+                <edit name="family" mode="prepend" binding="strong"><string>Fira Code</string></edit>
+              </match>
+              <match target="pattern">
+                <test name="family"><string>monospace</string></test>
+                <test name="lang" compare="contains"><string>ja</string></test>
+                <edit name="family" mode="prepend"><string>Noto Sans Mono CJK JP</string></edit>
+              </match>
+              <match target="pattern">
+                <test name="family"><string>monospace</string></test>
+                <edit name="family" mode="append"><string>Unifont</string></edit>
+              </match>
+            </fontconfig>"#;
+        assert_eq!(
+            families(xml),
+            ["Fira Code", "DejaVu Sans Mono", "Courier"].map(String::from)
+        );
+    }
 }

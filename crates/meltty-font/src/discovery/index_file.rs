@@ -3,7 +3,7 @@
 //! directory (and fontconfig file) that scan looked at.
 //!
 //! ```text
-//! meltty-font-index<TAB>1
+//! meltty-font-index<TAB>2
 //! K<TAB><request key>                       roots + extra dirs requested
 //! W<TAB><secs><TAB><nanos><TAB><path>       watched path ("-" if missing)
 //! M<TAB><family>                            fontconfig monospace alias
@@ -16,7 +16,9 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-const MAGIC: &[u8] = b"meltty-font-index\t1";
+/// Header line; the version changes when what an index holds changes (2:
+/// the monospace families include those of fontconfig `<match>` rules).
+const MAGIC: &[u8] = b"meltty-font-index\t2";
 
 /// A modification time, or `None` for a path that does not exist.
 pub(crate) type Stamp = Option<(u64, u32)>;
@@ -285,13 +287,13 @@ mod tests {
     #[test]
     fn rejects_bad_fields() {
         let bad = [
-            "meltty-font-index\t1\nK\tk\nF\tx\tn\t400\t5\t0\tp\tps\tfam\n",
-            "meltty-font-index\t1\nK\tk\nF\t0\tq\t400\t5\t0\tp\tps\tfam\n",
-            "meltty-font-index\t1\nK\tk\nF\t0\tn\t400\t10\t0\tp\tps\tfam\n",
-            "meltty-font-index\t1\nK\tk\nF\t0\tn\t400\t5\t0\tp\tps\n",
-            "meltty-font-index\t1\nK\tk\nW\t1\tp\n",
-            "meltty-font-index\t1\nK\tk\nX\tfoo\n",
-            "meltty-font-index\t1\nF\t0\tn\t400\t5\t0\tp\tps\tfam\n",
+            "meltty-font-index\t2\nK\tk\nF\tx\tn\t400\t5\t0\tp\tps\tfam\n",
+            "meltty-font-index\t2\nK\tk\nF\t0\tq\t400\t5\t0\tp\tps\tfam\n",
+            "meltty-font-index\t2\nK\tk\nF\t0\tn\t400\t10\t0\tp\tps\tfam\n",
+            "meltty-font-index\t2\nK\tk\nF\t0\tn\t400\t5\t0\tp\tps\n",
+            "meltty-font-index\t2\nK\tk\nW\t1\tp\n",
+            "meltty-font-index\t2\nK\tk\nX\tfoo\n",
+            "meltty-font-index\t2\nF\t0\tn\t400\t5\t0\tp\tps\tfam\n",
         ];
         for data in bad {
             assert!(IndexFile::parse(data.as_bytes()).is_none(), "{data:?}");
