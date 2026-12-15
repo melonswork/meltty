@@ -630,6 +630,29 @@ fn transmissions_in_progress_share_the_quota() {
     assert_eq!(count(&t).0, 0);
 }
 
+/// Decoded pixels are made room for before they are decoded: an image
+/// that cannot fit next to the data being received is refused, not
+/// stored and evicted at once.
+#[test]
+fn pixels_that_cannot_fit_are_refused_before_decoding() {
+    let mut t = small_quota(2);
+    // An unfinished iTerm2 file holding 801 × 3 bytes of the 3648.
+    t.advance(b"\x1b]1337;MultipartFile=inline=1\x07");
+    t.advance(format!("\x1b]1337;FilePart={}\x07", "AAAA".repeat(800)).as_bytes());
+    // A small PNG of 20 × 20 px: 1600 bytes of pixels.
+    let data = png(20, 20, &[0; 20 * 20 * 4]);
+    assert!(data.len() < 200);
+    assert_eq!(
+        send(&mut t, "a=t,f=100,i=1", &data),
+        ans("i=1;ENOSPC:Image larger than the image memory left")
+    );
+    assert_eq!(count(&t).0, 0);
+    // Without the file it fits.
+    t.advance(b"\x1b]1337;MultipartFile=inline=1\x07");
+    assert_eq!(send(&mut t, "a=t,f=100,i=1", &data), ans("i=1;OK"));
+    assert_eq!(count(&t).0, 1);
+}
+
 #[test]
 fn lowering_the_limit_evicts() {
     let mut t = new_term(80, 24);
@@ -2041,8 +2064,9 @@ fn deleting_frames() {
 
 #[test]
 fn frames_count_against_the_quota() {
+    // Three 2×1 frames, and the data of the next while it is composed.
     let config = TermConfig {
-        image_memory_limit: 3 * 8 + 1024 + 4,
+        image_memory_limit: 3 * 8 + 1024 + 8 + 4,
         ..TermConfig::default()
     };
     let mut t = new_term_with(20, 5, config);

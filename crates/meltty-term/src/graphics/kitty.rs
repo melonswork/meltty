@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use super::command::{self, Command};
-use super::decode::{self, Pixels};
+use super::decode::{self, Pixels, Room};
 use super::file::{self, MAX_NAME_LEN, ReadRequest};
 use super::placement::CellSize;
 use super::store::{Frame, Image, ImageData};
@@ -269,7 +269,12 @@ impl Graphics {
             return None;
         }
         let mut load = load;
-        let result = decode(&mut load, medium != b'd', self.max_data());
+        // The pixels are made room for before they are decoded, next to
+        // the data they are decoded from.
+        let (held, keep, max) = (load.held(), load.frame.map(|(key, _)| key), self.max_data());
+        let result = decode(&mut load, medium != b'd', max, &mut |n| {
+            self.make_room(n, held, keep)
+        });
         self.finish(&load, result, cmd, ctx)
     }
 
@@ -532,8 +537,14 @@ impl Graphics {
 }
 
 /// Turn the received bytes into pixels (taking them out of `load`).
-/// `max`: most bytes a decoded PNG may take.
-fn decode(load: &mut Loading, from_file: bool, max: usize) -> Result<Decoded, GraphicsError> {
+/// `max`: most bytes a decoded PNG may take. `room` is asked for the
+/// memory decoding takes before it is allocated.
+fn decode(
+    load: &mut Loading,
+    from_file: bool,
+    max: usize,
+    room: &mut Room<'_>,
+) -> Result<Decoded, GraphicsError> {
     let cmd = load.cmd;
     let received = std::mem::take(&mut load.data);
     let format = if cmd.format == 0 { RGBA } else { cmd.format };
@@ -549,17 +560,34 @@ fn decode(load: &mut Loading, from_file: bool, max: usize) -> Result<Decoded, Gr
         }
     };
     if format == PNG {
-        let data = if cmd.compression != 0 {
-            decode::inflate_unknown(&received, max)?
+        let (data, inflated) = if cmd.compression != 0 {
+            let data = decode::inflate_unknown(&received, max)?;
+            let held = data.capacity();
+            (data, held)
         } else {
-            received
+            (received, 0)
         };
-        let (width, height, rgba) = decode::png(&data, max)?;
+        let (width, height, rgba) =
+            decode::png(&data, max, &mut |n| room(n.saturating_add(inflated)))?;
         return Ok(Decoded {
             width,
             height,
             pixels: Pixels::Rgba(rgba),
         });
+    }
+    // Inflating makes a copy, and so does expanding RGB to RGBA.
+    let inflated = if cmd.compression != 0 {
+        load.expected
+    } else {
+        0
+    };
+    let expanded = if format == RGB {
+        decode::rgba_len(cmd.data_width, cmd.data_height).unwrap_or(usize::MAX)
+    } else {
+        0
+    };
+    if !room(inflated.saturating_add(expanded)) {
+        return Err(GraphicsError::no_room());
     }
     let mut data = if cmd.compression != 0 {
         decode::inflate(&received, load.expected)?

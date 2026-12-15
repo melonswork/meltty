@@ -8,9 +8,10 @@
 //! when the quota is exceeded, images without visible placements go
 //! first, least recently used first. Image data still being received
 //! (chunked kitty transmissions, iTerm2 multipart files, the sixel
-//! canvas) is charged too, and evicts images to make room as it grows,
-//! so the quota bounds the memory images take. Like kitty, the primary
-//! and alternate screens have separate images.
+//! canvas) is charged too, and evicts images to make room as it grows;
+//! decoders ask for room for the pixels before decoding them. So the
+//! quota bounds the memory images take, not only the images stored.
+//! Like kitty, the primary and alternate screens have separate images.
 //!
 //! Placements are anchored to absolute grid lines, so they scroll with
 //! the text into the scrollback and are dropped with it. The renderer
@@ -131,6 +132,11 @@ impl GraphicsError {
             code,
             msg: msg.into(),
         }
+    }
+
+    /// The memory quota cannot make room for an image's pixels.
+    pub fn no_room() -> GraphicsError {
+        GraphicsError::new("ENOSPC", "Image larger than the image memory left")
     }
 }
 
