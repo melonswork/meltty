@@ -311,6 +311,25 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_following_the_system_changes_the_terminals() {
+        let old = Config::default();
+        let mut new = old.clone();
+        new.set_system_appearance(meltty_config::Appearance::Light);
+        let light = meltty_config::builtin_theme(meltty_config::DEFAULT_LIGHT_THEME).unwrap();
+        assert_eq!(new.colors, light);
+        let changes = Changes::between(&old, &new);
+        assert!(changes.terminal);
+        assert!(!changes.fonts && !changes.layout);
+        // A single theme stays.
+        let mut single = old.clone();
+        single.theme = meltty_config::ThemeSetting::Single("meltty Dark".into());
+        single.theme_colors = meltty_config::ThemeColors::both(old.colors.clone());
+        let mut switched = single.clone();
+        switched.set_system_appearance(meltty_config::Appearance::Light);
+        assert_eq!(switched, single);
+    }
+
+    #[test]
     fn term_config_uses_the_theme() {
         let config = Config::default();
         let tc = term_config(&config);

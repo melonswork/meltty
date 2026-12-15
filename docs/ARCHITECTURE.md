@@ -185,6 +185,13 @@ main thread ── winit event loop (App)
   overrides. Missing file = defaults. Unknown keys warn, never fail.
 - Live reload: a file watcher re-reads the file; changes apply to running
   windows (colors, fonts, keybindings, opacity …).
+- Themes (`theme.rs`, the table in `theme/data.rs`): `theme` names one
+  theme or a light and a dark one. The loader derives the colours of both
+  (only the themes named are built) with `[colors]` applied to each and
+  keeps them in `Config::theme_colors`; `Config::colors` is the pair's
+  member for the current appearance, which the app sets
+  (`Config::set_system_appearance`) when it starts, reloads and when the
+  system's appearance changes.
 - Keybindings map key combos (`"cmd+shift+d"`, `"ctrl+shift+o"`) to actions
   or `{ send_text = "…" }`. Defaults are per platform (see ADR 0005);
   every default is rebindable or unbindable (`"none"`).
@@ -243,8 +250,10 @@ integration tests can drive the painter and panes directly):
   basics: clipboard access (`osc52.rs`, as `terminal.osc52` allows) and
   desktop notifications (`notifications.rs`); `shell.rs` what the OSC 133
   marks drive (copying the last output, notifying about long commands);
-  `bell.rs` the bell; `appearance.rs` the dark or light appearance that
-  programs ask for (`CSI ? 996 n`, mode 2031).
+  `bell.rs` the bell; `appearance.rs` the dark or light appearance: the
+  system's, which a theme with `mode = "system"` follows (the app keeps
+  it and re-applies the config when it changes), and the background's,
+  which programs ask for (`CSI ? 996 n`, mode 2031).
 - `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the
   search bar (query editing, incremental search and match counting with
   a time budget per frame), vi-style copy mode (motions on the grid) and

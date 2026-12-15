@@ -289,7 +289,11 @@ mod tests {
             let text = uncomment(&default_config_toml_for(platform));
             let loaded = parse_for(&text, platform).unwrap_or_else(|e| panic!("{platform}: {e}"));
             assert_eq!(loaded.diagnostics, [], "{platform}");
-            assert_eq!(loaded.config, Config::default_for(platform), "{platform}");
+            let mut want = Config::default_for(platform);
+            // The [colors] values are meltty Dark's; uncommented, they
+            // apply in the light appearance too.
+            want.theme_colors.light = want.theme_colors.dark.clone();
+            assert_eq!(loaded.config, want, "{platform}");
         }
     }
 

@@ -18,6 +18,7 @@
 //! palettes, not [`Colors`].
 
 mod data;
+mod setting;
 
 use std::collections::BTreeMap;
 
@@ -25,6 +26,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::color::Rgb;
 use crate::schema::{AnsiColors, Colors, ProgressColors, SearchColors, TabBarColors};
+
+pub(crate) use setting::KEYS as SETTING_KEYS;
+pub use setting::{ThemeColors, ThemeMode, ThemeSetting};
 
 /// Name of the default dark theme.
 pub const DEFAULT_DARK_THEME: &str = "meltty Dark";

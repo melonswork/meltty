@@ -60,7 +60,7 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `theme` | string | `"meltty Dark"` | Built-in colour theme, by name (see [Themes](#themes)). Entries in `[colors]` override single colours of it. |
+| `theme` | string, or `{ mode, light, dark }` | `{ mode = "system", light = "meltty Light", dark = "meltty Dark" }` | Colour theme: one theme by name (`theme = "Nord"`), or a light and a dark one that `mode` picks from: `"system"` follows the system's light or dark appearance, live; `"light"` and `"dark"` always use that one. Left out of the table, `mode` is `"system"` and the themes are meltty's. See [Themes](#themes). Entries in `[colors]` override single colours of whichever theme is in effect. |
 | `keybindings_inherit_defaults` | bool | `true` | `true`: `[keybindings]` adds to and overrides the platform's default keybindings. `false`: only the bindings in the file exist. Also accepted inside `[keybindings]`. |
 | `hotkey` | key combo | `""` | A global hotkey (keybinding syntax, e.g. `"ctrl+grave"`) that shows and hides meltty from any app: it brings meltty to the front (opening a window if none is open), or hides it when it already has the focus. It needs a modifier, or a function key alone. Empty: none. macOS: any app; Linux: X11 only (Wayland has no global hotkeys for apps; meltty logs that). |
 | `triggers` | array of tables | `[]` | Regular expressions run on the output, with an action; see [Triggers](#triggers). |
@@ -225,8 +225,9 @@ the progress of all windows the same way, combined into one bar
 
 ## `[colors]`
 
-All colours start from the selected `theme`; each entry here overrides
-that one colour. The defaults below are the `meltty Dark` theme.
+All colours start from the `theme` in effect; each entry here overrides
+that one colour, in the light and in the dark theme alike. The defaults
+below are the `meltty Dark` theme.
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -286,10 +287,25 @@ program reports with OSC 9;4.
 
 ### Themes
 
-`theme = "…"` selects a built-in theme by name. Names are matched
-without regard to case, and `-` or `_` can stand for a space, so
-`"catppuccin-mocha"` selects `Catppuccin Mocha`. The built-in themes, by
-family:
+`theme = "…"` selects a theme by name. Names are matched without regard
+to case, and `-` or `_` can stand for a space, so `"catppuccin-mocha"`
+selects `Catppuccin Mocha`.
+
+With a light and a dark theme, as in Zed, the colours can follow the
+system's appearance:
+
+```toml
+theme = { mode = "system", light = "Solarized Light", dark = "Solarized Dark" }
+```
+
+That is the default with meltty's own two themes. On macOS meltty
+switches every window as soon as the system's appearance changes; on
+Linux it uses the dark theme. `mode = "light"` or `"dark"` pins one of
+the two. Programs that ask for the terminal's colour scheme
+(`CSI ? 996 n`) or follow it (mode 2031) are told whether the background
+in effect is light or dark.
+
+The built-in themes, by family:
 
 | Family | Light | Dark |
 | --- | --- | --- |

@@ -9,6 +9,7 @@ use crate::schema::{
     AnsiColors, Colors, Config, CursorConfig, FontConfig, MacosConfig, MouseConfig, PanesConfig,
     ProgressColors, SearchColors, TabBarColors, TabsConfig, TerminalConfig, WindowConfig,
 };
+use crate::theme;
 
 /// Top-level key of the keybinding table, which the loader handles itself
 /// (it is `#[serde(skip)]` in [`Config`]).
@@ -63,6 +64,8 @@ pub(crate) fn schema_tables() -> Vec<(&'static str, Vec<&'static str>)> {
     top.push(KEYBINDINGS);
     vec![
         ("", top),
+        // `ThemeSetting` has a hand-written deserializer (name or table).
+        ("theme", theme::SETTING_KEYS.to_vec()),
         ("font", struct_fields::<FontConfig>().to_vec()),
         ("window", struct_fields::<WindowConfig>().to_vec()),
         // `Padding` has a hand-written deserializer (number or table).
@@ -174,7 +177,8 @@ mod tests {
     #[test]
     fn option_paths_are_leaves() {
         let paths = option_paths();
-        assert!(paths.contains(&"theme".to_owned()));
+        assert!(paths.contains(&"theme.mode".to_owned()));
+        assert!(!paths.contains(&"theme".to_owned()));
         assert!(paths.contains(&"font.size".to_owned()));
         assert!(paths.contains(&"window.padding.x".to_owned()));
         assert!(paths.contains(&"colors.normal.red".to_owned()));

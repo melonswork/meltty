@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use meltty_config::watch::ConfigWatcher;
-use meltty_config::{ConfigUpdate, LoadedConfig, Platform};
+use meltty_config::{Appearance, Config, ConfigUpdate, LoadedConfig, Platform};
 use meltty_font::FontIndex;
 use meltty_pty::ExitStatus;
 use meltty_render::{FrameStatus, RenderError, Renderer, RendererOptions, WindowSurface};
@@ -42,6 +42,7 @@ use crate::tabs::ChromeColors;
 use crate::tabs::progress;
 use crate::triggers;
 use crate::window::TermWindow;
+use crate::window::appearance;
 
 /// Environment variable naming a PNG file that receives every frame
 /// drawn (rendered again offscreen), for debugging and agents.
@@ -136,6 +137,9 @@ pub struct Shared {
     pub notifier: Notifier,
     /// Secure keyboard entry.
     pub secure_input: SecureInput,
+    /// The system's light or dark appearance, which a theme with `mode =
+    /// "system"` follows (dark until the system tells).
+    pub appearance: Appearance,
     proxy: EventLoopProxy<UserEvent>,
 }
 
@@ -230,6 +234,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             background,
             notifier: Notifier::new(notification_sink(event_loop.create_proxy())),
             secure_input: SecureInput::default(),
+            appearance: Appearance::Dark,
             proxy: event_loop.create_proxy(),
         },
         windows: HashMap::new(),
@@ -450,7 +455,31 @@ impl App {
             let notice = config::problems_notice(&loaded, path);
             self.show_config_notice(notice);
         }
-        let old = std::mem::replace(&mut self.shared.settings.config, loaded.config);
+        let mut config = loaded.config;
+        config.set_system_appearance(self.shared.appearance);
+        log::info!("configuration reloaded");
+        self.replace_config(config);
+    }
+
+    /// The system appearance is now `appearance`: switch the theme where
+    /// it follows the system.
+    fn set_system_appearance(&mut self, appearance: Appearance) {
+        if appearance == self.shared.appearance {
+            return;
+        }
+        log::info!("system appearance: {}", appearance.name());
+        self.shared.appearance = appearance;
+        let config = &self.shared.settings.config;
+        if config.theme.follows_system() {
+            let mut config = config.clone();
+            config.set_system_appearance(appearance);
+            self.replace_config(config);
+        }
+    }
+
+    /// Put `config` in effect in every window.
+    fn replace_config(&mut self, config: Config) {
+        let old = std::mem::replace(&mut self.shared.settings.config, config);
         if old.triggers != self.shared.settings.config.triggers {
             triggers::install(&self.shared.settings.config);
         }
@@ -461,7 +490,7 @@ impl App {
             platform::sync_menu_keys(&self.shared.settings.config.keybindings);
         }
         let changes = Changes::between(&old, &self.shared.settings.config);
-        log::info!("configuration reloaded: {changes:?}");
+        log::info!("configuration changes: {changes:?}");
         for window in self.windows.values_mut() {
             window.apply_config(&old, changes, &mut self.shared);
         }
@@ -489,6 +518,11 @@ impl App {
     /// window.
     fn run_script(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
         while let Some(step) = self.script.due(now) {
+            if let Step::Appearance(appearance) = step {
+                log::info!("{}: {step:?}", script::DEBUG_ACTIONS_ENV);
+                self.set_system_appearance(appearance);
+                continue;
+            }
             let id = self
                 .active_window
                 .filter(|id| self.windows.contains_key(id))
@@ -513,7 +547,7 @@ impl App {
                 Step::Drop(path) => {
                     window.handle_event(WindowEvent::DroppedFile(path), &mut self.shared)
                 }
-                Step::Sleep(_) => None,
+                Step::Sleep(_) | Step::Appearance(_) => None,
             };
             if let Some(request) = request {
                 self.request(event_loop, id, request);
@@ -644,6 +678,15 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(launch) = self.first_launch.take() else {
             return;
         };
+        // Before the first window, so that it opens in the right colours.
+        if let Some(theme) = event_loop.system_theme() {
+            self.shared.appearance = appearance::of_theme(theme);
+        }
+        let appearance = self.shared.appearance;
+        self.shared
+            .settings
+            .config
+            .set_system_appearance(appearance);
         if let Err(e) = self.open_window(event_loop, &launch) {
             self.error = Some(e);
             event_loop.exit();
@@ -703,6 +746,9 @@ impl ApplicationHandler<UserEvent> for App {
         if let WindowEvent::RedrawRequested = event {
             self.redraw(event_loop, id);
             return;
+        }
+        if let WindowEvent::ThemeChanged(theme) = event {
+            self.set_system_appearance(appearance::of_theme(theme));
         }
         if let WindowEvent::Focused(focused) = event {
             if focused {

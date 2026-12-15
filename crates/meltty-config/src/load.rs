@@ -26,7 +26,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use meltty_input::{KeyCombo, KeyComboError};
-use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use toml::de::{DeTable, DeValue};
 use toml::{Table, Value};
 
@@ -35,8 +36,8 @@ use crate::keybindings::Keybindings;
 use crate::keys;
 use crate::path::{expand_tilde, home_dir};
 use crate::platform::Platform;
-use crate::schema::Config;
-use crate::theme;
+use crate::schema::{Colors, Config};
+use crate::theme::{self, Appearance, ThemeColors, ThemeInfo, ThemeMode, ThemeSetting};
 use crate::util::{did_you_mean, did_you_mean_ignoring_case, toml_string};
 
 /// Config files larger than this are rejected (a real one is a few KiB).
@@ -564,9 +565,12 @@ impl Loader<'_> {
 
     fn load(&mut self, mut user: Table, platform: Platform) -> Config {
         let mut base = Config::default_for(platform);
-        if let Some(value) = user.remove("theme") {
-            self.theme(&mut base, value);
-        }
+        let themes = match user.remove("theme") {
+            Some(value) => self.theme(&mut base, value),
+            None => base.theme_colors.clone(),
+        };
+        // Applied over the colours of both themes below.
+        let colors = user.remove("colors");
         let mut inherit = true;
         if let Some(value) = user.remove(INHERIT_KEY) {
             inherit = self.bool_or(&[key(INHERIT_KEY)], value, inherit);
@@ -582,9 +586,51 @@ impl Loader<'_> {
         base.keybindings_inherit_defaults = inherit;
 
         let mut config = self.deserialize(base, user);
+        config.theme_colors = self.colors(themes, colors);
+        config.set_system_appearance(Appearance::Dark);
         config.keybindings = self.keybindings(bindings, inherit, platform);
         expand_paths(&mut config, home_dir().as_deref());
         config
+    }
+
+    /// `[colors]` (`user`) applied over the colours of both themes. Its
+    /// problems are reported once.
+    fn colors(&mut self, themes: ThemeColors, user: Option<Value>) -> ThemeColors {
+        /// The `[colors]` part of the schema.
+        #[derive(Serialize, Deserialize)]
+        struct Part {
+            colors: Colors,
+        }
+        let Some(user) = user else {
+            return themes;
+        };
+        let user = Table::from_iter([("colors".to_owned(), user)]);
+        let same = themes.light == themes.dark;
+        let dark = self
+            .deserialize(
+                Part {
+                    colors: themes.dark,
+                },
+                user.clone(),
+            )
+            .colors;
+        if same {
+            return ThemeColors::both(dark);
+        }
+        let mut quiet = Loader {
+            src: self.src,
+            doc: self.doc,
+            diagnostics: Vec::new(),
+        };
+        let light = quiet
+            .deserialize(
+                Part {
+                    colors: themes.light,
+                },
+                user,
+            )
+            .colors;
+        ThemeColors { light, dark }
     }
 
     fn bool_or(&mut self, path: &[Seg], value: Value, default: bool) -> bool {
@@ -603,43 +649,105 @@ impl Loader<'_> {
         }
     }
 
-    fn theme(&mut self, base: &mut Config, value: Value) {
+    /// `theme = …`: sets `base.theme` and returns the themes' colours.
+    fn theme(&mut self, base: &mut Config, value: Value) -> ThemeColors {
         let path = [key("theme")];
-        let Value::String(name) = value else {
-            self.invalid(
-                &path,
-                format_args!(
-                    "expected a theme name, found {}; using `{}`",
-                    value.type_str(),
-                    base.theme
-                ),
-            );
-            return;
-        };
-        match theme::lookup(&name) {
-            Some((info, colors)) => {
-                base.theme = info.name.to_owned();
-                base.colors = colors;
+        match value {
+            Value::String(name) => match self.theme_named(&path, &name, "the default themes") {
+                Some((info, colors)) => {
+                    base.theme = ThemeSetting::Single(info.name.to_owned());
+                    ThemeColors::both(colors)
+                }
+                None => base.theme_colors.clone(),
+            },
+            Value::Table(table) => {
+                let mut mode = ThemeMode::System;
+                let mut colors = ThemeColors::default();
+                let mut light = theme::DEFAULT_LIGHT_THEME.to_owned();
+                let mut dark = theme::DEFAULT_DARK_THEME.to_owned();
+                for (k, v) in table {
+                    let at = [key("theme"), key(&k)];
+                    let slot = match k.as_str() {
+                        "mode" => {
+                            match v.as_str().and_then(ThemeMode::from_name) {
+                                Some(m) => mode = m,
+                                None => self.invalid(
+                                    &at,
+                                    format_args!(
+                                        "expected \"system\", \"light\" or \"dark\", found {}; \
+                                         using \"system\"",
+                                        snippet(&v)
+                                    ),
+                                ),
+                            }
+                            continue;
+                        }
+                        "light" => (&mut light, &mut colors.light),
+                        "dark" => (&mut dark, &mut colors.dark),
+                        _ => {
+                            self.unknown_key(&at);
+                            continue;
+                        }
+                    };
+                    let fallback = format!("`{}`", slot.0);
+                    let Some(name) = v.as_str() else {
+                        self.invalid(
+                            &at,
+                            format_args!(
+                                "expected a theme name, found {}; using {fallback}",
+                                v.type_str()
+                            ),
+                        );
+                        continue;
+                    };
+                    if let Some((info, found)) = self.theme_named(&at, name, &fallback) {
+                        *slot.0 = info.name.to_owned();
+                        *slot.1 = found;
+                    }
+                }
+                base.theme = ThemeSetting::ByAppearance { mode, light, dark };
+                colors
             }
-            None => {
-                let names = theme::builtin_themes().iter().map(|t| t.name);
+            other => {
                 self.invalid(
                     &path,
                     format_args!(
-                        "unknown theme `{name}`{}; using `{}` (the built-in themes are listed \
-                         in docs/CONFIG.md)",
-                        did_you_mean_ignoring_case(&name, names),
-                        base.theme
+                        "expected a theme name or a table {{ mode, light, dark }}, found {}; \
+                         using the default themes",
+                        other.type_str()
                     ),
                 );
+                base.theme_colors.clone()
             }
         }
+    }
+
+    /// The theme `name` (at `path`), or an error that `fallback` is used.
+    fn theme_named(
+        &mut self,
+        path: &[Seg],
+        name: &str,
+        fallback: &str,
+    ) -> Option<(&'static ThemeInfo, Colors)> {
+        let found = theme::lookup(name);
+        if found.is_none() {
+            let names = theme::builtin_themes().iter().map(|t| t.name);
+            self.invalid(
+                path,
+                format_args!(
+                    "unknown theme `{name}`{}; using {fallback} (the built-in themes are \
+                     listed in docs/CONFIG.md)",
+                    did_you_mean_ignoring_case(name, names),
+                ),
+            );
+        }
+        found
     }
 
     /// Deserialize `user` merged over `base`. Each value serde rejects is
     /// reported, removed and the merge retried, so one bad value only
     /// costs its own default.
-    fn deserialize(&mut self, base: Config, mut user: Table) -> Config {
+    fn deserialize<T: Serialize + DeserializeOwned>(&mut self, base: T, mut user: Table) -> T {
         let defaults = match Value::try_from(&base) {
             Ok(Value::Table(t)) => t,
             // Invariant: the defaults serialize (tested in `schema`).
@@ -653,7 +761,7 @@ impl Loader<'_> {
                 let mut on_ignored =
                     |path: serde_ignored::Path<'_>| ignored.push(ignored_path(&path));
                 let de = serde_ignored::Deserializer::new(Value::Table(merged), &mut on_ignored);
-                serde_path_to_error::deserialize::<_, Config>(de)
+                serde_path_to_error::deserialize::<_, T>(de)
             };
             match result {
                 Ok(config) => {
@@ -1197,16 +1305,101 @@ mod tests {
     fn theme_selects_colours_and_colors_override_it() {
         let loaded = ok("theme = \"dracula\"\n[colors]\nbackground = \"#000\"\n");
         let dracula = theme::builtin_theme("Dracula").unwrap();
-        assert_eq!(loaded.config.theme, "Dracula");
+        assert_eq!(loaded.config.theme, ThemeSetting::Single("Dracula".into()));
         assert_eq!(loaded.config.colors.background, Rgb::new(0, 0, 0));
         assert_eq!(loaded.config.colors.normal, dracula.normal);
         assert_eq!(loaded.config.colors.foreground, dracula.foreground);
+        // One theme: the same colours in both appearances.
+        let mut config = loaded.config.clone();
+        config.set_system_appearance(Appearance::Light);
+        assert_eq!(config.colors, loaded.config.colors);
+    }
+
+    #[test]
+    fn a_light_and_a_dark_theme_follow_the_system() {
+        let loaded = ok("theme = { light = \"solarized-light\", dark = \"Nord\" }\n\
+                         [colors]\nbackground = \"#000\"\n");
+        assert!(loaded.diagnostics.is_empty(), "{:?}", messages(&loaded));
+        let mut config = loaded.config;
+        assert_eq!(
+            config.theme,
+            ThemeSetting::ByAppearance {
+                mode: ThemeMode::System,
+                light: "Solarized Light".into(),
+                dark: "Nord".into(),
+            }
+        );
+        let solarized = theme::builtin_theme("Solarized Light").unwrap();
+        let nord = theme::builtin_theme("Nord").unwrap();
+        // Dark until told otherwise.
+        assert_eq!(config.colors.foreground, nord.foreground);
+        config.set_system_appearance(Appearance::Light);
+        assert_eq!(config.colors.foreground, solarized.foreground);
+        assert_eq!(config.colors.normal, solarized.normal);
+        // [colors] applies to both.
+        assert_eq!(config.colors.background, Rgb::new(0, 0, 0));
+        config.set_system_appearance(Appearance::Dark);
+        assert_eq!(config.colors.background, Rgb::new(0, 0, 0));
+        assert_eq!(config.colors.normal, nord.normal);
+    }
+
+    #[test]
+    fn a_fixed_mode_ignores_the_system() {
+        let loaded = ok("theme = { mode = \"light\", dark = \"Nord\" }\n");
+        let mut config = loaded.config;
+        let light = theme::builtin_theme(theme::DEFAULT_LIGHT_THEME).unwrap();
+        assert_eq!(config.colors, light);
+        config.set_system_appearance(Appearance::Dark);
+        assert_eq!(config.colors, light);
+        let dark = ok("theme = { mode = \"dark\", light = \"Nord\" }\n").config;
+        assert_eq!(dark.colors, Config::default_for(Platform::Linux).colors);
+    }
+
+    #[test]
+    fn bad_theme_tables_fall_back_per_entry() {
+        let loaded = ok("theme = { mode = \"dusk\", light = \"nope\", dark = 7, tone = 1 }\n");
+        assert_eq!(loaded.config.theme, ThemeSetting::default());
+        assert_eq!(loaded.config.theme_colors, ThemeColors::default());
+        let m = messages(&loaded);
+        assert_eq!(m.len(), 4, "{m:?}");
+        assert!(m[0].contains("theme.mode: expected \"system\", \"light\" or \"dark\", found \"dusk\"; using \"system\""), "{}", m[0]);
+        assert!(
+            m[1].contains("theme.light: unknown theme `nope`; using `meltty Light`"),
+            "{}",
+            m[1]
+        );
+        assert!(
+            m[2].contains("theme.dark: expected a theme name, found integer; using `meltty Dark`"),
+            "{}",
+            m[2]
+        );
+        assert!(m[3].contains("unknown key `theme.tone`"), "{}", m[3]);
+        let good_dark = ok("theme = { light = \"nope\", dark = \"Nord\" }\n");
+        assert_eq!(
+            good_dark.config.theme_colors.dark,
+            theme::builtin_theme("Nord").unwrap()
+        );
+    }
+
+    #[test]
+    fn colour_problems_are_reported_once() {
+        let loaded = ok("theme = { light = \"Solarized Light\", dark = \"Nord\" }\n\
+                         [colors]\nbackground = \"blue\"\nshade = 1\n");
+        let m = messages(&loaded);
+        assert_eq!(m.len(), 2, "{m:?}");
+        let nord = theme::builtin_theme("Nord").unwrap();
+        let solarized = theme::builtin_theme("Solarized Light").unwrap();
+        assert_eq!(loaded.config.theme_colors.dark.background, nord.background);
+        assert_eq!(
+            loaded.config.theme_colors.light.background,
+            solarized.background
+        );
     }
 
     #[test]
     fn unknown_theme_uses_the_default_one() {
         let loaded = ok("theme = \"drakula\"\n");
-        assert_eq!(loaded.config.theme, theme::DEFAULT_DARK_THEME);
+        assert_eq!(loaded.config.theme, ThemeSetting::default());
         assert_eq!(
             loaded.config.colors,
             Config::default_for(Platform::Linux).colors
@@ -1215,7 +1408,7 @@ mod tests {
         assert!(
             m.starts_with(
                 "line 1, column 9: theme: unknown theme `drakula` (did you mean `Dracula`?); \
-                 using `meltty Dark`"
+                 using the default themes"
             ),
             "{m}"
         );

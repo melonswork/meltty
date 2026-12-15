@@ -21,14 +21,15 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::color::Rgb;
 use crate::keybindings::Keybindings;
 use crate::platform::Platform;
-use crate::theme;
+use crate::theme::{self, Appearance, ThemeColors, ThemeSetting};
 
 /// The whole configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
-    /// Display name of the built-in theme the `[colors]` section starts
-    /// from (see [`theme::builtin_themes`]).
-    pub theme: String,
+    /// The colour theme: one, or a light and a dark one (see
+    /// [`theme::builtin_themes`]). `[colors]` overrides single colours of
+    /// it.
+    pub theme: ThemeSetting,
     /// Whether `[keybindings]` extends the platform defaults (`true`) or
     /// replaces them entirely (`false`).
     pub keybindings_inherit_defaults: bool,
@@ -40,7 +41,8 @@ pub struct Config {
     pub tabs: TabsConfig,
     /// Split panes.
     pub panes: PanesConfig,
-    /// Colours.
+    /// The colours in effect: the theme's for the current appearance with
+    /// `[colors]` applied (see [`Config::set_system_appearance`]).
     pub colors: Colors,
     /// The text cursor.
     pub cursor: CursorConfig,
@@ -61,13 +63,18 @@ pub struct Config {
     /// user's `[keybindings]`. Filled in by the loader.
     #[serde(skip)]
     pub keybindings: Keybindings,
+    /// The colours for a light and for a dark appearance, `[colors]`
+    /// applied; [`Config::colors`] is one of them. Filled in by the
+    /// loader.
+    #[serde(skip)]
+    pub theme_colors: ThemeColors,
 }
 
 impl Config {
     /// The defaults for `platform`.
     pub fn default_for(platform: Platform) -> Config {
         Config {
-            theme: theme::DEFAULT_DARK_THEME.to_owned(),
+            theme: ThemeSetting::default(),
             keybindings_inherit_defaults: true,
             font: FontConfig::default_for(platform),
             window: WindowConfig::default_for(platform),
@@ -81,7 +88,16 @@ impl Config {
             hotkey: String::new(),
             triggers: Vec::new(),
             keybindings: Keybindings::defaults(platform),
+            theme_colors: ThemeColors::default(),
         }
+    }
+
+    /// Use the colours for the system appearance `system`: they change
+    /// when `theme` follows the system (`mode = "system"`). A loaded config
+    /// starts with the dark appearance's.
+    pub fn set_system_appearance(&mut self, system: Appearance) {
+        let appearance = self.theme.appearance(system);
+        self.colors = self.theme_colors.get(appearance).clone();
     }
 }
 
@@ -1299,7 +1315,9 @@ mod tests {
     #[test]
     fn defaults_match_the_spec() {
         let c = Config::default_for(Platform::Linux);
-        assert_eq!(c.theme, "meltty Dark");
+        assert_eq!(c.theme, ThemeSetting::default());
+        assert_eq!(c.theme_colors, ThemeColors::default());
+        assert_eq!(c.colors, c.theme_colors.dark);
         assert!(c.keybindings_inherit_defaults);
         assert!(c.font.ligatures);
         assert!(c.font.builtin_box_drawing);

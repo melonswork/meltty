@@ -34,7 +34,7 @@ pub use schema::{
     TabsConfig, TerminalConfig, UnfocusedCursor, WindowConfig,
 };
 pub use theme::{
-    Appearance, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, ThemeInfo, builtin_theme,
-    builtin_theme_info, builtin_themes,
+    Appearance, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, ThemeColors, ThemeInfo, ThemeMode,
+    ThemeSetting, builtin_theme, builtin_theme_info, builtin_themes,
 };
 pub use watch::{ConfigUpdate, ConfigWatcher, WatchError};
