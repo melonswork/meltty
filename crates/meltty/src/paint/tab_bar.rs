@@ -4,7 +4,9 @@
 //! filled with `active_background` (the terminal background by default,
 //! so it joins the panes), inactive tabs are separated by thin lines. A
 //! tab a program coloured (OSC 6) is filled with its colour, faded while
-//! it is not active.
+//! it is not active. A dot before the title of a background tab marks
+//! new output (in the title colour) or the bell (in the paused-progress
+//! colour).
 //! Titles are centred and ellipsized, drawn with the window's font on the
 //! cell grid like terminal text. A tab's progress (OSC 9;4) is a thin bar
 //! under its title; without a tab bar, a pane's progress is a thin bar
@@ -19,7 +21,7 @@ use crate::layout;
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::progress;
 use crate::tabs::title::{ellipsize, grapheme_cells};
-use crate::tabs::{ChromeColors, TabView};
+use crate::tabs::{ChromeColors, Mark, TabView};
 
 /// The tab bar of a frame.
 #[derive(Debug, Clone, Copy)]
@@ -146,6 +148,21 @@ fn paint_tab_bar(
         title_glyphs(painter, &scratch.title, foreground, &mut scratch.glyphs)?;
         for g in &scratch.glyphs {
             layer.glyph(x + g.x, y + g.y, g.glyph, g.color);
+        }
+        if let Some(mark) = tab.mark.filter(|_| !tab.active) {
+            // A dot in the padding before the title.
+            let size = (ch * 0.25).round().max(4.0);
+            let dot = Rect::new(
+                (x - 0.75 * cw - size / 2.0).round().max(rect.x + 1.0),
+                (rect.y + (rect.height - size) / 2.0).round(),
+                size,
+                size,
+            );
+            let color = match mark {
+                Mark::Activity => foreground,
+                Mark::Bell => colors.paused,
+            };
+            layer.overlay_quad(Quad::new(dot, rgb(color)).with_corner_radius(size / 2.0));
         }
         if let Some(progress) = tab.progress {
             // Under the title, as wide as the room for it.

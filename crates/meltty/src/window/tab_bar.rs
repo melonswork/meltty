@@ -7,7 +7,7 @@
 //! `paint/tab_bar.rs`.
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use meltty_config::Config;
 use meltty_term::{Progress, Rgb};
@@ -20,7 +20,7 @@ use crate::layout;
 use crate::pane::{Pane, PaneId};
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::title::tab_title;
-use crate::tabs::{TabView, title};
+use crate::tabs::{Mark, TabView, title};
 
 /// What the window keeps for its tab bar between frames.
 #[derive(Debug)]
@@ -33,6 +33,11 @@ pub(super) struct TabBarState {
     progress: Vec<Option<Progress>>,
     /// The colour of every tab, by index, as last drawn.
     colors: Vec<Option<Rgb>>,
+    /// The mark of every tab, by index, as last drawn.
+    marks: Vec<Option<Mark>>,
+    /// Output in background tabs before this is not activity: panes
+    /// redraw when they are resized.
+    pub(super) quiet_until: Option<Instant>,
     /// The left button went down on a tab (the active one now).
     drag: Option<TabDrag>,
     /// When indeterminate progress animations start.
@@ -71,6 +76,8 @@ impl Default for TabBarState {
             titles: Vec::new(),
             progress: Vec::new(),
             colors: Vec::new(),
+            marks: Vec::new(),
+            quiet_until: None,
             drag: None,
             epoch: Instant::now(),
             animating: false,
@@ -80,7 +87,7 @@ impl Default for TabBarState {
 }
 
 impl TabBarState {
-    /// Bring the titles and colours up to date with the panes.
+    /// Bring the titles, colours and marks up to date with the panes.
     pub(super) fn update_titles(
         &mut self,
         mux: &layout::Mux,
@@ -93,6 +100,15 @@ impl TabBarState {
                 .iter()
                 .map(|tab| panes.get(&tab.focused()).and_then(|p| p.chrome.tab_color)),
         );
+        self.marks.clear();
+        self.marks.resize(mux.len(), None);
+        for (id, pane) in panes {
+            if let (Some(mark), Some(index)) = (pane.chrome.mark(), mux.tab_of(*id))
+                && let Some(slot) = self.marks.get_mut(index)
+            {
+                *slot = (*slot).max(Some(mark));
+            }
+        }
         for (tab, slot) in mux.tabs().iter().zip(&mut self.titles) {
             slot.clear();
             let title = panes.get(&tab.focused()).map_or(
@@ -122,6 +138,7 @@ impl TabBarState {
                 active: index == active,
                 progress: self.progress.get(index).copied().flatten(),
                 color: self.colors.get(index).copied().flatten(),
+                mark: self.marks.get(index).copied().flatten(),
             })
             .collect()
     }
@@ -281,5 +298,55 @@ impl TermWindow {
             }
         }
         None
+    }
+}
+
+/// How long after panes are resized their output is not activity.
+const RESIZE_QUIET: Duration = Duration::from_secs(1);
+
+impl TermWindow {
+    /// New output in a pane that is not drawn: mark its tab, unless the
+    /// output is the pane redrawing after a resize.
+    pub(super) fn mark_activity(&mut self, id: PaneId) {
+        let now = Instant::now();
+        if self.tab_bar.quiet_until.is_some_and(|q| now < q)
+            || self.mux.tab_of(id) == Some(self.mux.active())
+        {
+            return;
+        }
+        if let Some(pane) = self.panes.get_mut(&id)
+            && !pane.chrome.activity
+        {
+            pane.chrome.activity = true;
+            self.window.request_redraw();
+        }
+    }
+
+    /// The bell rang in `id`: mark its tab when it is in the background.
+    pub(super) fn mark_bell(&mut self, id: PaneId) {
+        if self.mux.tab_of(id) == Some(self.mux.active()) {
+            return;
+        }
+        if let Some(pane) = self.panes.get_mut(&id)
+            && !pane.chrome.bell
+        {
+            pane.chrome.bell = true;
+            self.window.request_redraw();
+        }
+    }
+
+    /// Panes were resized: their redraws are not activity for a moment.
+    pub(super) fn quiet_after_resize(&mut self) {
+        self.tab_bar.quiet_until = Some(Instant::now() + RESIZE_QUIET);
+    }
+
+    /// The marks of the active tab's panes have been seen.
+    pub(super) fn clear_active_marks(&mut self) {
+        let tab = self.mux.active_tab();
+        for (id, pane) in &mut self.panes {
+            if tab.contains(*id) {
+                pane.chrome.clear_marks();
+            }
+        }
     }
 }

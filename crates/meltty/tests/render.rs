@@ -552,18 +552,21 @@ fn the_tab_bar_shows_titles_and_each_tabs_progress() {
             active: false,
             progress: progress(ProgressState::Normal, Some(40)),
             color: None,
+            mark: None,
         },
         TabView {
             title: "test",
             active: true,
             progress: progress(ProgressState::Error, None),
             color: None,
+            mark: None,
         },
         TabView {
             title: "fetch",
             active: false,
             progress: progress(ProgressState::Indeterminate, None),
             color: None,
+            mark: None,
         },
     ];
     let Some((image, layout, m, config)) = render_tab_bar(&tabs, 60) else {
@@ -624,6 +627,7 @@ fn a_coloured_tab_is_filled_with_its_colour() {
         active,
         progress: None,
         color,
+        mark: None,
     };
     let tabs = [
         tab("plain", false, None),
@@ -646,4 +650,59 @@ fn a_coloured_tab_is_filled_with_its_colour() {
     assert_eq!(corner(1), red, "the active tab in its colour");
     assert_eq!(corner(2), colors.tab(false, Some(green)).0, "faded");
     assert_ne!(corner(2), colors.background);
+}
+
+#[test]
+fn background_tabs_show_activity_and_bell_marks() {
+    use meltty_app::tabs::{ChromeColors, Mark, TabView};
+
+    let tab = |title, active, mark| TabView {
+        title,
+        active,
+        progress: None,
+        color: None,
+        mark,
+    };
+    let marked = [
+        tab("output", false, Some(Mark::Activity)),
+        tab("active", true, Some(Mark::Bell)),
+        tab("bell", false, Some(Mark::Bell)),
+    ];
+    let plain = [
+        tab("output", false, None),
+        tab("active", true, None),
+        tab("bell", false, None),
+    ];
+    let (Some((image, layout, m, config)), Some((before, _, _, _))) =
+        (render_tab_bar(&marked, 60), render_tab_bar(&plain, 60))
+    else {
+        return;
+    };
+    let colors = ChromeColors::new(&config);
+    // Pixels of tab `i` within reach of `color`.
+    let count = |image: &meltty_render::RgbaImage, i: usize, color: Rgb| {
+        let tab = layout.tab(i).expect("tab");
+        (0..layout.rect.height)
+            .flat_map(|y| (tab.x as u32..tab.right() as u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, g, b, _] = image.pixel(x, y).expect("pixel");
+                distance(Rgb::new(r, g, b), color) < 60
+            })
+            .count()
+    };
+    let dot = ((m.cell_height as f32 * 0.25).round().max(4.0) as usize).pow(2);
+    assert!(count(&image, 2, colors.paused) >= dot / 2, "bell dot");
+    assert_eq!(
+        count(&image, 0, colors.paused),
+        0,
+        "activity is not the bell"
+    );
+    assert_eq!(
+        count(&image, 1, colors.paused),
+        0,
+        "no marks on the active tab"
+    );
+    let activity =
+        count(&image, 0, colors.foreground).saturating_sub(count(&before, 0, colors.foreground));
+    assert!(activity >= dot / 2, "activity dot: {activity}");
 }

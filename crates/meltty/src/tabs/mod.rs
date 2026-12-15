@@ -1,5 +1,6 @@
 //! Tabs as the user sees them: titles, the tab bar's geometry and hit
-//! testing, and progress bars (OSC 9;4).
+//! testing, progress bars (OSC 9;4), tab colours (OSC 6) and the
+//! activity and bell marks of background tabs.
 //!
 //! Everything here is pure and tested below each module: the window
 //! keeps [`PaneChrome`] up to date from terminal events and handles the
@@ -38,9 +39,40 @@ pub struct PaneChrome {
     pub progress_job: Option<u32>,
     /// The tab colour its program set (OSC 6, OSC 1337 `SetColors=tab`).
     pub tab_color: Option<Rgb>,
+    /// It printed something while its tab was in the background.
+    pub activity: bool,
+    /// The bell rang while its tab was in the background.
+    pub bell: bool,
+}
+
+/// A mark on a background tab: something happened there since it was
+/// last active. The bell is the stronger one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Mark {
+    /// New output.
+    Activity,
+    /// The bell rang.
+    Bell,
 }
 
 impl PaneChrome {
+    /// The mark this pane puts on its tab.
+    pub fn mark(&self) -> Option<Mark> {
+        if self.bell {
+            Some(Mark::Bell)
+        } else if self.activity {
+            Some(Mark::Activity)
+        } else {
+            None
+        }
+    }
+
+    /// Its tab is active: the marks have been seen.
+    pub fn clear_marks(&mut self) {
+        self.activity = false;
+        self.bell = false;
+    }
+
     /// Whether the job that reported the progress is no longer in the
     /// foreground (`foreground` is the foreground job now, `None` for the
     /// shell): it exited or was stopped without removing its progress.
@@ -66,7 +98,7 @@ pub struct ChromeColors {
     pub normal: Rgb,
     /// Error progress.
     pub error: Rgb,
-    /// Paused progress.
+    /// Paused progress, and the bell mark.
     pub paused: Rgb,
 }
 
@@ -145,6 +177,8 @@ pub struct TabView<'a> {
     pub progress: Option<Progress>,
     /// The tab colour of its focused pane.
     pub color: Option<Rgb>,
+    /// Activity or bell in its panes since it was last active.
+    pub mark: Option<Mark>,
 }
 
 #[cfg(test)]
@@ -179,6 +213,22 @@ mod tests {
             ..PaneChrome::default()
         };
         assert!(!none.progress_owner_gone(None), "nothing to clear");
+    }
+
+    #[test]
+    fn the_bell_mark_wins_over_activity() {
+        let mut chrome = PaneChrome::default();
+        assert_eq!(chrome.mark(), None);
+        chrome.activity = true;
+        assert_eq!(chrome.mark(), Some(Mark::Activity));
+        chrome.bell = true;
+        assert_eq!(chrome.mark(), Some(Mark::Bell));
+        assert!(
+            Mark::Bell > Mark::Activity,
+            "a tab shows its strongest mark"
+        );
+        chrome.clear_marks();
+        assert_eq!(chrome.mark(), None);
     }
 
     #[test]

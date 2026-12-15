@@ -223,6 +223,7 @@ fn run_layout(
             active: index == mux.active(),
             progress: *progress,
             color: *color,
+            mark: None,
         })
         .collect();
     // Without a tab bar, progress goes on the panes.

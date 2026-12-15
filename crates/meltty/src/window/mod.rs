@@ -19,7 +19,7 @@ use meltty_pty::ExitStatus;
 use meltty_render::{
     FrameStatus, Rect, RenderError, Renderer, RendererOptions, SurfaceOptions, WindowSurface,
 };
-use meltty_term::{Scroll, TermEvent, TermModes, TermSize};
+use meltty_term::{Attention, Scroll, TermEvent, TermModes, TermSize};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{Ime, Modifiers, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -366,6 +366,7 @@ impl TermWindow {
     /// Resize every pane's terminal and PTY to the current layout.
     fn resize_panes(&mut self, shared: &mut Shared) {
         self.layout_dirty = false;
+        self.quiet_after_resize();
         let config = &shared.settings.config;
         let params = self.layout_params(config);
         let m = *self.fonts.metrics();
@@ -400,9 +401,12 @@ impl TermWindow {
         self.check_progress_owner(pane);
         if self.visible(pane) {
             self.window.request_redraw();
-        } else if let Some(pane) = self.panes.get(&pane) {
-            // Not drawn: take the wake-up so the next one is sent.
-            pane.io().take_wake();
+        } else {
+            self.mark_activity(pane);
+            if let Some(pane) = self.panes.get(&pane) {
+                // Not drawn: take the wake-up so the next one is sent.
+                pane.io().take_wake();
+            }
         }
     }
 
@@ -426,7 +430,8 @@ impl TermWindow {
                         self.update_title();
                     }
                 }
-                TermEvent::Bell => self.bell(&shared.settings.config),
+                TermEvent::Bell => self.bell(id, &shared.settings.config),
+                TermEvent::RequestAttention(attention) => self.request_attention(attention),
                 TermEvent::CursorStyleChanged(_) => {
                     self.blink.reset(Instant::now());
                     self.window.request_redraw();
@@ -503,12 +508,33 @@ impl TermWindow {
         }
     }
 
-    fn bell(&self, config: &Config) {
+    /// The bell rang in `pane`: unless `terminal.bell` is `none`, mark its
+    /// tab when it is in the background and ask for the user's attention
+    /// when the window is not focused.
+    fn bell(&mut self, pane: PaneId, config: &Config) {
         // TODO(app): stage 2 flashes the pane (visual bell) or plays a
         // sound.
-        if config.terminal.bell != Bell::None && !self.focused {
+        if config.terminal.bell == Bell::None {
+            return;
+        }
+        self.mark_bell(pane);
+        if !self.focused {
             self.window
                 .request_user_attention(Some(UserAttentionType::Informational));
+        }
+    }
+
+    /// A program asked for the user's attention (OSC 1337
+    /// `RequestAttention`): bounce the Dock icon or flash the taskbar
+    /// entry once or until the window is activated, or stop.
+    fn request_attention(&self, attention: Attention) {
+        let request = match attention {
+            Attention::Once | Attention::Fireworks => Some(UserAttentionType::Informational),
+            Attention::Continuous => Some(UserAttentionType::Critical),
+            Attention::Cancel => None,
+        };
+        if request.is_none() || !self.focused {
+            self.window.request_user_attention(request);
         }
     }
 
@@ -832,6 +858,7 @@ impl TermWindow {
         };
         let params = self.layout_params(config);
         let bar = self.tab_bar_layout(config);
+        self.clear_active_marks();
         if bar.is_some() {
             self.tab_bar.update_titles(&self.mux, &self.panes);
             let progress: Vec<_> = (0..self.mux.len())
