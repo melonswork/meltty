@@ -115,8 +115,14 @@ fn foreground_job_is_hung_up_even_if_the_shell_survives() {
     // Long before the outer shell is killed (which would hang up the
     // foreground group too).
     assert!(start.elapsed() < Duration::from_secs(1));
-    // The outer shell survived SIGHUP and was killed after the grace.
-    assert_eq!(s.wait_exit(), signaled(libc::SIGKILL));
+    // The outer shell survived SIGHUP: it was killed after the grace, or
+    // it gave up by itself when it could not take the hung-up terminal
+    // back from the job (dash exits with status 2).
+    let status = s.wait_exit();
+    assert!(
+        status == signaled(libc::SIGKILL) || matches!(status, ExitStatus::Exited(_)),
+        "{status}"
+    );
 }
 
 #[test]
