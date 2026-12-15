@@ -37,7 +37,7 @@ use crate::color::{Color, Palette};
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
 use crate::event::TermEvent;
-use crate::graphics::Graphics;
+use crate::graphics::{Graphics, Screen};
 use crate::grid::{Grid, GridCursor, Scroll};
 use crate::modes::{ColorScheme, TermModes};
 use crate::tabs::TabStops;
@@ -398,25 +398,36 @@ impl Terminal {
     fn resize_grids(&mut self) {
         let (cols, rows) = (self.cols(), self.rows());
         let mut live = self.cursor.grid_cursor();
+        // Image placements move with their text when it reflows.
+        let mut anchors = self.graphics.anchors(Screen::Primary);
         if self.alt_active {
             // The primary screen's cursor is the one 1049 saved, if any.
             let mut primary = self
                 .saved_primary
                 .as_ref()
                 .map_or(live, |s| s.cursor.grid_cursor());
-            self.primary.resize(cols, rows, true, &mut primary);
+            self.primary
+                .resize_with_anchors(cols, rows, true, &mut primary, &mut anchors);
             if let Some(saved) = &mut self.saved_primary {
                 saved.cursor.set_grid_cursor(primary);
             }
             self.alternate.resize(cols, rows, false, &mut live);
             clamp_saved(&mut self.saved_alt, cols, rows);
         } else {
-            self.primary.resize(cols, rows, true, &mut live);
+            self.primary
+                .resize_with_anchors(cols, rows, true, &mut live, &mut anchors);
             let mut alt = GridCursor::default();
             self.alternate.resize(cols, rows, false, &mut alt);
             clamp_saved(&mut self.saved_primary, cols, rows);
             clamp_saved(&mut self.saved_alt, cols, rows);
         }
+        self.graphics.set_anchors(Screen::Primary, &anchors);
+        self.prune_images();
+        // The alternate screen has no scrollback: images on rows dropped
+        // from its top are gone.
+        let first = self.alternate.first_line() as i64;
+        let cell = self.cell_size();
+        self.graphics.prune(Screen::Alternate, first, cell);
         self.cursor.set_grid_cursor(live);
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;

@@ -233,6 +233,35 @@ impl Graphics {
         self.remove_orphans(screen);
     }
 
+    /// The lines the screen's placements are anchored to, for
+    /// [`set_anchors`](Graphics::set_anchors) after a reflow moved them.
+    /// Empty (no allocation) without placements.
+    pub fn anchors(&self, screen: Screen) -> Vec<u64> {
+        self.set(screen)
+            .images
+            .iter()
+            .flat_map(|img| img.placements.iter())
+            .filter(|p| !p.is_virtual)
+            .map(|p| u64::try_from(p.line).unwrap_or(u64::MAX))
+            .collect()
+    }
+
+    /// Move the screen's placements to `lines`, in the order of
+    /// [`anchors`](Graphics::anchors).
+    pub fn set_anchors(&mut self, screen: Screen, lines: &[u64]) {
+        let placements = self
+            .set_mut(screen)
+            .images
+            .iter_mut()
+            .flat_map(|img| img.placements.iter_mut())
+            .filter(|p| !p.is_virtual);
+        for (p, &line) in placements.zip(lines) {
+            if let Ok(line) = i64::try_from(line) {
+                p.line = line;
+            }
+        }
+    }
+
     /// Drop placements whose lines all left the scrollback (`first_line`
     /// is the oldest line still stored).
     pub fn prune(&mut self, screen: Screen, first_line: i64, cell: CellSize) {

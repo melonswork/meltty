@@ -785,6 +785,66 @@ fn scrollback_clear_drops_placements() {
 }
 
 #[test]
+fn reflow_moves_images_with_their_line() {
+    let mut t = new_term(10, 6);
+    // A line wrapped over two rows, then an image on the third row.
+    t.advance(b"0123456789ABCDE\r\n");
+    put_rgb(&mut t, "i=1,q=2,C=1", 10, 20);
+    t.advance(b"\r\nafter");
+    assert_eq!(draws(&mut t)[0].dst.y, 2.0 * f32::from(CELL_H));
+    // Narrower: the line takes three rows, the image follows.
+    t.resize(common::size(5, 6));
+    assert_eq!(draws(&mut t)[0].dst.y, 3.0 * f32::from(CELL_H));
+    // Wider: the line fits one row.
+    t.resize(common::size(20, 6));
+    assert_eq!(draws(&mut t)[0].dst.y, f32::from(CELL_H));
+    t.resize(common::size(10, 6));
+    assert_eq!(draws(&mut t)[0].dst.y, 2.0 * f32::from(CELL_H));
+}
+
+#[test]
+fn reflow_keeps_images_in_the_scrollback_on_their_line() {
+    let mut t = new_term(10, 3);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    t.advance(b"\r\n0123456789ABCDE\r\nx\r\ny\r\nz");
+    // In the scrollback, right above the wrapped line.
+    t.scroll_display(Scroll::Top);
+    assert_eq!(draws(&mut t)[0].dst.y, 0.0);
+    t.resize(common::size(5, 3));
+    t.scroll_display(Scroll::Top);
+    let d = draws(&mut t);
+    assert_eq!(d[0].dst.y, 0.0);
+    let grid = t.grid();
+    let top = grid.viewport_top_line();
+    assert_eq!(grid.line(top + 1).unwrap().text().trim_end(), "01234");
+}
+
+#[test]
+fn images_below_the_cursor_survive_a_reflow() {
+    let mut t = new_term(10, 6);
+    // Placed four rows below the cursor, on blank rows.
+    t.advance(b"\x1b[5;1H");
+    put_rgb(&mut t, "i=1,q=2,C=1", 10, 20);
+    t.advance(b"\x1b[1;1H0123456789AB");
+    t.resize(common::size(5, 6));
+    assert_eq!(count(&t), (1, 1));
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 1);
+    assert!(d[0].dst.y >= 3.0 * f32::from(CELL_H), "{:?}", d[0].dst);
+}
+
+#[test]
+fn shrinking_the_alternate_screen_drops_images_scrolled_off() {
+    let mut t = new_term(10, 6);
+    t.advance(b"\x1b[?1049h");
+    put_rgb(&mut t, "i=1,q=2,C=1", 10, 20);
+    t.advance(b"\x1b[6;1H");
+    t.resize(common::size(10, 3));
+    assert!(draws(&mut t).is_empty());
+    assert_eq!(count(&t), (1, 0));
+}
+
+#[test]
 fn alternate_screen_scrolls_images_off() {
     let mut t = new_term(10, 5);
     t.advance(b"\x1b[?1049h");
