@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use meltty_config::schema::{Decorations, StartupMode, TabBarPosition};
+use meltty_config::schema::{
+    Decorations, MAX_FONT_SIZE, MIN_FONT_SIZE, StartupMode, TabBarPosition,
+};
 use meltty_config::{Action, Config};
 use meltty_input::{KeyEvent, KeyState, encode_key, encode_paste, encode_text};
 use meltty_mux::{LayoutParams, Tab};
@@ -76,10 +78,8 @@ const DEFAULT_TITLE: &str = "meltty";
 const BLINK_IDLE_STOP: Duration = Duration::from_secs(15);
 /// The foreground program is looked up for the title at most this often.
 const TITLE_INTERVAL: Duration = Duration::from_millis(250);
-/// Font zoom step and limits, in points.
+/// Font zoom step, in points.
 const FONT_STEP: f32 = 1.0;
-const FONT_MIN: f32 = 4.0;
-const FONT_MAX: f32 = 200.0;
 
 /// Cursor blink state.
 #[derive(Debug)]
@@ -889,7 +889,7 @@ impl TermWindow {
     /// Change the font size of this window (font zoom), keeping the window
     /// size: the panes get more or fewer cells.
     pub fn set_font_size(&mut self, points: f32) {
-        let points = points.clamp(FONT_MIN, FONT_MAX);
+        let points = font_size(points);
         if self.fonts.set_size(points) {
             self.zoomed = Some(Instant::now());
             self.relayout();
@@ -1126,6 +1126,12 @@ impl TermWindow {
     }
 }
 
+/// A font size within the sizes the configuration accepts, so zooming
+/// never moves away from a configured size and resetting returns to it.
+fn font_size(points: f32) -> f32 {
+    points.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+}
+
 /// The inner size for `window.columns × window.lines` cells plus padding,
 /// a transparent title bar and a tab bar shown for one tab.
 fn initial_size(config: &Config, fonts: &Fonts, titlebar: f32) -> PhysicalSize<u32> {
@@ -1168,6 +1174,18 @@ mod tests {
         let later = t0 + 10 * TITLE_INTERVAL;
         check.request(later);
         assert_eq!(check.due, Some(later));
+    }
+
+    #[test]
+    fn font_zoom_keeps_every_configurable_size() {
+        // The largest size the config accepts stays; zooming past it
+        // stops there instead of jumping to a smaller size.
+        assert_eq!(font_size(MAX_FONT_SIZE), MAX_FONT_SIZE);
+        assert_eq!(font_size(MAX_FONT_SIZE + FONT_STEP), MAX_FONT_SIZE);
+        assert_eq!(font_size(MIN_FONT_SIZE - FONT_STEP), MIN_FONT_SIZE);
+        let loaded = meltty_config::parse("[font]\nsize = 256\n").expect("valid config");
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+        assert_eq!(font_size(loaded.config.font.size), 256.0);
     }
 
     #[test]
