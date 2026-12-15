@@ -1,5 +1,6 @@
 //! Boxes drawn over a pane: the search bar, lists to choose from (the
-//! paste history), and copy mode's cursor and mode label.
+//! paste history, the password manager), and copy mode's cursor and mode
+//! label.
 //!
 //! The window describes what to show in the pane's
 //! [`PaneRender::overlay`](super::PaneRender::overlay); the painter draws
@@ -37,6 +38,8 @@ pub struct ListView {
     pub selected: usize,
     /// Shown instead of items when there are none.
     pub empty: String,
+    /// Below the items (keys to press, a message), if not empty.
+    pub footer: String,
 }
 
 /// The search bar as drawn.
@@ -224,14 +227,16 @@ fn paint_list(
     let fit_cols = ((tile.width - 4.0 * pad) / cw).floor().max(0.0) as usize;
     let fit_rows = ((tile.height - 4.0 * pad) / ch).floor().max(0.0) as usize;
     let cols = fit_cols.min(LIST_COLS);
-    // The title, a gap, then the items (or the empty text).
-    let rows = fit_rows.saturating_sub(2).min(LIST_ROWS);
+    // The title, a gap, then the items (or the empty text), then a gap
+    // and the footer.
+    let footer = if view.footer.is_empty() { 0 } else { 2 };
+    let rows = fit_rows.saturating_sub(2 + footer).min(LIST_ROWS);
     if cols < 8 || rows == 0 {
         return Ok(());
     }
     let shown = view.items.len().clamp(1, rows);
     let width = cols as f32 * cw + 2.0 * pad;
-    let height = (shown + 2) as f32 * ch + 2.0 * pad;
+    let height = (shown + 2 + footer) as f32 * ch + 2.0 * pad;
     let x = (tile.x + (tile.width - width) / 2.0).round();
     let y = (tile.y + (tile.height - height) / 2.0).round();
     let thickness = m.box_thickness.max(1) as f32;
@@ -255,6 +260,9 @@ fn paint_list(
         Ok(())
     };
     row_text(layer, 0, &view.title, palette.dim)?;
+    if footer > 0 {
+        row_text(layer, shown + 3, &view.footer, palette.dim)?;
+    }
     if view.items.is_empty() {
         return row_text(layer, 2, &view.empty, palette.dim);
     }

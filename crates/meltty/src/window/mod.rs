@@ -66,6 +66,7 @@ mod notifications;
 mod osc52;
 mod overlays;
 mod panes;
+mod passwords;
 mod pointer;
 mod progress;
 mod reconfigure;
@@ -1085,7 +1086,10 @@ impl TermWindow {
     /// the program asked for it).
     pub fn paste(&mut self, shared: &mut Shared, selection: Selection) {
         if let Some(text) = shared.clipboard.text(selection) {
-            shared.clipboard.record_paste(&text);
+            // What is pasted into the password manager can be a password.
+            if !self.passwords_has_keyboard() {
+                shared.clipboard.record_paste(&text);
+            }
             self.paste_text(&text, shared);
         }
     }

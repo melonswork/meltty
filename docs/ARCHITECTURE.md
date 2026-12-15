@@ -301,7 +301,14 @@ integration tests can drive the painter and panes directly):
 - `hotkey.rs`: the global `hotkey` (the `global-hotkey` crate: Carbon on
   macOS, a key grab on the X11 root window; nothing on Wayland).
   `secure_input.rs`: secure keyboard entry, switched off whenever meltty
-  loses the focus.
+  loses the focus, held on while the password manager is open.
+- `passwords/`: the password manager. `PasswordStore` is the store
+  (`keychain.rs` on macOS with `security-framework`, `secret_service.rs`
+  on Linux with the `secret-service` crate, `MemoryStore` for tests and
+  `MELTTY_TEST_PASSWORD_STORE`); `picker.rs` the overlay's pure state
+  (filter, add/edit form, delete question). Passwords are `Zeroizing`
+  strings and never logged; `window/passwords.rs` types one into its
+  pane as text, past the paste history.
 - `triggers.rs`: `[[triggers]]`, run by each pane's reader thread on
   the lines a parsed slice completed (text copied under the terminal
   lock, matched after it); highlights are read by the painter every

@@ -538,6 +538,7 @@ bar).
 | `ctrl+shift+h` | `paste_history` | |
 | `ctrl+shift+d` | `toggle_timestamps` | |
 | `ctrl+alt+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom` |
+| `ctrl+alt+f` | `password_manager` | iTerm2's cmd+alt+f |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
 | `alt+2` | `{ goto_tab = 2 }` | |
 | `alt+3` | `{ goto_tab = 3 }` | |
@@ -619,6 +620,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+shift+h` | `paste_history` | |
 | `cmd+shift+e` | `toggle_timestamps` | iTerm2's Show Timestamps |
 | `cmd+z` | `undo_close` | iTerm2's Undo Close |
+| `cmd+alt+f` | `password_manager` | iTerm2's Password Manager |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
@@ -664,6 +666,7 @@ unbound like the rest. Without inherited defaults
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
 | `paste_history` | Choose a recently copied or pasted text to paste |
+| `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
@@ -754,6 +757,45 @@ newest first, in the middle of the focused pane: `up` and `down` (or
 `ctrl+p`, `ctrl+n`), `page_up`, `page_down`, `home` and `end` choose,
 `enter` pastes (bracketed when the program asked for it) and `escape`
 closes. Other key combos close the list and work as usual.
+
+### Password manager
+
+`password_manager` lists the accounts meltty keeps in the system's secret
+store, in the middle of the focused pane, like iTerm2's Password Manager:
+
+| | |
+| --- | --- |
+| macOS | Keychain generic passwords with the service `meltty` (Keychain Access shows them as "meltty"). The first time a build of meltty reads one, macOS may ask whether it may. |
+| Linux | The Secret Service (GNOME Keyring, KWallet, KeePassXC): items with the attributes `application=meltty` and `account=NAME`. A locked collection shows the service's unlock prompt. |
+
+| Key | Does |
+| --- | --- |
+| typing, pasting, an input method | filter the accounts (the name contains the text, any case) |
+| `up` `down` (`ctrl+p` `ctrl+n`), `page_up` `page_down`, `home` `end` | choose |
+| `enter` | type the password into the pane |
+| `shift+enter` | type the password, then Enter |
+| `ctrl+a` | add an account (named by the filter, if any): its name, then the password, drawn as bullets; `tab` switches fields, `enter` saves, `escape` goes back |
+| `ctrl+e` | edit the chosen account: rename it, or type a new password (left empty, the password stays) |
+| `ctrl+d`, `delete` | delete the chosen account, after a yes (`y` or `enter`; `n` or `escape` keeps it) |
+| `backspace`, `ctrl+u` | delete a character, the whole filter or field |
+| `escape` | close |
+
+The password is typed into that pane only (also while broadcasting
+input), as typed text in the program's keyboard mode, never pasted: it
+does not go into the paste history, is never logged, and meltty wipes
+its copies once sent (in the overlay's form too). Passwords must be
+text without control characters (a newline would press Enter halfway),
+at most 1024 bytes; account names at most 256 bytes. Pasting into the
+list or the form is not recorded in the paste history either. While the
+list is open, secure keyboard entry is on (macOS), whatever
+`toggle_secure_input` says. Other key combos work as usual; text they
+would send to the program is dropped.
+
+For tests and scripted runs only, the environment variable
+`MELTTY_TEST_PASSWORD_STORE=memory` (or `memory:ACCOUNT,ACCOUNT`, each
+with the password `secret-ACCOUNT`) keeps the accounts in memory instead
+of the system store; scripted runs (`MELTTY_DEBUG_ACTIONS`) without it
+have no store at all.
 
 ## Platform differences
 

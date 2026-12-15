@@ -35,6 +35,7 @@ use crate::hotkey::Hotkey;
 use crate::io::Notify;
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
+use crate::passwords::{self, PasswordStore};
 use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
@@ -137,10 +138,20 @@ pub struct Shared {
     pub notifier: Notifier,
     /// Secure keyboard entry.
     pub secure_input: SecureInput,
+    /// The password manager's store, opened when first used.
+    passwords: Option<Box<dyn PasswordStore>>,
     proxy: EventLoopProxy<UserEvent>,
 }
 
 impl Shared {
+    /// The password manager's store (see [`passwords::open_store`]).
+    pub fn password_store(&mut self) -> &mut dyn PasswordStore {
+        let background = self.background;
+        &mut **self
+            .passwords
+            .get_or_insert_with(|| passwords::open_store(background))
+    }
+
     /// A [`Notify`] sending `pane`'s events to the event loop.
     pub fn notify(&self, pane: PaneId) -> Arc<dyn Notify> {
         Arc::new(ProxyNotify {
@@ -241,6 +252,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             background,
             notifier: Notifier::new(notification_sink(event_loop.create_proxy())),
             secure_input: SecureInput::default(),
+            passwords: None,
             proxy: event_loop.create_proxy(),
         },
         windows: HashMap::new(),
@@ -850,6 +862,8 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.update_dock();
+        let held = self.windows.values().any(TermWindow::wants_secure_input);
+        self.shared.secure_input.set_held(held);
         let now = Instant::now();
         let session = self.session_timer(now);
         let next = self

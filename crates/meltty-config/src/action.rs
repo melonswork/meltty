@@ -121,6 +121,7 @@ actions! {
     ToggleSecureInput = "toggle_secure_input": "Turn secure keyboard entry on or off (macOS)",
     ToggleTimestamps = "toggle_timestamps": "Show or hide when each line was written, at the right of the panes",
     UndoClose = "undo_close": "Bring back the pane or tab closed last, within window.undo_close_seconds",
+    PasswordManager = "password_manager": "Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it",
     ReloadConfig = "reload_config": "Re-read the config file now",
     OpenConfigFile = "open_config_file": "Open the config file in the default editor (created if missing)",
 }

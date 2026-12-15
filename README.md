@@ -44,7 +44,8 @@ reports an error. Made with `meltty --snapshot` by
   secure keyboard entry, timestamps (when each line was written), a
   global hotkey, fullscreen, transparency and blur, file drops, confirm
   before closing a running program, undo close, session restoration
-  (windows, tabs, splits and directories).
+  (windows, tabs, splits and directories), a password manager on the
+  Keychain or the Secret Service.
 - **Keys**: every shortcut can be rebound or removed, the application
   menu's too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.
@@ -192,6 +193,7 @@ removed in `[keybindings]`.
 | Find, next, previous | `cmd+f`, `cmd+g`, `cmd+shift+g` | `ctrl+shift+f`, then Enter / Shift+Enter |
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |
+| Password manager | `cmd+alt+f` | `ctrl+alt+f` |
 | Show when each line was written | `cmd+shift+e` | `ctrl+shift+d` |
 | Previous / next prompt | `cmd+shift+up` / `cmd+shift+down` | `alt+shift+up` / `alt+shift+down` |
 | Select and copy the last output | `cmd+shift+a` | `alt+shift+a` |
@@ -293,9 +295,9 @@ several busy panes shows the most urgent state.
   raise the window.
 - Window blur is macOS only, and only macOS shows progress outside the
   window (on the Dock icon).
-- No profiles, tmux control mode integration, password manager, badges
-  or status bar. Session restoration brings back the layout and
-  directories with new shells, not the programs or their output.
+- No profiles, tmux control mode integration, badges or status bar.
+  Session restoration brings back the layout and directories with new
+  shells, not the programs or their output.
 - Text sizing does not draw parts of a character (the protocol's `x`,
   `y`, `c` and `r` keys).
 - Keys inside copy mode, the search bar and the paste history list are
