@@ -63,7 +63,9 @@ main thread ── winit event loop (App)
   │   input handling, keybinding dispatch, painting, GPU submit
   │
   ├── per pane: PTY reader thread
-  │     read(pty, 1 MiB buf) → lock Terminal → term.advance(bytes) → unlock
+  │     read(pty, 1 MiB buf) → lock Terminal → term.advance_until_image
+  │     → unlock; an image is decoded unlocked, then placed (lock →
+  │     finish_image) before the rest is parsed
   │     drain term events → replies go to the writer channel,
   │     UI events go to the main thread via EventLoopProxy
   │     wake-ups are coalesced with an AtomicBool "dirty" flag; during
@@ -74,7 +76,8 @@ main thread ── winit event loop (App)
 ```
 
 - `Terminal` lives in `Arc<FairMutex<Terminal>>`. The reader parses in bounded
-  chunks (≤ 64 KiB per lock hold) so the renderer is never starved.
+  chunks (≤ 64 KiB per lock hold) and decodes images (PNG, GIF, …) with the
+  lock released, so the renderer is never starved.
 - The renderer holds the lock only to copy the visible region into a reusable
   snapshot buffer, then builds instances without the lock.
 - Frames are drawn on `RedrawRequested` only, at most once per vsync. Idle
