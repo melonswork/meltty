@@ -608,8 +608,8 @@ binds them to something else or unbinds them (`"none"`).
 | `scroll_page_down` | Scroll the view down one page |
 | `scroll_to_top` | Scroll to the start of the scrollback |
 | `scroll_to_bottom` | Scroll to the bottom (live output) |
-| `jump_to_previous_prompt` | Scroll to the previous shell prompt (OSC 133 marks) |
-| `jump_to_next_prompt` | Scroll to the next shell prompt (OSC 133 marks) |
+| `jump_to_previous_prompt` | Scroll to the previous shell prompt or mark (OSC 133, OSC 1337 SetMark) |
+| `jump_to_next_prompt` | Scroll to the next shell prompt or mark (OSC 133, OSC 1337 SetMark) |
 | `select_last_command_output` | Select the output of the last command and copy it to the clipboard (OSC 133 marks) |
 | `copy_mode` | Select text with the keyboard, vi style (y copies, Escape leaves) |
 | `increase_font_size` | Make the font bigger in this window |

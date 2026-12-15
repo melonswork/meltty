@@ -226,7 +226,7 @@ integration tests can drive the painter and panes directly):
 - `actions.rs`: every config `Action` → a `Command`, and one `perform`
   that carries it out in a window; actions the terminal cannot support yet
   log "not available yet". `prompts.rs` finds the OSC 133 prompt marks
-  the prompt jumps scroll to.
+  and OSC 1337 marks the prompt jumps scroll to.
 - `input/`: winit → input model; `mouse.rs` has the pure mouse decisions
   (hit testing, cell mapping, wheel routing and accumulation, pointer
   shapes), `selection.rs` click counting and selection gestures,
