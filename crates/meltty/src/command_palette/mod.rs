@@ -147,6 +147,67 @@ pub fn shortcut_chips(
         .unwrap_or_default()
 }
 
+/// What the window is like when the palette opens: enough to leave out
+/// the commands that could do nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Situation {
+    /// Panes in the active tab.
+    pub panes: usize,
+    /// Tabs in the window.
+    pub tabs: usize,
+    /// The active tab, counting from 0.
+    pub active_tab: usize,
+    /// A pane or tab closed recently can come back (`undo_close`).
+    pub can_undo_close: bool,
+    /// The window's font size, points.
+    pub font_size: f32,
+    /// The configured font size, points.
+    pub configured_font_size: f32,
+    /// The smallest and largest font sizes there are, points.
+    pub font_sizes: (f32, f32),
+    /// macOS (Hide, Hide Others and secure keyboard entry exist there;
+    /// the primary selection is the clipboard).
+    pub mac: bool,
+}
+
+/// Whether `action` could do anything in `s`: false for moving between
+/// panes or tabs when there is one, undo close with nothing closed, font
+/// sizes already reached, the palette itself and what the platform does
+/// not have.
+pub fn is_useful(action: &Action, s: &Situation) -> bool {
+    use Action as A;
+    let panes = s.panes > 1;
+    let tabs = s.tabs > 1;
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    match action {
+        A::FocusPaneLeft
+        | A::FocusPaneRight
+        | A::FocusPaneUp
+        | A::FocusPaneDown
+        | A::NextPane
+        | A::PreviousPane
+        | A::ResizePaneLeft
+        | A::ResizePaneRight
+        | A::ResizePaneUp
+        | A::ResizePaneDown
+        | A::ToggleZoom
+        | A::EqualizePanes
+        | A::ToggleBroadcastInput => panes,
+        A::NextTab | A::PreviousTab => tabs,
+        A::MoveTabLeft => tabs && s.active_tab > 0,
+        A::MoveTabRight => tabs && s.active_tab + 1 < s.tabs,
+        A::GotoTab(n) => tabs && usize::from(*n) != s.active_tab + 1,
+        A::UndoClose => s.can_undo_close,
+        A::IncreaseFontSize => s.font_size < s.font_sizes.1 - 0.01,
+        A::DecreaseFontSize => s.font_size > s.font_sizes.0 + 0.01,
+        A::ResetFontSize => !near(s.font_size, s.configured_font_size),
+        A::Hide | A::HideOthers | A::ToggleSecureInput => s.mac,
+        A::PasteSelection => !s.mac,
+        A::CommandPalette => false,
+        _ => true,
+    }
+}
+
 /// What the palette made of a key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteKey {
@@ -817,6 +878,89 @@ mod tests {
         let action = keys.lookup(&bound).map(|b| &b.action);
         assert_eq!(action, Some(&Action::CommandPalette));
         assert_eq!(p.key(&named(NamedKey::Escape), NONE), PaletteKey::Close);
+    }
+
+    #[test]
+    fn commands_that_could_do_nothing_are_left_out() {
+        let alone = Situation {
+            panes: 1,
+            tabs: 1,
+            active_tab: 0,
+            can_undo_close: false,
+            font_size: 13.0,
+            configured_font_size: 13.0,
+            font_sizes: (4.0, 200.0),
+            mac: true,
+        };
+        let useful = |a: Action, s: &Situation| is_useful(&a, s);
+        for action in [
+            Action::FocusPaneLeft,
+            Action::NextPane,
+            Action::ResizePaneDown,
+            Action::ToggleZoom,
+            Action::EqualizePanes,
+            Action::ToggleBroadcastInput,
+            Action::NextTab,
+            Action::MoveTabLeft,
+            Action::GotoTab(1),
+            Action::UndoClose,
+            Action::ResetFontSize,
+            Action::PasteSelection,
+            Action::CommandPalette,
+        ] {
+            assert!(!useful(action.clone(), &alone), "{action}");
+        }
+        for action in [
+            Action::SplitRight,
+            Action::NewTab,
+            Action::ClosePane,
+            Action::IncreaseFontSize,
+            Action::Hide,
+            Action::ToggleSecureInput,
+            Action::Find,
+        ] {
+            assert!(useful(action.clone(), &alone), "{action}");
+        }
+        // Two panes in the second of three tabs, zoomed in, a pane closed.
+        let busy = Situation {
+            panes: 2,
+            tabs: 3,
+            active_tab: 1,
+            can_undo_close: true,
+            font_size: 15.0,
+            ..alone
+        };
+        for action in [
+            Action::FocusPaneLeft,
+            Action::ToggleZoom,
+            Action::NextTab,
+            Action::MoveTabLeft,
+            Action::MoveTabRight,
+            Action::GotoTab(3),
+            Action::UndoClose,
+            Action::ResetFontSize,
+        ] {
+            assert!(useful(action.clone(), &busy), "{action}");
+        }
+        assert!(!useful(Action::GotoTab(2), &busy), "the active tab");
+        let last = Situation {
+            active_tab: 2,
+            ..busy
+        };
+        assert!(!useful(Action::MoveTabRight, &last));
+        let biggest = Situation {
+            font_size: 200.0,
+            ..busy
+        };
+        assert!(!useful(Action::IncreaseFontSize, &biggest));
+        assert!(useful(Action::DecreaseFontSize, &biggest));
+        let linux = Situation {
+            mac: false,
+            ..alone
+        };
+        assert!(!useful(Action::Hide, &linux));
+        assert!(!useful(Action::ToggleSecureInput, &linux));
+        assert!(useful(Action::PasteSelection, &linux));
     }
 
     #[test]

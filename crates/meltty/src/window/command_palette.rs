@@ -8,6 +8,7 @@
 //! does not use go to the keybindings only (closing it first), and text
 //! a binding would send is dropped.
 
+use meltty_config::schema::{MAX_FONT_SIZE, MIN_FONT_SIZE};
 use meltty_config::{Action, Platform};
 
 use super::TermWindow;
@@ -15,7 +16,9 @@ use super::overlays::OverlayKey;
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::command_palette::layout::PaletteLayout;
-use crate::command_palette::{Command, CommandPalette, Entry, PaletteKey, shortcut_chips};
+use crate::command_palette::{
+    Command, CommandPalette, Entry, PaletteKey, Situation, is_useful, shortcut_chips,
+};
 use crate::input::keyboard::Keystroke;
 use crate::paint::command_palette::{PaletteColors, PalettePaint};
 use crate::pane::PaneId;
@@ -72,19 +75,36 @@ impl TermWindow {
     }
 
     /// The palette's commands: every action without an argument, then
-    /// going to each tab, with the keys bound to them.
+    /// going to each other tab, with the keys bound to them; those that
+    /// could do nothing now are left out.
     fn palette_entries(&mut self, shared: &Shared) -> Vec<Entry> {
-        let keybindings = &shared.settings.config.keybindings;
+        let config = &shared.settings.config;
         let platform = Platform::current();
-        let chips = |action: &Action| shortcut_chips(keybindings, action, platform);
+        let situation = Situation {
+            panes: self.mux.active_tab().len(),
+            tabs: self.mux.len(),
+            active_tab: self.mux.active(),
+            can_undo_close: !self.closed.is_empty(),
+            font_size: self.fonts.system().size(),
+            configured_font_size: super::font_size(config.font.size),
+            font_sizes: (MIN_FONT_SIZE, MAX_FONT_SIZE),
+            mac: platform == Platform::MacOs,
+        };
+        let chips = |action: &Action| shortcut_chips(&config.keybindings, action, platform);
         let mut entries: Vec<Entry> = Action::simple()
+            .filter(|action| is_useful(action, &situation))
             .map(|action| Entry::action(action.clone(), chips(action)))
             .collect();
         self.tab_bar.update_titles(&self.mux, &self.panes);
         let views = self.tab_bar.views(self.mux.active());
         for (i, (tab, view)) in self.mux.tabs().iter().zip(&views).enumerate() {
-            let goto = u16::try_from(i + 1).map_or(Vec::new(), |n| chips(&Action::GotoTab(n)));
-            entries.push(Entry::tab(tab.id(), view.title, goto));
+            let Ok(n) = u16::try_from(i + 1) else {
+                break;
+            };
+            let goto = Action::GotoTab(n);
+            if is_useful(&goto, &situation) {
+                entries.push(Entry::tab(tab.id(), view.title, chips(&goto)));
+            }
         }
         entries
     }

@@ -809,7 +809,11 @@ counting most; an action's config name (`split_right`) and a few search
 words (Split Pane Right is also "vertical") match too. The keys bound
 to each command in `[keybindings]` show at the right. With nothing
 typed, the commands run last come first, then the rest
-alphabetically.
+alphabetically. Commands that could do nothing right now are left out:
+moving between panes or tabs with only one, Undo Close with nothing to
+bring back, font sizes already reached, the active tab's "Go to Tab",
+and what the platform does not have (Hide on Linux, the primary
+selection on macOS).
 
 | Key | Does |
 | --- | --- |
