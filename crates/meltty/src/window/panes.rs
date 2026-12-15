@@ -27,6 +27,8 @@ impl TermWindow {
         let size = self.pane_size(config, pane);
         let new = Pane::spawn(pane, launch, config, size, shared.notify(pane))
             .with_context(|| format!("starting {}", describe(launch)))?;
+        let scheme = self.color_scheme(shared);
+        new.update(&mut Vec::new(), |term| term.set_color_scheme(scheme));
         self.panes.insert(pane, new);
         Ok(())
     }

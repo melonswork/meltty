@@ -40,6 +40,7 @@ use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
 
+mod appearance;
 mod bell;
 mod confirm;
 mod events;
@@ -522,6 +523,7 @@ impl TermWindow {
                 }
             }
             WindowEvent::Focused(focused) => self.set_focus(focused),
+            WindowEvent::ThemeChanged(_) => self.refresh_color_scheme(shared),
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
                 if !occluded {
