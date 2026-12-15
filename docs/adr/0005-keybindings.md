@@ -29,7 +29,11 @@ rebound or removed (`"none"`). Defaults:
 
 ## Linux only
 
+| Keys | Action |
+| --- | --- |
 | alt+arrows | focus pane in that direction (Terminator) |
+| ctrl+shift+space | copy mode (vi-style keyboard selection) |
+| ctrl+shift+h | paste history |
 
 ## macOS only: natural text editing + iTerm2 conventions
 
@@ -58,6 +62,8 @@ cmd+alt+arrows (iTerm2).
 | cmd+plus / cmd+minus / cmd+0 | font size |
 | cmd+shift+up / cmd+shift+down | jump to previous / next prompt |
 | cmd+shift+a | select and copy the output of the last command (iTerm2) |
+| cmd+shift+c | copy mode (vi-style keyboard selection, iTerm2) |
+| cmd+shift+h | paste history (iTerm2) |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
 | cmd+ctrl+f | fullscreen |
 | cmd+, | open config file |
