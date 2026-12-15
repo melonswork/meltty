@@ -32,6 +32,7 @@ use crate::config;
 use crate::input::keyboard::{self, RawKey, SwallowedKeys};
 use crate::layout::{self, Mux};
 use crate::paint::cursor::Preedit;
+use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::{FrameParams, Painter, PanePaint};
 use crate::pane::{Pane, PaneId, PaneLaunch};
@@ -836,6 +837,7 @@ impl TermWindow {
             ligatures: config.font.ligatures,
             broadcast: (tab.is_broadcasting() && !single)
                 .then(|| config::term_rgb(config.colors.progress.paused)),
+            decor: DecorParams::new(config),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);

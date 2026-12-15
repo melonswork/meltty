@@ -107,6 +107,26 @@ fn distance(a: Rgb, b: Rgb) -> u32 {
 }
 
 #[test]
+fn prompts_are_marked_in_the_left_padding() {
+    let input = b"\x1b]133;A\x07$ \x1b]133;B\x07false\r\n\x1b]133;C\x07\x1b]133;D;1\x07\
+        \x1b]133;A\x07$ \x1b]133;B\x07true\r\n\x1b]133;C\x07\x1b]133;D;0\x07\
+        \x1b]133;A\x07$ ";
+    let Some(shot) = Shot::new(input, 8, 4) else {
+        return;
+    };
+    let (_, ch) = shot.cell;
+    // The middle of the padding, halfway down a row.
+    let mark = |row: u32| shot.px(shot.origin.0 / 2, shot.origin.1 + row * ch + ch / 2);
+    let red = shot.config.colors.normal.red;
+    assert_eq!(mark(0), Rgb::new(red.r, red.g, red.b), "failed command");
+    let ok = mark(1);
+    assert!(distance(ok, shot.background()) > 60, "{ok:?}");
+    assert!(distance(ok, mark(0)) > 60, "not red");
+    assert_eq!(mark(2), ok, "the current prompt");
+    assert_eq!(mark(3), shot.background(), "no prompt");
+}
+
+#[test]
 fn padding_and_empty_cells_use_the_background() {
     let Some(shot) = Shot::new(b"", 4, 2) else {
         return;
@@ -384,6 +404,7 @@ fn ime_preedit_is_drawn_at_the_cursor() {
         divider_color: background,
         ligatures: false,
         broadcast: None,
+        decor: Default::default(),
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -442,6 +463,7 @@ fn broadcast_input_outlines_the_panes() {
         divider_color: background,
         ligatures: false,
         broadcast: Some(outline),
+        decor: Default::default(),
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);

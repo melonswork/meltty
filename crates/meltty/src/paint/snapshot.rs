@@ -11,7 +11,8 @@
 use std::sync::Arc;
 
 use meltty_term::{
-    Cell, CellExtra, CellFlags, Color, CursorShape, Rgb, Row, TermModes, Terminal, UnderlineStyle,
+    Cell, CellExtra, CellFlags, Color, CursorShape, Rgb, Row, RowFlags, TermModes, Terminal,
+    UnderlineStyle,
 };
 
 use super::cells::RowCache;
@@ -95,6 +96,8 @@ pub struct SnapRow {
     generation: u64,
     /// Unique id of this copy: changes every time the row is copied.
     pub serial: u64,
+    /// The row's flags (prompt marks, failed commands).
+    pub flags: RowFlags,
     /// The cells.
     pub cells: Vec<SnapCell>,
     /// The painter's instances built from this copy.
@@ -126,6 +129,8 @@ pub struct SnapColors {
     pub cursor: Option<Rgb>,
     /// Text under a block cursor; `None` uses the cell's background.
     pub cursor_text: Option<Rgb>,
+    /// Palette red (marks of failed commands).
+    pub red: Rgb,
 }
 
 /// What a pane looks like, copied out of its terminal.
@@ -174,6 +179,7 @@ impl PaneSnapshot {
             background,
             cursor: palette.cursor,
             cursor_text: palette.cursor_text,
+            red: palette.color(1),
         };
         let full = epoch != self.epoch || rows != self.rows.len() || colors != self.colors;
         if full {
@@ -214,6 +220,7 @@ impl PaneSnapshot {
             snap.line = line;
             snap.generation = row.generation();
             snap.serial = self.next_serial;
+            snap.flags = row.flags();
             self.next_serial += 1;
             resolver.copy_row(row, &mut snap.cells);
             changed = true;
@@ -341,6 +348,24 @@ mod tests {
             s.cursor.map(|c| (c.col, c.row)),
             Some((9, 0)),
             "pending wrap in the last column"
+        );
+    }
+
+    #[test]
+    fn rows_carry_their_prompt_flags() {
+        let mut t = term(10, 3);
+        t.advance(b"\x1b]133;A\x07$ \x1b]133;B\x07false\r\n\x1b]133;C\x07");
+        let mut s = PaneSnapshot::default();
+        s.update(&t, 0);
+        assert!(s.rows[0].flags.contains(RowFlags::PROMPT));
+        assert!(!s.rows[0].flags.contains(RowFlags::FAILED));
+        assert!(!s.rows[1].flags.contains(RowFlags::PROMPT));
+        t.advance(b"\x1b]133;D;1\x07");
+        assert!(s.update(&t, 0), "the failure is a change");
+        assert!(
+            s.rows[0]
+                .flags
+                .contains(RowFlags::PROMPT | RowFlags::FAILED)
         );
     }
 

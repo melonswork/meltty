@@ -232,6 +232,10 @@
 # Your own startup files are still read.
 # shell_integration = true
 
+# Mark prompts (OSC 133, see shell_integration) with a short bar in the
+# left padding, red when the command run from it failed.
+# prompt_marks = true
+
 # Directory the first shell starts in. Unset: the home directory. A
 # leading ~ is expanded.
 # e.g. working_directory = "~/src"

@@ -32,6 +32,7 @@ use crate::cli::{Cli, SnapshotArgs};
 use crate::config::{self, Settings};
 use crate::io::{MAX_PARSE_CHUNK, Notify};
 use crate::layout::{self, Mux, Outcome};
+use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::{FrameParams, FrameStats, Painter, PanePaint, PaneRender, update_snapshot};
 use crate::pane::{Pane, PaneId, PaneLaunch};
@@ -169,6 +170,7 @@ fn run_layout(
         ligatures: config.font.ligatures,
         broadcast: (tab.is_broadcasting() && !single)
             .then(|| config::term_rgb(config.colors.progress.paused)),
+        decor: DecorParams::new(config),
     };
     let mut painter = Painter::new();
     painter.build(renderer, fonts, &mut paints, &frame);
@@ -221,6 +223,7 @@ pub fn render_terminal(
         divider_color: config::term_rgb(config.colors.divider),
         ligatures: config.font.ligatures,
         broadcast: None,
+        decor: DecorParams::new(config),
     };
     let mut panes = [PanePaint {
         render,

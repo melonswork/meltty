@@ -14,6 +14,7 @@
 
 pub mod cells;
 pub mod cursor;
+pub mod decor;
 pub mod fonts;
 pub mod images;
 pub mod snapshot;
@@ -96,6 +97,8 @@ pub struct FrameParams<'a> {
     /// While input is broadcast to every pane of the tab, the colour of the
     /// outline that marks them.
     pub broadcast: Option<Rgb>,
+    /// Decoration settings (prompt marks).
+    pub decor: decor::DecorParams,
 }
 
 /// What building the last frame cost.
@@ -198,6 +201,9 @@ impl Painter {
                         self.stats.rows_built += 1;
                     }
                     emit_row(&mut layer, &row.cache, x, y + i as f32 * ch, &metrics);
+                }
+                if params.decor.prompt_marks {
+                    decor::paint_prompt_marks(&mut layer, snapshot, pane.tile, (x, y), ch);
                 }
                 self.stats.rows += snapshot.rows.len();
                 images::paint_images(&mut layer, painter.renderer, snapshot, (x, y));

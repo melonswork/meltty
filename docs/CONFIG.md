@@ -203,6 +203,7 @@ the values a reset returns to.
 | `term` | string | `"xterm-256color"` | Value of `TERM`. `COLORTERM=truecolor`, `TERM_PROGRAM=meltty` and `TERM_PROGRAM_VERSION` are always set. No spaces or control characters. |
 | `env` | table of strings | `{}` | Extra environment variables for the shell: `env = { EDITOR = "nvim" }`. Names must be non-empty without `=`; neither may contain NUL. |
 | `shell_integration` | bool | `true` | Load meltty's shell integration when the shell (not `-e` or a `shell` with `shell_args`) is zsh, bash or fish: it marks prompts, commands and their output with the exit status (OSC 133) and reports the working directory (OSC 7). Your own startup files are still read. See [Shell integration](#shell-integration). |
+| `prompt_marks` | bool | `true` | Mark prompts (OSC 133, see `shell_integration`) with a short bar in the left padding of panes at the window's left edge; red when the command run from that prompt failed. |
 | `working_directory` | string | unset | Directory the first shell of a window starts in. Unset: the home directory. A leading `~` is expanded. |
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
