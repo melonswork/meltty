@@ -80,3 +80,11 @@ inline images, sixel, the kitty text sizing protocol and tab progress bars.
 - Rendering is tested headlessly: the renderer can draw to an offscreen
   texture and read it back (`meltty --snapshot`), so changes can be checked
   without a window.
+- Linux for real: `mise run test:linux` runs the workspace tests in a
+  Debian container (`packaging/linux/Dockerfile.test`: Mesa's software
+  Vulkan, Xvfb, headless weston, D-Bus with dunst, bash, zsh and fish)
+  through whatever Docker engine the docker CLI points at; `mise run
+  test:linux COMMAND…` runs anything else there (`bash` for a shell). Run
+  it before committing platform code, `cfg(target_os = "linux")` code or
+  anything that touches fonts, the PTY or the renderer: `mise run check`
+  on macOS only cross-checks that Linux code builds.

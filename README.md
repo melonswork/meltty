@@ -113,6 +113,38 @@ meltty --snapshot OUT.png [--size COLSxROWS] (--input FILE | -e COMMAND ...)
 
 `--snapshot` renders headlessly into a PNG (see `meltty --help`).
 
+### Testing on Linux from any machine
+
+`mise run test:linux` runs the workspace tests on Linux in a container:
+a Debian image with the pinned toolchain, Mesa's software Vulkan driver
+(lavapipe), Xvfb, a headless weston, D-Bus with a notification daemon,
+common fonts and bash, zsh and fish
+([`packaging/linux/Dockerfile.test`](packaging/linux/Dockerfile.test)).
+Extra arguments run something else there, with the checkout at `/src`:
+
+```sh
+mise run test:linux                                   # cargo test --workspace
+mise run test:linux cargo clippy --workspace --all-targets -- -D warnings
+mise run test:linux bash                              # a shell
+```
+
+It uses whichever Docker engine the `docker` command talks to (Docker
+Desktop, colima, Docker on Linux), so `DOCKER_HOST` and `DOCKER_CONTEXT`
+pick another one. With [colima](https://github.com/abiosoft/colima) on a
+Mac, a separate profile keeps it apart from other containers (it mounts
+your home directory; add `--mount PATH:w` for a checkout elsewhere):
+
+```sh
+colima start meltty-linux --cpu 6 --memory 10 --vm-type vz --mount-type virtiofs
+DOCKER_CONTEXT=colima-meltty-linux mise run test:linux
+colima stop meltty-linux
+```
+
+Builds go to Docker volumes (`meltty-linux-target` and cargo's
+downloads), so later runs only rebuild what changed. The container runs
+as a user with uid 1000 and only writes to the checkout what you tell it
+to.
+
 ## Configuration
 
 meltty reads `~/.config/meltty/meltty.toml` (`$XDG_CONFIG_HOME/meltty/`
