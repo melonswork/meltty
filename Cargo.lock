@@ -1284,7 +1284,7 @@ dependencies = [
  "meltty-vt",
  "regex",
  "regex-syntax",
- "thiserror",
+ "thiserror 2.0.21",
  "unicode-segmentation",
  "unicode-width",
 ]
