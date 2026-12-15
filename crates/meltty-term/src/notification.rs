@@ -105,8 +105,9 @@ pub struct Notification {
 
 impl Notification {
     /// A plain notification (OSC 9, OSC 777) with defaults for
-    /// everything else. `None` if both texts are empty.
-    pub(crate) fn plain(title: String, body: String) -> Option<Notification> {
+    /// everything else. `None` if both texts are empty. Also for owners
+    /// that notify on their own (a long command finished).
+    pub fn plain(title: String, body: String) -> Option<Notification> {
         let mut n = Notification {
             title,
             body,
