@@ -548,6 +548,11 @@ send what shells and readline-style line editors understand.
 | `cmd+,` | `open_config_file` | |
 | `cmd+q` | `quit` | |
 
+The application menu also hides meltty with `cmd+h` and the other apps
+with `cmd+alt+h`. macOS gives menu shortcuts the key before the window, so
+the menu lets go of `cmd+h`, `cmd+alt+h` and `cmd+q` when `[keybindings]`
+binds them to something else or unbinds them (`"none"`).
+
 ### Actions
 
 | Action | Description |

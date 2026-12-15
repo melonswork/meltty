@@ -417,6 +417,9 @@ impl App {
         if old.hotkey != self.shared.settings.config.hotkey {
             self.sync_hotkey();
         }
+        if old.keybindings != self.shared.settings.config.keybindings {
+            platform::sync_menu_keys(&self.shared.settings.config.keybindings);
+        }
         let changes = Changes::between(&old, &self.shared.settings.config);
         log::info!("configuration reloaded: {changes:?}");
         for window in self.windows.values_mut() {
@@ -524,6 +527,7 @@ impl ApplicationHandler<UserEvent> for App {
             platform::intercept_quit(Box::new(move || {
                 let _ = proxy.lock().send_event(UserEvent::Request(Request::Quit));
             }));
+            platform::sync_menu_keys(&self.shared.settings.config.keybindings);
             self.hotkeys_supported = platform::global_hotkeys(event_loop);
             self.sync_hotkey();
         }

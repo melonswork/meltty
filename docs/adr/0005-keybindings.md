@@ -82,6 +82,10 @@ cmd+alt+arrows (iTerm2).
 | cmd+, | open config file |
 | cmd+q | quit |
 
+cmd+h and cmd+alt+h (hide meltty, hide others) come from the application
+menu. The menu sees keys before the window, so it gives up any of its
+key equivalents that the keybinding table binds differently or unbinds.
+
 `macos.option_as_alt` defaults to `"none"` so Option keeps producing
 characters (important for layouts such as Polish Pro that type letters with
 Option); the arrow/backspace bindings above work regardless, because
