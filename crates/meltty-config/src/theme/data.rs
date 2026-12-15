@@ -122,6 +122,8 @@ pub(super) const BUILTINS: &[Builtin] = &[
             ],
         }),
     },
+    // Mocha keeps the colours meltty had for it before this table: its own selection, and the
+    // bright colours repeating the normal ones.
     Builtin {
         info: info("Catppuccin Mocha", "Catppuccin", "Mocha", Dark),
         aliases: &[],
@@ -130,11 +132,11 @@ pub(super) const BUILTINS: &[Builtin] = &[
             background: 0x1e1e2e,
             cursor: Some(0xf5e0dc),
             cursor_text: Some(0x1e1e2e),
-            selection_background: Some(0xf5e0dc),
-            selection_foreground: Some(0x1e1e2e),
+            selection_background: Some(0x585b70),
+            selection_foreground: Some(0xcdd6f4),
             ansi: [
-                0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8,
-                0x585b70, 0xf37799, 0x89d88b, 0xebd391, 0x74a8fc, 0xf2aede, 0x6bd7ca, 0xbac2de,
+                0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de,
+                0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8,
             ],
         }),
     },
@@ -157,6 +159,8 @@ pub(super) const BUILTINS: &[Builtin] = &[
             ],
         }),
     },
+    // Dracula keeps the colours meltty had for it before this table: selected text keeps its
+    // colour.
     Builtin {
         info: info("Dracula", "Dracula", "Dracula", Dark),
         aliases: &[],
@@ -166,7 +170,7 @@ pub(super) const BUILTINS: &[Builtin] = &[
             cursor: Some(0xf8f8f2),
             cursor_text: Some(0x282a36),
             selection_background: Some(0x44475a),
-            selection_foreground: Some(0xffffff),
+            selection_foreground: None,
             ansi: [
                 0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2,
                 0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff,
@@ -1127,7 +1131,8 @@ pub(super) const BUILTINS: &[Builtin] = &[
             ],
         }),
     },
-    // Nord (MIT): https://github.com/nordtheme/alacritty (src/nord.yaml).
+    // Nord (MIT): https://github.com/nordtheme/alacritty (src/nord.yaml); Nord keeps the
+    // selection meltty had for it before this table (#434c5e).
     Builtin {
         info: info("Nord", "Nord", "Nord", Dark),
         aliases: &[],
@@ -1136,7 +1141,7 @@ pub(super) const BUILTINS: &[Builtin] = &[
             background: 0x2e3440,
             cursor: Some(0xd8dee9),
             cursor_text: Some(0x2e3440),
-            selection_background: Some(0x4c566a),
+            selection_background: Some(0x434c5e),
             selection_foreground: None,
             ansi: [
                 0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
@@ -1479,6 +1484,8 @@ pub(super) const BUILTINS: &[Builtin] = &[
             ],
         }),
     },
+    // Tokyo Night keeps the colours meltty had for it before this table: selected text keeps
+    // its colour, and the bright colours repeat the normal ones.
     Builtin {
         info: info("Tokyo Night", "Tokyo Night", "Night", Dark),
         aliases: &["Tokyo Night Night"],
@@ -1488,10 +1495,10 @@ pub(super) const BUILTINS: &[Builtin] = &[
             cursor: Some(0xc0caf5),
             cursor_text: Some(0x1a1b26),
             selection_background: Some(0x283457),
-            selection_foreground: Some(0xc0caf5),
+            selection_foreground: None,
             ansi: [
                 0x15161e, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xa9b1d6,
-                0x414868, 0xff899d, 0x9fe044, 0xfaba4a, 0x8db0ff, 0xc7a9ff, 0xa4daff, 0xc0caf5,
+                0x414868, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0caf5,
             ],
         }),
     },

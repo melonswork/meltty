@@ -44,6 +44,11 @@ progress colours are always derived from the palette.
 | Tomorrow | [chriskempson/tomorrow-theme](https://github.com/chriskempson/tomorrow-theme): `iTerm2/*.itermcolors`, their numbers taken as sRGB: they are the hex colours of the repository's other ports (`vim`, `Xdefaults`), though iTerm2 reads these files, which name no colour space, as calibrated RGB and shows them a little lighter. The night variants' bright black is `#666666`, as in the repository's `Xdefaults` ports: the iTerm2 files' `#000000` is Night Bright's background and close to the others', which hid dimmed text such as shell autosuggestions | MIT |
 | Zenburn | [kovidgoyal/kitty-themes](https://github.com/kovidgoyal/kitty-themes): `themes/Zenburn.conf`, the port of [jnurmine/Zenburn](https://github.com/jnurmine/Zenburn) that kitty ships; Zenburn's own `colors/zenburn.vim` repeats colours in the bright half of its terminal list. Selected text keeps its colour, as the port's `#3f3f3f` is unreadable on its selection | GPL |
 
+Four themes that meltty had before the others keep the colours they had
+then, which differ from their sources: Catppuccin Mocha (selection,
+white and bright colours), Dracula (selected text), Nord (selection) and
+Tokyo Night (selected text, bright colours).
+
 ## Not built in
 
 Dracula PRO is a paid theme whose palettes are not published, so meltty
