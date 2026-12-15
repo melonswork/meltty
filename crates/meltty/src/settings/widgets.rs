@@ -269,9 +269,13 @@ impl Painter<'_> {
         } else {
             pal.control
         };
+        // The field being typed in has the accent border (its focus
+        // indicator, as in Zed and macOS).
         let border = if state.error {
             pal.error
-        } else if state.hover && edit.is_none() {
+        } else if edit.is_some() {
+            pal.accent
+        } else if state.hover {
             mix(pal.border, pal.text, 0.2)
         } else {
             pal.border
