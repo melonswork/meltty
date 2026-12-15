@@ -1207,6 +1207,72 @@ fn relative_chains_are_limited() {
     assert_eq!(draws(&mut t)[8].dst.x.max(draws(&mut t)[0].dst.x), 80.0);
 }
 
+#[test]
+fn chains_made_too_deep_by_moving_their_root_are_cut() {
+    let mut t = new_term(40, 10);
+    for id in 1..=10 {
+        transmit_cell(&mut t, id);
+    }
+    send(&mut t, "a=p,i=1,p=1,q=2", &[]);
+    for id in 2..=9 {
+        send(
+            &mut t,
+            &format!("a=p,i={id},p=1,P={},Q=1,H=1,q=2", id - 1),
+            &[],
+        );
+    }
+    t.advance(b"\x1b[5;1H");
+    send(&mut t, "a=p,i=10,p=1,C=1,q=2", &[]);
+    assert_eq!(draws(&mut t).len(), 10);
+    // Hang the chain below a later image's placement: the last link of
+    // the chain becomes the ninth, too many to draw.
+    assert_eq!(
+        send(&mut t, "a=p,i=1,p=1,P=10,Q=1,V=1", &[]),
+        ans("i=1,p=1;OK")
+    );
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 9);
+    let at: Vec<(f32, f32)> = d.iter().map(|d| (d.dst.x, d.dst.y)).collect();
+    for col in 0..8 {
+        let x = (col * CELL_W) as f32;
+        assert!(at.contains(&(x, 5.0 * CELL_H as f32)), "{col}: {at:?}");
+    }
+    assert!(at.contains(&(0.0, 4.0 * CELL_H as f32)), "{at:?}");
+}
+
+/// 16384 placements of one image, relative to each other in chains of 8
+/// (the most there may be).
+fn relative_placement_flood() -> Terminal {
+    let mut t = new_term(200, 50);
+    let mut input = gr("a=t,f=24,s=1,v=1,i=1,q=2", &[0; 3]);
+    for p in 1..=16384u32 {
+        let ctrl = if p % 8 == 1 {
+            format!("a=p,i=1,p={p},C=1,q=2")
+        } else {
+            format!("a=p,i=1,p={p},P=1,Q={},C=1,q=2", p - 1)
+        };
+        input.extend(format!("\x1b_G{ctrl}\x1b\\").bytes());
+    }
+    t.advance(&input);
+    assert_eq!(count(&t), (1, 16384));
+    t
+}
+
+/// Relative placements are resolved once per frame, so a flood of them
+/// draws about as fast as as many plain placements (it took seconds per
+/// frame).
+#[test]
+fn floods_of_relative_placements_draw_fast() {
+    let mut t = relative_placement_flood();
+    let start = Instant::now();
+    for _ in 0..5 {
+        assert_eq!(draws(&mut t).len(), 16384);
+    }
+    let elapsed = start.elapsed();
+    // About 0.1 s unoptimised; it took over ten.
+    assert!(elapsed.as_secs() < 5, "{elapsed:?}");
+}
+
 // ----- indexed colour ----------------------------------------------------------------------
 
 #[test]

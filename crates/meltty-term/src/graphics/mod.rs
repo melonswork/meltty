@@ -167,6 +167,8 @@ pub(crate) struct Graphics {
     /// Top-left placeholder cell (viewport row, column) of each virtual
     /// placement shown, by (image key, placement serial) (reused).
     shown_virtual: Vec<(u64, u64, i64, i64)>,
+    /// Where relative placements are, worked out once per frame (reused).
+    resolver: Resolver,
     /// The sixel image being received.
     sixel: Option<Box<sixel::Decoder>>,
     /// Sixel modes and the shared colour registers.
@@ -187,6 +189,7 @@ impl Graphics {
             last_view: None,
             runs: Vec::new(),
             shown_virtual: Vec::new(),
+            resolver: Resolver::default(),
             sixel: None,
             sixel_settings: sixel::Settings::default(),
             upload: None,
@@ -435,6 +438,7 @@ impl Graphics {
             screens,
             runs,
             shown_virtual,
+            resolver,
             ..
         } = self;
         let set = &screens[view.screen as usize];
@@ -486,13 +490,24 @@ impl Graphics {
         }
 
         let height = view.rows as f64 * f64::from(cell.h);
-        for img in &set.images {
-            for p in &img.placements {
+        let relative = set
+            .images
+            .iter()
+            .any(|img| img.placements.iter().any(|p| p.parent.is_some()));
+        if relative {
+            resolver.reset(set);
+        }
+        for (i, img) in set.images.iter().enumerate() {
+            for (j, p) in img.placements.iter().enumerate() {
                 if p.is_virtual {
                     continue;
                 }
-                let Some((line, col)) = resolve(set, p, shown_virtual, view.top) else {
-                    continue;
+                let (line, col) = match p.parent {
+                    None => (p.line, p.col),
+                    Some(_) => match resolver.resolve(set, (i, j), shown_virtual, view.top) {
+                        Some(cell) => cell,
+                        None => continue,
+                    },
                 };
                 let row = (line - view.top) as f64;
                 let r = p.dest(row, col as f64, cell);
@@ -569,33 +584,114 @@ impl Graphics {
     }
 }
 
-/// The top-left cell (absolute line, column) of a placement, following
-/// relative placements to their root. A virtual root is where its
-/// placeholders are (`shown_virtual`, viewport rows below `top`). `None` if
-/// an ancestor is missing, or virtual and not shown.
-fn resolve(
-    set: &ImageSet,
-    p: &placement::Placement,
-    shown_virtual: &[(u64, u64, i64, i64)],
-    top: i64,
-) -> Option<(i64, i64)> {
-    let mut current = p;
-    let (mut dx, mut dy) = (0i64, 0i64);
-    for _ in 0..=put::PARENT_DEPTH_LIMIT {
-        let Some(parent) = current.parent else {
-            return Some((current.line + dy, current.col + dx));
-        };
-        dx += i64::from(parent.dx);
-        dy += i64::from(parent.dy);
-        current = set.placement(parent.image, parent.placement)?;
-        if current.is_virtual {
-            let &(.., row, col) = shown_virtual
-                .iter()
-                .find(|v| (v.0, v.1) == (parent.image, parent.placement))?;
-            return Some((top + row + dy, col + dx));
+/// Where a placement's top-left cell is: absolute line, column and the
+/// number of parent links to its root placement.
+#[derive(Debug, Clone, Copy)]
+struct Anchor {
+    line: i64,
+    col: i64,
+    depth: usize,
+}
+
+/// Resolves relative placements to cells, each at most once per frame,
+/// so long chains and many children of one parent cost no more than
+/// placements without parents.
+#[derive(Debug, Clone, Default)]
+struct Resolver {
+    /// Index in `anchors` of each image's first placement.
+    first: Vec<usize>,
+    /// Per placement: `None` until resolved, then where it is (`None`
+    /// if it cannot be drawn).
+    anchors: Vec<Option<Option<Anchor>>>,
+}
+
+impl Resolver {
+    /// Forget the last frame and make room for the placements of `set`.
+    fn reset(&mut self, set: &ImageSet) {
+        self.first.clear();
+        self.anchors.clear();
+        for img in &set.images {
+            self.first.push(self.anchors.len());
+            self.anchors
+                .resize(self.anchors.len() + img.placements.len(), None);
         }
     }
-    None
+
+    /// The top-left cell (absolute line, column) of placement `at`
+    /// (image and placement index in `set`), following relative
+    /// placements to their root. A virtual root is where its placeholders
+    /// are (`shown_virtual`, viewport rows below `top`). `None` if an
+    /// ancestor is missing, or virtual and not shown, or the chain has
+    /// more than [`put::PARENT_DEPTH_LIMIT`] links.
+    fn resolve(
+        &mut self,
+        set: &ImageSet,
+        at: (usize, usize),
+        shown_virtual: &[(u64, u64, i64, i64)],
+        top: i64,
+    ) -> Option<(i64, i64)> {
+        // The placements met on the way up whose cells are not known yet,
+        // with the offset from their parent.
+        let mut chain = [(0, 0, 0, 0); put::PARENT_DEPTH_LIMIT];
+        let mut len = 0;
+        let (mut i, mut j) = at;
+        let root = loop {
+            let slot = self.first[i] + j;
+            if let Some(known) = self.anchors[slot] {
+                break known;
+            }
+            let img = &set.images[i];
+            let p = &img.placements[j];
+            let parent = match p.parent {
+                _ if p.is_virtual => {
+                    let own = shown_virtual
+                        .iter()
+                        .find(|v| (v.0, v.1) == (img.key, p.serial))
+                        .map(|&(.., row, col)| Anchor {
+                            line: top + row,
+                            col,
+                            depth: 0,
+                        });
+                    self.anchors[slot] = Some(own);
+                    break own;
+                }
+                None => {
+                    let own = Some(Anchor {
+                        line: p.line,
+                        col: p.col,
+                        depth: 0,
+                    });
+                    self.anchors[slot] = Some(own);
+                    break own;
+                }
+                Some(parent) => parent,
+            };
+            if len == chain.len() {
+                // Too many links from `at`; the placements on the way are
+                // resolved when they are drawn themselves.
+                self.anchors[self.first[at.0] + at.1] = Some(None);
+                return None;
+            }
+            chain[len] = (i, j, parent.dx, parent.dy);
+            len += 1;
+            match set.locate(parent.image, parent.placement) {
+                Some(next) => (i, j) = next,
+                None => break None,
+            }
+        };
+        let mut anchor = root;
+        for &(i, j, dx, dy) in chain[..len].iter().rev() {
+            anchor = anchor.and_then(|a| {
+                (a.depth < put::PARENT_DEPTH_LIMIT).then(|| Anchor {
+                    line: a.line + i64::from(dy),
+                    col: a.col + i64::from(dx),
+                    depth: a.depth + 1,
+                })
+            });
+            self.anchors[self.first[i] + j] = Some(anchor);
+        }
+        anchor.map(|a| (a.line, a.col))
+    }
 }
 
 /// The part of `img` the placeholder cells of `run` show: the image is

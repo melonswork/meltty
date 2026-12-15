@@ -164,7 +164,10 @@ impl Graphics {
         let serial = placement.serial;
         match existing {
             Some(j) => img.placements[j] = placement,
-            None => img.placements.push(placement),
+            None => {
+                debug_assert!(img.placements.last().is_none_or(|p| p.serial < serial));
+                img.placements.push(placement);
+            }
         }
         img.atime = clock;
         let id = img.id;
@@ -223,8 +226,8 @@ impl Graphics {
 impl ImageSet {
     /// The placement `serial` of image `key`.
     pub fn placement(&self, key: u64, serial: u64) -> Option<&Placement> {
-        let img = &self.images[self.by_key(key)?];
-        img.placements.iter().find(|p| p.serial == serial)
+        let (i, j) = self.locate(key, serial)?;
+        Some(&self.images[i].placements[j])
     }
 }
 
