@@ -49,6 +49,8 @@ not done (with the reason).
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] |
+| Set Mark, jump between marks (they are stops for the prompt jumps) | [x] |
+| Alert on next mark | [-] `notify_command_after_ms` notifies when a long command ends |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [x] |
@@ -68,6 +70,9 @@ not done (with the reason).
 | Minimum contrast | [x] |
 | Confirm before closing a pane with a running process | [x] |
 | Profiles | [-] one config file; opinionated |
+| Timestamps (when each line was written) | [-] rows keep no time; a prompt that shows the time, and the command durations in `notify_command_after_ms`, cover the common uses |
+| Password manager | [-] secrets stay in the system keychain or a password manager; meltty never stores them (secure keyboard entry protects typing them) |
+| Session restoration on relaunch, undo close | [-] the shells end with meltty, so restoring layouts and directories would only bring back fresh shells; tmux or zellij keep sessions |
 | tmux integration, instant replay, Python API, AI, badges, annotations, status bar | [-] out of scope (minimal chrome, not needed) |
 
 ## Protocols
