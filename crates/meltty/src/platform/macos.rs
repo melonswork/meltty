@@ -9,7 +9,9 @@ use std::process::Command;
 
 use meltty_config::Config;
 use meltty_config::schema::{Decorations, OptionAsAlt as ConfigOptionAsAlt};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSWindow, NSWindowStyleMask};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use winit::event::Modifiers;
 use winit::event_loop::EventLoopBuilder;
 use winit::keyboard::{ModifiersKeyState, ModifiersState};
@@ -61,13 +63,31 @@ pub const UNDECORATED_EDGE_RESIZE: bool = false;
 /// way. Zero for other decorations.
 pub fn titlebar_inset(config: &Config) -> f32 {
     match config.window.decorations {
-        Decorations::Transparent => TITLEBAR_HEIGHT,
+        Decorations::Transparent => titlebar_height(),
         Decorations::Full | Decorations::None => 0.0,
     }
 }
 
-/// The standard title bar height of macOS 11 and later.
-const TITLEBAR_HEIGHT: f32 = 28.0;
+/// Height of the system's title bar in logical points, as AppKit lays it
+/// out (28 until macOS 15, 32 from macOS 26 on).
+pub fn titlebar_height() -> f32 {
+    const FALLBACK: f32 = 28.0;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return FALLBACK;
+    };
+    let content = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 300.0));
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable;
+    let frame = NSWindow::frameRectForContentRect_styleMask(content, style, mtm);
+    let height = (frame.size.height - content.size.height) as f32;
+    if (1.0..=200.0).contains(&height) {
+        height
+    } else {
+        FALLBACK
+    }
+}
 
 /// Apply settings that can change while the window is open.
 pub fn configure_window(window: &Window, config: &Config) {
