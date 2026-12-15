@@ -84,18 +84,6 @@ impl Terminal {
         })
     }
 
-    /// Scroll the viewport so that `line` is at its top, as far as the
-    /// history allows. Returns `true` if the viewport moved.
-    pub fn scroll_to_line(&mut self, line: u64) -> bool {
-        let grid = self.grid();
-        let target = grid
-            .screen_top_line()
-            .saturating_sub(line.max(grid.first_line()))
-            .min(grid.history_len() as u64);
-        let delta = target as isize - grid.display_offset() as isize;
-        self.scroll_display(Scroll::Delta(delta))
-    }
-
     /// Scroll to the previous ([`Backward`](Direction::Backward)) or next
     /// prompt, counted from the top of the viewport, and put it at the
     /// top. Going forward past the last prompt scrolls to the bottom.
