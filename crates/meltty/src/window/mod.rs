@@ -523,6 +523,8 @@ impl TermWindow {
         log::info!("{pane}: {status}");
         let last = self.close_pane(pane);
         self.sync_focus();
+        // A question the pane showed went with it.
+        self.drop_stale_question();
         last
     }
 
@@ -660,6 +662,9 @@ impl TermWindow {
         event: &winit::event::KeyEvent,
         shared: &mut Shared,
     ) -> Option<Request> {
+        // A question whose pane lost the focus or is gone must not take
+        // (and answer with) keys meant for another pane.
+        self.drop_stale_question();
         if self.has_question() {
             return self.question_key(event, shared);
         }
