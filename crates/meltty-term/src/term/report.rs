@@ -115,26 +115,42 @@ impl Terminal {
             18 => self.reply(format!("\x1b[8;{};{}t", s.rows, s.cols)),
             // Screen size in cells: the text area is all meltty exposes.
             19 => self.reply(format!("\x1b[9;{};{}t", s.rows, s.cols)),
-            // Push the window title (0: icon and window, 2: window).
-            22 if matches!(params.value_or(1, 0), 0 | 2) => self.push_title(),
-            // Pop the window title.
-            23 if matches!(params.value_or(1, 0), 0 | 2) => self.pop_title(),
+            // Push the icon name and/or window title (0: both, 1: icon
+            // name, 2: window title).
+            22 => {
+                let which = params.value_or(1, 0);
+                if matches!(which, 0 | 1) {
+                    push_capped(&mut self.icon_stack, self.icon_name.clone());
+                }
+                if matches!(which, 0 | 2) {
+                    push_capped(&mut self.title_stack, self.title.clone());
+                }
+            }
+            // Pop them.
+            23 => {
+                let which = params.value_or(1, 0);
+                if matches!(which, 0 | 1)
+                    && let Some(icon) = self.icon_stack.pop()
+                {
+                    self.icon_name = icon;
+                }
+                if matches!(which, 0 | 2)
+                    && let Some(title) = self.title_stack.pop()
+                {
+                    self.set_title(title);
+                }
+            }
             other => log::trace!("unhandled XTWINOPS {other}"),
         }
     }
+}
 
-    fn push_title(&mut self) {
-        if self.title_stack.len() >= MAX_TITLE_STACK {
-            self.title_stack.remove(0);
-        }
-        self.title_stack.push(self.title.clone());
+/// Push onto a title stack, dropping the oldest entry when full.
+fn push_capped(stack: &mut Vec<Option<String>>, entry: Option<String>) {
+    if stack.len() >= MAX_TITLE_STACK {
+        stack.remove(0);
     }
-
-    fn pop_title(&mut self) {
-        if let Some(title) = self.title_stack.pop() {
-            self.set_title(title);
-        }
-    }
+    stack.push(entry);
 }
 
 #[cfg(test)]
@@ -163,13 +179,18 @@ mod tests {
     }
 
     #[test]
-    fn title_stack_icon_only_is_ignored() {
+    fn icon_name_stack_is_separate() {
         let mut t = Terminal::default();
-        t.set_title(Some("a".into()));
+        t.advance(b"\x1b]1;icon-a\x07\x1b]2;title-a\x07");
         t.advance(b"\x1b[22;1t");
-        t.set_title(Some("b".into()));
-        t.advance(b"\x1b[23;1t\x1b[23;0t");
-        assert_eq!(t.title(), Some("b"));
+        t.advance(b"\x1b]0;b\x07");
+        t.advance(b"\x1b[23;1t");
+        assert_eq!(t.icon_name(), Some("icon-a"));
+        assert_eq!(t.title(), Some("b"), "the title was not pushed");
+        t.advance(b"\x1b[23;0t");
+        assert_eq!(t.title(), Some("b"), "nothing to pop");
+        t.advance(b"\x1b[22;0t\x1b]0;c\x07\x1b[23;0t");
+        assert_eq!((t.title(), t.icon_name()), (Some("b"), Some("icon-a")));
     }
 
     #[test]

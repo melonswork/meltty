@@ -30,6 +30,12 @@ pub fn process_name(pid: u32) -> Option<String> {
     sys::process_name(to_pid_t(pid)?)
 }
 
+/// This machine's host name, to tell whether a directory a shell reports
+/// (OSC 7 `file://host/path`) is local.
+pub fn host_name() -> Option<String> {
+    sys::host_name()
+}
+
 /// The parent process id of process `pid`.
 pub fn parent_pid(pid: u32) -> Option<u32> {
     let ppid = sys::parent_pid(to_pid_t(pid)?)?;
@@ -72,6 +78,12 @@ mod tests {
         assert_eq!(parent_pid(pid), Some(std::process::id()));
         child.kill().unwrap();
         child.wait().unwrap();
+    }
+
+    #[test]
+    fn own_host_name() {
+        let name = host_name().expect("host name");
+        assert!(!name.is_empty() && !name.contains('\0'));
     }
 
     #[test]

@@ -9,6 +9,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# The application is a library so integration tests can use it; the
+# binary is a thin entry point.
+[lib]
+name = "meltty_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "meltty"
+path = "src/main.rs"
+
 [dependencies]
 meltty-vt.workspace = true
 meltty-term.workspace = true
@@ -20,3 +30,15 @@ meltty-pty.workspace = true
 meltty-mux.workspace = true
 log.workspace = true
 anyhow.workspace = true
+# No regex filters: plain `RUST_LOG=meltty=debug` style directives only.
+env_logger = { version = "0.11.13", default-features = false, features = ["auto-color", "humantime"] }
+parking_lot.workspace = true
+unicode-segmentation = "1.14.0"
+unicode-width = "0.2.3"
+png = "0.18.1"
+winit = "0.30.13"
+arboard = { version = "3.7.0", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Wayland clipboard (X11 works without it).
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }

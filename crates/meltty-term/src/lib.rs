@@ -11,14 +11,20 @@
 //!
 //! See `docs/ARCHITECTURE.md` for this crate's responsibilities.
 
+mod base64;
 pub mod cell;
 mod charset;
 pub mod color;
+pub mod command;
 pub mod config;
 pub mod cursor;
 pub mod event;
 pub mod grid;
+pub mod hyperlink;
 pub mod modes;
+pub mod notification;
+pub mod point;
+pub mod pointer;
 pub mod row;
 pub mod snapshot;
 mod tabs;
@@ -30,11 +36,19 @@ pub use cell::{
 };
 pub use charset::Charset;
 pub use color::{CellColors, Color, NamedColor, Palette, Rgb};
+pub use command::CommandInfo;
 pub use config::TermConfig;
 pub use cursor::{CursorShape, CursorState, CursorStyle};
-pub use event::TermEvent;
+pub use event::{
+    Attention, ClipboardKind, ClipboardRequest, NotificationQuery, Progress, ProgressState,
+    TermEvent, Terminator, WorkingDirectory,
+};
 pub use grid::{Grid, Scroll};
+pub use hyperlink::Hyperlink;
 pub use modes::{ColorScheme, TermModes};
+pub use notification::{Notification, NotificationTimeout, NotifyWhen, Urgency};
+pub use point::Point;
+pub use pointer::PointerShape;
 pub use row::{Row, RowFlags};
 pub use snapshot::{CursorColors, RenderCursor, RenderRow, RenderSnapshot};
 pub use term::{TermSize, Terminal};

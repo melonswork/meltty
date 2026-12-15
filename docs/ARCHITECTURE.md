@@ -174,13 +174,59 @@ main thread ── winit event loop (App)
 - Operations: split (right/down), close, directional focus by geometry,
   next/previous, resize by keyboard or mouse drag on dividers, zoom (maximize
   one pane, Terminator's "toggle zoom"), equalize, broadcast input.
-- New panes/tabs start in the focused pane's working directory (OSC 7, else
-  the foreground process's cwd).
+- New panes/tabs start in the focused pane's working directory (OSC 7 when
+  it names this host, else the foreground process's cwd).
 - Pane ids are always allocated by the caller (the binary). Closing the
   active tab returns to the previously active tab (like kitty). Broadcast
   input is per-tab state (`Tab::input_panes`).
 - `meltty-pty` talks to the OS through `libc` directly rather than
   `portable-pty` (reasons in `crates/meltty-pty/src/lib.rs`).
+
+## The application (meltty)
+
+The binary is a thin `main.rs` over the `meltty_app` library (so
+integration tests can drive the painter and panes directly):
+
+- `app.rs`: the winit `ApplicationHandler`, `UserEvent`s from pane threads
+  and the config watcher, the windows and the state they share (`Shared`:
+  config, renderer and its glyph atlas, font index, clipboard). It loads
+  the config after starting the `ConfigWatcher` and applies reloads to
+  every window; a broken file keeps the config in effect.
+- `window/`: one OS window (`TermWindow`): surface, `meltty_mux::Window`,
+  the panes it owns (in every tab), its own `FontSystem` (scale and font
+  zoom are per window), keyboard/IME state, cursor blink and redraw
+  scheduling. `panes.rs` starts and closes panes and reports focus
+  changes, `pointer.rs` the mouse (wheel, reports, click focus, divider
+  drags, pointer shape), `reconfigure.rs` applies a reloaded config.
+- `layout.rs`: pure window geometry (padding, title bar inset, cell-snapped
+  tiles) and `LayoutCommand`s (split, focus, resize, zoom, tabs …) applied
+  to the mux model; the window and `--layout` snapshots share it.
+- `actions.rs`: every config `Action` → a `Command`, and one `perform`
+  that carries it out in a window; actions the terminal cannot support yet
+  log "not available yet". `prompts.rs` finds the OSC 133 prompt marks
+  the prompt jumps scroll to.
+- `input/`: winit → input model; `mouse.rs` has the pure mouse decisions
+  (hit testing, cell mapping, wheel routing and accumulation, pointer
+  shapes).
+- `pane.rs` (terminal + PTY + painter state), `io.rs` (reader thread,
+  wake-up coalescing, synchronized output hold), `clipboard.rs`,
+  `platform/{macos,linux}.rs`.
+- `paint/`: `snapshot.rs` copies changed rows (keyed by absolute line and
+  row generation) with resolved colours under the lock; `cells.rs` builds
+  and caches per-row instances (merged backgrounds, glyphs, decorations);
+  `cursor.rs` the cursor and IME preedit; `ui.rs` window-level drawing
+  (dividers, broadcast outlines, and the hooks for the tab bar, progress
+  bars and search); `fonts.rs` salts each window's glyph keys so windows
+  share one atlas.
+- `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
+  [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]`
+  renders headlessly with the real painter; `--layout split_right,…`
+  splits the area first and paints every pane like a window.
+- Debugging the GUI: `MELTTY_DEBUG_FRAME_PNG=/path.png` writes every drawn
+  frame to that file; `MELTTY_DEBUG_ACTIONS="split_right,sleep=200,
+  send_text=ls\r,move=400x300,press=left,release=left,wheel=-3,quit"`
+  (`script.rs`) runs actions and simulated mouse input in the window,
+  which then opens without taking the keyboard focus.
 
 ## Protocol support matrix
 

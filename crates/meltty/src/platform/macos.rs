@@ -1,0 +1,94 @@
+//! macOS: Option as Alt, transparent title bars, `open`.
+
+use std::path::Path;
+use std::process::Command;
+
+use meltty_config::Config;
+use meltty_config::schema::{Decorations, OptionAsAlt as ConfigOptionAsAlt};
+use winit::event::Modifiers;
+use winit::event_loop::EventLoopBuilder;
+use winit::keyboard::ModifiersKeyState;
+use winit::platform::macos::{
+    EventLoopBuilderExtMacOS, OptionAsAlt, WindowAttributesExtMacOS, WindowExtMacOS,
+};
+use winit::window::{Window, WindowAttributes};
+
+/// Event loop settings. `background`: do not activate the app when it
+/// starts (scripted debug runs leave the keyboard focus where it is).
+pub fn event_loop<T>(builder: &mut EventLoopBuilder<T>, background: bool) {
+    if background {
+        builder.with_activate_ignoring_other_apps(false);
+    }
+}
+
+/// Window attributes for the configuration.
+pub fn window_attributes(attributes: WindowAttributes, config: &Config) -> WindowAttributes {
+    let attributes = attributes.with_option_as_alt(option_as_alt(config));
+    match config.window.decorations {
+        Decorations::Transparent => attributes
+            .with_titlebar_transparent(true)
+            .with_title_hidden(true)
+            .with_fullsize_content_view(true),
+        Decorations::Full | Decorations::None => attributes,
+    }
+}
+
+/// Height of the title bar a transparent one leaves over the content, in
+/// logical points: the panes start below it, out of the window buttons'
+/// way. Zero for other decorations.
+pub fn titlebar_inset(config: &Config) -> f32 {
+    match config.window.decorations {
+        Decorations::Transparent => TITLEBAR_HEIGHT,
+        Decorations::Full | Decorations::None => 0.0,
+    }
+}
+
+/// The standard title bar height of macOS 11 and later.
+const TITLEBAR_HEIGHT: f32 = 28.0;
+
+/// Apply settings that can change while the window is open.
+pub fn configure_window(window: &Window, config: &Config) {
+    window.set_option_as_alt(option_as_alt(config));
+}
+
+fn option_as_alt(config: &Config) -> OptionAsAlt {
+    match config.macos.option_as_alt {
+        ConfigOptionAsAlt::None => OptionAsAlt::None,
+        ConfigOptionAsAlt::Left => OptionAsAlt::OnlyLeft,
+        ConfigOptionAsAlt::Right => OptionAsAlt::OnlyRight,
+        ConfigOptionAsAlt::Both => OptionAsAlt::Both,
+    }
+}
+
+/// Whether the Option key held in `modifiers` acts as Alt. When it does
+/// not, the character it composed is in the key's text and the Alt bit
+/// must be cleared before encoding.
+pub fn alt_is_alt(config: &Config, modifiers: &Modifiers) -> bool {
+    let setting = config.macos.option_as_alt;
+    let left = modifiers.lalt_state() == ModifiersKeyState::Pressed;
+    let right = modifiers.ralt_state() == ModifiersKeyState::Pressed;
+    if !left && !right {
+        // Sides unknown: only "both" is certain.
+        return setting == ConfigOptionAsAlt::Both;
+    }
+    (left && setting.left()) || (right && setting.right())
+}
+
+/// Whether a process name is the `login(1)` that starts login shells
+/// (seen for a moment while it starts the shell), not a program to name.
+pub fn is_session_helper(name: &str) -> bool {
+    name == "login"
+}
+
+/// Open `path` in the default text editor.
+pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
+    Command::new("open").arg("-t").arg(path).spawn().map(drop)
+}
+
+/// The primary selection: macOS has none, so it is not kept.
+pub fn set_primary_selection(_clipboard: &mut arboard::Clipboard, _text: &str) {}
+
+/// Text of the primary selection: the clipboard on macOS.
+pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
+    clipboard.get_text().ok()
+}

@@ -1,0 +1,152 @@
+//! A window's panes and tabs: starting and closing panes, and carrying out
+//! [`LayoutCommand`]s on the window's mux model.
+
+use std::time::Instant;
+
+use anyhow::Context;
+use meltty_config::{Config, NewPaneCwd};
+use meltty_input::encode_focus;
+use meltty_mux::PaneClosed;
+use meltty_term::TermModes;
+
+use super::TermWindow;
+use crate::actions::Request;
+use crate::app::Shared;
+use crate::layout::{self, LayoutCommand, Outcome};
+use crate::pane::{Pane, PaneId, PaneLaunch};
+
+impl TermWindow {
+    /// Start `launch` in `pane`, which the mux model already has.
+    pub(super) fn spawn_pane(
+        &mut self,
+        pane: PaneId,
+        launch: &PaneLaunch,
+        shared: &Shared,
+    ) -> anyhow::Result<()> {
+        let config = &shared.settings.config;
+        let size = self.pane_size(config, pane);
+        let new = Pane::spawn(pane, launch, config, size, shared.notify(pane))
+            .with_context(|| format!("starting {}", describe(launch)))?;
+        self.panes.insert(pane, new);
+        Ok(())
+    }
+
+    /// What a new pane, tab or window started from this window runs: the
+    /// shell, in the focused pane's directory (`panes.cwd = "inherit"`)
+    /// or the configured one.
+    pub fn new_pane_launch(&self, config: &Config) -> PaneLaunch {
+        let cwd = match config.panes.cwd {
+            NewPaneCwd::Inherit => self.focused_pane().and_then(Pane::current_dir),
+            NewPaneCwd::Home => None,
+        };
+        PaneLaunch { command: None, cwd }
+    }
+
+    /// Carry out a layout command.
+    pub fn run_layout(&mut self, command: LayoutCommand, shared: &mut Shared) -> Option<Request> {
+        let config = &shared.settings.config;
+        let params = self.layout_params(config);
+        // Looked up before the command moves the focus to the new pane.
+        let launch = matches!(command, LayoutCommand::Split(_) | LayoutCommand::NewTab)
+            .then(|| self.new_pane_launch(config))
+            .unwrap_or_default();
+        match layout::apply(&mut self.mux, command, &params) {
+            Outcome::Unchanged => {}
+            Outcome::Changed => self.relayout(),
+            Outcome::Spawn(pane) => {
+                if let Err(e) = self.spawn_pane(pane, &launch, shared) {
+                    log::error!("{e:#}");
+                    // The model has a pane without a program: take it out.
+                    if self.close_pane(pane) {
+                        return Some(Request::CloseWindow);
+                    }
+                }
+                self.relayout();
+            }
+            Outcome::Close(panes) => {
+                for pane in panes {
+                    log::info!("{pane}: closed");
+                    if self.close_pane(pane) {
+                        return Some(Request::CloseWindow);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Remove `pane` (its PTY is hung up). Returns whether it was the
+    /// window's last pane: the window must close then.
+    pub fn close_pane(&mut self, pane: PaneId) -> bool {
+        match self.mux.close_pane(pane) {
+            Ok(PaneClosed::Window) => {
+                self.panes.remove(&pane);
+                return true;
+            }
+            Ok(PaneClosed::Pane { .. } | PaneClosed::Tab { .. }) => {}
+            Err(e) => log::debug!("{pane}: {e}"),
+        }
+        self.panes.remove(&pane);
+        self.relayout();
+        false
+    }
+
+    /// Bring what follows the keyboard focus up to date after the window
+    /// focus or the focused pane may have changed: focus reports (mode
+    /// 1004) to the pane that lost and the one that got the focus, the
+    /// title, the cursor blink, the input method.
+    pub(super) fn sync_focus(&mut self) {
+        let now = (self.focused, self.mux.focused_pane());
+        if now == self.synced_focus {
+            return;
+        }
+        let (was_focused, was_pane) = std::mem::replace(&mut self.synced_focus, now);
+        let before = was_focused.then_some(was_pane);
+        let after = now.0.then_some(now.1);
+        if before != after {
+            if let Some(pane) = before {
+                self.report_focus(pane, false);
+            }
+            if let Some(pane) = after {
+                self.report_focus(pane, true);
+            }
+        }
+        if was_pane != now.1 {
+            // Text being composed belongs to the pane that had the focus.
+            if let Some(pane) = self.panes.get_mut(&was_pane) {
+                pane.preedit = None;
+            }
+            self.update_title();
+        }
+        self.blink.reset(Instant::now());
+        self.window.request_redraw();
+    }
+
+    /// Tell `pane` it got or lost the focus, if it asked (mode 1004).
+    fn report_focus(&mut self, pane: PaneId, focused: bool) {
+        let Some(pane) = self.panes.get(&pane) else {
+            return;
+        };
+        let reporting = pane
+            .term()
+            .lock()
+            .modes()
+            .contains(TermModes::FOCUS_REPORTING);
+        self.input.clear();
+        if encode_focus(focused, reporting, &mut self.input) {
+            pane.write(self.input.as_slice());
+        }
+    }
+}
+
+/// What a pane runs, for messages.
+fn describe(launch: &PaneLaunch) -> String {
+    match &launch.command {
+        Some(command) => command
+            .iter()
+            .map(|a| a.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" "),
+        None => "the shell".to_owned(),
+    }
+}

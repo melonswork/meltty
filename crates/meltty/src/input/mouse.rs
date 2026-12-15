@@ -1,0 +1,432 @@
+//! Mouse input: what is under the pointer, which cell it is on, where
+//! the wheel goes, and the pointer shape.
+//!
+//! The window (`window/pointer.rs`) feeds winit mouse events through
+//! these pure functions:
+//!
+//! - [`hit_test`]: a divider (dragged to resize), a pane and the cell in it
+//!   ([`cell_at`]), or nothing (padding).
+//! - The wheel: [`Wheel`] turns line and pixel (trackpad) deltas into
+//!   whole lines, and [`wheel_target`] decides whether they are reported to
+//!   the program, become arrow keys (alternate scroll, mode 1007) or
+//!   scroll the scrollback.
+//! - Buttons and motion are reported with [`meltty_input::encode_mouse`]
+//!   when the program asked ([`reports`]); holding Shift bypasses
+//!   reporting.
+//! - [`pointer_icon`]: a text cursor over panes, an arrow over panes whose
+//!   program takes the mouse, the shape a program asked for (OSC 22), a
+//!   resize cursor over dividers.
+// TODO(term): drag-selecting text (and copy on select, double/triple
+// click) once the terminal has a selection API.
+
+use meltty_input::{MouseButton, MouseModes, MouseProtocol, uses_alternate_scroll};
+use meltty_mux::{Axis, Layout, Point, Rect, Size};
+use meltty_term::PointerShape;
+use winit::window::CursorIcon;
+
+use crate::pane::PaneId;
+
+/// Extra pixels on each side of a divider that still grab it.
+pub const DIVIDER_GRAB: u32 = 3;
+
+/// A position in a pane's cell grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CellPos {
+    /// 0-based column.
+    pub col: u32,
+    /// 0-based row.
+    pub row: u32,
+    /// Pixels from the left of the grid (for SGR-pixels reports).
+    pub x: u32,
+    /// Pixels from the top of the grid.
+    pub y: u32,
+}
+
+/// What is under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    /// A divider between panes (a resize handle), with its split's axis.
+    Divider(Axis),
+    /// A pane, and the cell under the pointer (clamped to its grid).
+    Pane(PaneId, CellPos),
+    /// Window padding or nothing.
+    Nothing,
+}
+
+/// The cell of a grid at `content` (`cols` × `rows` cells of `cell`
+/// pixels) under `point`, clamped to the grid: a point in the padding
+/// right of or below the text gives the last column or row.
+pub fn cell_at(content: Rect, cols: u16, rows: u16, cell: Size, point: Point) -> CellPos {
+    let clamp = |v: i32, start: i32, len: u32| -> u32 {
+        let off = i64::from(v) - i64::from(start);
+        off.clamp(0, i64::from(len.saturating_sub(1))) as u32
+    };
+    let x = clamp(point.x, content.x, content.width);
+    let y = clamp(point.y, content.y, content.height);
+    let col = x.checked_div(cell.width).unwrap_or(0);
+    let row = y.checked_div(cell.height).unwrap_or(0);
+    CellPos {
+        col: col.min(u32::from(cols.max(1)) - 1),
+        row: row.min(u32::from(rows.max(1)) - 1),
+        x,
+        y,
+    }
+}
+
+/// What is at `point` in a tab's `layout`. Dividers win within
+/// [`DIVIDER_GRAB`] pixels, so thin ones are easy to grab.
+pub fn hit_test(layout: &Layout<PaneId>, point: Point, cell: Size) -> Hit {
+    if let Some(divider) = layout.divider_at(point, DIVIDER_GRAB) {
+        return Hit::Divider(divider.axis);
+    }
+    match layout.panes.iter().find(|p| p.rect.contains(point)) {
+        Some(p) => Hit::Pane(p.pane, cell_at(p.content, p.cols, p.rows, cell, point)),
+        None => Hit::Nothing,
+    }
+}
+
+/// The cell of `pane` nearest to `point` (for drags that leave the pane
+/// they started in).
+pub fn cell_in(layout: &Layout<PaneId>, pane: PaneId, point: Point, cell: Size) -> Option<CellPos> {
+    let p = layout.pane(pane)?;
+    Some(cell_at(p.content, p.cols, p.rows, cell, point))
+}
+
+/// Whether mouse events go to the program: it enabled reporting and
+/// Shift (the bypass) is not held.
+pub fn reports(modes: &MouseModes, shift: bool) -> bool {
+    modes.protocol != MouseProtocol::Off && !shift
+}
+
+/// Where wheel scrolling goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WheelTarget {
+    /// Wheel button presses reported to the program.
+    Report,
+    /// Arrow keys, for programs on the alternate screen that did not ask
+    /// for the mouse (mode 1007).
+    AlternateScroll,
+    /// The pane's scrollback.
+    Scrollback,
+}
+
+/// Where the wheel goes for a pane with `modes`, on the alternate screen
+/// or not, with Shift held or not.
+pub fn wheel_target(modes: &MouseModes, alt_screen: bool, shift: bool) -> WheelTarget {
+    if reports(modes, shift) {
+        WheelTarget::Report
+    } else if uses_alternate_scroll(modes, alt_screen) {
+        WheelTarget::AlternateScroll
+    } else {
+        WheelTarget::Scrollback
+    }
+}
+
+/// Turns wheel and trackpad deltas into whole lines, keeping the
+/// fractions for the next event. Positive is up (into the scrollback) and
+/// left.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Wheel {
+    x: f64,
+    y: f64,
+}
+
+impl Wheel {
+    /// Forget fractions (a new trackpad gesture starts).
+    pub fn reset(&mut self) {
+        *self = Wheel::default();
+    }
+
+    /// Add a delta in lines (mouse wheels); returns whole lines to scroll.
+    pub fn add_lines(&mut self, dx: f64, dy: f64) -> (i32, i32) {
+        (take(&mut self.x, dx), take(&mut self.y, dy))
+    }
+
+    /// Add a delta in pixels (trackpads) with cells of `cell` pixels.
+    pub fn add_pixels(&mut self, dx: f64, dy: f64, cell: Size) -> (i32, i32) {
+        let per = |len: u32| f64::from(len.max(1));
+        self.add_lines(dx / per(cell.width), dy / per(cell.height))
+    }
+}
+
+/// Add `delta` to `acc` and take the whole lines out of it. A change of
+/// direction drops the fraction left from the other one.
+fn take(acc: &mut f64, delta: f64) -> i32 {
+    if !delta.is_finite() {
+        return 0;
+    }
+    if delta != 0.0 && acc.signum() != delta.signum() {
+        *acc = 0.0;
+    }
+    *acc += delta;
+    let whole = acc.trunc().clamp(-1e6, 1e6);
+    *acc -= whole;
+    whole as i32
+}
+
+/// The mouse button for a winit button (`None` for unknown extra buttons).
+pub fn button(button: winit::event::MouseButton) -> Option<MouseButton> {
+    use winit::event::MouseButton as W;
+    Some(match button {
+        W::Left => MouseButton::Left,
+        W::Right => MouseButton::Right,
+        W::Middle => MouseButton::Middle,
+        W::Back => MouseButton::Back,
+        W::Forward => MouseButton::Forward,
+        W::Other(_) => return None,
+    })
+}
+
+/// The pointer shape for what is under it: `reporting` says whether the
+/// program in the pane takes the mouse, `requested` is the shape it asked
+/// for with OSC 22 (which wins).
+pub fn pointer_icon(hit: Hit, reporting: bool, requested: Option<PointerShape>) -> CursorIcon {
+    match hit {
+        Hit::Divider(Axis::Horizontal) => CursorIcon::ColResize,
+        Hit::Divider(Axis::Vertical) => CursorIcon::RowResize,
+        Hit::Pane(..) if requested.is_some() => requested.map_or(CursorIcon::Default, program_icon),
+        Hit::Pane(..) if !reporting => CursorIcon::Text,
+        Hit::Pane(..) | Hit::Nothing => CursorIcon::Default,
+    }
+}
+
+/// The resize cursor while dragging a divider of a split along `axis`.
+pub fn drag_icon(axis: Axis) -> CursorIcon {
+    pointer_icon(Hit::Divider(axis), false, None)
+}
+
+/// The system pointer for a shape a program asked for: both are named
+/// after the CSS `cursor` values.
+pub fn program_icon(shape: PointerShape) -> CursorIcon {
+    shape.name().parse().unwrap_or_default()
+}
+
+/// The mouse buttons held, as a small set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Buttons(u16);
+
+impl Buttons {
+    const ORDER: [MouseButton; 5] = [
+        MouseButton::Left,
+        MouseButton::Middle,
+        MouseButton::Right,
+        MouseButton::Back,
+        MouseButton::Forward,
+    ];
+
+    fn bit(button: MouseButton) -> u16 {
+        Self::ORDER
+            .iter()
+            .position(|&b| b == button)
+            .map_or(0, |i| 1 << i)
+    }
+
+    /// Mark `button` held or released.
+    pub fn set(&mut self, button: MouseButton, held: bool) {
+        if held {
+            self.0 |= Self::bit(button);
+        } else {
+            self.0 &= !Self::bit(button);
+        }
+    }
+
+    /// The lowest button held (what motion reports carry, like xterm).
+    pub fn lowest(self) -> Option<MouseButton> {
+        Self::ORDER
+            .into_iter()
+            .find(|&b| self.0 & Self::bit(b) != 0)
+    }
+
+    /// Whether no button is held.
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meltty_mux::{Direction, LayoutParams, Tab};
+
+    const CELL: Size = Size::new(10, 20);
+
+    #[test]
+    fn cells_are_clamped_to_the_grid() {
+        let content = Rect::new(100, 50, 800, 400);
+        let at = |x, y| cell_at(content, 80, 20, CELL, Point::new(x, y));
+        assert_eq!(at(100, 50), CellPos::default());
+        let p = at(135, 95);
+        assert_eq!((p.col, p.row, p.x, p.y), (3, 2, 35, 45));
+        let p = at(5000, 5000);
+        assert_eq!((p.col, p.row, p.x, p.y), (79, 19, 799, 399));
+        let p = at(-20, -20);
+        assert_eq!((p.col, p.row), (0, 0));
+    }
+
+    /// Two panes side by side, 100×50 cells in all, 1 px divider.
+    fn two_panes() -> (Layout<PaneId>, PaneId, PaneId) {
+        let params = LayoutParams {
+            divider: 1,
+            min_pane: Size::new(20, 20),
+            cell: Some(CELL),
+            ..LayoutParams::new(Rect::new(0, 0, 1001, 1000))
+        };
+        let (left, right) = (PaneId::next(), PaneId::next());
+        let mut tab = Tab::new(left);
+        tab.split(left, Direction::Right, right).unwrap();
+        (tab.layout(&params), left, right)
+    }
+
+    #[test]
+    fn dividers_are_grabbed_near_them() {
+        let (layout, left, right) = two_panes();
+        let x = layout.dividers[0].rect.x;
+        for dx in [-(DIVIDER_GRAB as i32), 0, DIVIDER_GRAB as i32] {
+            assert_eq!(
+                hit_test(&layout, Point::new(x + dx, 300), CELL),
+                Hit::Divider(Axis::Horizontal),
+                "{dx}"
+            );
+        }
+        let far = DIVIDER_GRAB as i32 + 1;
+        assert!(matches!(
+            hit_test(&layout, Point::new(x - far, 300), CELL),
+            Hit::Pane(p, _) if p == left
+        ));
+        let Hit::Pane(p, cell) = hit_test(&layout, Point::new(x + far + 25, 45), CELL) else {
+            panic!("expected the right pane");
+        };
+        assert_eq!(p, right);
+        assert_eq!((cell.col, cell.row), (2, 2));
+    }
+
+    #[test]
+    fn drags_map_to_the_pane_they_started_in() {
+        let (layout, left, _) = two_panes();
+        let cell = cell_in(&layout, left, Point::new(900, 10), CELL).unwrap();
+        let cols = layout.pane(left).unwrap().cols;
+        assert_eq!(cell.col, u32::from(cols) - 1, "clamped to the left pane");
+    }
+
+    #[test]
+    fn the_wheel_goes_to_the_program_the_keys_or_the_scrollback() {
+        let off = MouseModes {
+            alternate_scroll: true,
+            ..MouseModes::default()
+        };
+        let on = MouseModes {
+            protocol: MouseProtocol::Normal,
+            ..off
+        };
+        assert_eq!(wheel_target(&on, false, false), WheelTarget::Report);
+        assert_eq!(wheel_target(&on, true, false), WheelTarget::Report);
+        assert_eq!(
+            wheel_target(&on, false, true),
+            WheelTarget::Scrollback,
+            "shift"
+        );
+        assert_eq!(
+            wheel_target(&off, true, false),
+            WheelTarget::AlternateScroll
+        );
+        assert_eq!(wheel_target(&off, false, false), WheelTarget::Scrollback);
+        let no_1007 = MouseModes {
+            alternate_scroll: false,
+            ..off
+        };
+        assert_eq!(wheel_target(&no_1007, true, false), WheelTarget::Scrollback);
+    }
+
+    #[test]
+    fn trackpad_pixels_accumulate_into_lines() {
+        let mut wheel = Wheel::default();
+        assert_eq!(wheel.add_pixels(0.0, 15.0, CELL), (0, 0));
+        assert_eq!(wheel.add_pixels(0.0, 15.0, CELL), (0, 1), "30 px");
+        assert_eq!(wheel.add_pixels(0.0, 50.0, CELL), (0, 3), "10 + 50 px");
+        assert_eq!(wheel.add_pixels(0.0, -5.0, CELL), (0, 0));
+        assert_eq!(
+            wheel.add_pixels(0.0, -15.0, CELL),
+            (0, -1),
+            "direction change"
+        );
+        assert_eq!(wheel.add_pixels(25.0, 0.0, CELL), (2, 0));
+        wheel.reset();
+        assert_eq!(wheel.add_lines(0.0, 2.5), (0, 2));
+        assert_eq!(wheel.add_lines(0.0, 0.5), (0, 1));
+        assert_eq!(wheel.add_lines(f64::NAN, f64::INFINITY), (0, 0));
+    }
+
+    #[test]
+    fn pointer_shapes() {
+        let cell = CellPos::default();
+        let pane = Hit::Pane(PaneId::next(), cell);
+        assert_eq!(pointer_icon(pane, false, None), CursorIcon::Text);
+        assert_eq!(pointer_icon(pane, true, None), CursorIcon::Default);
+        let hand = Some(PointerShape::Pointer);
+        assert_eq!(pointer_icon(pane, true, hand), CursorIcon::Pointer);
+        assert_eq!(
+            pointer_icon(Hit::Divider(Axis::Vertical), false, hand),
+            CursorIcon::RowResize,
+            "dividers keep theirs"
+        );
+        assert_eq!(
+            pointer_icon(Hit::Divider(Axis::Horizontal), false, None),
+            CursorIcon::ColResize
+        );
+        assert_eq!(drag_icon(Axis::Vertical), CursorIcon::RowResize);
+        assert_eq!(pointer_icon(Hit::Nothing, false, None), CursorIcon::Default);
+    }
+
+    #[test]
+    fn every_program_shape_has_a_system_pointer() {
+        let names = [
+            "alias",
+            "cell",
+            "copy",
+            "crosshair",
+            "e-resize",
+            "ew-resize",
+            "grab",
+            "grabbing",
+            "help",
+            "move",
+            "n-resize",
+            "ne-resize",
+            "nesw-resize",
+            "no-drop",
+            "not-allowed",
+            "ns-resize",
+            "nw-resize",
+            "nwse-resize",
+            "pointer",
+            "progress",
+            "s-resize",
+            "se-resize",
+            "sw-resize",
+            "text",
+            "vertical-text",
+            "w-resize",
+            "wait",
+            "zoom-in",
+            "zoom-out",
+        ];
+        for name in names {
+            let shape = PointerShape::from_name(name).expect(name);
+            assert_ne!(program_icon(shape), CursorIcon::Default, "{name}");
+        }
+        assert_eq!(program_icon(PointerShape::Default), CursorIcon::Default);
+    }
+
+    #[test]
+    fn held_buttons() {
+        let mut held = Buttons::default();
+        assert!(held.is_empty());
+        held.set(MouseButton::Right, true);
+        held.set(MouseButton::Middle, true);
+        assert_eq!(held.lowest(), Some(MouseButton::Middle));
+        held.set(MouseButton::Middle, false);
+        assert_eq!(held.lowest(), Some(MouseButton::Right));
+        held.set(MouseButton::Right, false);
+        assert!(held.is_empty());
+    }
+}

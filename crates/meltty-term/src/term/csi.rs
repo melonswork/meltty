@@ -283,10 +283,7 @@ impl Terminal {
                 }
                 grid.clear_rows(0..rows, &blank);
             }
-            3 if !alt => {
-                self.primary.clear_history();
-                self.damage_epoch += 1;
-            }
+            3 if !alt => self.clear_scrollback_from_app(),
             _ => {}
         }
     }

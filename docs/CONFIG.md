@@ -81,7 +81,7 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 | `padding` | number, or `{ x, y }`, 0–1000 | `{ x = 6, y = 4 }` | Space between the window edge and the terminal grid: `x` left and right, `y` top and bottom. One number sets both (`padding = 8`). |
 | `opacity` | float, 0–1 | `1.0` | Background opacity; text stays opaque. |
 | `blur` | bool | `false` | Blur what is behind a translucent window. macOS only. |
-| `decorations` | `"full"`, `"transparent"`, `"none"` | `"full"` | `full`: the system title bar and border. `transparent`: macOS only, a transparent title bar with the terminal extending under it and the window buttons floating on top (same as `full` on Linux). `none`: no title bar and no border. |
+| `decorations` | `"full"`, `"transparent"`, `"none"` | `"full"` | `full`: the system title bar and border. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's 28 pt plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges. A live reload switches between `none` and the others; a change to or from `transparent` applies to new windows. |
 | `columns` | integer, 10–1000 | `100` | Width of a new window in cells. |
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
@@ -102,7 +102,7 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 | `divider_width` | float, 0–50 | `1.0` | Width of the line between split panes. Dividers can be dragged on a slightly larger area. Its colour is `colors.divider`. |
 | `dim_inactive` | float, 0–1 | `0.2` | How much panes without focus are dimmed: 0 not at all, 1 black. |
 | `focus_follows_mouse` | bool | `false` | Focus the pane under the mouse pointer without clicking. |
-| `cwd` | `"inherit"`, `"home"` | `"inherit"` | Working directory of new panes and tabs. `inherit`: the focused pane's directory (reported by the shell with OSC 7, else its foreground process's directory). `home`: `terminal.working_directory`, else the home directory. |
+| `cwd` | `"inherit"`, `"home"` | `"inherit"` | Working directory of new panes, tabs and windows (`new_window`). `inherit`: the focused pane's directory (reported by the shell with OSC 7, else its foreground process's directory). `home`: `terminal.working_directory`, else the home directory. |
 
 ## `[colors]`
 
@@ -161,7 +161,7 @@ Tab progress bars, by the state a program reports with OSC 9;4.
 | --- | --- | --- |
 | `normal` | `"#62a8f5"` | Normal and indeterminate progress. |
 | `error` | `"#ec6a72"` | Error state. |
-| `paused` | `"#e5c07b"` | Paused (warning) state. |
+| `paused` | `"#e5c07b"` | Paused (warning) state. Also the outline around panes that receive broadcast input (`toggle_broadcast_input`). |
 
 ### Themes
 
@@ -219,6 +219,13 @@ the values a reset returns to.
 | `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks and detected URLs) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
 | `word_separators` | string | ``",│`\|:\"'()[]{}<>"`` | Characters that end a word for double-click selection, besides whitespace. |
 | `scroll_multiplier` | float, 0.01–100 | `1.0` | Multiplier for mouse wheel and trackpad scrolling. |
+
+The wheel scrolls the scrollback of the pane under the pointer. Programs
+that turn on mouse reporting (vim, htop, tmux) get clicks, drags, motion
+and the wheel instead; hold Shift to keep the mouse for meltty. Full-screen
+programs that do not report the mouse (less, man) get the wheel as arrow
+keys (alternate scroll mode). Dragging a divider resizes the panes next to
+it; clicking a pane focuses it.
 
 ## `[macos]`
 

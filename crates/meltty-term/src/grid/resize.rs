@@ -21,11 +21,22 @@
 //!   and only scrolls if the cursor would fall off the bottom.
 //!
 //! The alternate screen is never reflowed: rows are truncated or padded.
+//!
+//! # Anchors
+//!
+//! Callers pass the [`Point`]s they keep (selection ends, command marks)
+//! as anchors. A reflow moves each anchor with the character it is on;
+//! an anchor in the blank part of a line stays that far past its text, up
+//! to the last column. Without reflow anchors keep their line and are
+//! clamped to the last column. Anchors whose text is gone (trimmed from
+//! history, blank rows dropped below the cursor, or rows cut off the
+//! bottom) become `None`.
 
 use std::collections::VecDeque;
 
 use super::Grid;
 use crate::cell::{Cell, CellFlags};
+use crate::point::Point;
 use crate::row::{Row, RowFlags};
 
 /// The cursor as the grid sees it: a screen position and the pending
@@ -39,13 +50,14 @@ pub(crate) struct GridCursor {
 
 impl Grid {
     /// Resize to `cols` × `rows`, rewrapping logical lines if `reflow`,
-    /// and move `cursor` along with its text.
+    /// and move `cursor` and `anchors` along with their text.
     pub(crate) fn resize(
         &mut self,
         cols: usize,
         rows: usize,
         reflow: bool,
         cursor: &mut GridCursor,
+        anchors: &mut [Option<Point>],
     ) {
         let cols = cols.max(1);
         let rows = rows.max(1);
@@ -55,9 +67,14 @@ impl Grid {
             return;
         }
         if reflow && cols != self.cols {
-            self.reflow(cols, rows, cursor);
+            self.reflow(cols, rows, cursor, anchors);
         } else {
             self.resize_simple(cols, rows, reflow, cursor);
+        }
+        for anchor in anchors.iter_mut() {
+            *anchor = anchor
+                .filter(|p| p.line >= self.first_line() && p.line < self.end_line())
+                .map(|p| Point::new(p.line, p.col.min(cols - 1)));
         }
         let generation = self.generation;
         for row in &mut self.lines {
@@ -152,7 +169,13 @@ impl Grid {
     }
 
     /// Rewrap every logical line to `cols` and fit the result into `rows`.
-    fn reflow(&mut self, cols: usize, rows: usize, cursor: &mut GridCursor) {
+    fn reflow(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        cursor: &mut GridCursor,
+        anchors: &mut [Option<Point>],
+    ) {
         let history = self.history_len();
         let cursor_idx = history + cursor.y;
         let screen_top_idx = history;
@@ -165,6 +188,21 @@ impl Grid {
             lines.pop_back();
         }
         let bottom_anchored = lines.len() == full_len;
+
+        // Anchors as (row index, column, anchor index), in row order.
+        let mut pending: Vec<(usize, usize, usize)> = anchors
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, anchor)| {
+                let p = anchor.take()?;
+                let idx = usize::try_from(p.line.checked_sub(self.dropped)?).ok()?;
+                (idx < lines.len()).then_some((idx, p.col, i))
+            })
+            .collect();
+        pending.sort_unstable();
+        let mut next_anchor = 0;
+        let mut line_anchors: Vec<LineAnchor> = Vec::new();
+        let mut mapped_anchors: Vec<(usize, usize, usize)> = Vec::new();
 
         let mut out: Vec<Row> = Vec::with_capacity(lines.len());
         let mut new_cursor = None;
@@ -180,6 +218,17 @@ impl Grid {
             if continued {
                 continue;
             }
+            line_anchors.clear();
+            while let Some(&(a_idx, col, which)) = pending.get(next_anchor)
+                && a_idx <= idx
+            {
+                line_anchors.push(LineAnchor {
+                    row: a_idx - start,
+                    col,
+                    which,
+                });
+                next_anchor += 1;
+            }
             let points = LinePoints {
                 cursor: (cursor_idx >= start && cursor_idx <= idx).then_some(*cursor),
                 cursor_row: cursor_idx.wrapping_sub(start),
@@ -188,8 +237,16 @@ impl Grid {
                 viewport_top: viewport_top_idx
                     .filter(|&v| v >= start && v <= idx)
                     .map(|v| v - start),
+                anchors: &line_anchors,
             };
-            let mapped = rewrap_line(&mut group, cols, &points, &mut out, &mut scratch);
+            let mapped = rewrap_line(
+                &mut group,
+                cols,
+                &points,
+                &mut out,
+                &mut scratch,
+                &mut mapped_anchors,
+            );
             if let Some(c) = mapped.cursor {
                 new_cursor = Some(c);
             }
@@ -201,13 +258,29 @@ impl Grid {
         // A trailing wrapped row with nothing after it (cannot normally
         // happen, as the last row ends any line).
         if !group.is_empty() {
+            line_anchors.clear();
+            line_anchors.extend(pending[next_anchor..].iter().map(|&(a_idx, col, which)| {
+                LineAnchor {
+                    row: a_idx - start,
+                    col,
+                    which,
+                }
+            }));
             let points = LinePoints {
                 cursor: (cursor_idx >= start).then_some(*cursor),
                 cursor_row: cursor_idx.wrapping_sub(start),
                 screen_top: (screen_top_idx >= start).then(|| screen_top_idx - start),
                 viewport_top: viewport_top_idx.filter(|&v| v >= start).map(|v| v - start),
+                anchors: &line_anchors,
             };
-            let mapped = rewrap_line(&mut group, cols, &points, &mut out, &mut scratch);
+            let mapped = rewrap_line(
+                &mut group,
+                cols,
+                &points,
+                &mut out,
+                &mut scratch,
+                &mut mapped_anchors,
+            );
             new_cursor = new_cursor.or(mapped.cursor);
             new_screen_top = new_screen_top.or(mapped.screen_top);
             new_viewport_top = new_viewport_top.or(mapped.viewport_top);
@@ -226,6 +299,11 @@ impl Grid {
             out.push(Row::new(cols));
         }
 
+        for (which, r, col) in mapped_anchors {
+            if r < out.len() {
+                anchors[which] = Some(Point::new(self.dropped + r as u64, col));
+            }
+        }
         self.lines = VecDeque::from(out);
         self.cols = cols;
         self.rows = rows;
@@ -240,7 +318,7 @@ impl Grid {
 
 /// The tracked positions inside one logical line, relative to its first
 /// row.
-struct LinePoints {
+struct LinePoints<'a> {
     /// The cursor, if it is on this line.
     cursor: Option<GridCursor>,
     /// The cursor's row within the line (meaningful with `cursor`).
@@ -249,6 +327,18 @@ struct LinePoints {
     screen_top: Option<usize>,
     /// Row within the line that was the old viewport top.
     viewport_top: Option<usize>,
+    /// Caller anchors on this line.
+    anchors: &'a [LineAnchor],
+}
+
+/// A caller anchor on a logical line.
+#[derive(Debug, Clone, Copy)]
+struct LineAnchor {
+    /// Row within the line.
+    row: usize,
+    col: usize,
+    /// Index into the caller's anchors.
+    which: usize,
 }
 
 /// Where the tracked positions of a line went, as indices into the output
@@ -262,13 +352,15 @@ struct MappedPoints {
 }
 
 /// Rewrap the logical line made of `group` (consumed) to `cols`, appending
-/// the new rows to `out`.
+/// the new rows to `out` and the new positions of the line's anchors,
+/// `(anchor index, row in out, col)`, to `anchors_out`.
 fn rewrap_line(
     group: &mut [Row],
     cols: usize,
-    points: &LinePoints,
+    points: &LinePoints<'_>,
     out: &mut Vec<Row>,
     scratch: &mut Vec<Cell>,
+    anchors_out: &mut Vec<(usize, usize, usize)>,
 ) -> MappedPoints {
     let mut mapped = MappedPoints::default();
 
@@ -289,6 +381,9 @@ fn rewrap_line(
             mapped.cursor = points
                 .cursor
                 .map(|c| place_cursor(r, c.x, c.pending_wrap, cols));
+            for a in points.anchors {
+                anchors_out.push((a.which, r, a.col.min(cols - 1)));
+            }
             return mapped;
         }
     }
@@ -300,6 +395,10 @@ fn rewrap_line(
     let mut viewport_top_off = None;
     // Extra row flags (beyond WRAPPED) and the offset of their row start.
     let mut row_flags: Vec<(usize, RowFlags)> = Vec::new();
+    // Anchors on collected cells: (offset, anchor index); anchors past
+    // the text: (columns past it, anchor index).
+    let mut anchor_offs: Vec<(usize, usize)> = Vec::new();
+    let mut anchors_past: Vec<(usize, usize)> = Vec::new();
     let last = group.len() - 1;
     for (k, row) in group.iter_mut().enumerate() {
         let mut take = if k == last {
@@ -322,6 +421,19 @@ fn rewrap_line(
         if !extra.is_empty() {
             row_flags.push((start, extra));
         }
+        for a in points.anchors.iter().filter(|a| a.row == k) {
+            if a.col < take {
+                // The offset of the cell, or of the next collected one for
+                // a skipped leading wide spacer.
+                let skipped = row.cells[..a.col]
+                    .iter()
+                    .filter(|c| c.flags.contains(CellFlags::LEADING_WIDE_SPACER))
+                    .count();
+                anchor_offs.push((start + a.col - skipped, a.which));
+            } else {
+                anchors_past.push((a.col - take, a.which));
+            }
+        }
         let cells = std::mem::take(&mut row.cells);
         for (x, cell) in cells.into_iter().take(take).enumerate() {
             if let Some(c) = cursor_here
@@ -335,6 +447,15 @@ fn rewrap_line(
             scratch.push(cell);
         }
     }
+    // Anchors on the last cells (leading spacers at the very end) map
+    // past the text.
+    let total = scratch.len();
+    anchor_offs.retain(|&(off, which)| {
+        if off >= total {
+            anchors_past.push((off - total, which));
+        }
+        off < total
+    });
 
     // Lay them out at the new width.
     let first = out.len();
@@ -352,6 +473,11 @@ fn rewrap_line(
         }
         if cursor_off == Some(off) {
             cursor_at = Some((r, col));
+        }
+        for &(a_off, which) in &anchor_offs {
+            if a_off == off {
+                anchors_out.push((which, r, col));
+            }
         }
     };
     for (off, mut cell) in scratch.drain(..).enumerate() {
@@ -416,6 +542,9 @@ fn rewrap_line(
         let (r, col) = cursor_at.unwrap_or((last_row, x.min(cols - 1)));
         mapped.cursor = Some(place_cursor(r, col, c.pending_wrap, cols));
     }
+    for (past, which) in anchors_past {
+        anchors_out.push((which, last_row, (x + past).min(cols - 1)));
+    }
     debug_assert!(out.len() > first);
     mapped
 }
@@ -429,5 +558,164 @@ fn place_cursor(row: usize, col: usize, pending_wrap: bool, cols: usize) -> (usi
         (row, cols - 1, true)
     } else {
         (row, col + 1, false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Write `s` at the start of screen row `y`; `>` marks a wide
+    /// character's spacer, `<` a leading wide spacer.
+    fn write(grid: &mut Grid, y: usize, s: &str, wrapped: bool) {
+        let row = grid.row_mut(y);
+        for (cell, c) in row.cells_mut().iter_mut().zip(s.chars()) {
+            match c {
+                '>' => {
+                    cell.c = ' ';
+                    cell.flags = CellFlags::WIDE_SPACER;
+                }
+                '<' => cell.flags = CellFlags::LEADING_WIDE_SPACER,
+                c => {
+                    cell.c = c;
+                    if !c.is_ascii() {
+                        cell.flags = CellFlags::WIDE;
+                    }
+                }
+            }
+        }
+        row.flags.set(RowFlags::WRAPPED, wrapped);
+    }
+
+    fn resize(
+        grid: &mut Grid,
+        cols: usize,
+        rows: usize,
+        cursor_y: usize,
+        anchors: &mut [Option<Point>],
+    ) {
+        let mut cursor = GridCursor {
+            x: 0,
+            y: cursor_y,
+            pending_wrap: false,
+        };
+        grid.resize(cols, rows, true, &mut cursor, anchors);
+    }
+
+    fn char_at(grid: &Grid, p: Point) -> char {
+        grid.line(p.line).map_or('?', |r| r.cells()[p.col].c)
+    }
+
+    #[test]
+    fn anchors_follow_text_when_narrowing() {
+        let mut g = Grid::new(10, 3, 100);
+        write(&mut g, 0, "abcdefgh", false);
+        let mut anchors = [Some(Point::new(0, 6)), Some(Point::new(0, 1))];
+        resize(&mut g, 4, 3, 0, &mut anchors);
+        assert_eq!(anchors, [Some(Point::new(1, 2)), Some(Point::new(0, 1))]);
+        assert_eq!(char_at(&g, anchors[0].unwrap()), 'g');
+    }
+
+    #[test]
+    fn anchors_follow_text_when_widening() {
+        let mut g = Grid::new(4, 3, 100);
+        write(&mut g, 0, "abcd", true);
+        write(&mut g, 1, "efgh", false);
+        write(&mut g, 2, "ij", false);
+        let mut anchors = [Some(Point::new(1, 1)), Some(Point::new(2, 1))];
+        resize(&mut g, 8, 3, 2, &mut anchors);
+        assert_eq!(char_at(&g, anchors[0].unwrap()), 'f');
+        assert_eq!(char_at(&g, anchors[1].unwrap()), 'j');
+        let top = g.screen_top_line();
+        assert_eq!(anchors[1], Some(Point::new(top + 1, 1)));
+    }
+
+    #[test]
+    fn anchors_past_the_text_stay_past_it() {
+        let mut g = Grid::new(10, 3, 100);
+        write(&mut g, 0, "abcdef", false);
+        let mut anchors = [Some(Point::new(0, 8)), Some(Point::new(0, 9))];
+        resize(&mut g, 4, 3, 0, &mut anchors);
+        // "abcd" / "ef": two columns past "f" is column 4, clamped.
+        assert_eq!(anchors, [Some(Point::new(1, 3)), Some(Point::new(1, 3))]);
+        let mut g = Grid::new(10, 3, 100);
+        write(&mut g, 0, "abcdef", false);
+        let mut anchors = [Some(Point::new(0, 7))];
+        resize(&mut g, 5, 3, 0, &mut anchors);
+        assert_eq!(anchors, [Some(Point::new(1, 2))]);
+    }
+
+    #[test]
+    fn anchors_on_wide_characters() {
+        let mut g = Grid::new(5, 3, 100);
+        write(&mut g, 0, "abcd<", true);
+        write(&mut g, 1, "漢>x", false);
+        let mut anchors = [
+            Some(Point::new(0, 4)),
+            Some(Point::new(1, 0)),
+            Some(Point::new(1, 1)),
+            Some(Point::new(1, 2)),
+        ];
+        resize(&mut g, 10, 3, 1, &mut anchors);
+        let line = anchors[1].unwrap().line;
+        assert_eq!(
+            anchors,
+            [
+                Some(Point::new(line, 4)),
+                Some(Point::new(line, 4)),
+                Some(Point::new(line, 5)),
+                Some(Point::new(line, 6)),
+            ]
+        );
+        assert_eq!(char_at(&g, anchors[3].unwrap()), 'x');
+    }
+
+    #[test]
+    fn anchors_on_dropped_rows_are_cleared() {
+        let mut g = Grid::new(10, 3, 1);
+        write(&mut g, 0, "abc", false);
+        // Blank rows below the cursor are dropped.
+        let mut anchors = [Some(Point::new(2, 3)), Some(Point::new(0, 1))];
+        resize(&mut g, 5, 3, 0, &mut anchors);
+        assert_eq!(anchors, [None, Some(Point::new(0, 1))]);
+    }
+
+    #[test]
+    fn anchors_trimmed_from_history_are_cleared() {
+        let mut g = Grid::new(4, 2, 0);
+        write(&mut g, 0, "abcd", false);
+        write(&mut g, 1, "efgh", false);
+        let mut anchors = [Some(Point::new(0, 0)), Some(Point::new(1, 1))];
+        resize(&mut g, 2, 2, 1, &mut anchors);
+        // "ab" "cd" "ef" "gh": without history only "ef" "gh" are left.
+        assert_eq!(anchors[0], None);
+        assert_eq!(char_at(&g, anchors[1].unwrap()), 'f');
+    }
+
+    #[test]
+    fn anchors_without_reflow_are_clamped() {
+        let mut g = Grid::new(10, 3, 100);
+        write(&mut g, 0, "abcdefgh", false);
+        let mut anchors = [Some(Point::new(0, 8)), Some(Point::new(7, 0))];
+        let mut cursor = GridCursor::default();
+        g.resize(4, 3, false, &mut cursor, &mut anchors);
+        assert_eq!(anchors, [Some(Point::new(0, 3)), None]);
+    }
+
+    #[test]
+    fn anchors_survive_height_changes() {
+        let mut g = Grid::new(4, 3, 100);
+        write(&mut g, 0, "a", false);
+        write(&mut g, 1, "b", false);
+        write(&mut g, 2, "c", false);
+        let mut anchors = [Some(Point::new(0, 0)), Some(Point::new(2, 0))];
+        let mut cursor = GridCursor {
+            x: 0,
+            y: 2,
+            pending_wrap: false,
+        };
+        g.resize(4, 2, true, &mut cursor, &mut anchors);
+        assert_eq!(anchors, [Some(Point::new(0, 0)), Some(Point::new(2, 0))]);
+        assert_eq!(char_at(&g, Point::new(0, 0)), 'a');
     }
 }
