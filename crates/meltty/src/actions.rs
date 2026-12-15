@@ -14,6 +14,7 @@ use meltty_term::Scroll;
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::layout::LayoutCommand;
+use crate::prompts::Jump;
 use crate::window::TermWindow;
 
 /// What an action asks of the application.
@@ -58,6 +59,8 @@ pub enum Command {
     SelectAll,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
+    /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
+    JumpToPrompt(Jump),
     /// Drop the focused pane's scrollback.
     ClearScrollback,
     /// Soft reset (DECSTR): modes, colours and charsets, but not the text.
@@ -125,11 +128,11 @@ pub fn command(action: &Action) -> Command {
         Action::ReloadConfig => C::App(Request::ReloadConfig),
         Action::OpenConfigFile => C::App(Request::OpenConfigFile),
         Action::SendText(text) => C::SendText(text.clone()),
-        // TODO(term): search, prompt marks (OSC 133).
+        Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
+        Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
+        // TODO(term): search, and a selection for the last output.
         Action::Find | Action::FindNext | Action::FindPrevious => C::Unavailable("search"),
-        Action::JumpToPreviousPrompt
-        | Action::JumpToNextPrompt
-        | Action::SelectLastCommandOutput => C::Unavailable("prompt marks"),
+        Action::SelectLastCommandOutput => C::Unavailable("selection"),
     }
 }
 
@@ -142,6 +145,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         // TODO(term): copy and select once the terminal has a selection.
         Command::Copy | Command::SelectAll => not_available_yet(action, "selection"),
         Command::Scroll(scroll) => window.scroll(scroll),
+        Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
         Command::ClearScrollback => window.update_focused(shared, |term| term.clear_scrollback()),
         // DECSTR: modes, colours and charsets, but not the text.
         Command::ResetTerminal => window.update_focused(shared, |term| term.advance(b"\x1b[!p")),
@@ -189,8 +193,6 @@ mod tests {
             Action::Find,
             Action::FindNext,
             Action::FindPrevious,
-            Action::JumpToPreviousPrompt,
-            Action::JumpToNextPrompt,
             Action::SelectLastCommandOutput,
         ];
         let actions = all_actions();

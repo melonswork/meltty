@@ -36,6 +36,7 @@ use crate::paint::fonts::Fonts;
 use crate::paint::{FrameParams, Painter, PanePaint};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::platform;
+use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
 
 mod panes;
@@ -623,6 +624,20 @@ impl TermWindow {
         let request = actions::perform(action, self, shared);
         self.sync_focus();
         request
+    }
+
+    /// Scroll the focused pane to the previous or next shell prompt.
+    pub fn jump_to_prompt(&mut self, jump: Jump) {
+        let Some(pane) = self.focused_pane() else {
+            return;
+        };
+        let moved = {
+            let mut term = pane.term().lock();
+            prompts::prompt_scroll(term.grid(), jump).is_some_and(|s| term.scroll_display(s))
+        };
+        if moved {
+            self.window.request_redraw();
+        }
     }
 
     /// Send typed input to the focused pane (every pane of the tab while
