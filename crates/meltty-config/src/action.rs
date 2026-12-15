@@ -112,6 +112,7 @@ actions! {
     DecreaseFontSize = "decrease_font_size": "Make the font smaller in this window",
     ResetFontSize = "reset_font_size": "Restore the configured font size in this window",
     ToggleFullscreen = "toggle_fullscreen": "Enter or leave fullscreen",
+    Minimize = "minimize": "Minimize the window to the Dock or task bar",
     ToggleBroadcastInput = "toggle_broadcast_input": "Send typed input to every pane in the tab, or stop",
     ToggleSecureInput = "toggle_secure_input": "Turn secure keyboard entry on or off (macOS)",
     ReloadConfig = "reload_config": "Re-read the config file now",

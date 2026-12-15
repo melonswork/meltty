@@ -81,6 +81,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+shift+h | paste history (iTerm2) |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
 | cmd+ctrl+f | fullscreen |
+| cmd+m | minimize the window |
 | cmd+, | open config file |
 | cmd+q | quit |
 

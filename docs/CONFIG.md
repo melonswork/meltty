@@ -550,6 +550,7 @@ send what shells and readline-style line editors understand.
 | `cmd+shift+h` | `paste_history` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
+| `cmd+m` | `minimize` | |
 | `cmd+,` | `open_config_file` | |
 | `cmd+q` | `quit` | |
 
@@ -611,6 +612,7 @@ binds them to something else or unbinds them (`"none"`).
 | `decrease_font_size` | Make the font smaller in this window |
 | `reset_font_size` | Restore the configured font size in this window |
 | `toggle_fullscreen` | Enter or leave fullscreen |
+| `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
 | `toggle_secure_input` | Turn secure keyboard entry on or off (macOS) |
 | `reload_config` | Re-read the config file now |

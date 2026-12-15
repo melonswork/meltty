@@ -910,6 +910,11 @@ impl TermWindow {
             .set_fullscreen((!fullscreen).then_some(Fullscreen::Borderless(None)));
     }
 
+    /// Minimize the window.
+    pub fn minimize(&self) {
+        self.window.set_minimized(true);
+    }
+
     // --- timers ---
 
     fn cursor_blinks(&self) -> bool {

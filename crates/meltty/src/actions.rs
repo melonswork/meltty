@@ -84,6 +84,8 @@ pub enum Command {
     FontSize(FontStep),
     /// Enter or leave fullscreen.
     ToggleFullscreen,
+    /// Minimize the window.
+    Minimize,
     /// Something for the application.
     App(Request),
     /// Needs a terminal feature that does not exist yet (named here).
@@ -138,6 +140,7 @@ pub fn command(action: &Action) -> Command {
         Action::DecreaseFontSize => C::FontSize(FontStep::Decrease),
         Action::ResetFontSize => C::FontSize(FontStep::Reset),
         Action::ToggleFullscreen => C::ToggleFullscreen,
+        Action::Minimize => C::Minimize,
         Action::ReloadConfig => C::App(Request::ReloadConfig),
         Action::OpenConfigFile => C::App(Request::OpenConfigFile),
         Action::ToggleSecureInput => C::App(Request::ToggleSecureInput),
@@ -195,6 +198,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
             window.set_font_size(size);
         }
         Command::ToggleFullscreen => window.toggle_fullscreen(),
+        Command::Minimize => window.minimize(),
         Command::App(request) => return Some(request),
         Command::Unavailable(needs) => not_available_yet(action, needs),
     }
@@ -265,6 +269,7 @@ mod tests {
             (Action::ResetFontSize, Command::FontSize(FontStep::Reset)),
             (Action::Copy, Command::Copy),
             (Action::SelectAll, Command::SelectAll),
+            (Action::Minimize, Command::Minimize),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),
             (Action::PasteHistory, Command::PasteHistory),
