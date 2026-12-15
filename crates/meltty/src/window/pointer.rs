@@ -1,5 +1,6 @@
 //! The mouse in a window: wheel scrolling, mouse reports to programs,
-//! focusing panes by clicking (or hovering), and dragging dividers.
+//! focusing panes by clicking (or hovering), dragging dividers, and
+//! selecting text (carried out in `select.rs`).
 //!
 //! The decisions are pure functions in [`crate::input::mouse`]; this file
 //! tracks the pointer and carries them out.
@@ -15,6 +16,7 @@ use winit::event::{ElementState, MouseScrollDelta, TouchPhase};
 use winit::window::CursorIcon;
 
 use super::TermWindow;
+use super::select::{Autoscroll, Selecting};
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::input::keyboard;
@@ -22,6 +24,7 @@ use crate::input::mouse::{
     self, Buttons, CellPos, DIVIDER_GRAB, Hit, Wheel, WheelTarget, cell_in, hit_test, reports,
     wheel_target,
 };
+use crate::input::selection::ClickCounter;
 use crate::pane::PaneId;
 use crate::script::MouseStep;
 
@@ -49,15 +52,21 @@ pub(super) struct Pointer {
     icon: CursorIcon,
     /// The pointer is hidden while typing.
     hidden: bool,
+    /// Counts double and triple clicks.
+    pub(super) clicks: ClickCounter,
+    /// A selection being made with the left button.
+    pub(super) selecting: Option<Selecting>,
+    /// Scrolling while a selection drag is outside its pane.
+    pub(super) autoscroll: Option<Autoscroll>,
 }
 
 impl TermWindow {
-    fn cell_size(&self) -> Size {
+    pub(super) fn cell_size(&self) -> Size {
         let m = self.fonts.metrics();
         Size::new(m.cell_width, m.cell_height)
     }
 
-    fn mouse_mods(&self) -> Modifiers {
+    pub(super) fn mouse_mods(&self) -> Modifiers {
         keyboard::convert_modifiers(self.modifiers.state())
     }
 
@@ -94,6 +103,9 @@ impl TermWindow {
         };
         if let Some(pos) = cell_in(&layout, target, point, cell) {
             self.report_motion(target, pos);
+        }
+        if self.pointer.selecting.is_some() {
+            self.selection_drag(&layout, point);
         }
     }
 
@@ -145,6 +157,9 @@ impl TermWindow {
         let params = self.layout_params(config);
         let cell = self.cell_size();
         if !pressed {
+            if button == MouseButton::Left && self.pointer.selecting.is_some() {
+                self.selection_release(shared);
+            }
             if button == MouseButton::Left && self.pointer.drag.take().is_some() {
                 let layout = self.mux.active_tab().layout(&params);
                 self.set_pointer_icon(self.icon_for(hit_test(&layout, point, cell)));
@@ -198,9 +213,9 @@ impl TermWindow {
         } else if button == MouseButton::Middle {
             // The clicked pane has the focus now.
             self.paste(shared, Selection::Primary);
+        } else if button == MouseButton::Left {
+            self.selection_press(pane, pos);
         }
-        // TODO(term): a left press starts a selection (double and triple
-        // click select words and lines) once the terminal has one.
     }
 
     /// The wheel turned or the trackpad scrolled.

@@ -756,6 +756,7 @@ impl TermWindow {
     /// The next time [`TermWindow::on_timer`] must run, if any.
     pub fn next_deadline(&mut self, now: Instant) -> Option<Instant> {
         let mut next = earliest(self.sync_deadline, self.title_check.due);
+        next = earliest(next, self.autoscroll_deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
             let interval = self.blink.interval?;
             let blink = *self.blink.next.get_or_insert(now + interval);
@@ -775,6 +776,7 @@ impl TermWindow {
         if self.title_check.due.is_some_and(|d| d <= now) {
             self.update_title();
         }
+        self.autoscroll(now);
         if self.sync_deadline.is_some_and(|d| d <= now) {
             self.sync_deadline = None;
             self.window.request_redraw();
