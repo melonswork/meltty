@@ -2,6 +2,8 @@
 //! each row was written, right-aligned over the right edge of the pane.
 //! Tests skip (pass with a note) on machines without a GPU.
 
+mod common;
+
 use meltty_app::config;
 use meltty_app::paint::PaneRender;
 use meltty_app::paint::fonts::Fonts;
@@ -9,7 +11,7 @@ use meltty_app::paint::timestamps::Timestamps;
 use meltty_app::snapshot_mode::{feed, render_terminal_with, unix_now};
 use meltty_app::timestamps::TimeFormat;
 use meltty_config::{Config, LoadedConfig, Platform};
-use meltty_render::{RenderError, Renderer, RendererOptions, RgbaImage};
+use meltty_render::RgbaImage;
 use meltty_term::{Rgb, TermSize, Terminal};
 use parking_lot::FairMutex;
 
@@ -28,14 +30,7 @@ impl Shot {
     /// terminal with timestamps written in `format` (`None`: hidden), or
     /// `None` without GPU.
     fn new(input: &[u8], cols: u16, rows: u16, format: Option<TimeFormat>) -> Option<Shot> {
-        let mut renderer = match Renderer::new_headless(RendererOptions::default()) {
-            Ok(r) => r,
-            Err(RenderError::NoAdapter(e)) => {
-                eprintln!("skipping: no GPU adapter ({e})");
-                return None;
-            }
-            Err(e) => panic!("creating the renderer failed: {e}"),
-        };
+        let mut renderer = common::gpu()?;
         let config = LoadedConfig::defaults(Platform::current()).config;
         let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
         let m = *fonts.metrics();
