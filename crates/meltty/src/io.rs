@@ -5,7 +5,10 @@
 //!
 //! - The reader thread runs [`PtyReader::run`] (1 MiB reads) and parses
 //!   each chunk in slices of at most [`MAX_PARSE_CHUNK`] bytes, taking the
-//!   terminal lock once per slice so the painter is never starved.
+//!   terminal lock once per slice so the painter is never starved. Image
+//!   files (iTerm2 files, kitty transmissions) are decoded between two
+//!   lock holds: the parser stops after one, and the image is shown
+//!   before it goes on.
 //! - Terminal replies ([`TermEvent::PtyWrite`]: DA, DSR, …) go straight to
 //!   the PTY writer thread; other terminal events go to the main thread.
 //! - Wake-ups are coalesced with an atomic "dirty" flag: one wake-up is in
@@ -25,6 +28,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use meltty_pty::{ExitStatus, PtyReader, ReadEnd};
+use meltty_term::graphics::DecodedImage;
 use meltty_term::{TermEvent, Terminal};
 use parking_lot::FairMutex;
 
@@ -115,22 +119,37 @@ impl OutputHandler {
     pub fn handle(&mut self, bytes: &[u8]) {
         let mut sync_since = None;
         for slice in bytes.chunks(MAX_PARSE_CHUNK) {
-            {
-                let mut term = self.term.lock();
-                term.advance(slice);
-                for event in term.drain_events() {
-                    match event {
-                        TermEvent::PtyWrite(reply) => (self.reply)(reply),
-                        other => self.events.push(other),
+            let mut rest = slice;
+            // An image file the parser stopped for, decoded without the
+            // lock, to show before parsing on.
+            let mut decoded: Option<DecodedImage> = None;
+            loop {
+                let image = {
+                    let mut term = self.term.lock();
+                    if let Some(decoded) = decoded.take() {
+                        term.finish_image(decoded);
                     }
-                }
-                sync_since = term.synchronized_update_since();
+                    let (consumed, image) = term.advance_until_image(rest);
+                    rest = &rest[consumed..];
+                    for event in term.drain_events() {
+                        match event {
+                            TermEvent::PtyWrite(reply) => (self.reply)(reply),
+                            other => self.events.push(other),
+                        }
+                    }
+                    sync_since = term.synchronized_update_since();
+                    if let Some(scanner) = &mut self.scanner {
+                        scanner.collect(&term);
+                    }
+                    image
+                };
                 if let Some(scanner) = &mut self.scanner {
-                    scanner.collect(&term);
+                    scanner.scan(&mut self.events);
                 }
-            }
-            if let Some(scanner) = &mut self.scanner {
-                scanner.scan(&mut self.events);
+                match image {
+                    Some(image) => decoded = Some(image.decode()),
+                    None => break,
+                }
             }
         }
         if !self.events.is_empty() {
@@ -249,6 +268,20 @@ mod tests {
         assert_eq!(f.recorder.holds.lock().len(), 1, "announced once");
         f.handler.handle(b"\x1b[?2026l");
         assert_eq!(*f.recorder.wakes.lock(), 1);
+    }
+
+    #[test]
+    fn images_are_decoded_in_order_with_the_output_around_them() {
+        let mut f = fixture();
+        f.handler
+            .handle(b"\x1b[5n\x1b_Ga=T,f=32,s=1,v=1,i=3;AAAA/w==\x1b\\\x1b[6nx");
+        assert_eq!(
+            String::from_utf8_lossy(&f.replies.lock()),
+            "\x1b[0n\x1b_Gi=3;OK\x1b\\\x1b[1;2R"
+        );
+        let term = f.handler.term.lock();
+        assert_eq!(term.image_stats().images, 1);
+        assert_eq!(term.grid().screen_row(0).unwrap().text(), " x");
     }
 
     #[test]

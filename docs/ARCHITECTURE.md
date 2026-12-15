@@ -74,7 +74,11 @@ main thread ── winit event loop (App)
 ```
 
 - `Terminal` lives in `Arc<FairMutex<Terminal>>`. The reader parses in bounded
-  chunks (≤ 64 KiB per lock hold) so the renderer is never starved.
+  chunks (≤ 64 KiB per lock hold) so the renderer is never starved. Image
+  files (iTerm2 files, kitty transmissions) take tens of milliseconds to
+  decode, so the parser stops after one (`advance_until_image`); the reader
+  decodes it without the lock and shows it (`finish_image`) before parsing
+  on. Sixel images are decoded as their data arrives, under the lock.
 - The renderer holds the lock only to copy the visible region into a reusable
   snapshot buffer, then builds instances without the lock.
 - Frames are drawn on `RedrawRequested` only, at most once per vsync. Idle
@@ -90,7 +94,8 @@ main thread ── winit event loop (App)
   ASCII/UTF-8 to the performer as `&str` without per-byte dispatch.
 - `meltty-term::Terminal` owns the parser and implements its `Perform` trait.
   Public surface (shape, not exact signatures):
-  `advance(&[u8])`, `resize(cols, rows, cell_px)`, `drain_events()`,
+  `advance(&[u8])` (or `advance_until_image` + `finish_image`),
+  `resize(cols, rows, cell_px)`, `drain_events()`,
   viewport/scrollback access, `modes()`, `cursor()`, selection API, regex
   search, hyperlink lookup, prompt marks, graphics state, dynamic colors.
 - Grid: rows of cells, scrollback as a ring buffer with a configurable line
