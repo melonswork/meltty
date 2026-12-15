@@ -127,13 +127,20 @@ impl Graphics {
         if set.images.is_empty() {
             return;
         }
+        let mut removed = Vec::new();
         for img in &mut set.images {
             img.placements.retain(|p| {
-                p.is_virtual || (!all && p.line + p.height_in_rows(cell) <= screen_top)
+                let keep = p.is_virtual || (!all && p.line + p.height_in_rows(cell) <= screen_top);
+                if !keep {
+                    removed.push(p.serial);
+                }
+                keep
             });
         }
         set.images.retain(|img| !img.placements.is_empty());
-        self.remove_orphans(screen);
+        // A cheap control sequence (ED 2) gets here: only the children of
+        // what went away are looked at.
+        self.remove_children(screen, removed);
     }
 }
 

@@ -305,14 +305,23 @@ impl Graphics {
     /// Move placements with a scroll of the screen's text.
     pub fn scroll(&mut self, screen: Screen, ev: &ScrollEvent, cell: CellSize) {
         let set = self.set_mut(screen);
+        let mut removed = Vec::new();
         for img in &mut set.images {
-            img.placements.retain_mut(|p| p.scroll(ev, cell));
+            img.placements.retain_mut(|p| {
+                let keep = p.scroll(ev, cell);
+                if !keep {
+                    removed.push(p.serial);
+                }
+                keep
+            });
         }
         // Anonymous images can no longer be referred to once their last
         // placement is gone.
         set.images
             .retain(|img| img.id != 0 || img.number != 0 || !img.placements.is_empty());
-        self.remove_orphans(screen);
+        // This runs for every scrolled line: only the children of what
+        // went away are looked at.
+        self.remove_children(screen, removed);
     }
 
     /// The lines the screen's placements are anchored to, for
@@ -348,18 +357,20 @@ impl Graphics {
     /// is the oldest line still stored).
     pub fn prune(&mut self, screen: Screen, first_line: i64, cell: CellSize) {
         let set = self.set_mut(screen);
-        let mut changed = false;
+        let mut removed = Vec::new();
         for img in &mut set.images {
             img.placements.retain(|p| {
                 let keep = p.is_virtual || p.line + p.height_in_rows(cell) > first_line;
-                changed |= !keep;
+                if !keep {
+                    removed.push(p.serial);
+                }
                 keep
             });
         }
-        if changed {
+        if !removed.is_empty() {
             set.images
                 .retain(|img| img.id != 0 || img.number != 0 || !img.placements.is_empty());
-            self.remove_orphans(screen);
+            self.remove_children(screen, removed);
         }
     }
 

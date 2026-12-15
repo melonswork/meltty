@@ -1240,6 +1240,62 @@ fn chains_made_too_deep_by_moving_their_root_are_cut() {
     assert!(at.contains(&(0.0, 4.0 * CELL_H as f32)), "{at:?}");
 }
 
+#[test]
+fn children_of_a_placement_scrolled_off_the_alternate_screen_go_with_it() {
+    let mut t = new_term(20, 5);
+    t.advance(b"\x1b[?1049h");
+    for id in 1..=3 {
+        transmit_cell(&mut t, id);
+    }
+    send(&mut t, "a=p,i=1,p=1,C=1,q=2", &[]);
+    // The children are anchored further down, so scrolling keeps them.
+    t.advance(b"\x1b[4;1H");
+    send(&mut t, "a=p,i=2,p=1,P=1,Q=1,V=3,q=2", &[]);
+    send(&mut t, "a=p,i=3,p=1,P=2,Q=1,H=1,q=2", &[]);
+    assert_eq!(draws(&mut t).len(), 3);
+    t.advance(b"\x1b[5;1H\n");
+    // The parent left the top: its children go, and their images.
+    assert_eq!(count(&t), (1, 0));
+    assert!(draws(&mut t).is_empty());
+}
+
+#[test]
+fn children_of_a_placement_dropped_from_the_scrollback_go_with_it() {
+    let config = TermConfig {
+        scrollback_lines: 2,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(20, 5, config);
+    transmit_cell(&mut t, 1);
+    transmit_cell(&mut t, 2);
+    send(&mut t, "a=p,i=1,p=1,C=1,q=2", &[]);
+    t.advance(b"\x1b[5;1H");
+    send(&mut t, "a=p,i=2,p=1,P=1,Q=1,V=4,q=2", &[]);
+    t.advance(b"\n\n");
+    assert_eq!(count(&t), (2, 2));
+    // Line 0 leaves the scrollback, the child's line 4 is still stored.
+    t.advance(b"\n");
+    assert_eq!(count(&t), (1, 0));
+}
+
+#[test]
+fn children_of_a_placement_cleared_with_the_screen_go_with_it() {
+    let mut t = new_term(20, 5);
+    transmit_cell(&mut t, 1);
+    transmit_cell(&mut t, 2);
+    t.advance(b"\x1b[5;1H");
+    send(&mut t, "a=p,i=1,p=1,C=1,q=2", &[]);
+    t.advance(b"\x1b[1;1H");
+    send(&mut t, "a=p,i=2,p=1,P=1,Q=1,V=-4,q=2", &[]);
+    // The child's line goes into the scrollback, the parent stays.
+    t.advance(b"\x1b[5;1H\n");
+    assert_eq!(count(&t), (2, 2));
+    // ED 2 clears the parent; the child is anchored to the scrollback
+    // but goes with its parent.
+    t.advance(b"\x1b[2J");
+    assert_eq!(count(&t), (0, 0));
+}
+
 /// 16384 placements of one image, relative to each other in chains of 8
 /// (the most there may be).
 fn relative_placement_flood() -> Terminal {
@@ -1271,6 +1327,20 @@ fn floods_of_relative_placements_draw_fast() {
     let elapsed = start.elapsed();
     // About 0.1 s unoptimised; it took over ten.
     assert!(elapsed.as_secs() < 5, "{elapsed:?}");
+}
+
+/// Scrolling only looks for orphans among the children of placements it
+/// removed, so a flood of relative placements scrolls about as fast as
+/// as many plain placements (each line rebuilt a set of them all).
+#[test]
+fn floods_of_relative_placements_scroll_fast() {
+    let mut t = relative_placement_flood();
+    let start = Instant::now();
+    t.advance(&[b'\n'; 1000]);
+    let elapsed = start.elapsed();
+    // About 1.5 s unoptimised; it took about 10.
+    assert!(elapsed.as_secs() < 5, "{elapsed:?}");
+    assert_eq!(count(&t), (1, 16384));
 }
 
 // ----- indexed colour ----------------------------------------------------------------------
