@@ -94,7 +94,8 @@ cmd+alt+arrows (iTerm2).
 The application menu's Hide, Hide Others and Quit items take their key
 equivalents from the Cmd combos bound to hide, hide_others and quit. The
 menu sees keys before the window, so it must not keep a combo that the
-keybinding table binds differently or unbinds.
+keybinding table binds differently or unbinds; a combo the table does
+not mention at all (no inherited defaults) stays the menu's.
 
 `macos.option_as_alt` defaults to `"none"` so Option keeps producing
 characters (important for layouts such as Polish Pro that type letters with
