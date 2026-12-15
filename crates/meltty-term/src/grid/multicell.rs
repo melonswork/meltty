@@ -176,6 +176,9 @@ impl Grid {
             return;
         }
         let index = self.history_len() + y;
+        if !self.lines[index].multicell {
+            return;
+        }
         let end = cols.end.min(self.cols);
         for x in cols.start..end {
             if let Some(m) = self.lines[index].cells[x].multicell()
@@ -198,6 +201,9 @@ impl Grid {
             return false;
         }
         let row = self.row(y);
+        if !row.multicell {
+            return false;
+        }
         let end = cols.end.min(self.cols);
         row.cells[cols.start.min(end)..end]
             .iter()
@@ -248,6 +254,9 @@ impl Grid {
         }
         let cols = self.cols;
         for index in 0..self.lines.len() {
+            if !self.lines[index].multicell {
+                continue;
+            }
             let last = &self.lines[index].cells[cols - 1];
             if last
                 .multicell()
@@ -286,6 +295,7 @@ mod tests {
         };
         grid.set_has_multicell();
         let row = grid.row_mut(y);
+        row.multicell = true;
         for bx in 0..m.cols() {
             *row.cell_mut(x + bx) = Cell {
                 c,
@@ -345,6 +355,21 @@ mod tests {
         put(&mut g, 0, 2, 'B', 2, 1);
         g.nuke_multicell(1, 0);
         assert_eq!(show(&g), ["    ", "    ", "B+  ", "++  "]);
+    }
+
+    /// Only rows that held a character are looked at: once it is gone
+    /// with its rows, text and scrolling cost what they cost before.
+    #[test]
+    fn rows_forget_characters_when_recycled() {
+        let mut g = Grid::new(4, 2, 1);
+        put(&mut g, 0, 0, 'A', 1, 1);
+        assert!(g.row(0).multicell && !g.row(1).multicell);
+        assert!(g.has_multicell_in(0, 0..4, |_| true));
+        for _ in 0..3 {
+            g.scroll_up(0, 1, 1, &Cell::default(), true);
+        }
+        assert!(g.may_have_multicell());
+        assert!(g.lines.iter().all(|r| !r.multicell));
     }
 
     #[test]

@@ -48,6 +48,11 @@ pub struct Row {
     /// and finding its content skip the untouched tail. Writers raise it;
     /// it may overestimate.
     pub(crate) occ: usize,
+    /// The row may hold cells of multicell characters (kitty text
+    /// sizing): set by whatever puts them there, cleared by
+    /// [`reset`](Row::reset). The multicell bookkeeping skips rows
+    /// without it.
+    pub(crate) multicell: bool,
 }
 
 impl PartialEq for Row {
@@ -73,6 +78,7 @@ impl Row {
             flags: RowFlags::empty(),
             generation: 0,
             occ: if template.is_default() { 0 } else { cols },
+            multicell: template.multicell().is_some(),
         }
     }
 
@@ -164,10 +170,16 @@ impl Row {
             fill(&mut self.cells[..end], template);
         } else {
             self.cells.clear();
+            if roomy(self.cells.capacity(), cols) {
+                // A recycled wider row: give the memory back.
+                self.cells = Vec::with_capacity(cols);
+            }
+            self.cells.reserve_exact(cols);
             self.cells.resize(cols, template.clone());
         }
         self.occ = if default { 0 } else { cols };
         self.flags = RowFlags::empty();
+        self.multicell = template.multicell().is_some();
     }
 
     /// Make column boundary `x` (between cells `x - 1` and `x`) clean: if
@@ -261,9 +273,18 @@ impl Row {
 
     /// Change the width to `cols`, truncating or padding with `template`.
     /// A wide character cut in half by truncation becomes a space.
+    ///
+    /// The allocation fits the new width: growing reserves exactly the
+    /// cells needed (reflow sends every history row through here, and
+    /// `Vec`'s doubling would double the scrollback's memory for one
+    /// more column), and shrinking well below the capacity gives the
+    /// memory back.
     pub fn resize(&mut self, cols: usize, template: &Cell) {
         if cols < self.cells.len() {
             self.cells.truncate(cols);
+            if roomy(self.cells.capacity(), cols) {
+                self.cells.shrink_to_fit();
+            }
             self.occ = self.occ.min(cols);
             if let Some(last) = self.cells.last_mut()
                 && last
@@ -273,12 +294,21 @@ impl Row {
                 last.clear_text();
             }
         } else {
+            self.cells.reserve_exact(cols - self.cells.len());
             self.cells.resize(cols, template.clone());
             if !template.is_default() {
                 self.occ = cols;
             }
         }
     }
+}
+
+/// Whether a row of `cols` cells with `capacity` keeps too much spare
+/// room: more than a quarter of its width. Narrowing a little keeps the
+/// allocation (a window being dragged narrower does not reallocate every
+/// row on every step); narrowing a lot gives the memory back.
+fn roomy(capacity: usize, cols: usize) -> bool {
+    capacity.saturating_sub(cols) > cols / 4
 }
 
 /// Set every cell of `cells` to `template`. Without extra data (the
@@ -457,6 +487,28 @@ mod tests {
         check(&r);
         assert_eq!(Row::filled(3, &red).occ, 3);
         assert_eq!(Row::new(3).occ, 0);
+    }
+
+    /// Widening by one column must not double the row's memory (`Vec`
+    /// growth), and narrowing a lot gives memory back.
+    #[test]
+    fn resize_and_reset_keep_the_allocation_tight() {
+        let blank = Cell::default();
+        let mut r = Row::new(100);
+        r.resize(101, &blank);
+        assert!(r.cells.capacity() <= 101, "{}", r.cells.capacity());
+        r.resize(100, &blank);
+        assert!(r.cells.capacity() <= 101, "a small shrink keeps it");
+        r.resize(40, &blank);
+        assert!(r.cells.capacity() <= 50, "{}", r.cells.capacity());
+        assert_eq!(r.len(), 40);
+
+        let mut r = Row::new(200);
+        r.reset(80, &blank);
+        assert_eq!(r.len(), 80);
+        assert!(r.cells.capacity() <= 100, "{}", r.cells.capacity());
+        r.reset(81, &blank);
+        assert!(r.cells.capacity() <= 81, "{}", r.cells.capacity());
     }
 
     #[test]

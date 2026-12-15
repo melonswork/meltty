@@ -1,6 +1,7 @@
 //! The terminal's selection (see [`crate::selection`]).
 
 use super::Terminal;
+use crate::grid::Grid;
 use crate::point::Point;
 use crate::selection::{self, Selection, SelectionRange, SelectionType, Side};
 
@@ -10,6 +11,43 @@ pub(crate) struct ActiveSelection {
     pub selection: Selection,
     /// Rows changed after this generation invalidate the selection.
     pub generation: u64,
+    /// The rows from the selection's last line up to this line are
+    /// soft-wrapped history rows (0 until looked at). History does not
+    /// change, so checking after output does not walk them again; moving
+    /// the selection's ends forgets it.
+    wrapped_to: u64,
+}
+
+impl ActiveSelection {
+    fn new(selection: Selection, generation: u64) -> ActiveSelection {
+        ActiveSelection {
+            selection,
+            generation,
+            wrapped_to: 0,
+        }
+    }
+
+    /// The last line of the logical line holding `bottom` (the
+    /// selection's last line). The history rows on the way are walked
+    /// once: later calls start where the history ended.
+    fn logical_end(&mut self, grid: &Grid, bottom: u64) -> u64 {
+        let mut line = bottom.max(self.wrapped_to);
+        while line + 1 < grid.end_line() && selection::is_wrapped(grid, line) {
+            line += 1;
+        }
+        // Rows `bottom..line` are wrapped; those in history stay so.
+        self.wrapped_to = line.min(grid.screen_top_line());
+        line
+    }
+}
+
+/// The first line of the logical line holding `line`, not above line
+/// `floor`.
+fn logical_start_below(grid: &Grid, mut line: u64, floor: u64) -> u64 {
+    while line > floor && selection::is_wrapped(grid, line - 1) {
+        line -= 1;
+    }
+    line
 }
 
 impl Terminal {
@@ -25,10 +63,10 @@ impl Terminal {
 
     /// Start a new selection at `point`, replacing the current one.
     pub fn start_selection(&mut self, ty: SelectionType, point: Point, side: Side) {
-        self.selection = Some(ActiveSelection {
-            selection: Selection::new(ty, point, side),
-            generation: self.generation,
-        });
+        self.selection = Some(ActiveSelection::new(
+            Selection::new(ty, point, side),
+            self.generation,
+        ));
     }
 
     /// Move the current selection's focus to `point`. Does nothing
@@ -36,6 +74,7 @@ impl Terminal {
     pub fn update_selection(&mut self, point: Point, side: Side) {
         if let Some(active) = &mut self.selection {
             active.selection.update(point, side);
+            active.wrapped_to = 0;
         }
     }
 
@@ -107,22 +146,30 @@ impl Terminal {
     }
 
     /// After output: clear the selection if a row it covers changed.
+    ///
+    /// Only screen rows change, so only the selection's rows on the
+    /// screen are compared, and the logical lines words and lines extend
+    /// over are not walked through the history on every call.
     pub(crate) fn check_selection(&mut self) {
-        let Some(active) = &self.selection else {
+        let grid = if self.alt_active {
+            &self.alternate
+        } else {
+            &self.primary
+        };
+        let Some(active) = &mut self.selection else {
             return;
         };
-        let grid = self.grid();
         let (a, f) = (active.selection.anchor(), active.selection.focus());
         let (top, bottom) = (a.line.min(f.line), a.line.max(f.line));
-        let (top, bottom) = match active.selection.ty() {
+        let screen_top = grid.screen_top_line();
+        let (from, bottom) = match active.selection.ty() {
             // Words and lines can extend past the ends' rows.
             SelectionType::Semantic | SelectionType::Lines => (
-                selection::logical_line_start(grid, top),
-                selection::logical_line_end(grid, bottom),
+                logical_start_below(grid, top.max(screen_top), screen_top),
+                active.logical_end(grid, bottom),
             ),
-            SelectionType::Simple | SelectionType::Block => (top, bottom),
+            SelectionType::Simple | SelectionType::Block => (top.max(screen_top), bottom),
         };
-        let from = top.max(grid.screen_top_line());
         let changed = (from..=bottom)
             .take(grid.rows())
             .filter_map(|line| grid.line(line))
@@ -153,6 +200,7 @@ impl Terminal {
                 *anchor = *a;
                 *focus = *f;
                 active.generation = generation;
+                active.wrapped_to = 0;
             }
             _ => self.selection = None,
         }

@@ -248,6 +248,7 @@ impl Terminal {
             let row = grid.row_mut(y);
             row.split_wide_at(x);
             row.split_wide_at(x + width);
+            row.multicell = true;
             for (bx, cell) in row.cells_mut_range(x..x + width).iter_mut().enumerate() {
                 let extra = CellExtra {
                     multicell: Some(m.at(bx, by)),

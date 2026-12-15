@@ -370,8 +370,8 @@ impl Graphics {
         }
     }
 
-    /// Advance the animations of the images `keys` (those drawn) on
-    /// `screen`. Returns when the next frame is due.
+    /// Advance the animations of the images `keys` (those drawn,
+    /// sorted) on `screen`. Returns when the next frame is due.
     pub(crate) fn animate(
         &mut self,
         screen: Screen,
@@ -382,7 +382,7 @@ impl Graphics {
         let mut next: Option<Instant> = None;
         for img in &mut set.images {
             if img.frames().len() > 1
-                && keys.contains(&img.key)
+                && keys.binary_search(&img.key).is_ok()
                 && let Some(due) = img.step(now)
             {
                 next = Some(next.map_or(due, |n| n.min(due)));

@@ -150,6 +150,55 @@ fn imgcat_legacy_png() {
 }
 
 #[test]
+fn advance_until_image_stops_for_the_file_to_be_decoded() {
+    let mut input = b"$ imgcat cat.png\r\n".to_vec();
+    let file = imgcat_legacy("cat.png", &png(35, 50), "");
+    // The sequence, up to its BEL; the CR LF after it waits.
+    let end = input.len() + file.len() - 2;
+    input.extend(&file);
+    input.extend(b"$ ");
+    let mut expected = new_term(20, 10);
+    expected.advance(&input);
+
+    let mut t = new_term(20, 10);
+    let (consumed, image) = t.advance_until_image(&input);
+    assert_eq!(consumed, end);
+    let image = image.expect("an image to decode");
+    // Nothing of the image yet, and nothing after it.
+    assert!(draws(&mut t).is_empty());
+    assert_eq!(cursor(&t), (0, 1));
+    // Decoded without the terminal, then shown as its sequence would
+    // have been.
+    let decoded = std::thread::spawn(move || image.decode()).join().unwrap();
+    t.finish_image(decoded);
+    assert_eq!(cursor(&t), (4, 3));
+    let (rest, none) = t.advance_until_image(&input[consumed..]);
+    assert_eq!((rest, none.is_none()), (input.len() - consumed, true));
+    let placed =
+        |t: &mut Terminal| -> Vec<_> { draws(t).iter().map(|d| (d.src, d.dst, d.z)).collect() };
+    assert_eq!(placed(&mut t), placed(&mut expected));
+    assert_eq!(cursor(&t), cursor(&expected));
+    assert_eq!(row_text(&t, 4), "$");
+}
+
+#[test]
+fn a_resize_while_an_image_is_decoded_applies_before_it() {
+    let input = imgcat_legacy("cat.png", &png(35, 50), "");
+    let mut t = new_term(20, 10);
+    t.advance(b"\r\n\r\n\r\nabc");
+    let (consumed, image) = t.advance_until_image(&input);
+    let decoded = image.unwrap().decode();
+    t.resize(common::size(10, 2));
+    t.finish_image(decoded);
+    t.advance(&input[consumed..]);
+    check_invariants(&t);
+    // Placed at the cursor as it is after the resize, scrolling.
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 1);
+    assert_eq!(cursor(&t), (0, 1));
+}
+
+#[test]
 fn imgcat_multipart_png() {
     // Big enough for many 200 character parts.
     let noise = |x: u32, y: u32| (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) as u8;

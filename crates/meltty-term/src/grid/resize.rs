@@ -780,6 +780,26 @@ mod tests {
         assert_eq!(anchors, [Some(Point::new(0, 3)), None]);
     }
 
+    /// Reflow keeps history rows as they are when their text fits: one
+    /// more column must not double the scrollback's memory, and going
+    /// back to a much narrower width gives it back.
+    #[test]
+    fn reflow_keeps_row_memory_tight() {
+        let mut g = Grid::new(100, 4, 1000);
+        for _ in 0..1000 {
+            write(&mut g, 3, "some text", false);
+            g.scroll_up(0, 3, 1, &Cell::default(), true);
+        }
+        let capacity = |g: &Grid| -> usize { g.lines.iter().map(|r| r.cells.capacity()).sum() };
+        let lines = g.lines.len();
+        assert_eq!(capacity(&g), lines * 100);
+        resize(&mut g, 101, 4, 3, &mut []);
+        assert!(capacity(&g) <= lines * 101, "{}", capacity(&g));
+        resize(&mut g, 100, 4, 3, &mut []);
+        resize(&mut g, 40, 4, 3, &mut []);
+        assert!(capacity(&g) <= lines * 50, "{}", capacity(&g));
+    }
+
     #[test]
     fn anchors_survive_height_changes() {
         let mut g = Grid::new(4, 3, 100);

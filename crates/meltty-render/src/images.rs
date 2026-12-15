@@ -1,6 +1,7 @@
 //! Image textures: one per image, keyed by the caller, evicted least
 //! recently used first when over a byte budget.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,8 +19,9 @@ pub struct ImageData<'a> {
     /// sRGB-encoded). Extra bytes are ignored.
     pub pixels: &'a [u8],
     /// Whether `pixels` already has premultiplied alpha. Image decoders
-    /// produce straight alpha (`false`); it is premultiplied on upload so
-    /// filtering does not darken transparent edges.
+    /// produce straight alpha (`false`): the texture keeps it and the
+    /// shader premultiplies texels before filtering them, so transparent
+    /// edges do not darken and the upload needs no converted copy.
     pub premultiplied: bool,
 }
 
@@ -47,13 +49,22 @@ pub(crate) struct GpuImage {
     /// Frame number of the last frame that used or ensured the image.
     /// Atomic only so that the cache stays `Sync`; it is never contended.
     last_used: AtomicU64,
-    /// Kept alive with the bind group; dropped on eviction.
-    _texture: wgpu::Texture,
+    /// Kept alive with the bind group (dropped on eviction), and written
+    /// again when the image's pixels change at the same size.
+    texture: wgpu::Texture,
+    /// The texture holds straight alpha.
+    straight: bool,
 }
 
 impl GpuImage {
     pub(crate) fn info(&self) -> ImageInfo {
         self.info
+    }
+
+    /// Whether the texture holds straight alpha (the image shader
+    /// premultiplies it).
+    pub(crate) fn straight(&self) -> bool {
+        self.straight
     }
 
     pub(crate) fn touch(&self, frame: u64) {
@@ -148,6 +159,40 @@ impl ImageCache {
             return Some(image.info);
         }
         let data = load()?;
+        let prepared = self.prepare(key, &data)?;
+        Some(self.upload(device, queue, key, data.width, data.height, &prepared))
+    }
+
+    /// See [`Renderer::update_image`](crate::Renderer::update_image).
+    pub(crate) fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: u64,
+        data: &ImageData<'_>,
+    ) -> Option<ImageInfo> {
+        let Some(prepared) = self.prepare(key, data) else {
+            self.remove(key);
+            return None;
+        };
+        if let Some(image) = self.entries.get(&key) {
+            let size = image.texture.size();
+            if (image.info.width, image.info.height) == (data.width, data.height)
+                && (size.width, size.height) == (prepared.width, prepared.height)
+                && image.straight == prepared.straight
+            {
+                write_pixels(queue, &image.texture, &prepared);
+                image.touch(self.frame);
+                return Some(image.info);
+            }
+            self.remove(key);
+        }
+        Some(self.upload(device, queue, key, data.width, data.height, &prepared))
+    }
+
+    /// The pixels of `data` as the texture holds them, `None` if they are
+    /// invalid (logged).
+    fn prepare<'a>(&self, key: u64, data: &ImageData<'a>) -> Option<Prepared<'a>> {
         let (w, h) = (data.width, data.height);
         let Some(len) = (w as usize)
             .checked_mul(h as usize)
@@ -161,25 +206,42 @@ impl ImageCache {
             return None;
         };
 
-        // Premultiply straight alpha (before averaging, so transparent
-        // pixels do not darken their neighbours) and downscale what the GPU
-        // or the configured limit cannot hold. Both need a copy; uploads of
-        // premultiplied images that fit use the caller's bytes directly.
-        let mut owned: Option<Vec<u8>> = None;
-        if !data.premultiplied {
-            let mut pixels = data.pixels[..len].to_vec();
-            premultiply_rgba8(&mut pixels);
-            owned = Some(pixels);
-        }
+        // Images that fit are uploaded from the caller's bytes, straight
+        // alpha included (the shader premultiplies it). Images the GPU or
+        // the configured limit cannot hold are downscaled, which needs a
+        // copy: premultiplied first, so averaging does not let transparent
+        // pixels darken their neighbours.
+        let mut pixels = Cow::Borrowed(&data.pixels[..len]);
         let factor = w.max(h).div_ceil(self.max_size).max(1);
+        let mut straight = !data.premultiplied;
         if factor > 1 {
             log::info!("image {key:#x} is {w}x{h}, downscaling it by {factor}");
-            let source = owned.as_deref().unwrap_or(&data.pixels[..len]);
-            owned = Some(downscale_rgba8(source, w, h, factor));
+            if straight {
+                premultiply_rgba8(pixels.to_mut());
+                straight = false;
+            }
+            pixels = Cow::Owned(downscale_rgba8(&pixels, w, h, factor));
         }
-        let (tw, th) = (w.div_ceil(factor), h.div_ceil(factor));
-        let pixels = owned.as_deref().unwrap_or(&data.pixels[..len]);
+        Some(Prepared {
+            width: w.div_ceil(factor),
+            height: h.div_ceil(factor),
+            pixels,
+            straight,
+        })
+    }
 
+    /// Put `prepared` on the GPU as image `key` (of `w × h` pixels as
+    /// given).
+    fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: u64,
+        w: u32,
+        h: u32,
+        prepared: &Prepared<'_>,
+    ) -> ImageInfo {
+        let (tw, th) = (prepared.width, prepared.height);
         let bytes = u64::from(tw) * u64::from(th) * 4;
         self.evict_to_fit(bytes);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -197,20 +259,7 @@ impl ImageCache {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        queue.write_texture(
-            texture.as_image_copy(),
-            pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(tw * 4),
-                rows_per_image: Some(th),
-            },
-            wgpu::Extent3d {
-                width: tw,
-                height: th,
-                depth_or_array_layers: 1,
-            },
-        );
+        write_pixels(queue, &texture, prepared);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("meltty image"),
@@ -238,10 +287,11 @@ impl ImageCache {
                 bind_group,
                 info,
                 last_used: AtomicU64::new(self.frame),
-                _texture: texture,
+                texture,
+                straight: prepared.straight,
             },
         );
-        Some(info)
+        info
     }
 
     /// Evicts least recently used images until `extra` more bytes fit the
@@ -266,6 +316,34 @@ impl ImageCache {
             self.remove(key);
         }
     }
+}
+
+/// Pixels ready for a texture, downscaled to fit.
+struct Prepared<'a> {
+    width: u32,
+    height: u32,
+    pixels: Cow<'a, [u8]>,
+    /// Straight alpha (else premultiplied).
+    straight: bool,
+}
+
+/// Write `prepared` over the whole of `texture` (of its size).
+fn write_pixels(queue: &wgpu::Queue, texture: &wgpu::Texture, prepared: &Prepared<'_>) {
+    let (w, h) = (prepared.width, prepared.height);
+    queue.write_texture(
+        texture.as_image_copy(),
+        &prepared.pixels,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(w * 4),
+            rows_per_image: Some(h),
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
 }
 
 /// Shrinks an image by an integer `factor`, averaging each

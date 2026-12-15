@@ -196,10 +196,19 @@ impl Image {
 /// images apart).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ImageSet {
+    /// In key order, so images are found by key with a binary search:
+    /// add them with [`ImageSet::add`]. Removing keeps the order.
     pub images: Vec<Image>,
 }
 
 impl ImageSet {
+    /// Add `image`, keeping the key order (new images have the highest
+    /// key, so it goes last).
+    pub fn add(&mut self, image: Image) {
+        let at = self.images.partition_point(|img| img.key < image.key);
+        self.images.insert(at, image);
+    }
+
     /// Index of the image with client id `id` (non-zero).
     pub fn by_id(&self, id: u32) -> Option<usize> {
         if id == 0 {
@@ -223,7 +232,7 @@ impl ImageSet {
 
     /// Index of the image `key`.
     pub fn by_key(&self, key: u64) -> Option<usize> {
-        self.images.iter().position(|img| img.key == key)
+        self.images.binary_search_by_key(&key, |img| img.key).ok()
     }
 
     /// The image addressed by id, else by number.
@@ -291,6 +300,23 @@ mod tests {
         assert_eq!(set.images[set.by_number(7).unwrap()].id, 2);
         assert_eq!(set.by_number(8), None);
         assert_eq!(set.by_id(0), None);
+    }
+
+    #[test]
+    fn images_stay_in_key_order() {
+        let (a, b, c) = (image(1, 0), image(2, 0), image(3, 0));
+        let keys = [a.key, b.key, c.key];
+        let mut set = ImageSet::default();
+        set.add(c);
+        set.add(a);
+        set.add(b);
+        assert!(set.images.is_sorted_by_key(|img| img.key));
+        for (i, key) in keys.into_iter().enumerate() {
+            assert_eq!(set.by_key(key), Some(i));
+        }
+        set.images.remove(1);
+        assert_eq!(set.by_key(keys[1]), None);
+        assert_eq!(set.by_key(keys[2]), Some(1));
     }
 
     #[test]

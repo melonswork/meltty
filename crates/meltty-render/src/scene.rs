@@ -205,10 +205,14 @@ pub(crate) struct ImageInstance {
     /// Source rectangle in normalized texture coordinates: x0, y0, x1, y1.
     pub(crate) src: [f32; 4],
     pub(crate) opacity: f32,
+    /// 1 if the texture holds straight alpha (the shader premultiplies
+    /// it while filtering), 0 for premultiplied alpha.
+    pub(crate) straight: u32,
 }
 
 impl ImageInstance {
-    /// The instance drawing `quad` from an image of `width × height`.
+    /// The instance drawing `quad` from an image of `width × height`
+    /// with premultiplied alpha.
     pub(crate) fn new(quad: &ImageQuad, width: u32, height: u32) -> ImageInstance {
         let (w, h) = (width.max(1) as f32, height.max(1) as f32);
         let src = quad.src.unwrap_or(Rect::new(0.0, 0.0, w, h));
@@ -216,6 +220,7 @@ impl ImageInstance {
             dst: quad.dst.to_array(),
             src: [src.x / w, src.y / h, src.right() / w, src.bottom() / h],
             opacity: quad.opacity,
+            straight: 0,
         }
     }
 }
@@ -811,6 +816,6 @@ mod tests {
     fn instance_layouts_match_shaders() {
         assert_eq!(size_of::<RectInstance>(), 32);
         assert_eq!(size_of::<GlyphInstance>(), 24);
-        assert_eq!(size_of::<ImageInstance>(), 36);
+        assert_eq!(size_of::<ImageInstance>(), 40);
     }
 }

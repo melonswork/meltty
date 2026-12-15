@@ -240,6 +240,41 @@ fn png_direct_and_compressed() {
 }
 
 #[test]
+fn advance_until_image_stops_for_a_transmission_to_be_decoded() {
+    let mut t = new_term(80, 24);
+    let px = rgba(25, 30);
+    let mut input = b"ab".to_vec();
+    input.extend(gr("a=T,f=100,i=7", &png(25, 30, &px)));
+    let end = input.len();
+    input.extend(gr("a=q,f=24,s=1,v=1,i=9", &rgb(1, 1)));
+    input.extend(b"cd");
+
+    let (consumed, image) = t.advance_until_image(&input);
+    assert_eq!(consumed, end);
+    let image = image.expect("a transmission to decode");
+    // Neither the image nor its answer yet, and nothing after it.
+    assert_eq!((count(&t), drain(&mut t)), ((0, 0), String::new()));
+    assert_eq!(cursor(&t), (2, 0));
+    let decoded = std::thread::spawn(move || image.decode()).join().unwrap();
+    t.finish_image(decoded);
+    assert_eq!(drain(&mut t), ans("i=7;OK"));
+    assert_eq!(count(&t), (1, 1));
+    // 3 columns, 2 rows: the cursor moves past it.
+    assert_eq!(cursor(&t), (5, 1));
+    let d = draws(&mut t);
+    assert_eq!(pixels(&mut t, &d[0]), px);
+    // The query after it is not stored: no image to decode.
+    let (rest, image) = t.advance_until_image(&input[consumed..]);
+    assert_eq!(rest, input.len() - consumed - 2);
+    let decoded = image.expect("the query's data").decode();
+    t.finish_image(decoded);
+    assert_eq!(drain(&mut t), ans("i=9;OK"));
+    t.advance(&input[input.len() - 2..]);
+    assert_eq!(count(&t), (1, 1));
+    assert_eq!(cursor(&t), (7, 1));
+}
+
+#[test]
 fn bad_png_is_reported() {
     let mut t = new_term(80, 24);
     let data = png(4, 4, &rgba(4, 4));
@@ -1472,6 +1507,42 @@ fn placeholder_placement_ids_come_from_the_underline_colour() {
     // An unknown placement id shows nothing.
     t.advance(format!("\r\n\x1b[58;5;3m{}", ph(&[D0, D0])).as_bytes());
     assert_eq!(draws(&mut t).len(), 2);
+}
+
+/// Placeholders of many images, each cell another one: every run finds
+/// its own image (the lookups are indexed, not a scan per run).
+#[test]
+fn placeholders_of_many_images() {
+    let mut t = new_term(20, 5);
+    for id in 1..=100u8 {
+        send(
+            &mut t,
+            &format!("a=T,U=1,i={id},f=24,s=1,v=1,c=1,r=1,q=2"),
+            &[id, 0, 0],
+        );
+    }
+    // Ids 100, 1, 99, 2, …: never the same twice in a row.
+    let id_at = |cell: u8| {
+        if cell.is_multiple_of(2) {
+            100 - cell / 2
+        } else {
+            1 + cell / 2
+        }
+    };
+    let mut text = String::new();
+    for cell in 0..100u8 {
+        let id = id_at(cell);
+        text.push_str(&format!("\x1b[38;5;{id}m{}", ph(&[D0, D0])));
+    }
+    t.advance(text.as_bytes());
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 100);
+    for draw in &d {
+        let x = draw.dst.x as u16 / CELL_W;
+        let y = draw.dst.y as u16 / CELL_H;
+        let cell = (y * 20 + x) as u8;
+        assert_eq!(pixels(&mut t, draw)[0], id_at(cell), "cell {cell}");
+    }
 }
 
 #[test]

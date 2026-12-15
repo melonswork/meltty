@@ -133,6 +133,66 @@ fn straight_alpha_is_premultiplied_on_upload() {
 }
 
 #[test]
+fn straight_alpha_is_premultiplied_before_filtering() {
+    let Some(mut gpu) = gpu() else { return };
+    // Opaque red next to transparent black, in straight alpha, stretched
+    // over white: the seam is pink, not darkened by the black.
+    let data = [255, 0, 0, 255, 0, 0, 0, 0];
+    gpu.image(1, || {
+        Some(ImageData {
+            width: 2,
+            height: 1,
+            pixels: &data,
+            premultiplied: false,
+        })
+    })
+    .unwrap();
+    let mut s = scene(Color::WHITE);
+    s.layer(None)
+        .image(ImageQuad::new(1, Rect::new(0.0, 0.0, 16.0, 1.0)));
+    let img = render(&mut gpu, 16, 1, &s);
+    assert_pixel(&img, 0, 0, RED, 1);
+    assert_pixel(&img, 15, 0, WHITE, 1);
+    // Halfway between the texel centres: half red over white.
+    let [r, g, b, _] = img.pixel(8, 0).unwrap();
+    assert!(
+        r >= 250 && g == b && (100..160).contains(&g),
+        "seam {r} {g} {b}"
+    );
+
+    // Downscaled images too.
+    let mut options = RendererOptions::default();
+    options.max_image_size = 2;
+    let Some(mut gpu) = gpu_with(options) else {
+        return;
+    };
+    let data = pixels(4, 1, |x, _| {
+        if x < 2 {
+            [255, 0, 0, 255]
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+    gpu.image(1, || {
+        Some(ImageData {
+            width: 4,
+            height: 1,
+            pixels: &data,
+            premultiplied: false,
+        })
+    })
+    .unwrap();
+    let img = render(&mut gpu, 16, 1, &s);
+    assert_pixel(&img, 0, 0, RED, 1);
+    assert_pixel(&img, 15, 0, WHITE, 1);
+    let [r, g, b, _] = img.pixel(8, 0).unwrap();
+    assert!(
+        r >= 250 && g == b && (100..160).contains(&g),
+        "seam {r} {g} {b}"
+    );
+}
+
+#[test]
 fn opacity_fades_the_image() {
     let Some(mut gpu) = gpu() else { return };
     upload(&mut gpu, 1, 1, 1, &WHITE);
@@ -313,6 +373,54 @@ fn loader_runs_once_and_invalid_data_is_rejected() {
 
     assert!(gpu.remove_image(1));
     assert!(!gpu.remove_image(1));
+    assert!(!gpu.has_image(1));
+    assert_eq!(gpu.image_memory(), 0);
+    assert_eq!(gpu.error_count(), 0);
+}
+
+#[test]
+fn updating_an_image_writes_its_texture_again() {
+    let Some(mut gpu) = gpu() else { return };
+    upload(&mut gpu, 1, 2, 2, &solid(2, 2, RED));
+    let draw = |gpu: &mut Renderer| {
+        let mut s = scene(Color::BLACK);
+        s.layer(None)
+            .image(ImageQuad::new(1, Rect::new(0.0, 0.0, 2.0, 2.0)));
+        render(gpu, 2, 2, &s)
+    };
+    assert_pixel(&draw(&mut gpu), 1, 1, RED, 0);
+    // The next frame of an animation: same size, new pixels.
+    let green = solid(2, 2, GREEN);
+    let data = ImageData {
+        width: 2,
+        height: 2,
+        pixels: &green,
+        premultiplied: true,
+    };
+    let info = gpu.update_image(1, &data);
+    assert_eq!(info.map(|i| (i.width, i.height, i.bytes)), Some((2, 2, 16)));
+    assert_eq!((gpu.image_count(), gpu.image_memory()), (1, 16));
+    assert_pixel(&draw(&mut gpu), 1, 1, GREEN, 0);
+    // Another size: a new texture.
+    let blue = solid(4, 4, BLUE);
+    let data = ImageData {
+        width: 4,
+        height: 4,
+        pixels: &blue,
+        premultiplied: true,
+    };
+    let info = gpu.update_image(1, &data);
+    assert_eq!(info.map(|i| (i.width, i.height)), Some((4, 4)));
+    assert_eq!((gpu.image_count(), gpu.image_memory()), (1, 64));
+    assert_pixel(&draw(&mut gpu), 1, 1, BLUE, 0);
+    // Invalid pixels drop the image.
+    let data = ImageData {
+        width: 8,
+        height: 8,
+        pixels: &blue,
+        premultiplied: true,
+    };
+    assert_eq!(gpu.update_image(1, &data), None);
     assert!(!gpu.has_image(1));
     assert_eq!(gpu.image_memory(), 0);
     assert_eq!(gpu.error_count(), 0);

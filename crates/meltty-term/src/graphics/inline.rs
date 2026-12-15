@@ -98,7 +98,7 @@ impl Graphics {
         }
         img.placements.push(placement);
         let key = img.key;
-        self.set_mut(screen).images.push(img);
+        self.set_mut(screen).add(img);
         self.enforce_quota(Some(key));
         self.has_image(key).then_some(key)
     }

@@ -372,6 +372,16 @@ impl Renderer {
         self.images.ensure(&self.device, &self.queue, key, load)
     }
 
+    /// Replaces the pixels of image `key` with `data` (an animation shows
+    /// its next frame, the image was edited), and marks it as used like
+    /// [`image`](Renderer::image). An image of the same size keeps its
+    /// texture, which is written over; otherwise (or if it is not on the
+    /// GPU) it is uploaded as new. `None` for invalid data (logged; the
+    /// old image is dropped).
+    pub fn update_image(&mut self, key: u64, data: &ImageData<'_>) -> Option<ImageInfo> {
+        self.images.update(&self.device, &self.queue, key, data)
+    }
+
     /// Whether the image `key` is on the GPU.
     pub fn has_image(&self, key: u64) -> bool {
         self.images.get(key).is_some()

@@ -141,6 +141,38 @@ impl TitleCheck {
     }
 }
 
+/// Resizes of the terminals faster than this are never held back.
+const SLOW_RESIZE: Duration = Duration::from_millis(8);
+
+/// Spaces out slow resizes of the terminals. A resize reflows every
+/// pane's scrollback under its lock on the main thread; with large
+/// scrollbacks that takes longer than a frame. While the layout keeps
+/// changing (a live window drag, repeated font zooms), the next resize
+/// then waits as long as the last one took: frames keep coming in
+/// between (the panes show their old size) and the terminals catch up
+/// when the layout settles.
+#[derive(Debug, Default)]
+struct ResizePace {
+    /// The next resize waits until then.
+    next: Option<Instant>,
+}
+
+impl ResizePace {
+    /// Whether the terminals may be resized at `now`.
+    fn ready(&self, now: Instant) -> bool {
+        self.next.is_none_or(|next| now >= next)
+    }
+
+    /// A resize ran from `start` to `end`.
+    fn done(&mut self, start: Instant, end: Instant) {
+        let took = end.saturating_duration_since(start);
+        self.next = (took >= SLOW_RESIZE).then(|| {
+            log::debug!("resizing the terminals took {took:.2?}: the next one waits as long");
+            end + took
+        });
+    }
+}
+
 /// The earlier of two optional instants.
 fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
     match (a, b) {
@@ -177,6 +209,8 @@ pub struct TermWindow {
     sync_deadline: Option<Instant>,
     /// The terminals must be resized to the layout before drawing.
     layout_dirty: bool,
+    /// When they may be resized.
+    resize_pace: ResizePace,
     /// The transparent title bar over the content, logical points (0 for
     /// other decorations).
     titlebar: f32,
@@ -321,6 +355,7 @@ impl TermWindow {
             overlays: Overlays::default(),
             sync_deadline: None,
             layout_dirty: false,
+            resize_pace: ResizePace::default(),
             titlebar,
             fullscreen: false,
             config_size,
@@ -413,13 +448,20 @@ impl TermWindow {
     /// The layout changed (window size, scale, font size, panes): resize
     /// the terminals before the next frame. Coalesces the bursts of resize
     /// events a window manager sends while animating, so terminals reflow
-    /// and programs get `SIGWINCH` once per frame at most.
+    /// and programs get `SIGWINCH` once per frame at most, and less often
+    /// when reflowing is slow (see [`ResizePace`]).
     fn relayout(&mut self) {
         self.layout_dirty = true;
         self.window.request_redraw();
     }
 
-    /// Resize every pane's terminal and PTY to the current layout.
+    /// Resize the terminals and PTYs of the active tab's panes to the
+    /// current layout.
+    ///
+    /// The panes of the other tabs keep their size until their tab is
+    /// shown (activating a tab lays out again): a resize reflows the
+    /// whole scrollback, so a window drag would otherwise reflow every
+    /// pane of every tab on every frame.
     fn resize_panes(&mut self, shared: &mut Shared) {
         self.layout_dirty = false;
         self.quiet_after_resize();
@@ -428,14 +470,12 @@ impl TermWindow {
         let m = *self.fonts.metrics();
         let mut events = std::mem::take(&mut self.events);
         let mut resized = Vec::new();
-        for tab in self.mux.tabs() {
-            for place in tab.layout(&params).panes {
-                if let Some(pane) = self.panes.get_mut(&place.pane) {
-                    events.clear();
-                    pane.resize(layout::term_size(&place, &m), &mut events);
-                    if !events.is_empty() {
-                        resized.push((place.pane, std::mem::take(&mut events)));
-                    }
+        for place in self.mux.active_tab().layout(&params).panes {
+            if let Some(pane) = self.panes.get_mut(&place.pane) {
+                events.clear();
+                pane.resize(layout::term_size(&place, &m), &mut events);
+                if !events.is_empty() {
+                    resized.push((place.pane, std::mem::take(&mut events)));
                 }
             }
         }
@@ -985,6 +1025,9 @@ impl TermWindow {
     /// The next time [`TermWindow::on_timer`] must run, if any.
     pub fn next_deadline(&mut self, now: Instant) -> Option<Instant> {
         let mut next = earliest(self.sync_deadline, self.title_check.due);
+        if self.layout_dirty {
+            next = earliest(next, self.resize_pace.next);
+        }
         next = earliest(next, self.progress_deadline(now));
         next = earliest(next, self.autoscroll_deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
@@ -1020,6 +1063,9 @@ impl TermWindow {
             self.sync_deadline = None;
             self.window.request_redraw();
         }
+        if self.layout_dirty && self.resize_pace.ready(now) {
+            self.window.request_redraw();
+        }
         if let (Some(next), Some(interval)) = (self.blink.next, self.blink.interval)
             && next <= now
         {
@@ -1038,8 +1084,10 @@ impl TermWindow {
 
     /// Draw a frame.
     pub fn redraw(&mut self, shared: &mut Shared) -> Result<FrameStatus, RenderError> {
-        if self.layout_dirty {
+        let start = Instant::now();
+        if self.layout_dirty && self.resize_pace.ready(start) {
             self.resize_panes(shared);
+            self.resize_pace.done(start, Instant::now());
         }
         if self.animate_bell(Instant::now()) {
             self.window.request_redraw();
@@ -1229,6 +1277,24 @@ mod tests {
         let later = t0 + 10 * TITLE_INTERVAL;
         check.request(later);
         assert_eq!(check.due, Some(later));
+    }
+
+    #[test]
+    fn slow_resizes_are_spaced_out() {
+        let t0 = Instant::now();
+        let mut pace = ResizePace::default();
+        assert!(pace.ready(t0));
+        pace.done(t0, t0 + Duration::from_millis(2));
+        assert!(
+            pace.ready(t0 + Duration::from_millis(2)),
+            "fast: never held"
+        );
+        let slow = Duration::from_millis(50);
+        pace.done(t0, t0 + slow);
+        assert!(!pace.ready(t0 + slow));
+        assert!(!pace.ready(t0 + slow + Duration::from_millis(49)));
+        assert!(pace.ready(t0 + 2 * slow), "waits as long as it took");
+        assert_eq!(pace.next, Some(t0 + 2 * slow));
     }
 
     #[test]

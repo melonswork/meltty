@@ -92,6 +92,14 @@ pub trait Perform {
     fn apc_dispatch(&mut self, payload: &[u8]) {
         let _ = payload;
     }
+
+    /// Whether [`Parser::advance_until_paused`] stops, checked after
+    /// every action of escape sequences and strings (not after text or
+    /// control sequences): a performer can set it in a dispatch to finish
+    /// slow work before the parser goes on.
+    fn paused(&self) -> bool {
+        false
+    }
 }
 
 /// Parser limits.
@@ -227,17 +235,38 @@ impl Parser {
 
     /// Parse `bytes`, calling `performer` for every action.
     pub fn advance<P: Perform>(&mut self, performer: &mut P, bytes: &[u8]) {
+        self.run::<P, false>(performer, bytes);
+    }
+
+    /// Parse `bytes` like [`advance`](Parser::advance) until
+    /// [`performer.paused()`](Perform::paused) is true after an action of
+    /// an escape sequence or string. Returns how many bytes were
+    /// consumed: all of them unless it paused; the caller passes the rest
+    /// again once the performer is ready.
+    pub fn advance_until_paused<P: Perform>(&mut self, performer: &mut P, bytes: &[u8]) -> usize {
+        self.run::<P, true>(performer, bytes)
+    }
+
+    fn run<P: Perform, const PAUSE: bool>(&mut self, performer: &mut P, bytes: &[u8]) -> usize {
         let mut i = 0;
         while i < bytes.len() {
             let rest = &bytes[i..];
-            i += match self.state {
+            let state = self.state;
+            i += match state {
                 State::Ground => self.advance_ground(performer, rest),
                 State::OscString | State::SosPmApcString => self.advance_string(performer, rest),
                 State::DcsPassthrough => self.advance_dcs(performer, rest),
                 State::CsiEntry | State::CsiParam => self.advance_csi_params(performer, rest),
                 _ => self.advance_byte(performer, rest[0]),
             };
+            if PAUSE
+                && !matches!(state, State::Ground | State::CsiEntry | State::CsiParam)
+                && performer.paused()
+            {
+                break;
+            }
         }
+        i
     }
 
     // ----- ground: text and C0 controls -------------------------------------

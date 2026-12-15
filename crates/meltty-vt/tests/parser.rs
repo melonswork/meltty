@@ -806,3 +806,114 @@ fn string_capacity_never_exceeds_cap() {
         assert!(parser.string_capacity() <= cap);
     }
 }
+
+// ----- pausing ----------------------------------------------------------------
+
+/// A recorder that pauses the parser after every OSC and APC.
+#[derive(Default)]
+struct Pausing {
+    rec: Recorder,
+    pause: bool,
+}
+
+impl Perform for Pausing {
+    fn print(&mut self, c: char) {
+        self.rec.print(c);
+    }
+
+    fn print_str(&mut self, s: &str) {
+        self.rec.print_str(s);
+    }
+
+    fn execute(&mut self, byte: u8) {
+        self.rec.execute(byte);
+    }
+
+    fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
+        self.rec.esc_dispatch(intermediates, byte);
+    }
+
+    fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], action: u8) {
+        self.rec.csi_dispatch(params, intermediates, action);
+    }
+
+    fn osc_dispatch(&mut self, payload: &[u8], bell_terminated: bool) {
+        self.rec.osc_dispatch(payload, bell_terminated);
+        self.pause = true;
+    }
+
+    fn apc_dispatch(&mut self, payload: &[u8]) {
+        self.rec.apc_dispatch(payload);
+        self.pause = true;
+    }
+
+    fn paused(&self) -> bool {
+        self.pause
+    }
+}
+
+/// Feed `chunks` with `advance_until_paused`, resuming after each pause.
+/// Returns the events and, for each pause, the offset in the whole
+/// input where it stopped and the number of events by then.
+fn run_pausing(chunks: &[&[u8]]) -> (Vec<Ev>, Vec<(usize, usize)>) {
+    let mut parser = Parser::new();
+    let mut p = Pausing::default();
+    let mut pauses = Vec::new();
+    let mut offset = 0;
+    for chunk in chunks {
+        let mut rest = *chunk;
+        loop {
+            let n = parser.advance_until_paused(&mut p, rest);
+            assert!(n <= rest.len());
+            offset += n;
+            rest = &rest[n..];
+            if p.pause {
+                pauses.push((offset, p.rec.events.len()));
+                p.pause = false;
+            } else {
+                assert!(rest.is_empty(), "stopped without a pause");
+            }
+            if rest.is_empty() {
+                break;
+            }
+        }
+    }
+    (p.rec.events, pauses)
+}
+
+#[test]
+fn advance_until_paused_stops_right_after_the_pausing_sequence() {
+    let input: &[u8] = b"a\x1b]0;t\x07b\x1b_Gx\x1b\\\x1b[1mc\x1b]1;u\x1b\\d";
+    let expected = parse(input);
+    let (events, pauses) = run_pausing(&[input]);
+    assert_eq!(events, expected);
+    // Right after each terminator, with nothing after it parsed yet.
+    let ends: Vec<usize> = [b"\x07b".as_slice(), b"\\\x1b[1m", b"\\d"]
+        .iter()
+        .map(|after| {
+            let at = input
+                .windows(after.len())
+                .position(|w| w == *after)
+                .unwrap();
+            at + 1
+        })
+        .collect();
+    assert_eq!(pauses, [(ends[0], 2), (ends[1], 4), (ends[2], 7)]);
+
+    // Split anywhere, it pauses at the same places.
+    let bytewise: Vec<&[u8]> = input.chunks(1).collect();
+    assert_eq!(run_pausing(&bytewise), (expected.clone(), pauses.clone()));
+    for at in 0..input.len() {
+        let (a, b) = input.split_at(at);
+        assert_eq!(run_pausing(&[a, b]), (expected.clone(), pauses.clone()));
+    }
+}
+
+#[test]
+fn advance_never_pauses() {
+    let input = b"\x1b]0;t\x07b";
+    let mut parser = Parser::new();
+    let mut p = Pausing::default();
+    parser.advance(&mut p, input);
+    assert_eq!(p.rec.events, parse(input));
+}

@@ -150,8 +150,9 @@ impl FrameResources {
                     image.touch(images.frame());
                     let info = image.info();
                     let index = len_u32(&self.image_instances);
-                    self.image_instances
-                        .push(ImageInstance::new(quad, info.width, info.height));
+                    let mut instance = ImageInstance::new(quad, info.width, info.height);
+                    instance.straight = u32::from(image.straight());
+                    self.image_instances.push(instance);
                     // Instances are contiguous, so extending the last draw
                     // of this plane batches runs of one image.
                     let in_plane = self.image_draws.len() > first_draw;
