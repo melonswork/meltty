@@ -21,6 +21,7 @@ use meltty_font::FontIndex;
 use meltty_pty::ExitStatus;
 use meltty_render::{FrameStatus, RenderError, Renderer};
 use meltty_term::TermEvent;
+use parking_lot::Mutex;
 use winit::application::ApplicationHandler;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
@@ -53,6 +54,9 @@ pub enum UserEvent {
     Exited(PaneId, ExitStatus),
     /// The config file changed (the config watcher).
     Config(Box<ConfigUpdate>),
+    /// A request from outside the windows (the macOS application menu),
+    /// handled in the active window.
+    Request(Request),
 }
 
 /// Sends a pane's IO events to the event loop.
@@ -392,6 +396,12 @@ fn debug_script() -> Script {
 
 impl ApplicationHandler<UserEvent> for App {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        if let StartCause::Init = cause {
+            let proxy = Mutex::new(self.shared.proxy.clone());
+            platform::intercept_quit(Box::new(move || {
+                let _ = proxy.lock().send_event(UserEvent::Request(Request::Quit));
+            }));
+        }
         if let StartCause::ResumeTimeReached { .. } = cause {
             let now = Instant::now();
             for window in self.windows.values_mut() {
@@ -439,6 +449,17 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Config(update) => self.reload_config(*update),
+            UserEvent::Request(request) => {
+                let window = self
+                    .active_window
+                    .filter(|id| self.windows.contains_key(id))
+                    .or_else(|| self.windows.keys().next().copied());
+                match window {
+                    Some(window) => self.request(event_loop, window, request),
+                    None if request == Request::Quit => event_loop.exit(),
+                    None => {}
+                }
+            }
         }
     }
 

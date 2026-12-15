@@ -59,6 +59,9 @@ pub fn cache_dir() -> Option<PathBuf> {
 /// Shells too old for meltty's bash integration: none known by path.
 pub const OLD_BASH: &[&str] = &[];
 
+/// The application menu's Quit item: there is no application menu.
+pub fn intercept_quit(_on_quit: Box<dyn Fn() + Send + Sync>) {}
+
 /// Open `path` with the desktop's handler.
 pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
     Command::new("xdg-open").arg(path).spawn().map(drop)
