@@ -1,0 +1,174 @@
+//! Pixel tests of what the painter draws over the text: the selection,
+//! search matches and hovered links (and the overlays drawn with them).
+//! Tests skip (pass with a note) on machines without a GPU.
+
+use std::sync::Arc;
+
+use meltty_app::config;
+use meltty_app::paint::PaneRender;
+use meltty_app::paint::fonts::Fonts;
+use meltty_app::paint::highlight::{LinkMarks, SearchMarks};
+use meltty_app::snapshot_mode::{feed, render_terminal};
+use meltty_config::{Config, LoadedConfig, Platform};
+use meltty_render::{RenderError, Renderer, RendererOptions, RgbaImage};
+use meltty_term::{Direction, Point, RegexSearch, Rgb, SelectionType, TermSize, Terminal};
+use parking_lot::FairMutex;
+
+const SCALE: f32 = 2.0;
+
+/// A rendered terminal and where its cells are.
+struct Shot {
+    image: RgbaImage,
+    config: Config,
+    origin: (u32, u32),
+    cell: (u32, u32),
+}
+
+impl Shot {
+    /// Render `input` in a `cols × rows` terminal after `prepare` changed
+    /// the terminal and the pane's painting state, or `None` without GPU.
+    fn new(
+        input: &[u8],
+        cols: u16,
+        rows: u16,
+        prepare: impl FnOnce(&mut Terminal, &mut PaneRender),
+    ) -> Option<Shot> {
+        let mut renderer = match Renderer::new_headless(RendererOptions::default()) {
+            Ok(r) => r,
+            Err(RenderError::NoAdapter(e)) => {
+                eprintln!("skipping: no GPU adapter ({e})");
+                return None;
+            }
+            Err(e) => panic!("creating the renderer failed: {e}"),
+        };
+        let config = LoadedConfig::defaults(Platform::current()).config;
+        let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+        let m = *fonts.metrics();
+        let size = TermSize {
+            cols,
+            rows,
+            cell_width: m.cell_width as u16,
+            cell_height: m.cell_height as u16,
+        };
+        let mut term = Terminal::new(size, config::term_config(&config));
+        feed(&mut term, input);
+        let mut render = PaneRender::default();
+        render.highlights.colors.set_search(&config.colors.search);
+        prepare(&mut term, &mut render);
+        let term = FairMutex::new(term);
+        let (image, _) = render_terminal(&mut renderer, &mut fonts, &term, &mut render, &config)
+            .expect("render");
+        let origin = (
+            (config.window.padding.x * SCALE).round() as u32,
+            (config.window.padding.y * SCALE).round() as u32,
+        );
+        Some(Shot {
+            image,
+            config,
+            origin,
+            cell: (m.cell_width, m.cell_height),
+        })
+    }
+
+    fn px(&self, x: u32, y: u32) -> Rgb {
+        let [r, g, b, _] = self.image.pixel(x, y).expect("inside the image");
+        Rgb::new(r, g, b)
+    }
+
+    /// A pixel near the top-left corner of cell `(col, row)`, away from
+    /// any glyph.
+    fn corner(&self, col: u32, row: u32) -> Rgb {
+        let (cw, ch) = self.cell;
+        self.px(self.origin.0 + col * cw + 1, self.origin.1 + row * ch + 1)
+    }
+
+    /// Pixels of cell `(col, row)`.
+    fn cell_pixels(&self, col: u32, row: u32) -> Vec<(u32, u32, Rgb)> {
+        let (cw, ch) = self.cell;
+        let x0 = self.origin.0 + col * cw;
+        let y0 = self.origin.1 + row * ch;
+        let mut out = Vec::new();
+        for y in y0..y0 + ch {
+            for x in x0..x0 + cw {
+                out.push((x, y, self.px(x, y)));
+            }
+        }
+        out
+    }
+
+    fn rgb(&self, c: meltty_config::Rgb) -> Rgb {
+        config::term_rgb(c)
+    }
+}
+
+fn distance(a: Rgb, b: Rgb) -> u32 {
+    a.r.abs_diff(b.r) as u32 + a.g.abs_diff(b.g) as u32 + a.b.abs_diff(b.b) as u32
+}
+
+#[test]
+fn the_selection_is_painted_in_the_selection_colour() {
+    let Some(shot) = Shot::new(b"hello world\x1b[?25l", 12, 2, |term, _| {
+        term.select(SelectionType::Simple, Point::new(0, 6), Point::new(0, 10));
+    }) else {
+        return;
+    };
+    let selection = shot.rgb(shot.config.colors.selection_background);
+    let background = shot.rgb(shot.config.colors.background);
+    assert_eq!(shot.corner(5, 0), background);
+    for col in 6..=10 {
+        assert_eq!(shot.corner(col, 0), selection, "column {col}");
+    }
+    assert_eq!(shot.corner(11, 0), background);
+    // The text stays visible on it.
+    let fg = shot.rgb(shot.config.colors.foreground);
+    let ink = shot
+        .cell_pixels(6, 0)
+        .iter()
+        .filter(|p| distance(p.2, fg) < 60)
+        .count();
+    assert!(ink > 5, "text drawn over the selection: {ink}");
+}
+
+#[test]
+fn search_matches_and_the_current_one_have_their_colours() {
+    let Some(shot) = Shot::new(b"ab ab ab\x1b[?25l", 10, 2, |term, render| {
+        let regex = Arc::new(RegexSearch::new("ab").unwrap());
+        let current = term.search(&regex, Point::new(0, 4), Direction::Forward);
+        render.highlights.search = Some(SearchMarks {
+            regex,
+            serial: 1,
+            current,
+        });
+    }) else {
+        return;
+    };
+    let search = shot.config.colors.search;
+    let other = shot.rgb(search.match_background);
+    let current = shot.rgb(search.current_background);
+    assert_eq!(shot.corner(0, 0), other);
+    assert_eq!(shot.corner(1, 0), other);
+    assert_eq!(shot.corner(2, 0), shot.rgb(shot.config.colors.background));
+    assert_eq!(shot.corner(3, 0), other);
+    assert_eq!(shot.corner(6, 0), current, "the match after column 4");
+    assert_eq!(shot.corner(7, 0), current);
+}
+
+#[test]
+fn a_hovered_link_is_underlined() {
+    let Some(shot) = Shot::new(b"ooo ooo\x1b[?25l", 8, 2, |_, render| {
+        render.highlights.link = Some(LinkMarks::Range(Point::new(0, 0), Point::new(0, 2)));
+    }) else {
+        return;
+    };
+    let fg = shot.rgb(shot.config.colors.foreground);
+    let (cw, ch) = shot.cell;
+    // Ink in the bottom quarter of a cell: an underline adds a line.
+    let low_ink = |col: u32| {
+        shot.cell_pixels(col, 0)
+            .iter()
+            .filter(|p| p.1 >= shot.origin.1 + ch * 3 / 4 && distance(p.2, fg) < 80)
+            .count()
+    };
+    let (linked, plain) = (low_ink(1), low_ink(5));
+    assert!(linked >= plain + cw as usize / 2, "{linked} vs {plain}");
+}

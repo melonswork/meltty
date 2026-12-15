@@ -15,6 +15,7 @@
 pub mod cells;
 pub mod cursor;
 pub mod fonts;
+pub mod highlight;
 pub mod images;
 pub mod snapshot;
 pub mod ui;
@@ -30,6 +31,7 @@ use crate::io::SYNC_TIMEOUT;
 use cells::{CellPainter, GlyphInst, Scratch, emit_row, rgb};
 use cursor::{CursorLook, Preedit, paint_cursor, paint_preedit};
 use fonts::Fonts;
+use highlight::Highlights;
 use snapshot::PaneSnapshot;
 
 /// A pane's painting state, kept between frames.
@@ -40,12 +42,15 @@ pub struct PaneRender {
     /// Identifies the terminal object; bump it when the terminal is
     /// replaced so nothing cached from the old one is reused.
     pub instance: u64,
+    /// The selection, search matches and hovered link drawn over the text.
+    pub highlights: Highlights,
 }
 
 /// Copy what changed in `term` into `render`'s snapshot. While an
 /// application holds a synchronized update (mode 2026, at most
 /// [`SYNC_TIMEOUT`]) the previous snapshot stays, so half-drawn updates
-/// are never shown. Returns whether anything changed.
+/// are never shown. Highlights (selection, search matches) are brought up
+/// to date under the same lock. Returns whether anything changed.
 pub fn update_snapshot(term: &FairMutex<Terminal>, render: &mut PaneRender) -> bool {
     let term = term.lock();
     if let Some(since) = term.synchronized_update_since()
@@ -54,7 +59,10 @@ pub fn update_snapshot(term: &FairMutex<Terminal>, render: &mut PaneRender) -> b
     {
         return false;
     }
-    render.snapshot.update(&term, render.instance)
+    render.highlights.refresh(&term);
+    render
+        .snapshot
+        .update_with(&term, render.instance, &render.highlights)
 }
 
 /// One pane in a frame.

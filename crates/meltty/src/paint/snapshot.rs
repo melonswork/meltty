@@ -15,6 +15,7 @@ use meltty_term::{
 };
 
 use super::cells::RowCache;
+use super::highlight::{self, Highlights, Mark, MarkColors};
 
 /// How much dim (faint, SGR 2) text is mixed towards the background.
 const DIM_AMOUNT: f32 = 0.4;
@@ -99,6 +100,8 @@ pub struct SnapRow {
     pub cells: Vec<SnapCell>,
     /// The painter's instances built from this copy.
     pub cache: RowCache,
+    /// The highlights applied to this copy (selection, search matches).
+    marks: Vec<Mark>,
 }
 
 /// The cursor, as visible in the viewport.
@@ -147,6 +150,10 @@ pub struct PaneSnapshot {
     epoch: (u64, u64, usize),
     /// Source of [`SnapRow::serial`].
     next_serial: u64,
+    /// The colours highlights were applied in.
+    mark_colors: MarkColors,
+    /// Scratch buffer for a row's marks.
+    marks: Vec<Mark>,
 }
 
 impl PaneSnapshot {
@@ -155,6 +162,12 @@ impl PaneSnapshot {
     /// replaced it) invalidates everything. Returns whether anything
     /// visible changed.
     pub fn update(&mut self, term: &Terminal, instance: u64) -> bool {
+        self.update_with(term, instance, &Highlights::default())
+    }
+
+    /// [`update`](PaneSnapshot::update) with `highlights` (refreshed from
+    /// `term`) applied: a row whose marks change is copied again.
+    pub fn update_with(&mut self, term: &Terminal, instance: u64, highlights: &Highlights) -> bool {
         let grid = term.grid();
         let rows = grid.rows();
         let cols = grid.cols();
@@ -175,10 +188,15 @@ impl PaneSnapshot {
             cursor: palette.cursor,
             cursor_text: palette.cursor_text,
         };
-        let full = epoch != self.epoch || rows != self.rows.len() || colors != self.colors;
+        let mark_colors = highlights.colors;
+        let full = epoch != self.epoch
+            || rows != self.rows.len()
+            || colors != self.colors
+            || mark_colors != self.mark_colors;
         if full {
             self.epoch = epoch;
             self.colors = colors;
+            self.mark_colors = mark_colors;
             self.cols = cols;
             self.rows.resize_with(rows, SnapRow::default);
             for row in &mut self.rows {
@@ -207,8 +225,10 @@ impl PaneSnapshot {
             foreground,
             background,
         };
+        let mut marks = std::mem::take(&mut self.marks);
         for ((line, row), snap) in grid.viewport().zip(&mut self.rows) {
-            if snap.line == line && snap.generation == row.generation() {
+            highlights.row_marks(line, cols, &mut marks);
+            if snap.line == line && snap.generation == row.generation() && snap.marks == marks {
                 continue;
             }
             snap.line = line;
@@ -216,8 +236,11 @@ impl PaneSnapshot {
             snap.serial = self.next_serial;
             self.next_serial += 1;
             resolver.copy_row(row, &mut snap.cells);
+            highlight::apply(&marks, &mut snap.cells, &mark_colors, background);
+            std::mem::swap(&mut snap.marks, &mut marks);
             changed = true;
         }
+        self.marks = marks;
 
         let display_offset = grid.display_offset();
         let cursor = cursor(term, display_offset, &self.rows);
@@ -376,6 +399,32 @@ mod tests {
         assert_eq!(text(&s.rows[0]).trim_end(), "1");
         assert_eq!(s.rows[1].serial, serial_of_2);
         assert_eq!(s.cursor.map(|c| c.row), None, "cursor scrolled out");
+    }
+
+    #[test]
+    fn rows_whose_highlights_change_are_copied_again() {
+        let mut t = term(10, 3);
+        t.advance(b"a\r\nb\r\nc");
+        let mut s = PaneSnapshot::default();
+        let mut h = Highlights::default();
+        h.refresh(&t);
+        s.update_with(&t, 0, &h);
+        let serials: Vec<u64> = s.rows.iter().map(|r| r.serial).collect();
+        let p = meltty_term::Point::new(1, 0);
+        t.select(meltty_term::SelectionType::Simple, p, p);
+        h.refresh(&t);
+        assert!(s.update_with(&t, 0, &h));
+        assert_eq!(s.rows[0].serial, serials[0]);
+        assert_ne!(s.rows[1].serial, serials[1], "selected row copied");
+        assert_eq!(s.rows[2].serial, serials[2]);
+        // No selection colour in the palette: the colours swap.
+        let palette = Palette::default();
+        assert_eq!(s.rows[1].cells[0].bg, Some(palette.foreground));
+        assert!(!s.update_with(&t, 0, &h), "nothing changed");
+        t.clear_selection();
+        h.refresh(&t);
+        assert!(s.update_with(&t, 0, &h));
+        assert_eq!(s.rows[1].cells[0].bg, None);
     }
 
     #[test]

@@ -809,6 +809,10 @@ impl TermWindow {
             let Some(place) = layout.pane(pane.id()) else {
                 continue;
             };
+            pane.render
+                .highlights
+                .colors
+                .set_search(&config.colors.search);
             pane.update_snapshot();
             let is_focused = pane.id() == focused;
             paints.push(PanePaint {
