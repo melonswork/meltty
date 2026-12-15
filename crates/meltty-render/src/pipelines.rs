@@ -80,10 +80,11 @@ const GLYPH_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     4 => Uint32,
 ];
 
-const IMAGE_ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+const IMAGE_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
     0 => Float32x4,
     1 => Float32x4,
     2 => Float32,
+    3 => Uint32,
 ];
 
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {

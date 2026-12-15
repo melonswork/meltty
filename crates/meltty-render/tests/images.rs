@@ -133,6 +133,66 @@ fn straight_alpha_is_premultiplied_on_upload() {
 }
 
 #[test]
+fn straight_alpha_is_premultiplied_before_filtering() {
+    let Some(mut gpu) = gpu() else { return };
+    // Opaque red next to transparent black, in straight alpha, stretched
+    // over white: the seam is pink, not darkened by the black.
+    let data = [255, 0, 0, 255, 0, 0, 0, 0];
+    gpu.image(1, || {
+        Some(ImageData {
+            width: 2,
+            height: 1,
+            pixels: &data,
+            premultiplied: false,
+        })
+    })
+    .unwrap();
+    let mut s = scene(Color::WHITE);
+    s.layer(None)
+        .image(ImageQuad::new(1, Rect::new(0.0, 0.0, 16.0, 1.0)));
+    let img = render(&mut gpu, 16, 1, &s);
+    assert_pixel(&img, 0, 0, RED, 1);
+    assert_pixel(&img, 15, 0, WHITE, 1);
+    // Halfway between the texel centres: half red over white.
+    let [r, g, b, _] = img.pixel(8, 0).unwrap();
+    assert!(
+        r >= 250 && g == b && (100..160).contains(&g),
+        "seam {r} {g} {b}"
+    );
+
+    // Downscaled images too.
+    let mut options = RendererOptions::default();
+    options.max_image_size = 2;
+    let Some(mut gpu) = gpu_with(options) else {
+        return;
+    };
+    let data = pixels(4, 1, |x, _| {
+        if x < 2 {
+            [255, 0, 0, 255]
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+    gpu.image(1, || {
+        Some(ImageData {
+            width: 4,
+            height: 1,
+            pixels: &data,
+            premultiplied: false,
+        })
+    })
+    .unwrap();
+    let img = render(&mut gpu, 16, 1, &s);
+    assert_pixel(&img, 0, 0, RED, 1);
+    assert_pixel(&img, 15, 0, WHITE, 1);
+    let [r, g, b, _] = img.pixel(8, 0).unwrap();
+    assert!(
+        r >= 250 && g == b && (100..160).contains(&g),
+        "seam {r} {g} {b}"
+    );
+}
+
+#[test]
 fn opacity_fades_the_image() {
     let Some(mut gpu) = gpu() else { return };
     upload(&mut gpu, 1, 1, 1, &WHITE);

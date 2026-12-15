@@ -19,8 +19,9 @@ pub struct ImageData<'a> {
     /// sRGB-encoded). Extra bytes are ignored.
     pub pixels: &'a [u8],
     /// Whether `pixels` already has premultiplied alpha. Image decoders
-    /// produce straight alpha (`false`); it is premultiplied on upload so
-    /// filtering does not darken transparent edges.
+    /// produce straight alpha (`false`): the texture keeps it and the
+    /// shader premultiplies texels before filtering them, so transparent
+    /// edges do not darken and the upload needs no converted copy.
     pub premultiplied: bool,
 }
 
@@ -51,11 +52,19 @@ pub(crate) struct GpuImage {
     /// Kept alive with the bind group (dropped on eviction), and written
     /// again when the image's pixels change at the same size.
     texture: wgpu::Texture,
+    /// The texture holds straight alpha.
+    straight: bool,
 }
 
 impl GpuImage {
     pub(crate) fn info(&self) -> ImageInfo {
         self.info
+    }
+
+    /// Whether the texture holds straight alpha (the image shader
+    /// premultiplies it).
+    pub(crate) fn straight(&self) -> bool {
+        self.straight
     }
 
     pub(crate) fn touch(&self, frame: u64) {
@@ -170,6 +179,7 @@ impl ImageCache {
             let size = image.texture.size();
             if (image.info.width, image.info.height) == (data.width, data.height)
                 && (size.width, size.height) == (prepared.width, prepared.height)
+                && image.straight == prepared.straight
             {
                 write_pixels(queue, &image.texture, &prepared);
                 image.touch(self.frame);
@@ -196,23 +206,27 @@ impl ImageCache {
             return None;
         };
 
-        // Premultiply straight alpha (before averaging, so transparent
-        // pixels do not darken their neighbours) and downscale what the GPU
-        // or the configured limit cannot hold. Both need a copy; uploads of
-        // premultiplied images that fit use the caller's bytes directly.
+        // Images that fit are uploaded from the caller's bytes, straight
+        // alpha included (the shader premultiplies it). Images the GPU or
+        // the configured limit cannot hold are downscaled, which needs a
+        // copy: premultiplied first, so averaging does not let transparent
+        // pixels darken their neighbours.
         let mut pixels = Cow::Borrowed(&data.pixels[..len]);
-        if !data.premultiplied {
-            premultiply_rgba8(pixels.to_mut());
-        }
         let factor = w.max(h).div_ceil(self.max_size).max(1);
+        let mut straight = !data.premultiplied;
         if factor > 1 {
             log::info!("image {key:#x} is {w}x{h}, downscaling it by {factor}");
+            if straight {
+                premultiply_rgba8(pixels.to_mut());
+                straight = false;
+            }
             pixels = Cow::Owned(downscale_rgba8(&pixels, w, h, factor));
         }
         Some(Prepared {
             width: w.div_ceil(factor),
             height: h.div_ceil(factor),
             pixels,
+            straight,
         })
     }
 
@@ -274,6 +288,7 @@ impl ImageCache {
                 info,
                 last_used: AtomicU64::new(self.frame),
                 texture,
+                straight: prepared.straight,
             },
         );
         info
@@ -303,11 +318,13 @@ impl ImageCache {
     }
 }
 
-/// Pixels ready for a texture: premultiplied, downscaled to fit.
+/// Pixels ready for a texture, downscaled to fit.
 struct Prepared<'a> {
     width: u32,
     height: u32,
     pixels: Cow<'a, [u8]>,
+    /// Straight alpha (else premultiplied).
+    straight: bool,
 }
 
 /// Write `prepared` over the whole of `texture` (of its size).
