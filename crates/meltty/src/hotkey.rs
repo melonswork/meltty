@@ -8,6 +8,8 @@
 //! app then brings its windows to the front, or hides them when meltty
 //! already has the focus.
 
+use std::time::{Duration, Instant};
+
 use global_hotkey::hotkey::{Code, HotKey, Modifiers as HotMods};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use meltty_input::{Key, KeyCombo, Modifiers, NamedKey};
@@ -74,6 +76,21 @@ impl Hotkey {
             Err(e) => log::warn!("hotkey {combo}: cannot register: {e}"),
         }
     }
+}
+
+/// How long after losing the focus meltty still counts as focused for a
+/// hotkey press. On X11 the hotkey's own key grab takes the focus from
+/// the window while the keys are down (winit reports that as a focus
+/// loss), and the press reaches the app up to 50 ms later (the
+/// `global-hotkey` thread polls). Nobody switches to another app and
+/// presses the hotkey within this time.
+const GRAB_GRACE: Duration = Duration::from_millis(300);
+
+/// Whether a hotkey press at `now` hides meltty (rather than bringing it
+/// to the front): a meltty window has the focus, or had it until
+/// `focus_lost`, just before the press.
+pub fn hides(focused: bool, focus_lost: Option<Instant>, now: Instant) -> bool {
+    focused || focus_lost.is_some_and(|lost| now.saturating_duration_since(lost) < GRAB_GRACE)
 }
 
 /// The `global-hotkey` form of `combo`, if its key has a fixed position
@@ -186,6 +203,23 @@ mod tests {
             hotkey("ctrl+0"),
             Some(HotKey::new(Some(HotMods::CONTROL), Code::Digit0))
         );
+    }
+
+    #[test]
+    fn a_press_hides_meltty_while_it_has_the_focus() {
+        let now = Instant::now();
+        assert!(hides(true, None, now));
+        assert!(!hides(false, None, now));
+    }
+
+    #[test]
+    fn the_focus_taken_by_the_hotkeys_own_grab_still_counts() {
+        let now = Instant::now();
+        let lost = |ms| now.checked_sub(Duration::from_millis(ms));
+        // X11: the grab's focus loss comes 10-50 ms before the press.
+        assert!(hides(false, lost(20), now));
+        // Gone to another app a while ago: bring meltty back.
+        assert!(!hides(false, lost(2000), now));
     }
 
     #[test]
