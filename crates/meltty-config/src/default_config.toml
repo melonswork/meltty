@@ -125,7 +125,7 @@
 
 # Show the shortcut of each of the first nine tabs on it, dimmed, where
 # there is room (goto_tab: cmd+1 on macOS, alt+1 on Linux).
-# show_shortcuts = false
+# show_shortcuts = @SHOW_SHORTCUTS@
 
 
 # Split panes.

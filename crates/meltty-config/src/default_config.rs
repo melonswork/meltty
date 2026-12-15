@@ -53,6 +53,10 @@ pub fn default_config_toml_for(platform: Platform) -> String {
             &toml_string(&modifiers_to_string(defaults.mouse.url_modifier, platform)),
         )
         .replace(
+            "@SHOW_SHORTCUTS@",
+            &defaults.tabs.show_shortcuts.to_string(),
+        )
+        .replace(
             "@DECORATIONS@",
             &toml_string(defaults.window.decorations.name()),
         )

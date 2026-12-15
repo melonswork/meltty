@@ -71,7 +71,7 @@ impl Config {
             keybindings_inherit_defaults: true,
             font: FontConfig::default_for(platform),
             window: WindowConfig::default_for(platform),
-            tabs: TabsConfig::default(),
+            tabs: TabsConfig::default_for(platform),
             panes: PanesConfig::default(),
             colors: Colors::default(),
             cursor: CursorConfig::default(),
@@ -527,14 +527,23 @@ pub struct TabsConfig {
     pub show_shortcuts: bool,
 }
 
-impl Default for TabsConfig {
-    fn default() -> TabsConfig {
+impl TabsConfig {
+    /// The defaults on `platform`: macOS tabs show their shortcut (⌘1 …)
+    /// like iTerm2's, Linux tabs do not.
+    pub fn default_for(platform: Platform) -> TabsConfig {
         TabsConfig {
             visibility: TabBarVisibility::Auto,
             position: TabBarPosition::Top,
             show_progress: true,
-            show_shortcuts: false,
+            show_shortcuts: platform == Platform::MacOs,
         }
+    }
+}
+
+impl Default for TabsConfig {
+    /// The defaults for [`Platform::current`].
+    fn default() -> TabsConfig {
+        TabsConfig::default_for(Platform::current())
     }
 }
 
@@ -1268,6 +1277,8 @@ mod tests {
         assert!(!linux.mouse.copy_on_select);
         assert_eq!(mac.window.decorations, Decorations::Unified);
         assert_eq!(linux.window.decorations, Decorations::Full);
+        assert!(mac.tabs.show_shortcuts);
+        assert!(!linux.tabs.show_shortcuts);
         assert_eq!(mac.keybindings, Keybindings::defaults(Platform::MacOs));
         assert_eq!(linux.keybindings, Keybindings::defaults(Platform::Linux));
         // Everything else is shared.
@@ -1276,7 +1287,11 @@ mod tests {
             ..mac.window.clone()
         };
         assert_eq!(window, linux.window);
-        assert_eq!(mac.tabs, linux.tabs);
+        let tabs = TabsConfig {
+            show_shortcuts: false,
+            ..mac.tabs.clone()
+        };
+        assert_eq!(tabs, linux.tabs);
         assert_eq!(mac.terminal, linux.terminal);
         assert_eq!(mac.colors, linux.colors);
     }
