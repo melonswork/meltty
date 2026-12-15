@@ -301,13 +301,19 @@ impl FontSystem {
             }
         }
 
-        // Layered colour outlines (COLR v0): render at the font size,
-        // shrunk if the glyph does not fit.
-        let mut size = px;
-        for _ in 0..2 {
-            let mut scaler = self
-                .raster
-                .ctx
+        // Colour outlines: COLRv1 paint graphs (drawn here, swash cannot),
+        // else COLRv0 layers. Rendered at the font size, shrunk if the
+        // glyph does not fit.
+        if face.colr_v1 {
+            let (data, index, coords) = (face.data(), face.desc.index, &face.coords[..]);
+            let render = |size: f32| crate::colr::render(data, index, coords, id, size);
+            if let Some(bitmap) = fit_color_outline(px, advance, box_w, box_h, render) {
+                return Some(bitmap);
+            }
+        }
+        let ctx = &mut self.raster.ctx;
+        fit_color_outline(px, advance, box_w, box_h, |size| {
+            let mut scaler = ctx
                 .builder(font)
                 .size(size)
                 .normalized_coords(&face.coords)
@@ -317,27 +323,44 @@ impl FontSystem {
             }
             let image = Render::new(&[Source::ColorOutline(0)]).render(&mut scaler, id)?;
             let p = image.placement;
-            if p.width == 0 || p.height == 0 {
-                return None;
-            }
-            let fit = (box_w as f32 / p.width as f32).min(box_h as f32 / p.height as f32);
-            if fit < 1.0 && size == px {
-                size = px * fit;
-                continue;
-            }
-            let advance = advance * size / px;
-            let shift = ((box_w as f32 - advance) / 2.0).round() as i32;
-            return Some(GlyphBitmap {
+            Some(GlyphBitmap {
                 kind: BitmapKind::Color,
                 width: p.width,
                 height: p.height,
-                left: p.left + shift,
+                left: p.left,
                 top: p.top,
                 data: image.data,
-            });
-        }
-        None
+            })
+        })
     }
+}
+
+/// A colour outline glyph drawn by `render` at `px` pixels per em, or
+/// smaller if it does not fit the `box_w × box_h` box, centred in the box
+/// by its `advance` at `px`.
+fn fit_color_outline(
+    px: f32,
+    advance: f32,
+    box_w: u32,
+    box_h: u32,
+    mut render: impl FnMut(f32) -> Option<GlyphBitmap>,
+) -> Option<GlyphBitmap> {
+    let mut size = px;
+    for _ in 0..2 {
+        let mut image = render(size)?;
+        if image.width == 0 || image.height == 0 {
+            return None;
+        }
+        let fit = (box_w as f32 / image.width as f32).min(box_h as f32 / image.height as f32);
+        if fit < 1.0 && size == px {
+            size = px * fit;
+            continue;
+        }
+        let advance = advance * size / px;
+        image.left += ((box_w as f32 - advance) / 2.0).round() as i32;
+        return Some(image);
+    }
+    None
 }
 
 /// Whether a glyph at `em_px` in a box of `cells` cells of `m` stays
@@ -660,6 +683,32 @@ mod tests {
         fs.reconfigure(&spec).unwrap();
         assert_ne!(fs.glyph_key(glyphs[0], 1, 1.0), before);
         check(&mut fs, 1.0);
+    }
+
+    #[test]
+    fn colr_v1_glyphs_are_colour_bitmaps_fitted_to_two_cells() {
+        use crate::discovery::{DiscoveryOptions, FontIndex};
+        let path = crate::colr::tests::TEST_FONT_PATH.into();
+        let index = FontIndex::load(&DiscoveryOptions::files_only([path]));
+        let mut fs =
+            FontSystem::with_index(std::sync::Arc::new(index), &FontSpec::default(), 2.0).unwrap();
+        // A red to blue gradient (COLRv1 only: swash draws it as a plain
+        // outline mask).
+        let g = fs.resolve_char('\u{F0101}', Style::Regular);
+        assert!(g.face().is_some_and(|f| fs.is_color_face(f)), "{g:?}");
+        for scale in [1.0, 3.0] {
+            let m = fs.metrics().scaled(scale);
+            let b = fs.rasterize(g, 2, scale).expect("a bitmap");
+            assert_eq!(b.kind, BitmapKind::Color, "{b:?}");
+            assert!(
+                b.width <= 2 * m.cell_width && b.height <= m.cell_height,
+                "{b:?}"
+            );
+            assert!(b.left >= 0 && b.left as u32 + b.width <= 2 * m.cell_width);
+            let red = b.data.chunks(4).any(|p| p[0] > 200 && p[2] < 60);
+            let blue = b.data.chunks(4).any(|p| p[2] > 200 && p[0] < 60);
+            assert!(red && blue, "{b:?}");
+        }
     }
 
     #[test]

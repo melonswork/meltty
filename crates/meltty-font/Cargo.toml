@@ -14,8 +14,10 @@ foldhash = "0.2.0"
 fontdb = { version = "0.24.0", default-features = false, features = ["std", "fs", "memmap"] }
 log.workspace = true
 memmap2 = "0.9"
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 swash = "0.2.11"
 thiserror.workspace = true
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
 unicode-properties = { version = "0.1.4", default-features = false, features = ["emoji"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

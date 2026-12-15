@@ -131,9 +131,11 @@ main thread ── winit event loop (App)
 ## Fonts (meltty-font)
 
 - Discovery with `fontdb` (system fonts + config paths), rasterization and
-  shaping with `swash`. Fallback chain: configured family → configured
-  fallbacks → platform emoji/symbol/CJK families → scan of all faces by
-  coverage (cached per codepoint).
+  shaping with `swash`; COLRv1 colour glyphs, which swash cannot draw, are
+  walked with `skrifa` and drawn with `tiny-skia` (`colr.rs`). Fallback
+  chain: configured family → configured fallbacks → platform
+  emoji/symbol/CJK families → scan of all faces by coverage (cached per
+  codepoint).
 - Cell metrics from the primary font (advance of `M`/`0`, ascent+descent+gap
   × line-height factor), all values in physical pixels.
 - Box drawing and block elements (U+2500–U+259F), legacy computing

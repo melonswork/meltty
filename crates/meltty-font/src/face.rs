@@ -96,6 +96,9 @@ pub(crate) struct Face {
     pub synthetic_italic: bool,
     /// The face has colour glyphs (COLR, sbix or CBDT tables).
     pub color: bool,
+    /// The face's COLR table has COLRv1 paint graphs, which swash does
+    /// not draw (see [`crate::colr`]).
+    pub colr_v1: bool,
     pub metrics: FaceMetrics,
     /// Glyph of U+0020, which never has ink.
     pub space_glyph: u16,
@@ -144,6 +147,7 @@ impl Face {
         let color = (font.table(COLR).is_some() && font.table(CPAL).is_some())
             || font.table(SBIX).is_some()
             || font.table(CBDT).is_some();
+        let colr_v1 = color && font.table(COLR).is_some_and(crate::colr::is_v1_table);
         let metrics = read_metrics(&font, &variant.coords)?;
         let charmap = CharmapProxy::from_font(&font);
         let space_glyph = charmap.materialize(&font).map(' ');
@@ -160,8 +164,14 @@ impl Face {
             synthetic_bold: variant.synthetic_bold,
             synthetic_italic: variant.synthetic_italic,
             color,
+            colr_v1,
             metrics,
         })
+    }
+
+    /// The bytes of the font file.
+    pub fn data(&self) -> &[u8] {
+        &self.data
     }
 
     /// The swash view of this face.
