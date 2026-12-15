@@ -53,6 +53,8 @@ const SCROLL_EASE: f32 = 0.07;
 const MAX_DESCRIPTION_LINES: usize = 3;
 /// Rows a popup list shows at most.
 const POPUP_ROWS: usize = 10;
+/// Most lines of the broken-file banner's message.
+const BANNER_LINES: usize = 3;
 
 /// What the window glue must do after an input.
 #[derive(Debug)]
@@ -1555,8 +1557,7 @@ impl SettingsView {
         let x0 = sidebar.right() + p.px(1.0).max(1.0);
         let mut top = 0.0;
         if let Some(problem) = self.model.file_problem.clone() {
-            let banner = Rect::new(x0, 0.0, w - x0, p.px(48.0));
-            top = self.banner(&mut p, banner, &problem.message)?;
+            top = self.banner(&mut p, x0, w - x0, &problem.message)?;
         }
         self.content = Rect::new(x0, top, w - x0, h - top);
         self.sidebar(&mut p, sidebar)?;
@@ -1591,13 +1592,29 @@ impl SettingsView {
         self.focus_rects.push((target, rect));
     }
 
+    /// The banner above the pages, `width` wide from `x`: the message
+    /// wrapped over up to [`BANNER_LINES`] lines. Returns its bottom.
     fn banner(
         &mut self,
         p: &mut Painter<'_>,
-        rect: Rect,
+        x: f32,
+        width: f32,
         message: &str,
     ) -> Result<f32, AtlasReset> {
         let pal = p.pal;
+        let pad = p.px(PAGE_PAD_X / 2.0);
+        let bw = p.px(160.0);
+        let text_w = (width - bw - 3.0 * pad).max(p.px(120.0));
+        let text = format!("{message} — fix it to save changes here");
+        let lines = wrap(p.font, &text, TextStyle::Body, text_w, BANNER_LINES);
+        let line_h = p.line(TextStyle::Body);
+        let text_h = line_h * lines.len() as f32;
+        let rect = Rect::new(
+            x,
+            0.0,
+            width,
+            (text_h + 2.0 * p.px(10.0)).max(p.px(48.0)).round(),
+        );
         p.canvas.rect(rect, pal.error_fill);
         p.hline(
             rect.x,
@@ -1605,21 +1622,22 @@ impl SettingsView {
             rect.width,
             mix(pal.error_fill, pal.error, 0.4),
         );
-        let pad = p.px(PAGE_PAD_X / 2.0);
-        let bw = p.px(160.0);
         let button = Rect::new(
             rect.right() - pad - bw,
-            rect.y + (rect.height - p.px(CONTROL_H)) / 2.0,
+            (rect.y + (rect.height - p.px(CONTROL_H)) / 2.0).round(),
             bw,
             p.px(CONTROL_H),
         );
-        let text_w = button.x - rect.x - 2.0 * pad;
-        let text = format!("{message} — fix it to save changes here");
-        p.text_in(
-            Rect::new(rect.x + pad, rect.y, text_w, rect.height),
-            &text,
-            TextOpts::new(TextStyle::Body, pal.error).max_width(text_w),
-        )?;
+        let mut top = (rect.y + (rect.height - text_h) / 2.0).round();
+        for line in lines {
+            p.text(
+                rect.x + pad,
+                top,
+                line,
+                TextOpts::new(TextStyle::Body, pal.error).max_width(text_w),
+            )?;
+            top += line_h;
+        }
         p.button(
             button,
             "Edit in meltty.toml",
