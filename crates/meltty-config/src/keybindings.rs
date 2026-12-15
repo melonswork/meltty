@@ -230,6 +230,7 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
         ("ctrl+shift+pagedown", MoveTabRight),
         ("ctrl+shift+pageup", MoveTabLeft),
         ("ctrl+plus", IncreaseFontSize),
+        ("ctrl+equal", IncreaseFontSize),
         ("ctrl+minus", DecreaseFontSize),
         ("ctrl+0", ResetFontSize),
         ("shift+pageup", ScrollPageUp),
@@ -298,6 +299,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+shift+g", FindPrevious),
         ("cmd+k", ClearScrollback),
         ("cmd+plus", IncreaseFontSize),
+        ("cmd+equal", IncreaseFontSize),
         ("cmd+minus", DecreaseFontSize),
         ("cmd+0", ResetFontSize),
         ("cmd+shift+up", JumpToPreviousPrompt),
@@ -388,6 +390,7 @@ mod tests {
             ("ctrl+shift+pagedown", MoveTabRight),
             ("ctrl+shift+pageup", MoveTabLeft),
             ("ctrl+plus", IncreaseFontSize),
+            ("ctrl+equal", IncreaseFontSize),
             ("ctrl+minus", DecreaseFontSize),
             ("ctrl+0", ResetFontSize),
             ("shift+pageup", ScrollPageUp),
@@ -403,7 +406,7 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 35);
+        assert_eq!(t.len(), 36);
         // No Command-key bindings on Linux.
         assert!(t.iter().all(|b| !b.combo.mods.contains(Modifiers::SUPER)));
     }
@@ -447,6 +450,7 @@ mod tests {
             ("cmd+shift+g", FindPrevious),
             ("cmd+k", ClearScrollback),
             ("cmd+plus", IncreaseFontSize),
+            ("cmd+equal", IncreaseFontSize),
             ("cmd+minus", DecreaseFontSize),
             ("cmd+0", ResetFontSize),
             ("cmd+shift+up", JumpToPreviousPrompt),
@@ -469,7 +473,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 29 + 52);
+        assert_eq!(t.len(), 30 + 53);
     }
 
     #[test]
@@ -505,6 +509,24 @@ mod tests {
         assert_eq!(action(&t, &e), Some(Action::IncreaseFontSize));
         // The numpad plus is matched exactly.
         assert_eq!(action(&t, &ch('+', CTRL)), Some(Action::IncreaseFontSize));
+    }
+
+    #[test]
+    fn zoom_in_and_out_without_shift() {
+        // Cmd+= and Ctrl+= zoom in, like Cmd+- and Ctrl+- zoom out.
+        for (platform, mods) in [(Platform::MacOs, CMD), (Platform::Linux, CTRL)] {
+            let t = Keybindings::defaults(platform);
+            assert_eq!(
+                action(&t, &ch('=', mods)),
+                Some(Action::IncreaseFontSize),
+                "{platform}"
+            );
+            assert_eq!(
+                action(&t, &ch('-', mods)),
+                Some(Action::DecreaseFontSize),
+                "{platform}"
+            );
+        }
     }
 
     #[test]

@@ -423,8 +423,8 @@ An explicitly unbound (`"none"`) combo stops the search. Caps Lock and Num
 Lock are ignored. Key releases never trigger bindings. Write shifted
 letters as `ctrl+shift+c`, not `ctrl+C`.
 
-Font size keys: `cmd+plus` is Cmd+Shift+= on a US keyboard. To also zoom
-with Cmd+= add `"cmd+equal" = "increase_font_size"`.
+Font size keys: `cmd+plus` is Cmd+Shift+= on a US keyboard; `cmd+=`
+(`ctrl+=`) is bound too, so zooming in works with or without Shift.
 
 ### Default keybindings
 
@@ -457,6 +457,7 @@ Terminator's shortcuts.
 | `ctrl+shift+pagedown` | `move_tab_right` | |
 | `ctrl+shift+pageup` | `move_tab_left` | |
 | `ctrl+plus` | `increase_font_size` | |
+| `ctrl+=` | `increase_font_size` | |
 | `ctrl+minus` | `decrease_font_size` | |
 | `ctrl+0` | `reset_font_size` | |
 | `shift+pageup` | `scroll_page_up` | |
@@ -524,6 +525,7 @@ send what shells and readline-style line editors understand.
 | `cmd+shift+g` | `find_previous` | |
 | `cmd+k` | `clear_scrollback` | |
 | `cmd+plus` | `increase_font_size` | |
+| `cmd+=` | `increase_font_size` | |
 | `cmd+minus` | `decrease_font_size` | |
 | `cmd+0` | `reset_font_size` | |
 | `cmd+shift+up` | `jump_to_previous_prompt` | |

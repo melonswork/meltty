@@ -22,7 +22,7 @@ rebound or removed (`"none"`). Defaults:
 | ctrl+shift+n / ctrl+shift+p, ctrl+tab / ctrl+shift+tab | next / previous pane |
 | ctrl+pagedown / ctrl+pageup | next / previous tab |
 | ctrl+shift+pagedown / ctrl+shift+pageup | move tab right / left |
-| ctrl+plus / ctrl+minus / ctrl+0 | font size up / down / reset |
+| ctrl+plus or ctrl+= / ctrl+minus / ctrl+0 | font size up / down / reset |
 | shift+pageup / shift+pagedown | scroll a page |
 | ctrl+shift+g | reset and clear |
 | f11 | fullscreen |
@@ -59,7 +59,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+ctrl+arrows | resize pane |
 | cmd+f, cmd+g, cmd+shift+g | find, next, previous |
 | cmd+k | clear scrollback |
-| cmd+plus / cmd+minus / cmd+0 | font size |
+| cmd+plus or cmd+= / cmd+minus / cmd+0 | font size |
 | cmd+shift+up / cmd+shift+down | jump to previous / next prompt |
 | cmd+shift+a | select and copy the output of the last command (iTerm2) |
 | cmd+shift+c | copy mode (vi-style keyboard selection, iTerm2) |
