@@ -48,6 +48,11 @@ pub struct Row {
     /// and finding its content skip the untouched tail. Writers raise it;
     /// it may overestimate.
     pub(crate) occ: usize,
+    /// The row may hold cells of multicell characters (kitty text
+    /// sizing): set by whatever puts them there, cleared by
+    /// [`reset`](Row::reset). The multicell bookkeeping skips rows
+    /// without it.
+    pub(crate) multicell: bool,
 }
 
 impl PartialEq for Row {
@@ -73,6 +78,7 @@ impl Row {
             flags: RowFlags::empty(),
             generation: 0,
             occ: if template.is_default() { 0 } else { cols },
+            multicell: template.multicell().is_some(),
         }
     }
 
@@ -173,6 +179,7 @@ impl Row {
         }
         self.occ = if default { 0 } else { cols };
         self.flags = RowFlags::empty();
+        self.multicell = template.multicell().is_some();
     }
 
     /// Make column boundary `x` (between cells `x - 1` and `x`) clean: if

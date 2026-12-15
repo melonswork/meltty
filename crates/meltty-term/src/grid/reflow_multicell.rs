@@ -255,9 +255,9 @@ pub(super) fn rewrap_multicell(
                         d.pending.push_back(Row::new(cols));
                     }
                     let src = &lines[idx + by].cells[x..x + width];
-                    d.pending[by - 1]
-                        .cells_mut_range(dx..dx + width)
-                        .clone_from_slice(src);
+                    let lower = &mut d.pending[by - 1];
+                    lower.multicell = true;
+                    lower.cells_mut_range(dx..dx + width).clone_from_slice(src);
                     if idx + by == tracked.cursor_idx && (x..x + width).contains(&c.x) {
                         cursor = Some(place_cursor(d.y() + by, dx + c.x - x, c.pending_wrap, cols));
                     }
@@ -266,6 +266,7 @@ pub(super) fn rewrap_multicell(
                 if cursor_here && (x..x + width).contains(&c.x) {
                     cursor = Some(place_cursor(d.y(), dx + c.x - x, c.pending_wrap, cols));
                 }
+                d.row.multicell = true;
                 for cell in &row.cells[x..x + width] {
                     d.put(cell.clone());
                 }

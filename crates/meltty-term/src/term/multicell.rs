@@ -19,7 +19,9 @@
 //!   one character ending up next to unrelated lines.
 //!
 //! All hooks cost one flag check until a multicell character has been
-//! written to the active screen.
+//! written to the active screen, and one more per row after that: only
+//! rows that held a multicell character (and were not reset since) are
+//! scanned.
 
 use std::ops::Range;
 
