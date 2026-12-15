@@ -35,7 +35,7 @@ use meltty_vt::{Params, Parser, ParserConfig, Perform};
 
 use crate::cell::{Cell, CellExtra, CellFlags, UnderlineStyle};
 use crate::charset::Charsets;
-use crate::color::{Color, Palette};
+use crate::color::{Color, Palette, Rgb};
 use crate::command::CommandInfo;
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
@@ -263,6 +263,8 @@ pub struct Terminal {
     hyperlinks: HyperlinkTable,
     /// Progress reported with OSC 9;4.
     progress: Option<Progress>,
+    /// Colour of the tab showing the terminal (OSC 6, OSC 1337).
+    tab_color: Option<Rgb>,
     /// OSC 99 notifications still arriving in chunks.
     pending_notifications: Vec<osc::PendingNotification>,
     /// OSC 22 pointer shape stacks of the primary and alternate screens.
@@ -321,6 +323,7 @@ impl Terminal {
             cwd: None,
             hyperlinks: HyperlinkTable::default(),
             progress: None,
+            tab_color: None,
             pending_notifications: Vec::new(),
             pointer_primary: Vec::new(),
             pointer_alt: Vec::new(),

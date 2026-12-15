@@ -106,7 +106,8 @@ main thread ── winit event loop (App)
 - Terminal → app communication is an event queue (`TermEvent`): replies to
   write back (DA, DSR, XTVERSION, kitty graphics responses …), title, bell,
   clipboard store/load (OSC 52), notification, progress (OSC 9;4), cwd
-  (OSC 7), color change, prompt marks, user vars (OSC 1337 SetUserVar).
+  (OSC 7), color change, tab colour (OSC 6), prompt marks, user vars
+  (OSC 1337 SetUserVar).
 
 ## Rendering (meltty-render + painter in meltty)
 

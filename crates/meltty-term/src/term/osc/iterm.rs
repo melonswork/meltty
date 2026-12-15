@@ -9,6 +9,8 @@
 //! - `StealFocus`, `RequestAttention=yes|once|no|fireworks`: events.
 //! - `Copy=:base64`: a clipboard store, like OSC 52.
 //! - `ReportCellSize`: replies with the cell size.
+//! - `SetColors=tab=VALUE`: the tab colour (see `tab_color.rs`); other
+//!   `SetColors` keys are ignored.
 //! - `File=`, `MultipartFile=`, `FilePart=`, `FileEnd`: inline images,
 //!   routed to the graphics module.
 
@@ -71,6 +73,10 @@ impl Terminal {
                     });
                 }
             }
+            (b"SetColors", Some(v)) => match v.iter().position(|&b| b == b'=') {
+                Some(i) if &v[..i] == b"tab" => self.iterm_tab_color(&v[i + 1..]),
+                _ => log::trace!("unhandled OSC 1337 SetColors"),
+            },
             (b"ReportCellSize", None) => {
                 let s = self.size;
                 if s.cell_width > 0 && s.cell_height > 0 {

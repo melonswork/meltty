@@ -773,6 +773,125 @@ fn other_conemu_commands_are_ignored() {
     }
 }
 
+// ----- tab colours (OSC 6, OSC 1337 SetColors=tab) ----------------------------------------
+
+#[test]
+fn osc_6_sets_the_tab_colour_one_component_at_a_time() {
+    let (t, events) = feed(
+        20,
+        4,
+        b"\x1b]6;1;bg;red;brightness;255\x07\x1b]6;1;bg;green;brightness;128\x1b\\\
+          \x1b]6;1;bg;blue;brightness;7\x07",
+    );
+    assert_eq!(t.tab_color(), Some(Rgb::new(255, 128, 7)));
+    assert_eq!(
+        events,
+        [TermEvent::TabColorChanged(Some(Rgb::new(255, 128, 7)))],
+        "coalesced"
+    );
+    let t = term(20, 4, b"\x1b]6;1;bg;green;brightness;200\x07");
+    assert_eq!(
+        t.tab_color(),
+        Some(Rgb::new(0, 200, 0)),
+        "others start black"
+    );
+}
+
+#[test]
+fn osc_6_default_removes_the_tab_colour() {
+    let mut t = term(20, 4, b"\x1b]6;1;bg;red;brightness;9\x07");
+    t.drain_events().for_each(drop);
+    t.advance(b"\x1b]6;1;bg;*;default\x07");
+    assert_eq!(t.tab_color(), None);
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(events, [TermEvent::TabColorChanged(None)]);
+    t.advance(b"\x1b]6;1;bg;*;default\x07");
+    assert!(!t.has_events(), "unchanged");
+}
+
+#[test]
+fn osc_6_clamps_and_ignores_malformed_sequences() {
+    let t = term(20, 4, b"\x1b]6;1;bg;blue;brightness;999\x07");
+    assert_eq!(t.tab_color(), Some(Rgb::new(0, 0, 255)));
+    for input in [
+        &b"\x1b]6;1;bg;red;brightness;-1\x07"[..],
+        b"\x1b]6;1;bg;pink;brightness;10\x07",
+        b"\x1b]6;1;bg;red;darkness;10\x07",
+        b"\x1b]6;1;bg;red;brightness\x07",
+        b"\x1b]6;1;bg;red;brightness;1;2\x07",
+        b"\x1b]6;1;fg;red;brightness;10\x07",
+        b"\x1b]6;2;bg;red;brightness;10\x07",
+        b"\x1b]6;1;1\x07",
+        b"\x1b]6\x07",
+        b"\x1b]6;1;bg;red;brightness;99999999999999\x07",
+    ] {
+        let (t, events) = feed(20, 4, input);
+        assert_eq!(t.tab_color(), None, "{input:?}");
+        assert!(events.is_empty(), "{input:?}");
+    }
+}
+
+#[test]
+fn osc_1337_set_colors_tab() {
+    let cases: [(&[u8], Option<Rgb>); 7] = [
+        (
+            b"\x1b]1337;SetColors=tab=ff8000\x07",
+            Some(Rgb::new(255, 128, 0)),
+        ),
+        (
+            b"\x1b]1337;SetColors=tab=F80\x07",
+            Some(Rgb::new(255, 136, 0)),
+        ),
+        (
+            b"\x1b]1337;SetColors=tab=srgb:102030\x07",
+            Some(Rgb::new(16, 32, 48)),
+        ),
+        (
+            b"\x1b]1337;SetColors=tab=p3:fff\x07",
+            Some(Rgb::new(255, 255, 255)),
+        ),
+        (
+            b"\x1b]1337;SetColors=tab=i:1\x07",
+            Some(Palette::default().color(1)),
+        ),
+        (b"\x1b]1337;SetColors=tab=xyz\x07", None),
+        (b"\x1b]1337;SetColors=fg=ff0000\x07", None),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(term(20, 4, input).tab_color(), expected, "{input:?}");
+    }
+    for bad in [
+        &b"tab=12345"[..],
+        b"tab=hsl:fff",
+        b"tab=i:256",
+        b"tab=i:",
+        b"tab=",
+        b"tab=\xff\xfe\xfd",
+        b"tab=+1+2+3",
+    ] {
+        let mut input = b"\x1b]1337;SetColors=".to_vec();
+        input.extend_from_slice(bad);
+        input.push(0x07);
+        assert_eq!(term(20, 4, &input).tab_color(), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn osc_1337_set_colors_tab_default_removes_it() {
+    let t = term(
+        20,
+        4,
+        b"\x1b]1337;SetColors=tab=123456\x07\x1b]1337;SetColors=tab=default\x07",
+    );
+    assert_eq!(t.tab_color(), None);
+}
+
+#[test]
+fn reset_keeps_the_tab_colour() {
+    let t = term(20, 4, b"\x1b]1337;SetColors=tab=00ff00\x07\x1bc");
+    assert_eq!(t.tab_color(), Some(Rgb::new(0, 255, 0)));
+}
+
 // ----- notifications (OSC 9, 777) ---------------------------------------------------------
 
 fn notifications(input: &[u8]) -> Vec<Notification> {

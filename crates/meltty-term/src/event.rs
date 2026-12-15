@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use meltty_input::MouseModes;
 
+use crate::color::Rgb;
 use crate::cursor::CursorStyle;
 use crate::notification::Notification;
 use crate::pointer::PointerShape;
@@ -89,6 +90,10 @@ pub enum TermEvent {
     /// An application asked for the user's attention (OSC 1337
     /// `RequestAttention`), for example by bouncing the dock icon.
     RequestAttention(Attention),
+    /// An application coloured the tab showing this terminal (OSC 6,
+    /// OSC 1337 `SetColors=tab=`); `None` removes the colour.
+    /// [`Terminal::tab_color`](crate::Terminal::tab_color) has it too.
+    TabColorChanged(Option<Rgb>),
 }
 
 impl TermEvent {
@@ -108,6 +113,7 @@ impl TermEvent {
                 | TermEvent::PointerShapeChanged(_)
                 | TermEvent::StealFocus
                 | TermEvent::RequestAttention(_)
+                | TermEvent::TabColorChanged(_)
         )
     }
 }
