@@ -70,6 +70,11 @@ pub(crate) struct Placement {
     /// itself, the placeholder cells show it.
     pub is_virtual: bool,
     pub parent: Option<Parent>,
+    /// Drawn size in cells (fractions allowed) inside the `cols` × `rows`
+    /// box, from its top-left corner, instead of filling the box. For
+    /// images that do not fill their cells (iTerm2's), so they keep their
+    /// proportions in the box when the cell size changes.
+    pub extent: Option<(f32, f32)>,
 }
 
 /// A rectangle in pixels: left, top, right, bottom.
@@ -90,6 +95,9 @@ impl Placement {
     /// dimensions follow the source size (both automatic) or its aspect
     /// ratio (one given).
     pub fn size_in_cells(&self, cell: CellSize) -> (u32, u32) {
+        if self.extent.is_some() {
+            return (self.cols, self.rows);
+        }
         let (x_off, y_off) = self.offsets(cell);
         let (cw, ch) = (f64::from(cell.w), f64::from(cell.h));
         let (sw, sh) = (f64::from(self.src.w), f64::from(self.src.h));
@@ -132,7 +140,10 @@ impl Placement {
         let top = row * ch + f64::from(y_off);
         let left = col * cw + f64::from(x_off);
         let (right, bottom);
-        if self.rows != 0 {
+        if let Some((w, h)) = self.extent {
+            right = left + f64::from(w) * cw;
+            bottom = top + f64::from(h) * ch;
+        } else if self.rows != 0 {
             bottom = (row + f64::from(self.rows)) * ch;
             right = if self.cols != 0 {
                 (col + f64::from(self.cols)) * cw
@@ -159,7 +170,9 @@ impl Placement {
     /// `src_pixels_per_screen_pixel`).
     fn src_per_screen_px(&self, cell: CellSize) -> f32 {
         let (x_off, y_off) = self.offsets(cell);
-        let dest_h = if self.rows != 0 {
+        let dest_h = if let Some((_, h)) = self.extent {
+            h * cell.h as f32
+        } else if self.rows != 0 {
             (self.rows as f32) * cell.h as f32 - y_off as f32
         } else if self.cols != 0 && self.src.w > 0.0 {
             let dest_w = (self.cols as f32) * cell.w as f32 - x_off as f32;
@@ -197,6 +210,9 @@ impl Placement {
             if self.rows != 0 {
                 self.rows = self.rows.saturating_sub(clipped as u32);
             }
+            if let Some((_, h)) = &mut self.extent {
+                *h = (*h - clipped as f32).max(0.0);
+            }
             self.y_off = 0;
             *start += clipped;
         }
@@ -213,6 +229,9 @@ impl Placement {
             }
             if self.rows != 0 {
                 self.rows = self.rows.saturating_sub(clipped as u32);
+            }
+            if let Some((_, h)) = &mut self.extent {
+                *h = h.min((eff_rows - clipped) as f32);
             }
         }
         true
@@ -305,6 +324,7 @@ mod tests {
             z: 0,
             is_virtual: false,
             parent: None,
+            extent: None,
         }
     }
 
@@ -357,6 +377,40 @@ mod tests {
             placement(10.0, 10.0, 1, u32::MAX).size_in_cells(CELL).1,
             u32::MAX
         );
+    }
+
+    #[test]
+    fn extent_draws_part_of_the_box() {
+        let mut p = placement(40.0, 20.0, 3, 2);
+        p.extent = Some((2.0, 1.0));
+        assert_eq!(p.size_in_cells(CELL), (3, 2));
+        let r = p.dest(1.0, 1.0, CELL);
+        assert_eq!((r.left, r.top, r.right, r.bottom), (10.0, 20.0, 30.0, 40.0));
+        // It scales with the cell size.
+        let big = CellSize { w: 20, h: 40 };
+        let r = p.dest(0.0, 0.0, big);
+        assert_eq!((r.right, r.bottom), (40.0, 40.0));
+    }
+
+    #[test]
+    fn clipping_an_extent_keeps_its_scale() {
+        // 3 rows of box, the image drawn 2.5 rows high (40 px of source).
+        let mut p = placement(10.0, 40.0, 1, 3);
+        p.extent = Some((1.0, 2.5));
+        let mut start = 0;
+        assert!(p.clip_to_rows(&mut start, 1, 10, CELL));
+        assert_eq!((p.src.y, p.src.h), (16.0, 24.0));
+        assert_eq!(p.extent, Some((1.0, 1.5)));
+        assert_eq!(p.size_in_cells(CELL), (1, 2));
+        let mut start = 4;
+        assert!(p.clip_to_rows(&mut start, 0, 4, CELL));
+        assert_eq!(p.extent, Some((1.0, 1.0)));
+        assert_eq!(p.src.h, 16.0);
+        // Clipping all of the drawn part removes it.
+        let mut p = placement(10.0, 40.0, 1, 3);
+        p.extent = Some((1.0, 0.5));
+        let mut start = 0;
+        assert!(!p.clip_to_rows(&mut start, 1, 10, CELL));
     }
 
     #[test]

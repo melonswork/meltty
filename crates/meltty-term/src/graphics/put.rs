@@ -158,6 +158,7 @@ impl Graphics {
             z: cmd.z,
             is_virtual,
             parent,
+            extent: None,
         };
         let (cols, rows) = placement.size_in_cells(ctx.cell);
         let serial = placement.serial;
