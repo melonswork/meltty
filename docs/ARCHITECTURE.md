@@ -111,6 +111,9 @@ main thread ── winit event loop (App)
   the width grows again). Every line has a stable **absolute line index**
   (monotonic counter of lines ever scrolled off + row) so images, marks,
   selections and search hits can be anchored to text and survive scrolling.
+  Every row also records when text was last written into it (`Row::time`,
+  Unix seconds read once per `advance`, one store per row written, the
+  newest of a line's rows after a reflow) for the timestamps view.
 - Cells are small (target ≤ 24 bytes) and rare data lives in an optional
   copy-on-write extra (`Option<Arc<CellExtra>>`, so one pen can be stamped onto
   many cells without allocating): grapheme cluster tail (combining marks, ZWJ sequences, VS16),

@@ -114,6 +114,9 @@ struct Dest {
     pending: VecDeque<Row>,
     /// Row flags of the source row waiting for its first cell.
     flags: RowFlags,
+    /// When the logical line being placed was last written to: every
+    /// row it takes gets it.
+    time: u32,
 }
 
 impl Dest {
@@ -131,6 +134,7 @@ impl Dest {
             .pending
             .pop_front()
             .unwrap_or_else(|| Row::new(self.cols));
+        self.row.time = self.time;
         self.out.push(std::mem::replace(&mut self.row, next));
         self.x = 0;
     }
@@ -172,6 +176,20 @@ impl Dest {
     }
 }
 
+/// For each row, the newest [`Row::time`] of the logical line it is in.
+fn line_times(lines: &[Row]) -> Vec<u32> {
+    let mut times = vec![0; lines.len()];
+    let mut start = 0;
+    for (i, row) in lines.iter().enumerate() {
+        if !row.is_wrapped() || i + 1 == lines.len() {
+            let newest = lines[start..=i].iter().map(Row::time).max().unwrap_or(0);
+            times[start..=i].fill(newest);
+            start = i + 1;
+        }
+    }
+    times
+}
+
 /// Rewrap `lines` (holding multicell characters) to `cols`.
 pub(super) fn rewrap_multicell(
     lines: VecDeque<Row>,
@@ -186,7 +204,9 @@ pub(super) fn rewrap_multicell(
         x: 0,
         pending: VecDeque::new(),
         flags: RowFlags::empty(),
+        time: 0,
     };
+    let line_times = line_times(&lines);
     let mut cursor = None;
     let mut screen_top = None;
     let mut viewport_top = None;
@@ -199,6 +219,9 @@ pub(super) fn rewrap_multicell(
     for (idx, row) in lines.iter().enumerate() {
         if idx > 0 && !continued {
             d.next_row(false);
+        }
+        if idx == 0 || !continued {
+            d.time = line_times[idx];
         }
         continued = row.is_wrapped();
         d.flags = row.flags - RowFlags::WRAPPED;
@@ -373,6 +396,7 @@ pub(super) fn rewrap_multicell(
     while !d.pending.is_empty() {
         d.next_row(false);
     }
+    d.row.time = d.time;
     d.out.push(d.row);
     Rewrapped {
         out: d.out,

@@ -256,6 +256,12 @@ pub struct Terminal {
     events: Vec<TermEvent>,
     /// Incremented by every mutating call; stamped on modified rows.
     generation: u64,
+    /// Seconds since the Unix epoch stamped on rows text is written to
+    /// ([`Row::time`](crate::Row::time)): the clock when the output being
+    /// parsed arrived.
+    write_time: u32,
+    /// A fixed time for `write_time` instead of the clock (tests).
+    fixed_time: Option<u32>,
     /// Incremented when everything must be redrawn (resize, screen switch,
     /// palette or reverse video change, reset).
     damage_epoch: u64,
@@ -336,6 +342,8 @@ impl Terminal {
             palette: config.palette.clone(),
             events: Vec::new(),
             generation: 0,
+            write_time: 0,
+            fixed_time: None,
             damage_epoch: 0,
             last_char: None,
             sync_since: None,
@@ -413,6 +421,7 @@ impl Terminal {
         self.graphics.hard_reset();
         self.damage_epoch += 1;
         self.set_generation();
+        self.set_write_time(self.write_time);
     }
 
     /// Process bytes read from the PTY.
@@ -447,6 +456,7 @@ impl Terminal {
     /// before its sequence ended.
     pub fn advance_until_image(&mut self, bytes: &[u8]) -> (usize, Option<ImageDecode>) {
         self.begin_update();
+        self.set_write_time(self.fixed_time.unwrap_or_else(unix_time));
         let mut parser = std::mem::take(&mut self.parser);
         let consumed = parser.advance_until_paused(self, bytes);
         self.parser = parser;
@@ -492,6 +502,23 @@ impl Terminal {
     fn set_generation(&mut self) {
         self.primary.set_generation(self.generation);
         self.alternate.set_generation(self.generation);
+    }
+
+    /// Stamp rows text is written to with `time` from now on.
+    fn set_write_time(&mut self, time: u32) {
+        self.write_time = time;
+        self.primary.set_write_time(time);
+        self.alternate.set_write_time(time);
+    }
+
+    /// Stamp rows text is written to with `time` (seconds since the Unix
+    /// epoch) instead of the clock's time, or with the clock's again
+    /// (`None`). For tests and reproducible snapshots.
+    pub fn set_fixed_time(&mut self, time: Option<u32>) {
+        self.fixed_time = time;
+        if let Some(time) = time {
+            self.set_write_time(time);
+        }
     }
 
     /// Full reset (RIS), as if the terminal was just created. Pending
@@ -970,6 +997,14 @@ impl Terminal {
     pub(crate) fn in_lr_margins(&self, x: usize) -> bool {
         x >= self.margin_left && x <= self.margin_right
     }
+}
+
+/// The clock's time in seconds since the Unix epoch, as stamped on rows
+/// (0 before 1970, the largest `u32` after 2106).
+fn unix_time() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX))
 }
 
 fn parser_config(config: &TermConfig) -> ParserConfig {
