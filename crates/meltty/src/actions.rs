@@ -141,7 +141,11 @@ pub fn command(action: &Action) -> Command {
 
 /// Perform `action` in `window`.
 pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) -> Option<Request> {
-    match command(action) {
+    let command = command(action);
+    if window.ask_before(&command, shared) {
+        return None;
+    }
+    match command {
         Command::Layout(command) => return window.run_layout(command, shared),
         Command::SendText(text) => window.write_input(text.as_bytes()),
         Command::Paste(selection) => window.paste(shared, selection),

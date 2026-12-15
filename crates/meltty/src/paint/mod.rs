@@ -41,6 +41,8 @@ pub struct PaneRender {
     /// Identifies the terminal object; bump it when the terminal is
     /// replaced so nothing cached from the old one is reused.
     pub instance: u64,
+    /// Decorations drawn over the cells (inline questions).
+    pub decor: decor::PaneDecor,
 }
 
 /// Copy what changed in `term` into `render`'s snapshot. While an
@@ -229,6 +231,19 @@ impl Painter {
                     snapshot,
                     (x, y),
                     preedit,
+                    &mut self.glyphs,
+                )?;
+            }
+            if let Some(text) = &pane.render.decor.banner {
+                // Its own layer: the bar covers the cursor.
+                let mut layer = self.scene.layer(clip);
+                decor::paint_banner(
+                    &mut layer,
+                    &mut painter,
+                    snapshot,
+                    pane.tile,
+                    (x, y),
+                    text,
                     &mut self.glyphs,
                 )?;
             }

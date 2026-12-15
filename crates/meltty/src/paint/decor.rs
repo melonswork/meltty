@@ -1,15 +1,29 @@
-//! Pane decorations around the cells: prompt marks in the left padding.
+//! Pane decorations around and over the cells: prompt marks in the left
+//! padding and the banner of inline questions.
 
 use meltty_config::Config;
-use meltty_render::{Layer, Quad, Rect};
+use meltty_render::{AtlasReset, Layer, Quad, Rect};
 use meltty_term::RowFlags;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
-use super::cells::rgb;
+use super::cells::{CellPainter, GlyphInst, rgb};
 use super::snapshot::PaneSnapshot;
 
 /// How far the mark of a successful prompt is mixed from the text colour
 /// towards the background: it should be seen, not stand out.
 const MARK_FADE: f32 = 0.55;
+
+/// How far the banner's background is mixed from the text colour towards
+/// the background: an inverted bar, slightly softened.
+const BANNER_FADE: f32 = 0.12;
+
+/// A pane's decoration state, kept between frames.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct PaneDecor {
+    /// A one-line message over the pane's last row (an inline question).
+    pub banner: Option<String>,
+}
 
 /// Window-wide decoration settings of a frame.
 #[derive(Debug, Clone, Copy, Default)]
@@ -60,6 +74,45 @@ pub fn paint_prompt_marks(
         let rect = Rect::new(x, y, width, cell_height - 2.0 * inset);
         layer.background_quad(Quad::new(rect, rgb(color)).with_corner_radius(width / 2.0));
     }
+}
+
+/// Draw `text` on an inverted bar over the last row of the pane, to the
+/// bottom of its tile. Text that does not fit is cut.
+pub fn paint_banner(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    snapshot: &PaneSnapshot,
+    tile: Rect,
+    origin: (f32, f32),
+    text: &str,
+    glyphs: &mut Vec<GlyphInst>,
+) -> Result<(), AtlasReset> {
+    let Some(last) = snapshot.rows.len().checked_sub(1) else {
+        return Ok(());
+    };
+    let m = painter.metrics();
+    let ch = m.cell_height as f32;
+    let y = origin.1 + last as f32 * ch;
+    let colors = &snapshot.colors;
+    let bar = colors.foreground.mix(colors.background, BANNER_FADE);
+    let bottom = (tile.y + tile.height).max(y + ch);
+    layer.background(Rect::new(tile.x, y, tile.width, bottom - y), rgb(bar));
+    glyphs.clear();
+    let mut col = 1;
+    for grapheme in text.graphemes(true) {
+        let width = grapheme.width().clamp(1, 2);
+        if col + width > snapshot.cols {
+            break;
+        }
+        if grapheme != " " {
+            painter.cluster_glyphs(grapheme, col, width as u8, colors.background, glyphs)?;
+        }
+        col += width;
+    }
+    for g in glyphs.iter() {
+        layer.glyph(origin.0 + g.x, y + g.y, g.glyph, g.color);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

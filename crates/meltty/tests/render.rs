@@ -26,6 +26,11 @@ struct Shot {
 impl Shot {
     /// Render `input` in a `cols × rows` terminal, or `None` without GPU.
     fn new(input: &[u8], cols: u16, rows: u16) -> Option<Shot> {
+        Shot::with(input, cols, rows, PaneRender::default())
+    }
+
+    /// [`Shot::new`] with `render`'s decorations.
+    fn with(input: &[u8], cols: u16, rows: u16, mut render: PaneRender) -> Option<Shot> {
         let mut renderer = match Renderer::new_headless(RendererOptions::default()) {
             Ok(r) => r,
             Err(RenderError::NoAdapter(e)) => {
@@ -46,7 +51,6 @@ impl Shot {
         let mut term = Terminal::new(size, config::term_config(&config));
         feed(&mut term, input);
         let term = FairMutex::new(term);
-        let mut render = PaneRender::default();
         let (image, _) = render_terminal(&mut renderer, &mut fonts, &term, &mut render, &config)
             .expect("render");
         let origin = (
@@ -124,6 +128,32 @@ fn prompts_are_marked_in_the_left_padding() {
     assert!(distance(ok, mark(0)) > 60, "not red");
     assert_eq!(mark(2), ok, "the current prompt");
     assert_eq!(mark(3), shot.background(), "no prompt");
+}
+
+#[test]
+fn questions_cover_the_last_row() {
+    let mut render = PaneRender::default();
+    render.decor.banner = Some("Close this pane? vim is still running.".into());
+    let Some(shot) = Shot::with(b"$ vim\r\nline 2\r\nline 3", 30, 3, render) else {
+        return;
+    };
+    if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+        let path = std::path::Path::new(&dir).join("question.png");
+        meltty_app::snapshot_mode::write_png(&path, &shot.image).unwrap();
+    }
+    let (cw, ch) = shot.cell;
+    let bar = shot.px(shot.origin.0 + 29 * cw + cw / 2, shot.origin.1 + 2 * ch + 1);
+    assert!(
+        distance(bar, shot.background()) > 300,
+        "a light bar: {bar:?}"
+    );
+    assert_eq!(shot.px(1, shot.image.height - 1), bar, "to the bottom edge");
+    let text = shot.cell_pixels(1, 2, 1);
+    assert!(
+        text.iter().any(|&(_, _, p)| distance(p, bar) > 200),
+        "the text is drawn on the bar"
+    );
+    assert!(shot.has_ink(0, 1), "line 2 is still there");
 }
 
 #[test]

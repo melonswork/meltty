@@ -85,7 +85,7 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 | `columns` | integer, 10–1000 | `100` | Width of a new window in cells. |
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
-| `confirm_close` | bool | `true` | Ask before closing a window, tab or pane whose shell is running another program. |
+| `confirm_close` | bool | `true` | Ask before closing a window, tab or pane (or quitting) while a shell in it runs another program: a bar over the bottom of the focused pane names the programs; Enter or `y` closes, Escape or `n` keeps them. |
 
 ## `[tabs]`
 

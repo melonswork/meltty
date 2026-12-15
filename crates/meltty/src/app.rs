@@ -220,6 +220,26 @@ impl App {
         }
     }
 
+    /// Ask in `window` before `request` ends programs running in it (or,
+    /// for `all`, in any window). Returns whether it asked.
+    fn ask_before(&mut self, window: WindowId, request: Request, all: bool) -> bool {
+        let busy: Vec<String> = if all {
+            self.windows
+                .values()
+                .flat_map(TermWindow::busy_programs_in_window)
+                .collect()
+        } else {
+            self.windows
+                .get(&window)
+                .map(TermWindow::busy_programs_in_window)
+                .unwrap_or_default()
+        };
+        match self.windows.get_mut(&window) {
+            Some(target) => target.ask_before_request(request, &busy, &self.shared),
+            None => false,
+        }
+    }
+
     /// The window showing `pane`. There are few windows, and pane events
     /// are coalesced, so a search is cheaper than keeping a registry in
     /// sync with every split and close.
@@ -229,10 +249,16 @@ impl App {
 
     fn request(&mut self, event_loop: &ActiveEventLoop, window: WindowId, request: Request) {
         match request {
-            Request::CloseWindow => self.close_window(event_loop, window),
+            Request::CloseWindow => {
+                if !self.ask_before(window, request, false) {
+                    self.close_window(event_loop, window);
+                }
+            }
             Request::Quit => {
-                self.windows.clear();
-                event_loop.exit();
+                if !self.ask_before(window, request, true) {
+                    self.windows.clear();
+                    event_loop.exit();
+                }
             }
             Request::NewWindow => {
                 let launch = self

@@ -212,6 +212,14 @@ impl Pane {
             .filter(|name| !platform::is_session_helper(name))
     }
 
+    /// The program in the foreground when it is not the shell: closing the
+    /// pane would end it. `None` at the prompt.
+    pub fn busy_program(&self) -> Option<String> {
+        let pid = self.pty.foreground_job()?;
+        let name = meltty_pty::process_name(pid).unwrap_or_else(|| "a program".to_owned());
+        (!platform::is_session_helper(&name)).then_some(name)
+    }
+
     /// The title to show for this pane: the one the program set, else the
     /// foreground program's name.
     pub fn display_title(&self) -> Option<&str> {
@@ -449,6 +457,35 @@ mod tests {
         assert_eq!(explicit.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
         config.terminal.working_directory = Some("/var".into());
         assert_eq!(PaneLaunch::from_cli(None, None, &config).cwd, None);
+    }
+
+    #[test]
+    fn busy_program_names_the_foreground_job() {
+        let exit = Arc::new(Exit::default());
+        let shell = |script: &str| PaneLaunch {
+            command: Some(["/bin/sh", "-c", script].map(OsString::from).into()),
+            cwd: None,
+        };
+        let config = Config::default();
+        let size = TermSize::new(20, 5);
+        // Job control on: `sleep` runs as the foreground job.
+        let busy = Pane::spawn(
+            PaneId::next(),
+            &shell("set -m; sleep 30"),
+            &config,
+            size,
+            exit.clone(),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while busy.busy_program().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(busy.busy_program().as_deref(), Some("sleep"));
+        // The program itself in the foreground is not "busy".
+        let idle = Pane::spawn(PaneId::next(), &shell("read _"), &config, size, exit).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(idle.busy_program(), None);
     }
 
     #[test]

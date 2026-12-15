@@ -40,6 +40,7 @@ use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
 
+mod confirm;
 mod panes;
 mod pointer;
 mod reconfigure;
@@ -163,6 +164,10 @@ pub struct TermWindow {
     /// Scratch buffer for terminal events produced on the main thread.
     events: Vec<TermEvent>,
     frames: u64,
+    /// The inline question showing, if any (see `confirm.rs`).
+    question: Option<confirm::Question>,
+    /// A request the user just said yes to (closing the window, quitting).
+    confirmed: Option<Request>,
 }
 
 impl std::fmt::Debug for TermWindow {
@@ -273,6 +278,8 @@ impl TermWindow {
             input: Vec::new(),
             events: Vec::new(),
             frames: 0,
+            question: None,
+            confirmed: None,
         };
         this.spawn_pane(pane, launch, shared)?;
         this.window.request_redraw();
@@ -490,6 +497,7 @@ impl TermWindow {
     pub fn handle_event(&mut self, event: WindowEvent, shared: &mut Shared) -> Option<Request> {
         let request = self.dispatch(event, shared);
         self.sync_focus();
+        self.drop_stale_question();
         request
     }
 
@@ -555,6 +563,9 @@ impl TermWindow {
         event: &winit::event::KeyEvent,
         shared: &mut Shared,
     ) -> Option<Request> {
+        if self.has_question() {
+            return self.question_key(event, shared);
+        }
         let config = &shared.settings.config;
         let unmodified = keyboard::unmodified_key(event);
         let raw = RawKey::from_winit(event, &unmodified);
