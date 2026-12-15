@@ -540,7 +540,8 @@ impl TermWindow {
         }
         self.title_check.done(Instant::now());
         // While a new shell starts, the title it replaces stays.
-        let Some(title) = self.focused_pane().and_then(Pane::display_title) else {
+        let name = self.tab_bar.name(self.mux.active_tab().id());
+        let Some(title) = name.or_else(|| self.focused_pane().and_then(Pane::display_title)) else {
             return;
         };
         let title = if self.secure_mark {
@@ -741,6 +742,13 @@ impl TermWindow {
     }
 
     fn ime(&mut self, ime: Ime) {
+        if self.question_takes_text() {
+            // Composing text is not shown in the bar; the result is.
+            if let Ime::Commit(text) = &ime {
+                self.question_text(text);
+            }
+            return;
+        }
         let taken = match &ime {
             Ime::Preedit(text, _) => self.overlay_ime(None, Some(text)),
             Ime::Commit(text) => self.overlay_ime(Some(text), None),
@@ -868,7 +876,7 @@ impl TermWindow {
     /// could run commands or act as keys waits for a yes first
     /// (`terminal.confirm_paste`).
     pub(crate) fn paste_text(&mut self, text: &str, shared: &Shared) {
-        if self.overlay_paste(text) {
+        if self.question_text(text.lines().next().unwrap_or_default()) || self.overlay_paste(text) {
             return;
         }
         let Some(bracketed) = self.focused_bracketed_paste() else {

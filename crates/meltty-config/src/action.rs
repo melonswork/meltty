@@ -87,6 +87,7 @@ actions! {
     PreviousTab = "previous_tab": "Go to the previous tab",
     MoveTabLeft = "move_tab_left": "Move the current tab one position left",
     MoveTabRight = "move_tab_right": "Move the current tab one position right",
+    RenameTab = "rename_tab": "Name the current tab (an empty name goes back to the automatic title)",
     Copy = "copy": "Copy the selection to the clipboard",
     Paste = "paste": "Paste from the clipboard",
     PasteSelection = "paste_selection": "Paste the primary selection (Linux; the clipboard elsewhere)",

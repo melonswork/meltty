@@ -133,8 +133,11 @@ The tab bar spans the window's width, one line of text high (it follows
 the font size), above the panes (below a transparent title bar, clear of
 the window buttons) or below them. A tab is named after its focused pane:
 the title its program set (OSC 0/2), else the program in the foreground,
-else the last part of the directory the shell reported (OSC 7). Long
-titles end with `…`. Tabs share the width equally; when they would get
+else the last part of the directory the shell reported (OSC 7). A name
+given with `rename_tab` comes first, in the tab bar and the window title:
+type it in the bar over the bottom of the pane, Enter sets it, Escape
+keeps the old one, and an empty name goes back to the automatic title.
+Long titles end with `…`. Tabs share the width equally; when they would get
 narrower than 10 cells, the bar shows as many as fit around the active
 tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
 middle-click it to close it with its panes (while programs run in it,
@@ -482,6 +485,7 @@ Terminator's shortcuts.
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
 | `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
+| `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
 | `ctrl+shift+r` | `reset_terminal` | Terminator's reset |
 | `ctrl+shift+a` | `select_all` | |
 | `shift+insert` | `paste_selection` | The primary selection, as in xterm and VTE |
@@ -559,6 +563,7 @@ send what shells and readline-style line editors understand.
 | `cmd+shift+c` | `copy_mode` | |
 | `cmd+shift+h` | `paste_history` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
+| `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+m` | `minimize` | |
 | `cmd+,` | `open_config_file` | |
@@ -597,6 +602,7 @@ binds them to something else or unbinds them (`"none"`).
 | `previous_tab` | Go to the previous tab |
 | `move_tab_left` | Move the current tab one position left |
 | `move_tab_right` | Move the current tab one position right |
+| `rename_tab` | Name the current tab (an empty name goes back to the automatic title) |
 | `copy` | Copy the selection to the clipboard |
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |

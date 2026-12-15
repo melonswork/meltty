@@ -70,6 +70,8 @@ pub enum Command {
     CopyMode,
     /// Show or close the paste history.
     PasteHistory,
+    /// Ask for a name for the current tab.
+    RenameTab,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
@@ -156,6 +158,7 @@ pub fn command(action: &Action) -> Command {
         Action::FindPrevious => C::FindNext(SearchDirection::Forward),
         Action::CopyMode => C::CopyMode,
         Action::PasteHistory => C::PasteHistory,
+        Action::RenameTab => C::RenameTab,
     }
 }
 
@@ -181,6 +184,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::FindNext(direction) => window.find_next(direction),
         Command::CopyMode => window.copy_mode(),
         Command::PasteHistory => window.paste_history(shared),
+        Command::RenameTab => window.rename_tab(),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
         Command::SetMark => window.update_focused(shared, |term| term.set_mark()),
@@ -278,6 +282,7 @@ mod tests {
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),
             (Action::PasteHistory, Command::PasteHistory),
+            (Action::RenameTab, Command::RenameTab),
             (
                 Action::FindNext,
                 Command::FindNext(SearchDirection::Backward),

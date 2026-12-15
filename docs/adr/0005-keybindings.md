@@ -33,6 +33,7 @@ rebound or removed (`"none"`). Defaults:
 | --- | --- |
 | alt+arrows | focus pane in that direction (Terminator) |
 | super+t | toggle broadcast input to all panes in tab (Terminator's group all in tab) |
+| ctrl+alt+a | name the tab (Terminator's edit tab title) |
 | ctrl+shift+r | reset (Terminator) |
 | ctrl+shift+a | select all (GNOME Terminal) |
 | shift+insert | paste the primary selection (xterm, VTE) |
@@ -82,6 +83,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+shift+c | copy mode (vi-style keyboard selection, iTerm2) |
 | cmd+shift+h | paste history (iTerm2) |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
+| cmd+shift+i | name the tab |
 | cmd+ctrl+f | fullscreen |
 | cmd+m | minimize the window |
 | cmd+, | open config file |

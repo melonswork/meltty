@@ -52,6 +52,7 @@ not done (with the reason).
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [x] |
 | Tab colors (OSC 6 tab color escape) | [x] |
+| Name a tab (Terminator's edit tab title) | [x] |
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [ ] |
 | New tab/pane in the same directory | [x] |
 | Clipboard escape (OSC 52) with a read/write policy | [x] |

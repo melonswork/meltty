@@ -5,9 +5,15 @@
 //! (`window.confirm_close`), before a program reads the clipboard (see
 //! `osc52.rs`) and before a paste that could run commands
 //! (`terminal.confirm_paste`).
+//!
+//! The bar also asks for a tab's name (`rename_tab`): typing, input
+//! method text and pastes go into it, Backspace deletes, Enter sets the
+//! name and Escape keeps the old one.
 
 use meltty_input::PasteDanger;
+use meltty_mux::TabId;
 use meltty_term::ClipboardRequest;
+use unicode_segmentation::UnicodeSegmentation;
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{Key, NamedKey};
 
@@ -24,6 +30,8 @@ pub(super) struct Question {
     pane: PaneId,
     /// What a yes does.
     on_yes: OnYes,
+    /// The text typed so far, when the question asks for text.
+    input: Option<String>,
 }
 
 /// What answering yes does.
@@ -39,6 +47,8 @@ enum OnYes {
     ClipboardRead(ClipboardRequest),
     /// Paste the text after all.
     Paste(String),
+    /// Give the tab the typed name.
+    NameTab(TabId),
 }
 
 /// What a key does while a question shows.
@@ -59,6 +69,58 @@ fn answer(key: &Key) -> Answer {
         Key::Character(c) if c.eq_ignore_ascii_case("n") => Answer::No,
         _ => Answer::Ignore,
     }
+}
+
+/// Longest text typed in the bar (a tab name), in characters.
+const MAX_INPUT: usize = 128;
+
+/// What a key does to the text typed in the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edit {
+    /// Enter: use the text.
+    Done,
+    /// Escape: drop it.
+    Cancel,
+    /// The text changed.
+    Edited,
+    /// Nothing (swallowed).
+    Ignored,
+}
+
+/// Apply `key`, which types `text`, to `input`. A `shortcut` (Ctrl or
+/// Cmd held) types nothing.
+fn edit_input(input: &mut String, key: &Key, text: Option<&str>, shortcut: bool) -> Edit {
+    match key {
+        Key::Named(NamedKey::Enter) => Edit::Done,
+        Key::Named(NamedKey::Escape) => Edit::Cancel,
+        Key::Named(NamedKey::Backspace) => match input.grapheme_indices(true).next_back() {
+            Some((at, _)) => {
+                input.truncate(at);
+                Edit::Edited
+            }
+            None => Edit::Ignored,
+        },
+        _ if shortcut => Edit::Ignored,
+        _ => insert_input(input, text.unwrap_or_default()),
+    }
+}
+
+/// Add `text` to `input`, without control characters and up to
+/// [`MAX_INPUT`] characters.
+fn insert_input(input: &mut String, text: &str) -> Edit {
+    let room = MAX_INPUT.saturating_sub(input.chars().count());
+    let before = input.len();
+    input.extend(text.chars().filter(|c| !c.is_control()).take(room));
+    if input.len() == before {
+        Edit::Ignored
+    } else {
+        Edit::Edited
+    }
+}
+
+/// The bar asking for a tab's name, with `input` typed so far.
+fn name_prompt(input: &str) -> String {
+    format!("Tab name: {input}_  Enter: set  Esc: cancel")
 }
 
 /// "vim", "vim and ssh", "vim, ssh and 2 more".
@@ -196,16 +258,56 @@ impl TermWindow {
     /// Ask whether the program in `pane` may read the clipboard.
     pub(super) fn ask_clipboard_read(&mut self, pane: PaneId, request: ClipboardRequest) {
         let text = "Let the program read the clipboard?  Enter: yes  Esc: no";
-        self.ask_in(pane, text.to_owned(), OnYes::ClipboardRead(request));
+        self.ask_in(pane, text.to_owned(), OnYes::ClipboardRead(request), None);
+    }
+
+    /// Ask for a name for the current tab (`rename_tab`), starting with
+    /// the name it has.
+    pub fn rename_tab(&mut self) {
+        let tab = self.mux.active_tab().id();
+        let input = self.tab_bar.name(tab).unwrap_or_default().to_owned();
+        let pane = self.mux.focused_pane();
+        self.ask_in(pane, name_prompt(&input), OnYes::NameTab(tab), Some(input));
+    }
+
+    /// Whether the question asks for text: typing goes into it.
+    pub(super) fn question_takes_text(&self) -> bool {
+        self.question.as_ref().is_some_and(|q| q.input.is_some())
+    }
+
+    /// Type `text` (input method text, a paste) into the question.
+    /// Returns whether it asks for text.
+    pub(super) fn question_text(&mut self, text: &str) -> bool {
+        let Some(input) = self.question.as_mut().and_then(|q| q.input.as_mut()) else {
+            return false;
+        };
+        if insert_input(input, text) == Edit::Edited {
+            self.show_input();
+        }
+        true
+    }
+
+    /// Show the text typed so far in the question's bar.
+    fn show_input(&mut self) {
+        let Some(question) = &self.question else {
+            return;
+        };
+        let Some(input) = &question.input else {
+            return;
+        };
+        if let Some(pane) = self.panes.get_mut(&question.pane) {
+            pane.render.decor.banner = Some(name_prompt(input));
+        }
+        self.window.request_redraw();
     }
 
     /// Show a question in the focused pane, replacing one that shows.
     fn ask(&mut self, text: String, on_yes: OnYes) {
         let pane = self.mux.focused_pane();
-        self.ask_in(pane, text, on_yes);
+        self.ask_in(pane, text, on_yes, None);
     }
 
-    fn ask_in(&mut self, pane: PaneId, text: String, on_yes: OnYes) {
+    fn ask_in(&mut self, pane: PaneId, text: String, on_yes: OnYes, input: Option<String>) {
         if let Some(old) = self.clear_question() {
             self.dismiss(old);
         }
@@ -214,7 +316,11 @@ impl TermWindow {
         };
         log::info!("{pane}: asking: {text}");
         target.render.decor.banner = Some(text);
-        self.question = Some(Question { pane, on_yes });
+        self.question = Some(Question {
+            pane,
+            on_yes,
+            input,
+        });
         self.window.request_redraw();
     }
 
@@ -241,13 +347,28 @@ impl TermWindow {
             return None;
         }
         self.swallowed.swallow(event.physical_key);
-        if event.repeat {
-            return None;
-        }
-        let yes = match answer(&event.logical_key) {
-            Answer::Ignore => return None,
-            Answer::Yes => true,
-            Answer::No => false,
+        let mods = self.modifiers.state();
+        let shortcut = mods.control_key() || mods.super_key();
+        let yes = if let Some(input) = self.question.as_mut().and_then(|q| q.input.as_mut()) {
+            match edit_input(input, &event.logical_key, event.text.as_deref(), shortcut) {
+                Edit::Done | Edit::Cancel if event.repeat => return None,
+                Edit::Done => true,
+                Edit::Cancel => false,
+                Edit::Edited => {
+                    self.show_input();
+                    return None;
+                }
+                Edit::Ignored => return None,
+            }
+        } else {
+            if event.repeat {
+                return None;
+            }
+            match answer(&event.logical_key) {
+                Answer::Ignore => return None,
+                Answer::Yes => true,
+                Answer::No => false,
+            }
         };
         let question = self.clear_question()?;
         match question.on_yes {
@@ -261,6 +382,13 @@ impl TermWindow {
             OnYes::Layout(command) => self.run_layout(command, shared),
             OnYes::Paste(text) => {
                 self.paste_unasked(&text);
+                None
+            }
+            OnYes::NameTab(tab) => {
+                self.tab_bar
+                    .set_name(tab, question.input.as_deref().unwrap_or_default());
+                self.update_title();
+                self.window.request_redraw();
                 None
             }
             OnYes::Request(request) => {
@@ -311,6 +439,62 @@ mod tests {
         assert_eq!(answer(&Key::Character("n".into())), Answer::No);
         assert_eq!(answer(&Key::Character("q".into())), Answer::Ignore);
         assert_eq!(answer(&Key::Named(NamedKey::Space)), Answer::Ignore);
+    }
+
+    #[test]
+    fn typing_a_tab_name() {
+        let mut input = String::from("ab");
+        let typed = |c: &str| Key::Character(c.into());
+        let named = Key::Named;
+        assert_eq!(
+            edit_input(&mut input, &typed("é"), Some("é"), false),
+            Edit::Edited
+        );
+        assert_eq!(input, "abé");
+        assert_eq!(
+            edit_input(&mut input, &typed("v"), Some("v"), true),
+            Edit::Ignored,
+            "cmd+v types nothing"
+        );
+        let backspace = named(NamedKey::Backspace);
+        assert_eq!(
+            edit_input(&mut input, &backspace, None, false),
+            Edit::Edited
+        );
+        assert_eq!(input, "ab");
+        assert_eq!(
+            edit_input(&mut input, &named(NamedKey::Tab), Some("\t"), false),
+            Edit::Ignored,
+            "no control characters"
+        );
+        let enter = named(NamedKey::Enter);
+        assert_eq!(
+            edit_input(&mut input, &enter, Some("\r"), false),
+            Edit::Done
+        );
+        let escape = named(NamedKey::Escape);
+        assert_eq!(edit_input(&mut input, &escape, None, false), Edit::Cancel);
+        let mut empty = String::new();
+        assert_eq!(
+            edit_input(&mut empty, &backspace, None, false),
+            Edit::Ignored
+        );
+        // A family emoji is one grapheme: one Backspace deletes it.
+        let mut family = String::from("x\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}");
+        edit_input(&mut family, &backspace, None, false);
+        assert_eq!(family, "x");
+    }
+
+    #[test]
+    fn tab_names_are_capped() {
+        let mut input = String::new();
+        assert_eq!(insert_input(&mut input, &"x".repeat(500)), Edit::Edited);
+        assert_eq!(input.len(), MAX_INPUT);
+        assert_eq!(insert_input(&mut input, "y"), Edit::Ignored);
+        assert_eq!(
+            name_prompt("build"),
+            "Tab name: build_  Enter: set  Esc: cancel"
+        );
     }
 
     #[test]

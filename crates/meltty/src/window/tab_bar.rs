@@ -1,15 +1,18 @@
 //! A window's tab bar: whether it is shown and where, the titles it shows
 //! (kept fresh along with the window title, see
-//! [`TermWindow::update_title`]), and the mouse on it: a click activates
-//! a tab, a middle click closes it, dragging a tab moves it.
+//! [`TermWindow::update_title`]; a name given with `rename_tab` comes
+//! first), and the mouse on it: a click activates a tab, a middle click
+//! closes it, dragging a tab moves it.
 //!
 //! The pure parts (titles, geometry) are in [`crate::tabs`]; drawing is
 //! `paint/tab_bar.rs`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use meltty_config::Config;
+use meltty_mux::TabId;
 use meltty_term::{Progress, Rgb};
 use winit::event::{ElementState, MouseButton};
 
@@ -29,6 +32,8 @@ pub(super) struct TabBarState {
     home: Option<PathBuf>,
     /// The title of every tab, by index, as last drawn.
     titles: Vec<String>,
+    /// Names given to tabs (`rename_tab`), shown instead of their titles.
+    names: HashMap<TabId, String>,
     /// The progress of every tab, by index, as last drawn.
     progress: Vec<Option<Progress>>,
     /// The colour of every tab, by index, as last drawn.
@@ -74,6 +79,7 @@ impl Default for TabBarState {
                 .filter(|h| !h.is_empty())
                 .map(PathBuf::from),
             titles: Vec::new(),
+            names: HashMap::new(),
             progress: Vec::new(),
             colors: Vec::new(),
             marks: Vec::new(),
@@ -87,6 +93,21 @@ impl Default for TabBarState {
 }
 
 impl TabBarState {
+    /// The name given to `tab`, if any.
+    pub(super) fn name(&self, tab: TabId) -> Option<&str> {
+        self.names.get(&tab).map(String::as_str)
+    }
+
+    /// Name `tab`; a blank name goes back to the automatic title.
+    pub(super) fn set_name(&mut self, tab: TabId, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            self.names.remove(&tab);
+        } else {
+            self.names.insert(tab, name.to_owned());
+        }
+    }
+
     /// Bring the titles, colours and marks up to date with the panes.
     pub(super) fn update_titles(
         &mut self,
@@ -109,8 +130,17 @@ impl TabBarState {
                 *slot = (*slot).max(Some(mark));
             }
         }
+        if !self.names.is_empty() {
+            // Closed tabs keep no names.
+            self.names
+                .retain(|id, _| mux.tabs().iter().any(|tab| tab.id() == *id));
+        }
         for (tab, slot) in mux.tabs().iter().zip(&mut self.titles) {
             slot.clear();
+            if let Some(name) = self.names.get(&tab.id()) {
+                slot.push_str(name);
+                continue;
+            }
             let title = panes.get(&tab.focused()).map_or(
                 std::borrow::Cow::Borrowed(title::FALLBACK),
                 |pane| {
@@ -354,5 +384,21 @@ impl TermWindow {
                 pane.chrome.clear_marks();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blank_tab_names_go_back_to_the_title() {
+        let mut bar = TabBarState::default();
+        let tab = meltty_mux::Tab::new(PaneId::next()).id();
+        assert_eq!(bar.name(tab), None);
+        bar.set_name(tab, "  build  ");
+        assert_eq!(bar.name(tab), Some("build"));
+        bar.set_name(tab, " ");
+        assert_eq!(bar.name(tab), None);
     }
 }
