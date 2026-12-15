@@ -7,13 +7,13 @@ not done (with the reason).
 ## Original requirements
 
 1. **Fast, GPU accelerated**
-   - [ ] wgpu renderer (Metal on macOS, Vulkan/GL on Linux), instanced quads
-   - [ ] Own VT parser with a printable fast path; throughput benchmark
+   - [x] wgpu renderer (Metal on macOS, Vulkan/GL on Linux), instanced quads
+   - [x] Own VT parser with a printable fast path; throughput benchmark
    - [x] Frames only on change, no busy loop when idle
 2. **UI stack decision** (gpui vs none): [x] winit + wgpu, no framework — ADR 0001
 3. **Sane macOS navigation**
-   - [ ] cmd+left/right → line start/end, alt+left/right → word back/forward
-   - [ ] alt+backspace, cmd+backspace, alt+delete word/line deletion
+   - [x] cmd+left/right → line start/end, alt+left/right → word back/forward
+   - [x] alt+backspace, cmd+backspace, alt+delete word/line deletion
 4. **Graphics protocol** — ADR 0003
    - [x] kitty graphics protocol (incl. unicode placeholders) — primary
    - [x] iTerm2 inline images (OSC 1337 File=), so `imgcat` works
@@ -26,7 +26,8 @@ not done (with the reason).
    - [x] no toolbars/scrollbars; tab bar only with ≥ 2 tabs; thin dividers
    - [x] macOS transparent titlebar option, borderless option
 8. **Most iTerm2 features, opinionated** (see below)
-   - [ ] every key rebindable
+   - [x] every key rebindable, the application menu's too (the keys inside
+     copy mode, the search bar and the lists are fixed)
 9. **Progress bar on tab like iTerm2** (OSC 9;4)
    - [x] in the tab bar, on the pane when the tab bar is hidden, macOS dock
 10. **TOML config** at `~/.config/meltty/meltty.toml`
@@ -53,7 +54,7 @@ not done (with the reason).
 | Tab progress bars (OSC 9;4) | [x] |
 | Tab colors (OSC 6 tab color escape) | [x] |
 | Name a tab (Terminator's edit tab title) | [x] |
-| Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [ ] |
+| Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [x] |
 | New tab/pane in the same directory | [x] |
 | Clipboard escape (OSC 52) with a read/write policy | [x] |
 | Option as Meta (left/right/both/none) | [x] |
