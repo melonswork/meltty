@@ -405,7 +405,13 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
-    /// Resize every pane's terminal and PTY to the current layout.
+    /// Resize the terminals and PTYs of the active tab's panes to the
+    /// current layout.
+    ///
+    /// The panes of the other tabs keep their size until their tab is
+    /// shown (activating a tab lays out again): a resize reflows the
+    /// whole scrollback, so a window drag would otherwise reflow every
+    /// pane of every tab on every frame.
     fn resize_panes(&mut self, shared: &mut Shared) {
         self.layout_dirty = false;
         self.quiet_after_resize();
@@ -414,14 +420,12 @@ impl TermWindow {
         let m = *self.fonts.metrics();
         let mut events = std::mem::take(&mut self.events);
         let mut resized = Vec::new();
-        for tab in self.mux.tabs() {
-            for place in tab.layout(&params).panes {
-                if let Some(pane) = self.panes.get_mut(&place.pane) {
-                    events.clear();
-                    pane.resize(layout::term_size(&place, &m), &mut events);
-                    if !events.is_empty() {
-                        resized.push((place.pane, std::mem::take(&mut events)));
-                    }
+        for place in self.mux.active_tab().layout(&params).panes {
+            if let Some(pane) = self.panes.get_mut(&place.pane) {
+                events.clear();
+                pane.resize(layout::term_size(&place, &m), &mut events);
+                if !events.is_empty() {
+                    resized.push((place.pane, std::mem::take(&mut events)));
                 }
             }
         }
