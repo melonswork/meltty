@@ -510,6 +510,10 @@ pub struct Colors {
     pub search: SearchColors,
     /// Tab progress bars.
     pub progress: ProgressColors,
+    /// Text colours are raised to at least this WCAG contrast ratio
+    /// against their background, 1.0 (off) to 21.0.
+    #[serde(deserialize_with = "contrast_ratio")]
+    pub minimum_contrast: f32,
 }
 
 impl Colors {
@@ -926,6 +930,7 @@ ranged! {
     cell_factor: f32 = float_in(0.5, 3.0);
     unit_interval: f32 = float_in(0.0, 1.0);
     divider_width: f32 = float_in(0.0, 50.0);
+    contrast_ratio: f32 = float_in(1.0, 21.0);
     scroll_multiplier: f32 = float_in(0.01, 100.0);
     window_columns: u16 = int_in(10, 1000);
     window_lines: u16 = int_in(2, 1000);

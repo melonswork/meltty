@@ -13,6 +13,7 @@
 //! cached instance is stale; the frame is simply built again.
 
 pub mod cells;
+mod contrast;
 pub mod cursor;
 pub mod decor;
 pub mod fonts;

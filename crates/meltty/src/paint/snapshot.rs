@@ -8,6 +8,7 @@
 //! lock. Each row also carries the painter's cached instances
 //! ([`RowCache`]), which move with the row when it scrolls.
 
+use std::cell::Cell as Memo;
 use std::sync::Arc;
 
 use meltty_term::{
@@ -16,6 +17,7 @@ use meltty_term::{
 };
 
 use super::cells::RowCache;
+use super::contrast;
 
 /// How much dim (faint, SGR 2) text is mixed towards the background.
 const DIM_AMOUNT: f32 = 0.4;
@@ -150,6 +152,8 @@ pub struct PaneSnapshot {
     top_line: u64,
     /// Everything is copied again when this changes.
     epoch: (u64, u64, usize),
+    /// `colors.minimum_contrast` (off at 1.0 or less).
+    minimum_contrast: f32,
     /// Source of [`SnapRow::serial`].
     next_serial: u64,
 }
@@ -212,6 +216,8 @@ impl PaneSnapshot {
             palette,
             foreground,
             background,
+            minimum_contrast: (self.minimum_contrast > 1.0).then_some(self.minimum_contrast),
+            last_contrast: Memo::new(None),
         };
         for ((line, row), snap) in grid.viewport().zip(&mut self.rows) {
             if snap.line == line && snap.generation == row.generation() {
@@ -234,6 +240,16 @@ impl PaneSnapshot {
             changed = true;
         }
         changed
+    }
+
+    /// Raise text colours to at least this contrast ratio against their
+    /// background (`colors.minimum_contrast`; 1.0 or less is off). A
+    /// change copies every row again.
+    pub fn set_minimum_contrast(&mut self, ratio: f32) {
+        if ratio != self.minimum_contrast {
+            self.minimum_contrast = ratio;
+            self.epoch = (u64::MAX, u64::MAX, usize::MAX);
+        }
     }
 
     /// Forget every row's cached instances (the glyph atlas was reset or
@@ -271,6 +287,11 @@ struct Resolver<'a> {
     palette: &'a meltty_term::Palette,
     foreground: Rgb,
     background: Rgb,
+    /// `colors.minimum_contrast`, when on.
+    minimum_contrast: Option<f32>,
+    /// The last `(fg, bg) → fg` contrast adjustment: neighbouring cells
+    /// mostly share their colours.
+    last_contrast: Memo<Option<(Rgb, Rgb, Rgb)>>,
 }
 
 impl Resolver<'_> {
@@ -297,6 +318,8 @@ impl Resolver<'_> {
         }
         if flags.contains(CellFlags::HIDDEN) {
             fg = effective_bg;
+        } else if let Some(min) = self.minimum_contrast {
+            fg = self.readable(fg, effective_bg, min);
         }
         let decoration = cell
             .underline_color()
@@ -315,6 +338,18 @@ impl Resolver<'_> {
             underline: cell.underline,
             tail,
         }
+    }
+
+    /// `fg` with at least the contrast `min` against `bg`.
+    fn readable(&self, fg: Rgb, bg: Rgb, min: f32) -> Rgb {
+        if let Some((f, b, out)) = self.last_contrast.get()
+            && (f, b) == (fg, bg)
+        {
+            return out;
+        }
+        let out = contrast::ensure(fg, bg, min);
+        self.last_contrast.set(Some((fg, bg, out)));
+        out
     }
 }
 
@@ -349,6 +384,25 @@ mod tests {
             Some((9, 0)),
             "pending wrap in the last column"
         );
+    }
+
+    #[test]
+    fn minimum_contrast_raises_faint_text() {
+        let mut t = term(10, 2);
+        // Palette black on the default background, and hidden text.
+        t.advance(b"\x1b[30mab\x1b[8mc");
+        let mut s = PaneSnapshot::default();
+        s.update(&t, 0);
+        let p = Palette::default();
+        assert_eq!(s.rows[0].cells[0].fg, p.color(0), "off by default");
+        s.set_minimum_contrast(4.5);
+        assert!(s.update(&t, 0), "a change copies everything");
+        let cells = &s.rows[0].cells;
+        let raised = cells[0].fg;
+        assert_ne!(raised, p.color(0));
+        assert_eq!(cells[1].fg, raised);
+        assert!(contrast::luminance(raised) > contrast::luminance(p.color(0)));
+        assert_eq!(cells[2].fg, p.background, "hidden text stays hidden");
     }
 
     #[test]

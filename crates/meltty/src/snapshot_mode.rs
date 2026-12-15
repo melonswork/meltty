@@ -140,6 +140,7 @@ fn run_layout(
     for place in &layout.panes {
         let term = make_term(layout::term_size(place, &m))?;
         let mut render = PaneRender::default();
+        (render.snapshot).set_minimum_contrast(config.colors.minimum_contrast);
         update_snapshot(&term, &mut render);
         panes.push((place, render));
     }
@@ -204,6 +205,7 @@ pub fn render_terminal(
     render: &mut PaneRender,
     config: &Config,
 ) -> anyhow::Result<(RgbaImage, FrameStats)> {
+    (render.snapshot).set_minimum_contrast(config.colors.minimum_contrast);
     update_snapshot(term, render);
     let m = *fonts.metrics();
     let scale = fonts.system().scale_factor();

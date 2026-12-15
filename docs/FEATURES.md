@@ -62,7 +62,7 @@ not done (with the reason).
 | Secure keyboard entry (macOS) | [ ] |
 | Hotkey window (global show/hide) | [ ] |
 | Triggers (regex on output → highlight / notify) | [ ] |
-| Minimum contrast | [ ] |
+| Minimum contrast | [x] |
 | Confirm before closing a pane with a running process | [x] |
 | Profiles | [-] one config file; opinionated |
 | tmux integration, instant replay, Python API, AI, badges, annotations, status bar | [-] out of scope (minimal chrome, not needed) |

@@ -145,6 +145,12 @@
 # The line between split panes.
 # divider = "#353a45"
 
+# Raise text colours to at least this contrast ratio against their
+# background (WCAG; 4.5 is the AA level for body text), 1.0 to 21.0.
+# 1.0 turns it off.
+# minimum_contrast = 1.0
+# e.g. minimum_contrast = 4.5
+
 # Overrides for the 256-colour palette entries 16 to 255. Entries 0 to 15
 # are the [colors.normal] and [colors.bright] tables.
 # indexed = {}

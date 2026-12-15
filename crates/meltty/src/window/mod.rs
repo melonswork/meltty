@@ -830,6 +830,7 @@ impl TermWindow {
             let Some(place) = layout.pane(pane.id()) else {
                 continue;
             };
+            (pane.render.snapshot).set_minimum_contrast(config.colors.minimum_contrast);
             pane.update_snapshot();
             let is_focused = pane.id() == focused;
             paints.push(PanePaint {

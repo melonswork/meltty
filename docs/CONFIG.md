@@ -118,6 +118,7 @@ that one colour. The defaults below are the `meltty-dark` theme.
 | `selection_foreground` | unset | Selected text colour. Unset: the text keeps its own colour. |
 | `selection_background` | `"#334059"` | Selection background. |
 | `divider` | `"#353a45"` | The line between split panes. |
+| `minimum_contrast` | `1.0` | Raise text colours to at least this [WCAG contrast ratio](https://www.w3.org/TR/WCAG21/#dfn-contrast-ratio) against their background, 1.0 to 21.0: a colour too close to its background is moved towards white or black (whichever reads better) just far enough. Applies to all text except hidden (SGR 8) text, dim text included. `4.5` is the AA level for body text, `7.0` AAA. `1.0` turns it off. |
 | `indexed` | `{}` | Overrides for 256-colour palette entries 16–255, keyed by index: `indexed = { 16 = "#101010" }` or a `[colors.indexed]` table. Entries 0–15 are `[colors.normal]` and `[colors.bright]`. Without overrides, 16–231 are the xterm 6×6×6 colour cube and 232–255 the grey ramp. |
 
 ### `[colors.normal]` and `[colors.bright]`
