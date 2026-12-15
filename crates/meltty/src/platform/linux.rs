@@ -81,6 +81,9 @@ pub const OLD_BASH: &[&str] = &[];
 /// The application menu's Quit item: there is no application menu.
 pub fn intercept_quit(_on_quit: Box<dyn Fn() + Send + Sync>) {}
 
+/// The application menu's key equivalents: there is no application menu.
+pub fn sync_menu_keys(_keybindings: &meltty_config::Keybindings) {}
+
 /// Play the desktop's bell sound with `canberra-gtk-play` if it is
 /// installed (most GTK desktops); otherwise there is no sound.
 pub fn beep() {

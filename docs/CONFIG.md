@@ -482,7 +482,10 @@ Terminator's shortcuts.
 
 Natural text editing and iTerm2 conventions. Alt+arrows belong to text
 navigation, so pane focus is on Cmd+Alt+arrows. The text editing bindings
-send what shells and readline-style line editors understand.
+send what shells and readline-style line editors understand. The
+application menu's Hide, Hide Others and Quit items show the Cmd combos
+bound to `hide`, `hide_others` and `quit`, and no other keys, so these
+can be rebound and unbound like the rest.
 
 | Keys | Action | |
 | --- | --- | --- |
