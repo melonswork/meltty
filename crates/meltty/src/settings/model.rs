@@ -16,7 +16,9 @@ use meltty_config::load::read_config_text;
 use meltty_config::options::{
     OptionInfo, OptionValues, default_differs_by_platform, options, same_value,
 };
-use meltty_config::{Action, Appearance, Config, ConfigError, LoadedConfig, Platform, parse_for};
+use meltty_config::{
+    Action, Appearance, Config, ConfigError, LoadedConfig, Platform, parse_at, parse_for,
+};
 use meltty_input::KeyCombo;
 
 /// The config file does not parse: shown above the pages, and nothing is
@@ -139,7 +141,7 @@ impl Model {
             return;
         };
         match read_config_text(path) {
-            Ok(Some(text)) => match parse_for(&text, self.platform) {
+            Ok(Some(text)) => match self.parse(&text) {
                 Ok(loaded) => {
                     for d in loaded.diagnostics {
                         let message = strip_key(&d.key, &d.message);
@@ -220,9 +222,7 @@ impl Model {
             None => ConfigEditor::new_file(),
         };
         self.apply(&mut editor, change);
-        parse_for(&editor.text(), self.platform)
-            .ok()
-            .map(|loaded| loaded.config)
+        self.parse(&editor.text()).ok().map(|loaded| loaded.config)
     }
 
     /// [`commit`](Self::commit) several changes as one write.
@@ -257,7 +257,7 @@ impl Model {
             self.apply(&mut editor, change);
         }
         let text = editor.text();
-        let loaded = parse_for(&text, self.platform).map_err(|e| e.to_string())?;
+        let loaded = self.parse(&text).map_err(|e| e.to_string())?;
         for change in &changes {
             let Change::Option { path: key, .. } = change else {
                 continue;
@@ -280,9 +280,7 @@ impl Model {
         match written {
             Ok(text) => {
                 log::info!("settings: {} written", path.display());
-                parse_for(&text, self.platform)
-                    .map(Some)
-                    .map_err(|e| e.to_string())
+                self.parse(&text).map(Some).map_err(|e| e.to_string())
             }
             Err(EditError::Config(e)) => {
                 let problem = problem(&e, &path);
@@ -293,6 +291,15 @@ impl Model {
                 log::error!("settings: {e}");
                 Err(e.to_string())
             }
+        }
+    }
+
+    /// Load config text as the file at the model's path: theme files are
+    /// found next to it, as the loader finds them.
+    fn parse(&self, text: &str) -> Result<LoadedConfig, ConfigError> {
+        match &self.path {
+            Some(path) => parse_at(text, self.platform, path),
+            None => parse_for(text, self.platform),
         }
     }
 
@@ -605,6 +612,56 @@ mod tests {
         assert!(loaded.config.keybindings_inherit_defaults);
         let text = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
         assert!(!text.contains(INHERIT_KEY), "{text}");
+    }
+
+    #[test]
+    fn theme_files_next_to_the_config_file_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        fs::create_dir(&themes).unwrap();
+        let light = meltty_config::builtin_theme("meltty Light").unwrap();
+        fs::write(
+            themes.join("Ember.toml"),
+            format!(
+                "foreground = \"{}\"\nbackground = \"{}\"\n[normal]\n{}\n[bright]\n{}\n",
+                light.foreground,
+                light.background,
+                ansi(&light.normal),
+                ansi(&light.bright),
+            ),
+        )
+        .unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "theme = \"Ember\"\n").unwrap();
+        let config = meltty_config::load_for(&path, Platform::Linux)
+            .unwrap()
+            .config;
+        let mut model = Model::new(
+            &config,
+            Some(path.clone()),
+            Platform::Linux,
+            Appearance::Dark,
+        );
+        let theme = option("theme").unwrap();
+        assert_eq!(model.problem(theme), None, "the file is found");
+        let loaded = model
+            .commit(set("window.opacity", toml::Value::Float(0.5)))
+            .unwrap()
+            .unwrap();
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+        assert_eq!(loaded.config.colors.background, light.background);
+    }
+
+    fn ansi(colors: &meltty_config::AnsiColors) -> String {
+        let names = [
+            "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+        ];
+        names
+            .iter()
+            .zip(colors.to_array())
+            .map(|(name, c)| format!("{name} = \"{c}\""))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[test]
