@@ -756,10 +756,15 @@ impl TermWindow {
     /// Paste text from `selection` into the focused pane (bracketed when
     /// the program asked for it).
     pub fn paste(&mut self, shared: &mut Shared, selection: Selection) {
-        let Some(text) = shared.clipboard.text(selection) else {
-            return;
-        };
-        if self.overlay_paste(&text) {
+        if let Some(text) = shared.clipboard.text(selection) {
+            self.paste_text(&text);
+        }
+    }
+
+    /// Paste `text` into the focused pane (or its overlay), bracketed
+    /// when the program asked for it.
+    pub(crate) fn paste_text(&mut self, text: &str) {
+        if self.overlay_paste(text) {
             return;
         }
         let Some(pane) = self.focused_pane() else {
@@ -770,12 +775,12 @@ impl TermWindow {
             .lock()
             .modes()
             .contains(TermModes::BRACKETED_PASTE);
-        if let Some(danger) = meltty_input::paste_danger(&text, bracketed) {
+        if let Some(danger) = meltty_input::paste_danger(text, bracketed) {
             // TODO(app): stage 2 asks before pasting.
             log::info!("pasting text with {danger:?}");
         }
         let mut input = Vec::with_capacity(text.len() + 12);
-        if encode_paste(&text, bracketed, &mut input) {
+        if encode_paste(text, bracketed, &mut input) {
             self.write_input(&input);
         }
     }
