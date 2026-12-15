@@ -60,7 +60,7 @@ cmd+alt+arrows (iTerm2).
 | alt+backspace | send `ESC DEL` (delete word back) |
 | cmd+backspace | send `^U` (delete to line start) |
 | alt+delete | send `ESC d` (delete word forward) |
-| cmd+c / cmd+v | copy / paste |
+| cmd+c / cmd+v / cmd+a | copy / paste / select all |
 | cmd+t / cmd+n | new tab / new window |
 | cmd+w | close pane |
 | cmd+d / cmd+shift+d | split right / split down |
@@ -72,6 +72,8 @@ cmd+alt+arrows (iTerm2).
 | cmd+ctrl+arrows | resize pane |
 | cmd+f, cmd+g, cmd+shift+g | find, next, previous |
 | cmd+k | clear scrollback |
+| cmd+up / cmd+down | scroll a line (iTerm2) |
+| cmd+home / cmd+end | scroll to top / bottom (iTerm2) |
 | cmd+plus or cmd+= / cmd+minus / cmd+0 | font size |
 | cmd+shift+up / cmd+shift+down | jump to previous / next prompt |
 | cmd+shift+a | select and copy the output of the last command (iTerm2) |

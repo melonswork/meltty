@@ -503,6 +503,7 @@ send what shells and readline-style line editors understand.
 | `alt+delete` | `{ send_text = "\u001bd" }` | Esc d: delete word forward |
 | `cmd+c` | `copy` | |
 | `cmd+v` | `paste` | |
+| `cmd+a` | `select_all` | |
 | `cmd+t` | `new_tab` | |
 | `cmd+n` | `new_window` | |
 | `cmd+w` | `close_pane` | |
@@ -534,6 +535,10 @@ send what shells and readline-style line editors understand.
 | `cmd+g` | `find_next` | |
 | `cmd+shift+g` | `find_previous` | |
 | `cmd+k` | `clear_scrollback` | |
+| `cmd+up` | `scroll_line_up` | |
+| `cmd+down` | `scroll_line_down` | |
+| `cmd+home` | `scroll_to_top` | |
+| `cmd+end` | `scroll_to_bottom` | |
 | `cmd+plus` | `increase_font_size` | |
 | `cmd+=` | `increase_font_size` | |
 | `cmd+minus` | `decrease_font_size` | |

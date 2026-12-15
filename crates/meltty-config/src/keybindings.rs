@@ -278,6 +278,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("alt+delete", text("\u{1b}d")),
         ("cmd+c", Copy),
         ("cmd+v", Paste),
+        ("cmd+a", SelectAll),
         ("cmd+t", NewTab),
         ("cmd+n", NewWindow),
         ("cmd+w", ClosePane),
@@ -309,6 +310,10 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+g", FindNext),
         ("cmd+shift+g", FindPrevious),
         ("cmd+k", ClearScrollback),
+        ("cmd+up", ScrollLineUp),
+        ("cmd+down", ScrollLineDown),
+        ("cmd+home", ScrollToTop),
+        ("cmd+end", ScrollToBottom),
         ("cmd+plus", IncreaseFontSize),
         ("cmd+equal", IncreaseFontSize),
         ("cmd+minus", DecreaseFontSize),
@@ -448,10 +453,14 @@ mod tests {
                 !matches!(
                     a,
                     // Text editing keys, tab numbers (Alt+digits are
-                    // readline's), the search bar's own Enter and
-                    // Shift+Enter, and macOS app conventions.
+                    // readline's), line scrolling (the ctrl+shift+up/down
+                    // of other terminals resize panes in Terminator), the
+                    // search bar's own Enter and Shift+Enter, and macOS
+                    // app conventions.
                     Action::SendText(_)
                         | Action::GotoTab(_)
+                        | Action::ScrollLineUp
+                        | Action::ScrollLineDown
                         | Action::FindNext
                         | Action::FindPrevious
                         | Action::OpenConfigFile
@@ -479,6 +488,7 @@ mod tests {
         for (keys, want) in [
             ("cmd+c", Copy),
             ("cmd+v", Paste),
+            ("cmd+a", SelectAll),
             ("cmd+t", NewTab),
             ("cmd+n", NewWindow),
             ("cmd+w", ClosePane),
@@ -501,6 +511,10 @@ mod tests {
             ("cmd+g", FindNext),
             ("cmd+shift+g", FindPrevious),
             ("cmd+k", ClearScrollback),
+            ("cmd+up", ScrollLineUp),
+            ("cmd+down", ScrollLineDown),
+            ("cmd+home", ScrollToTop),
+            ("cmd+end", ScrollToBottom),
             ("cmd+plus", IncreaseFontSize),
             ("cmd+equal", IncreaseFontSize),
             ("cmd+minus", DecreaseFontSize),
@@ -525,7 +539,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 30 + 53);
+        assert_eq!(t.len(), 30 + 58);
     }
 
     #[test]
