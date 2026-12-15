@@ -32,8 +32,21 @@ rebound or removed (`"none"`). Defaults:
 | Keys | Action |
 | --- | --- |
 | alt+arrows | focus pane in that direction (Terminator) |
+| super+t | toggle broadcast input to all panes in tab (Terminator's group all in tab) |
+| ctrl+shift+r | reset (Terminator) |
+| ctrl+shift+a | select all (GNOME Terminal) |
+| shift+insert | paste the primary selection (xterm, VTE) |
+| ctrl+shift+k | clear scrollback |
+| ctrl+shift+home / ctrl+shift+end | scroll to top / bottom |
+| alt+shift+up / alt+shift+down | jump to previous / next prompt |
+| alt+shift+a | select and copy the output of the last command |
 | ctrl+shift+space | copy mode (vi-style keyboard selection) |
 | ctrl+shift+h | paste history |
+
+Terminator's super+shift+t (ungroup) is not bound: broadcast is one
+toggle, so super+t stops it again. Prompt jumps sit on alt+shift+arrows,
+next to the alt+arrows pane focus, because Terminator's ctrl+shift+arrows
+resize panes.
 
 ## macOS only: natural text editing + iTerm2 conventions
 

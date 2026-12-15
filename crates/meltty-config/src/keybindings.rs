@@ -240,7 +240,8 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
     ])
 }
 
-/// Linux only: Terminator's pane focus on Alt+arrows.
+/// Linux only: Terminator's pane focus on Alt+arrows, the rest of its
+/// set and the keys other Linux terminals share.
 pub(crate) fn linux_defaults() -> Vec<Binding> {
     use Action::*;
     table(vec![
@@ -248,6 +249,16 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+right", FocusPaneRight),
         ("alt+up", FocusPaneUp),
         ("alt+down", FocusPaneDown),
+        ("super+t", ToggleBroadcastInput),
+        ("ctrl+shift+r", ResetTerminal),
+        ("ctrl+shift+a", SelectAll),
+        ("shift+insert", PasteSelection),
+        ("ctrl+shift+k", ClearScrollback),
+        ("ctrl+shift+home", ScrollToTop),
+        ("ctrl+shift+end", ScrollToBottom),
+        ("alt+shift+up", JumpToPreviousPrompt),
+        ("alt+shift+down", JumpToNextPrompt),
+        ("alt+shift+a", SelectLastCommandOutput),
         ("ctrl+shift+space", CopyMode),
         ("ctrl+shift+h", PasteHistory),
     ])
@@ -401,14 +412,55 @@ mod tests {
             ("alt+right", FocusPaneRight),
             ("alt+up", FocusPaneUp),
             ("alt+down", FocusPaneDown),
+            ("super+t", ToggleBroadcastInput),
+            ("ctrl+shift+r", ResetTerminal),
+            ("ctrl+shift+a", SelectAll),
+            ("shift+insert", PasteSelection),
+            ("ctrl+shift+k", ClearScrollback),
+            ("ctrl+shift+home", ScrollToTop),
+            ("ctrl+shift+end", ScrollToBottom),
+            ("alt+shift+up", JumpToPreviousPrompt),
+            ("alt+shift+down", JumpToNextPrompt),
+            ("alt+shift+a", SelectLastCommandOutput),
             ("ctrl+shift+space", CopyMode),
             ("ctrl+shift+h", PasteHistory),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 36);
-        // No Command-key bindings on Linux.
-        assert!(t.iter().all(|b| !b.combo.mods.contains(Modifiers::SUPER)));
+        assert_eq!(t.len(), 46);
+        // The only Super-key binding on Linux is Terminator's.
+        let super_combos: Vec<_> = t
+            .iter()
+            .filter(|b| b.combo.mods.contains(Modifiers::SUPER))
+            .map(|b| b.combo)
+            .collect();
+        assert_eq!(super_combos, [combo("super+t")]);
+    }
+
+    #[test]
+    fn linux_has_a_key_for_what_macos_binds() {
+        let linux = Keybindings::defaults(Platform::Linux);
+        let macos = Keybindings::defaults(Platform::MacOs);
+        let missing: Vec<_> = macos
+            .iter()
+            .map(|b| &b.action)
+            .filter(|a| {
+                !matches!(
+                    a,
+                    // Text editing keys, tab numbers (Alt+digits are
+                    // readline's), the search bar's own Enter and
+                    // Shift+Enter, and macOS app conventions.
+                    Action::SendText(_)
+                        | Action::GotoTab(_)
+                        | Action::FindNext
+                        | Action::FindPrevious
+                        | Action::OpenConfigFile
+                        | Action::Quit
+                )
+            })
+            .filter(|a| linux.combos_for(a).next().is_none())
+            .collect();
+        assert!(missing.is_empty(), "no Linux key for {missing:?}");
     }
 
     #[test]

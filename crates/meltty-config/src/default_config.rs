@@ -128,7 +128,10 @@ fn keybinding_lines(platform: Platform) -> String {
             macos_defaults(),
             "# macOS only: natural text editing and iTerm2 shortcuts.",
         ),
-        Platform::Linux => (linux_defaults(), "# Linux only: Terminator's pane focus."),
+        Platform::Linux => (
+            linux_defaults(),
+            "# Linux only: Terminator's pane focus and the rest of its shortcuts.",
+        ),
     };
     let entry = |b: &Binding| {
         format!(

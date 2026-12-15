@@ -473,6 +473,16 @@ Terminator's shortcuts.
 | `alt+right` | `focus_pane_right` | |
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
+| `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
+| `ctrl+shift+r` | `reset_terminal` | Terminator's reset |
+| `ctrl+shift+a` | `select_all` | |
+| `shift+insert` | `paste_selection` | The primary selection, as in xterm and VTE |
+| `ctrl+shift+k` | `clear_scrollback` | |
+| `ctrl+shift+home` | `scroll_to_top` | |
+| `ctrl+shift+end` | `scroll_to_bottom` | |
+| `alt+shift+up` | `jump_to_previous_prompt` | |
+| `alt+shift+down` | `jump_to_next_prompt` | |
+| `alt+shift+a` | `select_last_command_output` | Selects and copies it |
 | `ctrl+shift+space` | `copy_mode` | |
 | `ctrl+shift+h` | `paste_history` | |
 
