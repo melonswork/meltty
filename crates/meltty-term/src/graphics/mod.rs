@@ -76,7 +76,8 @@ pub struct ImageDraw {
     /// The part of the image to draw, in image pixels (within the image).
     pub src: ImageRect,
     /// Where to draw it, in pixels relative to the top-left corner of the
-    /// cell grid (the first visible row). May extend past the grid.
+    /// cell grid (the first visible row). Clipped to the visible rows (and
+    /// `src` with it); may extend past the last column.
     pub dst: ImageRect,
     /// Stacking order: negative below the text, below
     /// [`BELOW_BACKGROUND_Z`] also below cell backgrounds.
@@ -438,19 +439,23 @@ impl Graphics {
                 if r.top >= height || r.bottom <= 0.0 || r.right <= r.left || r.bottom <= r.top {
                     continue;
                 }
+                // Clip to the visible rows, cutting the source to match.
+                let scale = f64::from(p.src.h) / (r.bottom - r.top);
+                let (top, bottom) = (r.top.max(0.0), r.bottom.min(height));
+                let src_y = f64::from(p.src.y) + (top - r.top) * scale;
                 let draw = ImageDraw {
                     image: img.key,
                     src: ImageRect {
                         x: p.src.x,
-                        y: p.src.y,
+                        y: src_y as f32,
                         width: p.src.w,
-                        height: p.src.h,
+                        height: ((bottom - top) * scale) as f32,
                     },
                     dst: ImageRect {
                         x: r.left as f32,
-                        y: r.top as f32,
+                        y: top as f32,
                         width: (r.right - r.left) as f32,
-                        height: (r.bottom - r.top) as f32,
+                        height: (bottom - top) as f32,
                     },
                     z: p.z,
                 };

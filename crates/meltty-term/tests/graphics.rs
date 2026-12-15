@@ -751,14 +751,31 @@ fn placements_scroll_into_the_scrollback() {
     // The cursor ended on the image's second row, seven lines scrolled.
     t.scroll_display(Scroll::Delta(7));
     assert_eq!(draws(&mut t)[0].dst, rect(0.0, 0.0, 10.0, 40.0));
-    // Half of it above the viewport.
+    // Half of it above the viewport: the visible half is drawn.
     t.scroll_display(Scroll::Delta(-1));
-    assert_eq!(
-        draws(&mut t)[0].dst,
-        rect(0.0, -f32::from(CELL_H), 10.0, 40.0)
-    );
+    let d = draws(&mut t)[0];
+    assert_eq!(d.dst, rect(0.0, 0.0, 10.0, 20.0));
+    assert_eq!(d.src, rect(0.0, 20.0, 10.0, 20.0));
     t.scroll_display(Scroll::Delta(-1));
     assert!(draws(&mut t).is_empty());
+}
+
+#[test]
+fn draws_are_clipped_to_the_visible_rows() {
+    let mut t = new_term(10, 2);
+    // 10×80 px shown over 1×2 cells: scaled to half its height.
+    put_rgb(&mut t, "i=1,c=1,r=2,q=2", 10, 80);
+    // The cursor is on the image's last row: scroll its first row off.
+    t.advance(b"\r\n");
+    let d = draws(&mut t)[0];
+    assert_eq!(d.dst, rect(0.0, 0.0, 10.0, 20.0));
+    assert_eq!(d.src, rect(0.0, 40.0, 10.0, 40.0));
+    // Below the last row.
+    t.advance(b"\x1b[2J\x1b[2;1H");
+    put_rgb(&mut t, "i=1,c=1,r=2,C=1,q=2", 10, 80);
+    let d = draws(&mut t)[0];
+    assert_eq!(d.dst, rect(0.0, 20.0, 10.0, 20.0));
+    assert_eq!(d.src, rect(0.0, 0.0, 10.0, 40.0));
 }
 
 #[test]
