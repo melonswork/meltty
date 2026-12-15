@@ -326,6 +326,16 @@ fn dropdowns_open_and_take_a_choice_from_the_keyboard() {
     assert!(!h.shown(Target::PopupItem(0)));
 }
 
+/// Row `label` of the open popup.
+fn popup_row(h: &Harness, label: &str) -> Target {
+    let rows = h.view.popup_rows();
+    let n = rows
+        .iter()
+        .position(|(l, _)| l == label)
+        .unwrap_or_else(|| panic!("no {label} in {rows:?}"));
+    Target::PopupItem(n)
+}
+
 #[test]
 fn themes_preview_in_the_terminal_windows_until_one_is_chosen() {
     let Some(mut h) = Harness::new(Some("# mine\n"), Page::Appearance) else {
@@ -353,18 +363,60 @@ fn themes_preview_in_the_terminal_windows_until_one_is_chosen() {
     // So does the pointer: over a theme it shows, over the one in effect
     // it goes back.
     h.click(Target::Control(theme));
-    h.hover(Target::PopupItem(1));
+    let light = popup_row(&h, "meltty-light");
+    let dark = popup_row(&h, "meltty-dark");
+    h.hover(light);
     assert!(matches!(h.take_previews().as_slice(), [Some(_)]));
-    h.hover(Target::PopupItem(0));
+    h.hover(dark);
     assert_eq!(h.take_previews(), vec![None]);
     // Choosing writes the theme, which the windows apply in place of the
     // preview.
-    h.hover(Target::PopupItem(1));
+    h.hover(light);
     assert!(matches!(h.take_previews().as_slice(), [Some(_)]));
-    h.click(Target::PopupItem(1));
-    assert!(h.file().starts_with("# mine\ntheme = "), "{}", h.file());
+    h.click(light);
+    assert_eq!(h.file(), "# mine\ntheme = \"meltty-light\"\n");
     assert_eq!(h.applied(), 1);
     assert!(h.take_previews().is_empty());
+}
+
+#[test]
+fn the_theme_picker_has_light_and_dark_sections_and_a_search() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("theme")));
+    assert_eq!(h.view.focus(), Some(Target::PopupSearch));
+    let rows = h.view.popup_rows();
+    let at = |label: &str| rows.iter().position(|(l, _)| l == label).unwrap();
+    assert_eq!(rows[0], ("Light".to_owned(), false), "a header first");
+    assert!(at("Light") < at("meltty-light"));
+    assert!(at("meltty-light") < at("Dark"));
+    assert!(at("Dark") < at("meltty-dark"));
+    // Headers are not choices: a click on one keeps the list open.
+    h.click_at(
+        h.view.target_rect(popup_row(&h, "meltty-light")).unwrap().x + 4.0,
+        h.view.target_rect(popup_row(&h, "meltty-light")).unwrap().y - 4.0,
+    );
+    assert!(!h.view.popup_rows().is_empty());
+    // Typing searches; the arrows skip the headers.
+    h.type_text("solar");
+    let labels: Vec<String> = h.view.popup_rows().into_iter().map(|(l, _)| l).collect();
+    assert_eq!(
+        labels,
+        ["Light", "solarized-light", "Dark", "solarized-dark"],
+        "{labels:?}"
+    );
+    // Space is typed too, not a choice.
+    h.key("space");
+    assert!(!h.view.popup_rows().is_empty(), "still open");
+    assert!(!h.path.exists(), "nothing chosen");
+    h.key("down");
+    h.key("enter");
+    assert!(
+        h.file().ends_with("theme = \"solarized-dark\"\n"),
+        "{}",
+        h.file()
+    );
 }
 
 #[test]

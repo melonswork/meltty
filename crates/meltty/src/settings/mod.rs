@@ -17,6 +17,7 @@ pub mod model;
 pub mod rows;
 pub mod snapshot;
 pub mod text_field;
+pub mod themes;
 pub mod view;
 pub mod widgets;
 pub mod window;

@@ -23,6 +23,7 @@ use super::keymap::{self, KeymapRow, RecordKey, Recorder};
 use super::model::{Change, Model};
 use super::rows::{self, Item};
 use super::text_field::{ClipboardAccess, FieldKey, TextField};
+use super::themes::{self, ThemeChoice};
 use super::widgets::{CONTROL_H, FieldLayout, Painter, RADIUS, State, wrap};
 use crate::tabs::title::shortcut_label;
 
@@ -154,6 +155,16 @@ enum PopupKind {
     Choice,
     Font,
     Color,
+    /// The theme picker: light and dark sections, families grouped, a
+    /// swatch strip per theme.
+    Theme,
+}
+
+impl PopupKind {
+    /// Whether the popup has a search field (which typing goes to).
+    fn searchable(self) -> bool {
+        matches!(self, PopupKind::Font | PopupKind::Theme)
+    }
 }
 
 /// An open popup list (or palette) under an option's control.
@@ -177,6 +188,60 @@ struct Entry {
     value: Option<toml::Value>,
     swatch: Option<Color>,
     checked: bool,
+    style: EntryStyle,
+    /// A theme's colours (see [`ThemeChoice::strip`]).
+    strip: Option<[Color; 8]>,
+}
+
+/// How an entry of a popup is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryStyle {
+    /// A choice.
+    Item,
+    /// A choice within a group, indented.
+    Variant,
+    /// A section header (Light, Dark): not a choice.
+    Section,
+    /// A group header (a theme family): not a choice.
+    Group,
+}
+
+impl Entry {
+    fn selectable(&self) -> bool {
+        matches!(self.style, EntryStyle::Item | EntryStyle::Variant)
+    }
+
+    fn header(label: &str, style: EntryStyle) -> Entry {
+        Entry {
+            label: label.to_owned(),
+            value: None,
+            swatch: None,
+            checked: false,
+            style,
+            strip: None,
+        }
+    }
+}
+
+/// The selectable entry nearest `at` going `by` entries (then on in the
+/// same direction, else back), or `at`.
+fn step_selectable(entries: &[Entry], at: usize, by: isize) -> usize {
+    let n = entries.len() as isize;
+    if n == 0 {
+        return 0;
+    }
+    let target = (at as isize + by).clamp(0, n - 1);
+    let dir = if by < 0 { -1 } else { 1 };
+    for d in [dir, -dir] {
+        let mut i = target;
+        while (0..n).contains(&i) {
+            if entries[i as usize].selectable() {
+                return i as usize;
+            }
+            i += d;
+        }
+    }
+    at
 }
 
 /// What a combo is being recorded for.
@@ -758,9 +823,12 @@ impl SettingsView {
             Target::Search => self.scroll.jump(0.0),
             Target::KeymapSearch => self.scroll.jump(0.0),
             Target::PopupSearch => {
-                if let Some(p) = &mut self.popup {
-                    p.highlight = 0;
-                    p.scroll = 0;
+                if let Some(popup) = &self.popup {
+                    let first = step_selectable(&self.entries(popup), 0, 0);
+                    if let Some(p) = &mut self.popup {
+                        p.highlight = first;
+                        p.scroll = 0;
+                    }
                 }
             }
             Target::Field(i) => {
@@ -811,9 +879,8 @@ impl SettingsView {
                         let value = Some(toml::Value::Boolean(!on.unwrap_or(false)));
                         self.commit(option, value, out);
                     }
-                    OptionKind::Choice(_) | OptionKind::Theme => {
-                        self.open_popup(i, PopupKind::Choice)
-                    }
+                    OptionKind::Choice(_) => self.open_popup(i, PopupKind::Choice),
+                    OptionKind::Theme => self.open_popup(i, PopupKind::Theme),
                     OptionKind::FontFamily { .. } => self.open_popup(i, PopupKind::Font),
                     OptionKind::KeyCombo => {
                         self.recording =
@@ -1141,6 +1208,18 @@ impl SettingsView {
 
     // ------------------------------------------------------------ popups
 
+    /// The rows of the open popup (for tests and logs): each label and
+    /// whether it is a choice (not a header). Row `n` is
+    /// [`Target::PopupItem`]`(n)`.
+    pub fn popup_rows(&self) -> Vec<(String, bool)> {
+        self.popup.as_ref().map_or_else(Vec::new, |popup| {
+            self.entries(popup)
+                .into_iter()
+                .map(|e| (e.label.clone(), e.selectable()))
+                .collect()
+        })
+    }
+
     /// What the terminal windows should preview now: the theme under the
     /// pointer in an open theme list, else the highlighted one. An
     /// [`Effect::Preview`] when that changed since the last call (call
@@ -1155,7 +1234,12 @@ impl SettingsView {
                 Some(Target::PopupItem(n)) => n,
                 _ => popup.highlight,
             };
-            let value = self.entries(popup).into_iter().nth(at)?.value;
+            let value = self
+                .entries(popup)
+                .into_iter()
+                .nth(at)
+                .filter(Entry::selectable)?
+                .value;
             (value.as_ref() != self.model.value(option.path)).then_some((popup.option, value))
         });
         if wanted == self.previewing {
@@ -1194,10 +1278,13 @@ impl SettingsView {
             rect: Rect::default(),
         };
         let entries = self.entries(&popup);
-        popup.highlight = entries.iter().position(|e| e.checked).unwrap_or(0);
+        popup.highlight = entries
+            .iter()
+            .position(|e| e.checked)
+            .unwrap_or_else(|| step_selectable(&entries, 0, 0));
         popup.scroll = popup.highlight.saturating_sub(POPUP_ROWS / 2);
         self.popup = Some(popup);
-        if kind == PopupKind::Font {
+        if kind.searchable() {
             self.focus = Some(Target::PopupSearch);
         }
         self.dirty = true;
@@ -1212,6 +1299,8 @@ impl SettingsView {
             label,
             value,
             swatch: None,
+            style: EntryStyle::Item,
+            strip: None,
         };
         match (popup.kind, option.kind) {
             (PopupKind::Choice, OptionKind::Choice(choices)) => choices
@@ -1223,9 +1312,10 @@ impl SettingsView {
                     )
                 })
                 .collect(),
-            (PopupKind::Choice, OptionKind::Theme) => meltty_config::builtin_theme_names()
-                .map(|n| entry(n.to_owned(), Some(toml::Value::String(n.to_owned()))))
-                .collect(),
+            (PopupKind::Theme, OptionKind::Theme) => {
+                let query = popup.search.text().trim().to_lowercase();
+                theme_entries(&query, current.and_then(toml::Value::as_str))
+            }
             (PopupKind::Font, OptionKind::FontFamily { optional }) => {
                 let query = popup.search.text().trim().to_lowercase();
                 let mut out = Vec::new();
@@ -1288,6 +1378,8 @@ impl SettingsView {
                             label,
                             value: Some(value),
                             swatch: Some(color(rgb)),
+                            style: EntryStyle::Item,
+                            strip: None,
                         }
                     })
                     .collect();
@@ -1311,7 +1403,8 @@ impl SettingsView {
         let Some(popup) = &self.popup else {
             return false;
         };
-        let count = self.entries(popup).len();
+        let entries = self.entries(popup);
+        let count = entries.len();
         let mods = key.mods.bindable();
         let plain = mods.is_empty();
         let columns: usize = if popup.kind == PopupKind::Color { 8 } else { 1 };
@@ -1334,6 +1427,12 @@ impl SettingsView {
                 }
                 return true;
             }
+            Key::Named(NamedKey::ArrowDown) if plain && columns == 1 => {
+                popup.highlight = step_selectable(&entries, popup.highlight, 1)
+            }
+            Key::Named(NamedKey::ArrowUp) if plain && columns == 1 => {
+                popup.highlight = step_selectable(&entries, popup.highlight, -1)
+            }
             Key::Named(NamedKey::ArrowDown) if plain => {
                 popup.highlight = step(popup.highlight, by_row)
             }
@@ -1347,13 +1446,13 @@ impl SettingsView {
                 popup.highlight = step(popup.highlight, -1);
             }
             Key::Named(NamedKey::PageDown) => {
-                popup.highlight = step(popup.highlight, POPUP_ROWS as isize)
+                popup.highlight = step_selectable(&entries, popup.highlight, POPUP_ROWS as isize)
             }
             Key::Named(NamedKey::PageUp) => {
-                popup.highlight = step(popup.highlight, -(POPUP_ROWS as isize))
+                popup.highlight = step_selectable(&entries, popup.highlight, -(POPUP_ROWS as isize))
             }
             Key::Named(NamedKey::Enter) | Key::Char(' ')
-                if plain && !(key.key == Key::Char(' ') && popup.kind == PopupKind::Font) =>
+                if plain && !(key.key == Key::Char(' ') && popup.kind.searchable()) =>
             {
                 let n = popup.highlight;
                 self.choose(n, out);
@@ -1364,7 +1463,7 @@ impl SettingsView {
                 return false;
             }
             _ => {
-                if popup.kind != PopupKind::Font {
+                if !popup.kind.searchable() {
                     return true;
                 }
                 let mac = self.model.platform() == Platform::MacOs;
@@ -1391,10 +1490,13 @@ impl SettingsView {
             return;
         };
         let entries = self.entries(&popup);
-        if let Some(entry) = entries.get(n) {
-            let option = &options()[popup.option];
-            self.commit(option, entry.value.clone(), out);
-        }
+        let Some(entry) = entries.get(n).filter(|e| e.selectable()) else {
+            // A header: the popup stays.
+            self.popup = Some(popup);
+            return;
+        };
+        let option = &options()[popup.option];
+        self.commit(option, entry.value.clone(), out);
         self.focus = Some(if popup.kind == PopupKind::Color {
             Target::Field(popup.option)
         } else {
@@ -2308,7 +2410,7 @@ impl SettingsView {
         let entries = self.entries(&popup);
         let item_h = p.px(ITEM_H);
         let pad = p.px(6.0);
-        let search_h = if popup.kind == PopupKind::Font {
+        let search_h = if popup.kind.searchable() {
             p.px(CONTROL_H) + pad
         } else {
             0.0
@@ -2320,10 +2422,10 @@ impl SettingsView {
         };
         let rows_total = entries.len().div_ceil(cols);
         let visible_rows = rows_total.clamp(1, POPUP_ROWS);
-        let width = if popup.kind == PopupKind::Color {
-            cols as f32 * (cell + p.px(4.0)) + 2.0 * pad
-        } else {
-            anchor.width.max(p.px(220.0))
+        let width = match popup.kind {
+            PopupKind::Color => cols as f32 * (cell + p.px(4.0)) + 2.0 * pad,
+            PopupKind::Theme => anchor.width.max(p.px(360.0)),
+            PopupKind::Choice | PopupKind::Font => anchor.width.max(p.px(220.0)),
         };
         let list_h = visible_rows as f32 * cell
             + if cols > 1 {
@@ -2356,13 +2458,18 @@ impl SettingsView {
             open.rect = rect;
         }
         let mut top = rect.y + pad;
-        if popup.kind == PopupKind::Font {
+        if popup.kind.searchable() {
             let field = Rect::new(rect.x + pad, top, rect.width - 2.0 * pad, p.px(CONTROL_H));
             let mut scroll = popup.search_scroll;
+            let placeholder = if popup.kind == PopupKind::Theme {
+                "Search themes"
+            } else {
+                "Search fonts"
+            };
             let layout = p.field(
                 field,
                 popup.search.text(),
-                "Search fonts",
+                placeholder,
                 Some(&popup.search),
                 &mut scroll,
                 State::default(),
@@ -2374,7 +2481,7 @@ impl SettingsView {
             self.fields.push((Target::PopupSearch, layout));
             self.hit_add(Target::PopupSearch, field);
             top += search_h;
-            if self.families.is_none() {
+            if popup.kind == PopupKind::Font && self.families.is_none() {
                 p.text(
                     field.x,
                     top + pad,
@@ -2413,6 +2520,24 @@ impl SettingsView {
                 rect.width - 2.0 * pad,
                 cell,
             );
+            let check_w = p.px(22.0);
+            match entry.style {
+                EntryStyle::Section | EntryStyle::Group => {
+                    let (style, colour) = if entry.style == EntryStyle::Section {
+                        (TextStyle::Heading, pal.accent)
+                    } else {
+                        (TextStyle::Small, pal.dim)
+                    };
+                    let inner = Rect::new(r.x + p.px(8.0), r.y, r.width - p.px(8.0), r.height);
+                    p.text_in(
+                        inner,
+                        &entry.label,
+                        TextOpts::new(style, colour).max_width(inner.width),
+                    )?;
+                    continue;
+                }
+                EntryStyle::Item | EntryStyle::Variant => {}
+            }
             if highlighted || hovered {
                 p.rounded(
                     r,
@@ -2420,12 +2545,25 @@ impl SettingsView {
                     RADIUS - 2.0,
                 );
             }
-            let check_w = p.px(22.0);
             if entry.checked {
                 let cr = Rect::new(r.x, r.y, check_w, r.height);
                 p.text_centred(cr, "✓", TextOpts::new(TextStyle::Body, pal.accent))?;
             }
-            let inner = Rect::new(r.x + check_w, r.y, r.width - check_w - pad, r.height);
+            let indent = if entry.style == EntryStyle::Variant {
+                p.px(12.0)
+            } else {
+                0.0
+            };
+            let mut inner = Rect::new(
+                r.x + check_w + indent,
+                r.y,
+                r.width - check_w - indent - pad,
+                r.height,
+            );
+            if let Some(strip) = &entry.strip {
+                let strip_r = theme_strip(p, r, strip);
+                inner.width = (strip_r.x - p.px(8.0) - inner.x).max(0.0);
+            }
             p.text_in(
                 inner,
                 &entry.label,
@@ -2451,6 +2589,89 @@ impl SettingsView {
         }
         Ok(())
     }
+}
+
+/// The theme picker's entries: a Light and a Dark section of the themes
+/// `query` finds, a family's themes under its name (a family of one is
+/// listed by the theme's name), `current` ticked. A theme set in the file
+/// but not built in (a theme file) heads the list.
+fn theme_entries(query: &str, current: Option<&str>) -> Vec<Entry> {
+    let item = |label: &str, choice: &ThemeChoice, style: EntryStyle| Entry {
+        label: label.to_owned(),
+        value: Some(toml::Value::String(choice.name.clone())),
+        swatch: None,
+        checked: current == Some(choice.name.as_str()),
+        style,
+        strip: Some(choice.strip.map(color)),
+    };
+    let choices = themes::choices();
+    let mut out = Vec::new();
+    if let Some(name) = current
+        && !choices.iter().any(|c| c.name == name)
+        && (query.is_empty() || name.to_lowercase().contains(query))
+    {
+        out.push(Entry {
+            label: name.to_owned(),
+            value: Some(toml::Value::String(name.to_owned())),
+            swatch: None,
+            checked: true,
+            style: EntryStyle::Item,
+            strip: None,
+        });
+    }
+    for (dark, title) in [(false, "Light"), (true, "Dark")] {
+        let section: Vec<&ThemeChoice> = choices
+            .iter()
+            .filter(|c| c.dark == dark && c.matches(query))
+            .collect();
+        if section.is_empty() {
+            continue;
+        }
+        out.push(Entry::header(title, EntryStyle::Section));
+        let mut rest = section.as_slice();
+        while let Some(first) = rest.first() {
+            let len = rest.iter().take_while(|c| c.family == first.family).count();
+            let (family, tail) = rest.split_at(len);
+            rest = tail;
+            if let [only] = family {
+                out.push(item(&only.name, only, EntryStyle::Item));
+                continue;
+            }
+            out.push(Entry::header(&first.family, EntryStyle::Group));
+            for choice in family {
+                let label = if choice.variant.is_empty() {
+                    &choice.name
+                } else {
+                    &choice.variant
+                };
+                out.push(item(label, choice, EntryStyle::Variant));
+            }
+        }
+    }
+    out
+}
+
+/// Draw a theme's swatch strip at the right of `row`: its background
+/// with the text colour and six colours on it. Returns where.
+fn theme_strip(p: &mut Painter<'_>, row: Rect, strip: &[Color; 8]) -> Rect {
+    let dot = p.px(9.0);
+    let gap = p.px(3.0);
+    let pad = p.px(5.0);
+    let n = strip.len() - 1;
+    let width = n as f32 * dot + (n - 1) as f32 * gap + 2.0 * pad;
+    let height = dot + 2.0 * pad;
+    let rect = Rect::new(
+        row.right() - p.px(6.0) - width,
+        row.y + (row.height - height) / 2.0,
+        width,
+        height,
+    );
+    p.bordered(rect, strip[0], mix(strip[0], strip[1], 0.25), 4.0);
+    for (i, colour) in strip[1..].iter().enumerate() {
+        let x = rect.x + pad + i as f32 * (dot + gap);
+        p.rounded(Rect::new(x, rect.y + pad, dot, dot), *colour, 2.0);
+    }
+    rect
 }
 
 fn value_is_empty(value: Option<&toml::Value>) -> bool {
