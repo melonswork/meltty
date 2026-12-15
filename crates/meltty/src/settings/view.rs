@@ -2443,7 +2443,9 @@ impl SettingsView {
         let width = match popup.kind {
             PopupKind::Color => cols as f32 * (cell + p.px(4.0)) + 2.0 * pad,
             PopupKind::Theme => anchor.width.max(p.px(360.0)),
-            PopupKind::Choice | PopupKind::Font => anchor.width.max(p.px(220.0)),
+            // Family names such as "JetBrainsMonoNL Nerd Font Propo" are long.
+            PopupKind::Font => anchor.width.max(p.px(320.0)),
+            PopupKind::Choice => anchor.width.max(p.px(220.0)),
         };
         let list_h = visible_rows as f32 * cell
             + if cols > 1 {
