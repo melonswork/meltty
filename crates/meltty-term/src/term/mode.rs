@@ -79,6 +79,7 @@ impl Terminal {
                     self.margin_right = self.cols() - 1;
                 }
             }
+            80 | 1070 | 8452 => self.set_sixel_mode(mode, on),
             1000 => self.set_mouse_protocol(MouseProtocol::Normal, on),
             1002 => self.set_mouse_protocol(MouseProtocol::ButtonEvent, on),
             1003 => self.set_mouse_protocol(MouseProtocol::AnyEvent, on),
@@ -178,6 +179,7 @@ impl Terminal {
             66 => ModeState::from(self.keyboard.app_keypad),
             67 => ModeState::from(self.keyboard.backarrow_sends_bs),
             69 => flag(TermModes::LEFT_RIGHT_MARGINS),
+            80 | 1070 | 8452 => ModeState::from(self.sixel_mode(mode)),
             1000 => protocol(MouseProtocol::Normal),
             1002 => protocol(MouseProtocol::ButtonEvent),
             1003 => protocol(MouseProtocol::AnyEvent),
@@ -224,6 +226,7 @@ impl Terminal {
                 let blank = self.cursor.pen.blank();
                 let rows = self.rows();
                 self.alternate.clear_rows(0..rows, &blank);
+                self.clear_images(crate::graphics::Screen::Alternate, true);
             }
             self.primary.reset_display_offset();
         } else {

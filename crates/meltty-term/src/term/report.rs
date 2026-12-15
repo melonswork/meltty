@@ -10,8 +10,12 @@ use crate::modes::TermModes;
 /// The attributes meltty advertises in its primary device attributes
 /// reply (`CSI ? 62 ; … c`): 62 = VT220 conformance level, 22 = ANSI
 /// colour. Extend this list when a feature with its own attribute lands
-/// (4 = sixel graphics, 52 = OSC 52 clipboard).
+/// (52 = OSC 52 clipboard).
 pub(crate) const DA1_ATTRIBUTES: &str = "62;22";
+
+/// [`DA1_ATTRIBUTES`] with 4 = sixel graphics, sent while images are
+/// enabled.
+const DA1_ATTRIBUTES_SIXEL: &str = "62;4;22";
 
 /// The version reported by XTVERSION and DA2.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -35,7 +39,12 @@ impl Terminal {
     /// DA1 (`CSI c`): primary device attributes.
     pub(crate) fn primary_device_attributes(&mut self, params: &Params) {
         if params.value_or(0, 0) == 0 {
-            self.reply(format!("\x1b[?{DA1_ATTRIBUTES}c"));
+            let attributes = if self.graphics.enabled() {
+                DA1_ATTRIBUTES_SIXEL
+            } else {
+                DA1_ATTRIBUTES
+            };
+            self.reply(format!("\x1b[?{attributes}c"));
         }
     }
 

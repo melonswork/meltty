@@ -147,6 +147,7 @@ pub fn term_config(config: &Config) -> TermConfig {
             shape,
             blinking: config.cursor.blink,
         },
+        image_memory_limit: (config.terminal.image_memory_limit_mb as usize) << 20,
         ..TermConfig::default()
     }
 }
@@ -229,6 +230,7 @@ mod tests {
         assert_eq!(tc.palette.colors[196], meltty_term::Rgb::new(255, 0, 0));
         assert_eq!(tc.palette.cursor, Some(term_rgb(config.colors.cursor)));
         assert_eq!(tc.scrollback_lines, config.terminal.scrollback_lines);
+        assert_eq!(tc.image_memory_limit, 320 << 20);
     }
 
     #[test]

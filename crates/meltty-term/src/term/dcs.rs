@@ -11,8 +11,8 @@
 //!   capabilities; answered with one `DCS 1 + r hexname=hexvalue ST`
 //!   (just `hexname` for booleans) per known name and `DCS 0 + r hexname
 //!   ST` per unknown one, like kitty.
-//!
-//! Sixel (`DCS … q`) is an extension point for the graphics phase.
+//! - Sixel images (`DCS P1 ; P2 ; P3 q data ST`): the data streams into
+//!   the decoder in `graphics`, unbuffered.
 //!
 //! [`dcs_hook`]: Terminal::dcs_hook
 //! [`dcs_put`]: Terminal::dcs_put
@@ -44,6 +44,8 @@ pub(crate) enum DcsKind {
     Decrqss,
     /// XTGETTCAP.
     Xtgettcap,
+    /// A sixel image.
+    Sixel,
 }
 
 /// What the terminal reports through XTGETTCAP. String values are the
@@ -77,6 +79,10 @@ impl Terminal {
         self.dcs_kind = match (intermediates, action) {
             (b"$", b'q') => DcsKind::Decrqss,
             (b"+", b'q') => DcsKind::Xtgettcap,
+            (b"", b'q') => {
+                self.sixel_hook(params);
+                DcsKind::Sixel
+            }
             _ => {
                 log::trace!(
                     "unhandled DCS {params:?} {:?} {:?}",
@@ -94,6 +100,10 @@ impl Terminal {
             DcsKind::Ignore => return,
             DcsKind::Decrqss => MAX_DECRQSS,
             DcsKind::Xtgettcap => MAX_XTGETTCAP,
+            DcsKind::Sixel => {
+                self.sixel_put(data);
+                return;
+            }
         };
         if self.dcs_buf.len() + data.len() > cap {
             self.dcs_overflow = true;
@@ -106,9 +116,12 @@ impl Terminal {
     pub(crate) fn dcs_unhook(&mut self, aborted: bool) {
         let kind = std::mem::take(&mut self.dcs_kind);
         let data = std::mem::take(&mut self.dcs_buf);
-        if !aborted {
+        if kind == DcsKind::Sixel {
+            // Shown as far as it got, even when aborted.
+            self.sixel_unhook();
+        } else if !aborted {
             match kind {
-                DcsKind::Ignore => {}
+                DcsKind::Ignore | DcsKind::Sixel => {}
                 DcsKind::Decrqss => {
                     let value = (!self.dcs_overflow).then(|| self.decrqss(&data)).flatten();
                     self.reply(match value {

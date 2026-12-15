@@ -28,6 +28,9 @@ pub struct TermConfig {
     /// Characters that end a word for semantic (double click) selection,
     /// in addition to whitespace.
     pub word_separators: String,
+    /// Memory for images (kitty graphics protocol) in bytes; 0 turns
+    /// image protocols off.
+    pub image_memory_limit: usize,
 }
 
 impl TermConfig {
@@ -35,6 +38,8 @@ impl TermConfig {
     pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
     /// Default word separators (alacritty's).
     pub const DEFAULT_WORD_SEPARATORS: &str = ",│`|:\"' ()[]{}<>\t";
+    /// Default image memory limit: 320 MiB, like kitty.
+    pub const DEFAULT_IMAGE_MEMORY_LIMIT: usize = 320 << 20;
 }
 
 impl Default for TermConfig {
@@ -48,6 +53,7 @@ impl Default for TermConfig {
             cursor_style: CursorStyle::default(),
             alternate_scroll: true,
             word_separators: TermConfig::DEFAULT_WORD_SEPARATORS.to_owned(),
+            image_memory_limit: TermConfig::DEFAULT_IMAGE_MEMORY_LIMIT,
         }
     }
 }

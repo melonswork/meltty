@@ -37,7 +37,9 @@ use crate::layout::{self, Mux, Outcome};
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::tab_bar::{ChromePaint, PaneBar, TabBarPaint};
-use crate::paint::{FrameParams, FrameStats, Painter, PanePaint, PaneRender, update_snapshot};
+use crate::paint::{
+    FrameParams, FrameStats, Painter, PanePaint, PaneRender, images, update_snapshot,
+};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::progress;
@@ -85,6 +87,7 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
     };
 
     let mut renderer = Renderer::new_headless(RendererOptions::default())?;
+    renderer.set_image_budget(images::gpu_budget(config));
     if !args.layout.is_empty() {
         return run_layout(
             cli,

@@ -14,6 +14,7 @@
 //! - `text_size`: kitty text sizing (OSC 66), and `multicell`: the
 //!   rules that keep its multicell characters whole.
 //! - `osc`, `dcs`, `apc`: string sequences (extension points).
+//! - `graphics`: inline images (sixel) placed at the cursor.
 
 mod apc;
 mod control;
@@ -45,6 +46,7 @@ use crate::command::CommandInfo;
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
 use crate::event::{Progress, TermEvent, WorkingDirectory};
+use crate::graphics::{Graphics, Screen};
 use crate::grid::{Grid, GridCursor, Scroll};
 use crate::hyperlink::HyperlinkTable;
 use crate::modes::{ColorScheme, TermModes};
@@ -288,6 +290,8 @@ pub struct Terminal {
     dcs_kind: dcs::DcsKind,
     dcs_buf: Vec<u8>,
     dcs_overflow: bool,
+    /// Images and their placements (kitty graphics protocol).
+    graphics: Graphics,
 }
 
 impl Terminal {
@@ -342,6 +346,7 @@ impl Terminal {
             dcs_kind: dcs::DcsKind::Ignore,
             dcs_buf: Vec::new(),
             dcs_overflow: false,
+            graphics: Graphics::new(config.image_memory_limit),
             size,
             config,
         };
@@ -390,6 +395,7 @@ impl Terminal {
         self.command = None;
         self.last_command = None;
         self.selection = None;
+        self.graphics.hard_reset();
         self.damage_epoch += 1;
         self.set_generation();
     }
@@ -480,15 +486,26 @@ impl Terminal {
         } else {
             primary_anchors.extend(self.selection_anchors());
         }
+        // Image placements move with the start of their line, after the
+        // others.
+        let (image_lines, image_anchors) = self.image_anchors();
+        let first_image_anchor = primary_anchors.len();
+        primary_anchors.extend(image_anchors);
+        let reflowed = cols != self.primary.cols();
+        let top_before = self.primary.screen_top_line();
         let mut live = self.cursor.grid_cursor();
+        // The primary screen's cursor row before and after.
+        let (y_before, y_after);
         if self.alt_active {
             // The primary screen's cursor is the one 1049 saved, if any.
             let mut primary = self
                 .saved_primary
                 .as_ref()
                 .map_or(live, |s| s.cursor.grid_cursor());
+            y_before = primary.y;
             self.primary
                 .resize(cols, rows, true, &mut primary, &mut primary_anchors);
+            y_after = primary.y;
             if let Some(saved) = &mut self.saved_primary {
                 saved.cursor.set_grid_cursor(primary);
             }
@@ -496,13 +513,25 @@ impl Terminal {
                 .resize(cols, rows, false, &mut live, &mut alt_anchors);
             clamp_saved(&mut self.saved_alt, cols, rows);
         } else {
+            y_before = live.y;
             self.primary
                 .resize(cols, rows, true, &mut live, &mut primary_anchors);
+            y_after = live.y;
             let mut alt = GridCursor::default();
             self.alternate.resize(cols, rows, false, &mut alt, &mut []);
             clamp_saved(&mut self.saved_primary, cols, rows);
             clamp_saved(&mut self.saved_alt, cols, rows);
         }
+        let cursor_shift = (self.primary.screen_top_line() + y_after as u64) as i64
+            - (top_before + y_before as u64) as i64;
+        let image_anchors = primary_anchors.split_off(first_image_anchor);
+        self.restore_image_anchors(&image_lines, &image_anchors, cursor_shift, reflowed);
+        self.prune_images();
+        // The alternate screen has no scrollback: images on rows dropped
+        // from its top are gone.
+        let first = self.alternate.first_line() as i64;
+        let cell = self.cell_size();
+        self.graphics.prune(Screen::Alternate, first, cell);
         self.cursor.set_grid_cursor(live);
         // Put the anchors back.
         let selection_anchors = if self.alt_active {
@@ -583,6 +612,7 @@ impl Terminal {
     pub(crate) fn clear_scrollback_from_app(&mut self) {
         self.multicell_before_clear_history();
         self.primary.clear_history();
+        self.prune_images();
         self.damage_epoch += 1;
     }
 
@@ -610,6 +640,8 @@ impl Terminal {
             self.push_event(TermEvent::CursorStyleChanged(self.cursor_style));
         }
         self.primary.set_max_history(config.scrollback_lines);
+        self.graphics.set_limit(config.image_memory_limit);
+        self.prune_images();
         self.parser.set_config(parser_config(&config));
         self.palette = config.palette.clone();
         self.config = config;

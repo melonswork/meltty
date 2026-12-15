@@ -19,6 +19,7 @@ pub mod command;
 pub mod config;
 pub mod cursor;
 pub mod event;
+pub mod graphics;
 pub mod grid;
 pub mod hyperlink;
 pub mod links;
