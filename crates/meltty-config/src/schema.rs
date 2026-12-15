@@ -495,6 +495,9 @@ pub struct TabsConfig {
     /// Draw a progress bar on tabs (on panes while the tab bar is
     /// hidden) whose program reports progress (OSC 9;4).
     pub show_progress: bool,
+    /// Show the key combo that goes to each of the first nine tabs
+    /// (`goto_tab`) on the tab, dimmed, where there is room.
+    pub show_shortcuts: bool,
 }
 
 impl Default for TabsConfig {
@@ -503,6 +506,7 @@ impl Default for TabsConfig {
             visibility: TabBarVisibility::Auto,
             position: TabBarPosition::Top,
             show_progress: true,
+            show_shortcuts: false,
         }
     }
 }
@@ -1239,6 +1243,7 @@ mod tests {
         assert_eq!(linux.keybindings, Keybindings::defaults(Platform::Linux));
         // Everything else is shared.
         assert_eq!(mac.window, linux.window);
+        assert_eq!(mac.tabs, linux.tabs);
         assert_eq!(mac.terminal, linux.terminal);
         assert_eq!(mac.colors, linux.colors);
     }

@@ -179,6 +179,9 @@ pub struct TabView<'a> {
     pub color: Option<Rgb>,
     /// Activity or bell in its panes since it was last active.
     pub mark: Option<Mark>,
+    /// The key combo that goes to it (`tabs.show_shortcuts`), drawn
+    /// dimmed at its right where there is room.
+    pub shortcut: Option<&'a str>,
 }
 
 #[cfg(test)]

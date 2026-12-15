@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use meltty_config::Config;
+use meltty_config::{Config, Platform};
 use meltty_mux::{PaneClosed, Tab};
 use meltty_pty::ExitStatus;
 use meltty_render::{
@@ -43,7 +43,7 @@ use crate::paint::{
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::progress;
-use crate::tabs::title::tab_title;
+use crate::tabs::title::{tab_shortcuts, tab_title};
 use crate::tabs::{ChromeColors, TabView};
 
 /// Largest `--input` file read.
@@ -222,6 +222,11 @@ fn run_layout(
             (title, progress.filter(|_| config.tabs.show_progress), color)
         })
         .collect();
+    let shortcuts = if config.tabs.show_shortcuts {
+        tab_shortcuts(&config.keybindings, Platform::current())
+    } else {
+        Vec::new()
+    };
     let views: Vec<TabView<'_>> = tabs
         .iter()
         .enumerate()
@@ -231,6 +236,10 @@ fn run_layout(
             progress: *progress,
             color: *color,
             mark: None,
+            shortcut: shortcuts
+                .get(index)
+                .filter(|s| !s.is_empty())
+                .map(String::as_str),
         })
         .collect();
     // Without a tab bar, progress goes on the panes.

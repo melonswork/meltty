@@ -40,9 +40,10 @@ reports an error. Made with `meltty --snapshot` by
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long
   command ends), marks, triggers, notifications, tab colours, tab names,
-  OSC 52 clipboard with a read policy, Option as Meta, minimum contrast,
-  secure keyboard entry, a global hotkey, fullscreen, transparency and
-  blur, file drops, confirm before closing a running program.
+  each tab's shortcut on it, OSC 52 clipboard with a read policy, Option
+  as Meta, minimum contrast, secure keyboard entry, a global hotkey,
+  fullscreen, transparency and blur, file drops, confirm before closing a
+  running program.
 - **Keys**: every shortcut can be rebound or removed, the application
   menu's too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.

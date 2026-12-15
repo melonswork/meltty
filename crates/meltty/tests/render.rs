@@ -666,6 +666,7 @@ fn the_tab_bar_shows_titles_and_each_tabs_progress() {
             progress: progress(ProgressState::Normal, Some(40)),
             color: None,
             mark: None,
+            shortcut: None,
         },
         TabView {
             title: "test",
@@ -673,6 +674,7 @@ fn the_tab_bar_shows_titles_and_each_tabs_progress() {
             progress: progress(ProgressState::Error, None),
             color: None,
             mark: None,
+            shortcut: None,
         },
         TabView {
             title: "fetch",
@@ -680,6 +682,7 @@ fn the_tab_bar_shows_titles_and_each_tabs_progress() {
             progress: progress(ProgressState::Indeterminate, None),
             color: None,
             mark: None,
+            shortcut: None,
         },
     ];
     let Some((image, layout, m, config)) = render_tab_bar(&tabs, 60) else {
@@ -741,6 +744,7 @@ fn a_coloured_tab_is_filled_with_its_colour() {
         progress: None,
         color,
         mark: None,
+        shortcut: None,
     };
     let tabs = [
         tab("plain", false, None),
@@ -775,6 +779,7 @@ fn background_tabs_show_activity_and_bell_marks() {
         progress: None,
         color: None,
         mark,
+        shortcut: None,
     };
     let marked = [
         tab("output", false, Some(Mark::Activity)),
@@ -818,4 +823,81 @@ fn background_tabs_show_activity_and_bell_marks() {
     let activity =
         count(&image, 0, colors.foreground).saturating_sub(count(&before, 0, colors.foreground));
     assert!(activity >= dot / 2, "activity dot: {activity}");
+}
+
+#[test]
+fn tabs_show_their_shortcut_dimmed_at_the_right() {
+    use meltty_app::tabs::TabView;
+
+    let tab = |title, active, shortcut| TabView {
+        title,
+        active,
+        progress: None,
+        color: None,
+        mark: None,
+        shortcut,
+    };
+    let with = [
+        tab("one", false, Some("⌘1")),
+        tab("two", true, Some("⌘2")),
+        tab("three", false, Some("⌘3")),
+    ];
+    let without = [
+        tab("one", false, None),
+        tab("two", true, None),
+        tab("three", false, None),
+    ];
+    let (Some((image, layout, m, config)), Some((plain, _, _, _))) =
+        (render_tab_bar(&with, 60), render_tab_bar(&without, 60))
+    else {
+        return;
+    };
+    let bar_bg = config::term_rgb(config.colors.tab_bar.background);
+    let fg = config::term_rgb(config.colors.tab_bar.foreground);
+    // The brightest pixel of tab 0 between `from` and `to` cells from its
+    // left, as its distance from the bar's background.
+    let brightest = |image: &meltty_render::RgbaImage, from: u32, to: u32| {
+        let tab = layout.tab(0).expect("tab");
+        (0..layout.rect.height)
+            .flat_map(|y| {
+                (tab.x as u32 + from * m.cell_width..tab.x as u32 + to * m.cell_width)
+                    .map(move |x| (x, y))
+            })
+            .map(|(x, y)| {
+                let [r, g, b, _] = image.pixel(x, y).expect("pixel");
+                distance(Rgb::new(r, g, b), bar_bg)
+            })
+            .max()
+            .unwrap_or(0)
+    };
+    let cells = layout.tab(0).expect("tab").width / m.cell_width;
+    let shortcut = brightest(&image, cells - 3, cells - 1);
+    assert!(shortcut > 30, "the shortcut has ink: {shortcut}");
+    assert_eq!(brightest(&plain, cells - 3, cells - 1), 0, "none without");
+    let title = brightest(&image, 0, cells - 4);
+    assert!(
+        shortcut < title && title <= distance(fg, bar_bg),
+        "the shortcut ({shortcut}) is dimmer than the title ({title})"
+    );
+
+    // Tabs too narrow for the shortcut and a few cells of title.
+    let long = [
+        tab("one", false, Some("Alt+1")),
+        tab("two", true, Some("Alt+2")),
+        tab("three", false, Some("Alt+3")),
+    ];
+    let Some((narrow, layout, m, _)) = render_tab_bar(&long, 30) else {
+        return;
+    };
+    let tab0 = layout.tab(0).expect("tab");
+    let right = (0..layout.rect.height)
+        .flat_map(|y| {
+            (tab0.right() as u32 - 3 * m.cell_width..tab0.right() as u32).map(move |x| (x, y))
+        })
+        .filter(|&(x, y)| {
+            let [r, g, b, _] = narrow.pixel(x, y).expect("pixel");
+            distance(Rgb::new(r, g, b), bar_bg) > 30
+        })
+        .count();
+    assert_eq!(right, 0, "no shortcut in a narrow tab");
 }

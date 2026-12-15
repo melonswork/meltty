@@ -252,10 +252,10 @@ integration tests can drive the painter and panes directly):
   cell-snapped tiles) and `LayoutCommand`s (split, focus, resize, zoom,
   tabs …) applied to the mux model; the window and `--layout` snapshots
   share it.
-- `tabs/`: pure tab logic: titles and ellipsizing (`title.rs`), tab bar
-  geometry and hit testing (`bar.rs`), combining and animating progress
-  (`progress.rs`), and what each pane contributes to its tab
-  (`PaneChrome`).
+- `tabs/`: pure tab logic: titles, ellipsizing and shortcut labels
+  (`title.rs`), tab bar geometry and hit testing (`bar.rs`), combining
+  and animating progress (`progress.rs`), and what each pane contributes
+  to its tab (`PaneChrome`).
 - `actions.rs`: every config `Action` → a `Command`, and one `perform`
   that carries it out in a window (every action is implemented; one
   waiting for a terminal feature would map to `Command::Unavailable` and

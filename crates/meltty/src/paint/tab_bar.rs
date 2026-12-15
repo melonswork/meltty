@@ -8,9 +8,10 @@
 //! new output (in the title colour) or the bell (in the paused-progress
 //! colour).
 //! Titles are centred and ellipsized, drawn with the window's font on the
-//! cell grid like terminal text. A tab's progress (OSC 9;4) is a thin bar
-//! under its title; without a tab bar, a pane's progress is a thin bar
-//! along its top edge.
+//! cell grid like terminal text. The shortcut that goes to a tab
+//! (`tabs.show_shortcuts`) is dimmed at its right where there is room. A
+//! tab's progress (OSC 9;4) is a thin bar under its title; without a tab
+//! bar, a pane's progress is a thin bar along its top edge.
 
 use meltty_render::{AtlasReset, Layer, Quad, Rect};
 use meltty_term::{Progress, Rgb};
@@ -20,8 +21,14 @@ use super::cells::{CellPainter, GlyphInst, rgb};
 use crate::layout;
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::progress;
-use crate::tabs::title::{ellipsize, grapheme_cells};
+use crate::tabs::title::{ellipsize, grapheme_cells, text_cells};
 use crate::tabs::{ChromeColors, Mark, TabView};
+
+/// Cells of title a tab must keep to show its shortcut too.
+const MIN_TITLE_BESIDE_SHORTCUT: usize = 4;
+
+/// How much a tab's shortcut fades into the tab.
+const SHORTCUT_FADE: f32 = 0.5;
 
 /// The tab bar of a frame.
 #[derive(Debug, Clone, Copy)]
@@ -142,9 +149,25 @@ fn paint_tab_bar(
             layer.background(Rect::new(rect.x, y, line, height), rgb(separator));
         }
         let room = ((rect.width - 2.0 * cw) / cw).floor().max(0.0) as usize;
-        let cells = ellipsize(tab.title, room, &mut scratch.title);
-        let x = (rect.x + (rect.width - cells as f32 * cw) / 2.0).round();
+        // The shortcut, where it leaves room for some of the title.
+        let shortcut = tab
+            .shortcut
+            .map(|label| (label, text_cells(label)))
+            .filter(|&(_, cells)| room >= cells + 1 + MIN_TITLE_BESIDE_SHORTCUT);
+        let title_room = shortcut.map_or(room, |(_, cells)| room - cells - 1);
+        let cells = ellipsize(tab.title, title_room, &mut scratch.title);
+        let mut x = (rect.x + (rect.width - cells as f32 * cw) / 2.0).round();
         let y = (rect.y + (rect.height - ch) / 2.0).round();
+        if let Some((label, label_cells)) = shortcut {
+            let label_x = (rect.x + rect.width - (label_cells as f32 + 1.0) * cw).round();
+            // Centred unless that would run into the shortcut.
+            x = x.min(label_x - cw - cells as f32 * cw).max(rect.x + cw);
+            let dim = foreground.mix(background, SHORTCUT_FADE);
+            title_glyphs(painter, label, dim, &mut scratch.glyphs)?;
+            for g in &scratch.glyphs {
+                layer.glyph(label_x + g.x, y + g.y, g.glyph, g.color);
+            }
+        }
         title_glyphs(painter, &scratch.title, foreground, &mut scratch.glyphs)?;
         for g in &scratch.glyphs {
             layer.glyph(x + g.x, y + g.y, g.glyph, g.color);

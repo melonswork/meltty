@@ -122,6 +122,10 @@
 # their pane while the tab bar is hidden).
 # show_progress = true
 
+# Show the shortcut of each of the first nine tabs on it, dimmed, where
+# there is room (goto_tab: cmd+1 on macOS, alt+1 on Linux).
+# show_shortcuts = false
+
 
 # Split panes.
 # [panes]

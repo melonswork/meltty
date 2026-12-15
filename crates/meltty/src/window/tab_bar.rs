@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use meltty_config::Config;
+use meltty_config::{Config, Platform};
 use meltty_mux::TabId;
 use meltty_term::{Progress, Rgb};
 use winit::event::{ElementState, MouseButton};
@@ -40,6 +40,8 @@ pub(super) struct TabBarState {
     colors: Vec<Option<Rgb>>,
     /// The mark of every tab, by index, as last drawn.
     marks: Vec<Option<Mark>>,
+    /// The shortcut labels of the first tabs, by index (empty: none).
+    shortcuts: Vec<String>,
     /// Output in background tabs before this is not activity: panes
     /// redraw when they are resized.
     pub(super) quiet_until: Option<Instant>,
@@ -83,6 +85,7 @@ impl Default for TabBarState {
             progress: Vec::new(),
             colors: Vec::new(),
             marks: Vec::new(),
+            shortcuts: Vec::new(),
             quiet_until: None,
             drag: None,
             epoch: Instant::now(),
@@ -169,8 +172,23 @@ impl TabBarState {
                 progress: self.progress.get(index).copied().flatten(),
                 color: self.colors.get(index).copied().flatten(),
                 mark: self.marks.get(index).copied().flatten(),
+                shortcut: self
+                    .shortcuts
+                    .get(index)
+                    .filter(|s| !s.is_empty())
+                    .map(String::as_str),
             })
             .collect()
+    }
+
+    /// Take the shortcut labels of the tabs from `config`'s keybindings,
+    /// or none without `tabs.show_shortcuts`.
+    pub(super) fn set_shortcuts(&mut self, config: &Config) {
+        self.shortcuts = if config.tabs.show_shortcuts {
+            title::tab_shortcuts(&config.keybindings, Platform::current())
+        } else {
+            Vec::new()
+        };
     }
 
     /// Set the progress of every tab, by index.

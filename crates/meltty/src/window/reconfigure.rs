@@ -70,6 +70,7 @@ impl TermWindow {
             }
         }
         platform::configure_window(&self.window, config);
+        self.tab_bar.set_shortcuts(config);
         if changes.layout {
             self.relayout();
         }

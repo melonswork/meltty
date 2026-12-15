@@ -426,6 +426,7 @@ impl TermWindow {
             flashes: HashMap::new(),
             last_bell: None,
         };
+        this.tab_bar.set_shortcuts(config);
         this.spawn_pane(pane, launch, shared)?;
         this.window.request_redraw();
         Ok(this)

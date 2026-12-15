@@ -74,6 +74,7 @@ not done (with the reason).
 | Tab progress bars (OSC 9;4) | [x] |
 | Tab colors (OSC 6 tab color escape) | [x] |
 | Name a tab (Terminator's edit tab title) | [x] |
+| Tab shortcuts shown on the tabs (⌘1 …) | [x] `tabs.show_shortcuts` |
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [x] |
 | New tab/pane in the same directory | [x] |
 | Clipboard escape (OSC 52) with a read/write policy | [x] |

@@ -134,6 +134,7 @@ them). An invalid regular expression is reported and the whole
 | `visibility` | `"auto"`, `"always"`, `"never"` | `"auto"` | When the tab bar is shown. `auto`: only when the window has two or more tabs. Tabs work from the keyboard either way. |
 | `position` | `"top"`, `"bottom"` | `"top"` | Where the tab bar is. |
 | `show_progress` | bool | `true` | Draw the progress that programs report with OSC 9;4 (normal, error, paused, indeterminate) as a bar on their tab, or along the top of their pane while the tab bar is hidden, and, on macOS, over the Dock icon. |
+| `show_shortcuts` | bool | `false` | Show the key combo that goes to each of the first nine tabs (`goto_tab`), dimmed at the right of the tab, where the tab has room for it beside a few cells of its title: `⌘1` on macOS, `Alt+1` on Linux, or whatever `[keybindings]` binds instead. |
 
 The tab bar spans the window's width, one line of text high (it follows
 the font size), above the panes (below a transparent title bar, clear of
