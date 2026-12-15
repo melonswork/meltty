@@ -9,6 +9,7 @@ pub mod app;
 pub mod cli;
 pub mod clipboard;
 pub mod config;
+pub mod hotkey;
 pub mod input;
 pub mod io;
 pub mod layout;

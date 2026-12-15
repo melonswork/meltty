@@ -117,3 +117,18 @@ pub const HAS_SECURE_INPUT: bool = false;
 /// No secure keyboard entry on Linux (X11 and Wayland compositors decide
 /// who sees keystrokes).
 pub fn set_secure_input(_on: bool) {}
+
+/// Global hotkeys can be registered: on X11, not on Wayland (the
+/// compositor owns the keyboard).
+pub fn global_hotkeys(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
+    use winit::platform::wayland::ActiveEventLoopExtWayland;
+    !event_loop.is_wayland()
+}
+
+/// There is no app-wide hide: the caller hides the windows.
+pub fn hide_application() -> bool {
+    false
+}
+
+/// Nothing app-wide to unhide.
+pub fn show_application() {}

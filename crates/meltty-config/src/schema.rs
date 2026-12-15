@@ -50,6 +50,10 @@ pub struct Config {
     pub mouse: MouseConfig,
     /// macOS-only options.
     pub macos: MacosConfig,
+    /// A global key combo that shows and hides meltty from any app
+    /// (`"ctrl+grave"`); empty is none.
+    #[serde(deserialize_with = "hotkey")]
+    pub hotkey: String,
     /// Regular expressions run on every line of output (`[[triggers]]`).
     #[serde(deserialize_with = "triggers")]
     pub triggers: Vec<Trigger>,
@@ -74,6 +78,7 @@ impl Config {
             terminal: TerminalConfig::default(),
             mouse: MouseConfig::default_for(platform),
             macos: MacosConfig::default(),
+            hotkey: String::new(),
             triggers: Vec::new(),
             keybindings: Keybindings::defaults(platform),
         }
@@ -347,6 +352,25 @@ impl<'de> Deserialize<'de> for Padding {
 
         deserializer.deserialize_any(PaddingVisitor)
     }
+}
+
+// ----------------------------------------------------------------- hotkey
+
+/// An empty string, or a key combo with a modifier (or a function key
+/// alone): a global hotkey must not take a key away from every app.
+fn hotkey<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    use meltty_input::{Key, KeyCombo, NamedKey};
+    let s = String::deserialize(d)?;
+    if s.trim().is_empty() {
+        return Ok(String::new());
+    }
+    let combo: KeyCombo = s.parse().map_err(de::Error::custom)?;
+    if combo.mods.is_empty() && !matches!(combo.key, Key::Named(NamedKey::F(_))) {
+        return Err(de::Error::custom(format_args!(
+            "`{s}` has no modifier; a global hotkey needs one (or a function key)"
+        )));
+    }
+    Ok(s)
 }
 
 // --------------------------------------------------------------- triggers

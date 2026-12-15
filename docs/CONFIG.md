@@ -56,6 +56,7 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 | --- | --- | --- | --- |
 | `theme` | string | `"meltty-dark"` | Built-in colour theme (see [Themes](#themes)). Entries in `[colors]` override single colours of it. |
 | `keybindings_inherit_defaults` | bool | `true` | `true`: `[keybindings]` adds to and overrides the platform's default keybindings. `false`: only the bindings in the file exist. Also accepted inside `[keybindings]`. |
+| `hotkey` | key combo | `""` | A global hotkey (keybinding syntax, e.g. `"ctrl+grave"`) that shows and hides meltty from any app: it brings meltty to the front (opening a window if none is open), or hides it when it already has the focus. It needs a modifier, or a function key alone. Empty: none. macOS: any app; Linux: X11 only (Wayland has no global hotkeys for apps; meltty logs that). |
 | `triggers` | array of tables | `[]` | Regular expressions run on the output, with an action; see [Triggers](#triggers). |
 
 ### Triggers

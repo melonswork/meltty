@@ -31,6 +31,7 @@ use crate::actions::Request;
 use crate::cli::Cli;
 use crate::clipboard::Clipboard;
 use crate::config::{self, Changes, Settings};
+use crate::hotkey::Hotkey;
 use crate::io::Notify;
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
@@ -62,6 +63,8 @@ pub enum UserEvent {
     Request(Request),
     /// A desktop notification was clicked or closed.
     Notification(Feedback),
+    /// The global hotkey was pressed.
+    Hotkey,
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -152,6 +155,12 @@ pub struct App {
     error: Option<anyhow::Error>,
     /// Watches the config file while the app runs.
     _watcher: Option<ConfigWatcher>,
+    /// A meltty window has the keyboard focus.
+    focused: bool,
+    /// The global hotkey (`hotkey`), once one is configured.
+    hotkey: Option<Hotkey>,
+    /// Global hotkeys work here (not on Wayland); known once running.
+    hotkeys_supported: bool,
 }
 
 /// Run the GUI until the last window closes. `started` is when the
@@ -214,6 +223,9 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         first_frame: false,
         error: None,
         _watcher: watcher,
+        focused: false,
+        hotkey: None,
+        hotkeys_supported: false,
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -262,6 +274,46 @@ impl App {
         match self.windows.get_mut(&window) {
             Some(target) => target.ask_before_request(request, &busy, &self.shared),
             None => false,
+        }
+    }
+
+    /// Register the configured hotkey (the first time one is configured,
+    /// set up the hotkey machinery).
+    fn sync_hotkey(&mut self) {
+        let combo = &self.shared.settings.config.hotkey;
+        if !combo.is_empty() && !self.hotkeys_supported {
+            log::warn!("hotkey {combo}: Wayland has no global hotkeys for apps; not registered");
+            return;
+        }
+        if self.hotkey.is_none() && !combo.is_empty() {
+            let proxy = Mutex::new(self.shared.proxy.clone());
+            self.hotkey = Hotkey::new(move || {
+                let _ = proxy.lock().send_event(UserEvent::Hotkey);
+            });
+        }
+        if let Some(hotkey) = &mut self.hotkey {
+            hotkey.set(combo);
+        }
+    }
+
+    /// The hotkey: hide meltty if it has the focus, else bring it to the
+    /// front.
+    fn hotkey_pressed(&mut self) {
+        if self.focused {
+            if !platform::hide_application() {
+                for window in self.windows.values() {
+                    window.set_visible(false);
+                }
+            }
+            return;
+        }
+        platform::show_application();
+        for window in self.windows.values() {
+            window.set_visible(true);
+        }
+        let active = self.active_window.and_then(|id| self.windows.get(&id));
+        if let Some(window) = active.or_else(|| self.windows.values().next()) {
+            window.focus();
         }
     }
 
@@ -346,6 +398,9 @@ impl App {
         let old = std::mem::replace(&mut self.shared.settings.config, loaded.config);
         if old.triggers != self.shared.settings.config.triggers {
             triggers::install(&self.shared.settings.config);
+        }
+        if old.hotkey != self.shared.settings.config.hotkey {
+            self.sync_hotkey();
         }
         let changes = Changes::between(&old, &self.shared.settings.config);
         log::info!("configuration reloaded: {changes:?}");
@@ -447,6 +502,8 @@ impl ApplicationHandler<UserEvent> for App {
             platform::intercept_quit(Box::new(move || {
                 let _ = proxy.lock().send_event(UserEvent::Request(Request::Quit));
             }));
+            self.hotkeys_supported = platform::global_hotkeys(event_loop);
+            self.sync_hotkey();
         }
         if let StartCause::ResumeTimeReached { .. } = cause {
             let now = Instant::now();
@@ -496,6 +553,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Config(update) => self.reload_config(*update),
             UserEvent::Notification(feedback) => self.notification_feedback(feedback),
+            UserEvent::Hotkey => self.hotkey_pressed(),
             UserEvent::Request(request) => {
                 let window = self
                     .active_window
@@ -519,6 +577,7 @@ impl ApplicationHandler<UserEvent> for App {
             if focused {
                 self.active_window = Some(id);
             }
+            self.focused = focused;
             self.shared.secure_input.set_focused(focused);
         }
         let Some(window) = self.windows.get_mut(&id) else {

@@ -60,7 +60,7 @@ not done (with the reason).
 | Fullscreen | [x] |
 | Drag and drop files → quoted path | [ ] |
 | Secure keyboard entry (macOS) | [x] |
-| Hotkey window (global show/hide) | [ ] |
+| Hotkey window (global show/hide) | [x] |
 | Triggers (regex on output → highlight / notify) | [x] |
 | Minimum contrast | [x] |
 | Confirm before closing a pane with a running process | [x] |

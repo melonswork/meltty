@@ -960,6 +960,18 @@ mod tests {
     }
 
     #[test]
+    fn hotkeys_need_a_modifier() {
+        assert_eq!(ok("hotkey = \"ctrl+grave\"\n").config.hotkey, "ctrl+grave");
+        assert_eq!(ok("hotkey = \"f12\"\n").config.hotkey, "f12");
+        assert_eq!(ok("hotkey = \"\"\n").config.hotkey, "");
+        for bad in ["a", "ctrl+nope", "ctrl+"] {
+            let loaded = ok(&format!("hotkey = \"{bad}\"\n"));
+            assert_eq!(loaded.config.hotkey, "", "{bad}");
+            assert!(loaded.has_errors(), "{bad}");
+        }
+    }
+
+    #[test]
     fn triggers_are_tables_with_defaults() {
         use crate::schema::TriggerAction;
         let loaded = ok(concat!(

@@ -1,4 +1,5 @@
-//! AppKit glue: the application menu's Quit item and the alert sound.
+//! AppKit glue: the application menu's Quit item, the alert sound and
+//! hiding the app (hotkey).
 
 use std::sync::OnceLock;
 
@@ -81,4 +82,30 @@ pub fn intercept_quit(on_quit: Box<dyn Fn() + Send + Sync>) {
 /// Play the system alert sound.
 pub fn beep() {
     NSBeep();
+}
+
+/// Global hotkeys can be registered.
+pub fn global_hotkeys(_event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
+    true
+}
+
+/// Hide the whole app (cmd+h). Returns whether it did (so the caller need
+/// not hide the windows one by one).
+pub fn hide_application() -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    NSApplication::sharedApplication(mtm).hide(None);
+    true
+}
+
+/// Unhide the app and make it the active one.
+pub fn show_application() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    app.unhide(None);
+    #[allow(deprecated)] // `activate` alone does not steal the focus.
+    app.activateIgnoringOtherApps(true);
 }

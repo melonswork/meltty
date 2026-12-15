@@ -507,6 +507,16 @@ impl TermWindow {
         }
     }
 
+    /// Show or hide the window (the hotkey, where the app cannot hide).
+    pub fn set_visible(&self, visible: bool) {
+        self.window.set_visible(visible);
+    }
+
+    /// Bring the window to the front with the keyboard focus.
+    pub fn focus(&self) {
+        self.window.focus_window();
+    }
+
     /// Mark the title while secure keyboard entry is on.
     pub fn set_secure_mark(&mut self, on: bool) {
         self.secure_mark = on;

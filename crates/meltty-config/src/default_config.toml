@@ -24,6 +24,11 @@
 # them entirely (false). Keep it above the first [section].
 # keybindings_inherit_defaults = true
 
+# A global hotkey that shows and hides meltty from any app (opening a
+# window if none is open). Empty: none. Linux: X11 only.
+# hotkey = ""
+# e.g. hotkey = "ctrl+grave"
+
 # Triggers: regular expressions run on each line of output once it is
 # complete, with an action: "highlight" (tints the matched text, in `color`
 # or the palette's yellow), "notify" (a desktop notification with the line)
