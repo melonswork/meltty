@@ -78,25 +78,31 @@ impl Hotkey {
     }
 }
 
-/// How long after losing the focus meltty still counts as focused for a
-/// hotkey press. On X11 the hotkey's own key grab takes the focus from
-/// the window while the keys are down (winit reports that as a focus
-/// loss), and the press reaches the app up to 50 ms later (the
-/// `global-hotkey` thread polls). Nobody switches to another app and
-/// presses the hotkey within this time.
-const GRAB_GRACE: Duration = Duration::from_millis(300);
-
 /// meltty's keyboard focus as the hotkey sees it: a press hides meltty
 /// while it is in front and brings it to the front otherwise.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Focus {
     /// A meltty window has the keyboard focus.
     focused: bool,
     /// When meltty last lost the keyboard focus.
     lost: Option<Instant>,
+    /// How long after losing the focus meltty still counts as in front.
+    grace: Duration,
 }
 
 impl Focus {
+    /// No meltty window focused yet. A press within `grace` of losing the
+    /// focus still hides meltty: on X11 the hotkey's own key grab takes
+    /// the focus just before the press arrives (see
+    /// `platform::HOTKEY_FOCUS_GRACE`).
+    pub fn new(grace: Duration) -> Focus {
+        Focus {
+            focused: false,
+            lost: None,
+            grace,
+        }
+    }
+
     /// A meltty window got (`true`) or lost the keyboard focus at `now`.
     pub fn set(&mut self, focused: bool, now: Instant) {
         if self.focused && !focused {
@@ -112,7 +118,7 @@ impl Focus {
         self.focused
             || self
                 .lost
-                .is_some_and(|lost| now.saturating_duration_since(lost) < GRAB_GRACE)
+                .is_some_and(|lost| now.saturating_duration_since(lost) < self.grace)
     }
 }
 
@@ -228,6 +234,9 @@ mod tests {
         );
     }
 
+    /// The grace Linux gives for the X11 key grab.
+    const X11_GRACE: Duration = Duration::from_millis(300);
+
     /// `ms` milliseconds after `start`.
     fn at(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)
@@ -236,7 +245,7 @@ mod tests {
     #[test]
     fn a_press_hides_meltty_while_it_has_the_focus() {
         let t = Instant::now();
-        let mut focus = Focus::default();
+        let mut focus = Focus::new(X11_GRACE);
         assert!(!focus.hides(t));
         focus.set(true, at(t, 10));
         assert!(focus.hides(at(t, 1000)));
@@ -245,13 +254,25 @@ mod tests {
     #[test]
     fn the_focus_taken_by_the_hotkeys_own_grab_still_counts() {
         let t = Instant::now();
-        let mut focus = Focus::default();
+        let mut focus = Focus::new(X11_GRACE);
         focus.set(true, t);
         // X11: the grab's focus loss comes 10-50 ms before the press.
         focus.set(false, at(t, 1000));
         assert!(focus.hides(at(t, 1020)));
         // Gone to another app a while ago: bring meltty back.
         assert!(!focus.hides(at(t, 3000)));
+    }
+
+    #[test]
+    fn without_a_grace_only_the_focus_counts() {
+        // macOS: hot keys leave the focus alone, so a focus loss just
+        // before the press means meltty went to the background.
+        let t = Instant::now();
+        let mut focus = Focus::new(Duration::ZERO);
+        focus.set(true, t);
+        focus.set(false, at(t, 1000));
+        assert!(!focus.hides(at(t, 1000)));
+        assert!(!focus.hides(at(t, 1020)));
     }
 
     #[test]

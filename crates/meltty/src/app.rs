@@ -241,7 +241,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         error: None,
         _watcher: watcher,
         dock: platform::Dock::new(),
-        focus: hotkey::Focus::default(),
+        focus: hotkey::Focus::new(platform::HOTKEY_FOCUS_GRACE),
         hotkey: None,
         hotkeys_supported: false,
         gpu_failures: 0,
