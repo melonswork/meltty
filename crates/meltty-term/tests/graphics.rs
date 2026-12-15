@@ -1474,6 +1474,42 @@ fn placeholder_placement_ids_come_from_the_underline_colour() {
     assert_eq!(draws(&mut t).len(), 2);
 }
 
+/// Placeholders of many images, each cell another one: every run finds
+/// its own image (the lookups are indexed, not a scan per run).
+#[test]
+fn placeholders_of_many_images() {
+    let mut t = new_term(20, 5);
+    for id in 1..=100u8 {
+        send(
+            &mut t,
+            &format!("a=T,U=1,i={id},f=24,s=1,v=1,c=1,r=1,q=2"),
+            &[id, 0, 0],
+        );
+    }
+    // Ids 100, 1, 99, 2, …: never the same twice in a row.
+    let id_at = |cell: u8| {
+        if cell.is_multiple_of(2) {
+            100 - cell / 2
+        } else {
+            1 + cell / 2
+        }
+    };
+    let mut text = String::new();
+    for cell in 0..100u8 {
+        let id = id_at(cell);
+        text.push_str(&format!("\x1b[38;5;{id}m{}", ph(&[D0, D0])));
+    }
+    t.advance(text.as_bytes());
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 100);
+    for draw in &d {
+        let x = draw.dst.x as u16 / CELL_W;
+        let y = draw.dst.y as u16 / CELL_H;
+        let cell = (y * 20 + x) as u8;
+        assert_eq!(pixels(&mut t, draw)[0], id_at(cell), "cell {cell}");
+    }
+}
+
 #[test]
 fn placeholders_need_a_virtual_placement() {
     let mut t = new_term(20, 5);

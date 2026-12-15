@@ -33,6 +33,7 @@ mod shm;
 pub(crate) mod sixel;
 mod store;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -166,7 +167,11 @@ pub(crate) struct Graphics {
     runs: Vec<Run>,
     /// Top-left placeholder cell (viewport row, column) of each virtual
     /// placement shown, by (image key, placement serial) (reused).
-    shown_virtual: Vec<(u64, u64, i64, i64)>,
+    shown_virtual: HashMap<(u64, u64), (i64, i64)>,
+    /// The virtual placements placeholders can show, as (image index,
+    /// placement index) by (image id, placement id), with placement id 0
+    /// for an image's first one (reused).
+    virtuals: HashMap<(u32, u32), (usize, usize)>,
     /// The sixel image being received.
     sixel: Option<Box<sixel::Decoder>>,
     /// Sixel modes and the shared colour registers.
@@ -186,7 +191,8 @@ impl Graphics {
             payload: Vec::new(),
             last_view: None,
             runs: Vec::new(),
-            shown_virtual: Vec::new(),
+            shown_virtual: HashMap::new(),
+            virtuals: HashMap::new(),
             sixel: None,
             sixel_settings: sixel::Settings::default(),
             upload: None,
@@ -435,6 +441,7 @@ impl Graphics {
             screens,
             runs,
             shown_virtual,
+            virtuals,
             ..
         } = self;
         let set = &screens[view.screen as usize];
@@ -446,6 +453,7 @@ impl Graphics {
 
         runs.clear();
         shown_virtual.clear();
+        virtuals.clear();
         let has_virtual = set
             .images
             .iter()
@@ -457,29 +465,20 @@ impl Graphics {
                 }
             }
         }
+        if !runs.is_empty() {
+            index_virtuals(set, virtuals);
+        }
         for (n, run) in runs.iter().enumerate() {
-            let Some(i) = set.by_id(run.image_id) else {
+            let Some(&(i, j)) = virtuals.get(&(run.image_id, run.placement_id)) else {
                 continue;
             };
             let img = &set.images[i];
-            let Some(vp) = img
-                .placements
-                .iter()
-                .find(|p| p.is_virtual && (run.placement_id == 0 || p.id == run.placement_id))
-            else {
-                continue;
-            };
+            let vp = &img.placements[j];
             let (row, col) = (run.row as i64, run.col as i64);
-            match shown_virtual
-                .iter_mut()
-                .find(|v| (v.0, v.1) == (img.key, vp.serial))
-            {
-                Some(v) => {
-                    v.2 = v.2.min(row);
-                    v.3 = v.3.min(col);
-                }
-                None => shown_virtual.push((img.key, vp.serial, row, col)),
-            }
+            shown_virtual
+                .entry((img.key, vp.serial))
+                .and_modify(|v| *v = (v.0.min(row), v.1.min(col)))
+                .or_insert((row, col));
             if let Some(draw) = cell_image(img, vp, run, cell) {
                 order.push((PLACEHOLDER_Z, img.key, n as u64, draw));
             }
@@ -540,8 +539,7 @@ impl Graphics {
         let img = self
             .screens
             .iter_mut()
-            .flat_map(|s| s.images.iter_mut())
-            .find(|img| img.key == key)?;
+            .find_map(|s| s.by_key(key).map(|i| &mut s.images[i]))?;
         let rgba = img.rgba(palette);
         Some(ImagePixels {
             width: img.width,
@@ -563,9 +561,26 @@ impl Graphics {
 
     /// Whether image `key` exists.
     pub fn has_image(&self, key: u64) -> bool {
-        self.screens
-            .iter()
-            .any(|s| s.images.iter().any(|img| img.key == key))
+        self.screens.iter().any(|s| s.by_key(key).is_some())
+    }
+}
+
+/// Index the virtual placements of `set` that placeholders can show:
+/// (image id, placement id) → (image index, placement index), the first
+/// image with an id and its first placement with an id winning, and
+/// placement id 0 standing for the image's first virtual placement.
+fn index_virtuals(set: &ImageSet, out: &mut HashMap<(u32, u32), (usize, usize)>) {
+    let mut first_image: HashMap<u32, usize> = HashMap::new();
+    for (i, img) in set.images.iter().enumerate() {
+        if img.id == 0 || *first_image.entry(img.id).or_insert(i) != i {
+            continue;
+        }
+        for (j, p) in img.placements.iter().enumerate() {
+            if p.is_virtual {
+                out.entry((img.id, 0)).or_insert((i, j));
+                out.entry((img.id, p.id)).or_insert((i, j));
+            }
+        }
     }
 }
 
@@ -576,7 +591,7 @@ impl Graphics {
 fn resolve(
     set: &ImageSet,
     p: &placement::Placement,
-    shown_virtual: &[(u64, u64, i64, i64)],
+    shown_virtual: &HashMap<(u64, u64), (i64, i64)>,
     top: i64,
 ) -> Option<(i64, i64)> {
     let mut current = p;
@@ -589,9 +604,7 @@ fn resolve(
         dy += i64::from(parent.dy);
         current = set.placement(parent.image, parent.placement)?;
         if current.is_virtual {
-            let &(.., row, col) = shown_virtual
-                .iter()
-                .find(|v| (v.0, v.1) == (parent.image, parent.placement))?;
+            let &(row, col) = shown_virtual.get(&(parent.image, parent.placement))?;
             return Some((top + row + dy, col + dx));
         }
     }

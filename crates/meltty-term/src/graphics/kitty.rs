@@ -482,7 +482,7 @@ impl Graphics {
             // Retransmitted while this one was loading.
             set.images.remove(i);
         }
-        set.images.push(image);
+        set.add(image);
         self.remove_orphans(load.screen);
         // The answer is about the transmission; errors placing the image
         // are not reported (like kitty).
