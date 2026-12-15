@@ -8,6 +8,7 @@ pub mod actions;
 pub mod app;
 pub mod cli;
 pub mod clipboard;
+pub mod command_palette;
 pub mod config;
 pub mod copy_mode;
 pub mod find;

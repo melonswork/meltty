@@ -273,6 +273,11 @@ integration tests can drive the painter and panes directly):
   the paste history; the window glue only applies what they decide.
   `text_field.rs` is a one-line text field (caret, selection, input
   method text, the platform's editing keys) for boxes meltty draws.
+- `command_palette/`: the command palette's pure state (`mod.rs`: the
+  entries, filtering and ranking, keys, the mouse, what to draw), its
+  fuzzy matcher (`fuzzy.rs`: subsequence scoring by dynamic programming
+  in reused buffers, word starts and runs preferred) and its geometry
+  (`layout.rs`).
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
