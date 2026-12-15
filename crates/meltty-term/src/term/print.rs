@@ -209,7 +209,10 @@ impl Terminal {
                 spacer.flags = CellFlags::LEADING_WIDE_SPACER;
             }
             let row = grid_mut!(self).row_mut(y);
+            // A wide character may end here or, at a right margin short
+            // of the last column, start here.
             row.split_wide_at(x);
+            row.split_wide_at(x + 1);
             *row.cell_mut(x) = spacer;
             self.wrap_line();
             if multicell {
