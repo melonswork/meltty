@@ -24,6 +24,7 @@ pub mod platform;
 pub mod prompts;
 pub mod script;
 pub mod secure_input;
+pub mod settings;
 pub mod shell_integration;
 pub mod snapshot_mode;
 pub mod tabs;
