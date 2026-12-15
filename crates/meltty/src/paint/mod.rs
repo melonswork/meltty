@@ -6,8 +6,9 @@
 //!    enough to copy the rows that changed (see [`snapshot`]).
 //! 2. [`Painter::build`] turns snapshots into the scene without any lock:
 //!    one layer per pane (background, cached row instances, images), one
-//!    layer on top of it for the cursor and IME preedit, and the window's
-//!    UI layer (dividers, dimming, the tab bar, progress bars).
+//!    layer on top of it for the cursor and IME preedit, layers for copy
+//!    mode's cursor and an [`overlay`] such as the search bar, and the
+//!    window's UI layer (dividers, dimming, the tab bar, progress bars).
 //!
 //! When the glyph atlas fills up and is reset while building, every
 //! cached instance is stale; the frame is simply built again.
@@ -17,7 +18,9 @@ mod contrast;
 pub mod cursor;
 pub mod decor;
 pub mod fonts;
+pub mod highlight;
 pub mod images;
+pub mod overlay;
 pub mod snapshot;
 pub mod tab_bar;
 pub mod text_size;
@@ -34,6 +37,8 @@ use crate::io::SYNC_TIMEOUT;
 use cells::{CellPainter, GlyphInst, Scratch, emit_row, rgb};
 use cursor::{CursorLook, Preedit, paint_cursor, paint_preedit};
 use fonts::Fonts;
+use highlight::Highlights;
+use overlay::{CopyCursor, Overlay, paint_copy_cursor, paint_overlay};
 use snapshot::PaneSnapshot;
 use tab_bar::ChromePaint;
 
@@ -49,12 +54,19 @@ pub struct PaneRender {
     pub instance: u64,
     /// Decorations drawn over the cells (inline questions).
     pub decor: decor::PaneDecor,
+    /// The selection, search matches and hovered link drawn over the text.
+    pub highlights: Highlights,
+    /// A box drawn over the pane, such as the search bar.
+    pub overlay: Option<Overlay>,
+    /// Copy mode's cursor.
+    pub copy_cursor: Option<CopyCursor>,
 }
 
 /// Copy what changed in `term` into `render`'s snapshot. While an
 /// application holds a synchronized update (mode 2026, at most
 /// [`SYNC_TIMEOUT`]) the previous snapshot stays, so half-drawn updates
-/// are never shown. Returns whether anything changed.
+/// are never shown. Highlights (selection, search matches) are brought up
+/// to date under the same lock. Returns whether anything changed.
 pub fn update_snapshot(term: &FairMutex<Terminal>, render: &mut PaneRender) -> bool {
     let mut term = term.lock();
     if let Some(since) = term.synchronized_update_since()
@@ -63,7 +75,10 @@ pub fn update_snapshot(term: &FairMutex<Terminal>, render: &mut PaneRender) -> b
     {
         return false;
     }
-    let rows = render.snapshot.update(&term, render.instance);
+    render.highlights.refresh(&term);
+    let rows = render
+        .snapshot
+        .update_with(&term, render.instance, &render.highlights);
     let images = render.images.update(&mut term, Instant::now());
     rows || images
 }
@@ -254,8 +269,34 @@ impl Painter {
                 )?;
             }
             decor::paint_flash(&mut layer, snapshot, pane.tile, pane.render.decor.flash);
+            if let Some(cursor) = &pane.render.copy_cursor {
+                let mut layer = self.scene.layer(clip);
+                paint_copy_cursor(
+                    &mut layer,
+                    &mut painter,
+                    cursor,
+                    snapshot,
+                    (x, y),
+                    pane.tile,
+                    &pane.render.highlights.colors,
+                    &mut self.glyphs,
+                )?;
+            }
+            if let Some(overlay) = &pane.render.overlay {
+                let mut layer = self.scene.layer(clip);
+                paint_overlay(
+                    &mut layer,
+                    &mut painter,
+                    overlay,
+                    pane.tile,
+                    &snapshot.colors,
+                    &pane.render.highlights.colors,
+                    &mut self.glyphs,
+                )?;
+            }
             if let Some(text) = &pane.render.decor.banner {
-                // Its own layer: the bar covers the cursor.
+                // Its own layer, over everything else: the bar covers the
+                // cursor, copy mode's cursor and the search bar.
                 let mut layer = self.scene.layer(clip);
                 decor::paint_banner(
                     &mut layer,
@@ -278,7 +319,6 @@ impl Painter {
             if let Some(color) = params.broadcast {
                 ui::paint_outline(&mut ui, pane.tile, color, outline);
             }
-            ui::paint_search(&mut ui, pane.tile);
         }
         if let Some(chrome) = params.chrome {
             tab_bar::paint_chrome(&mut ui, &mut painter, chrome, &mut self.chrome)?;

@@ -1,5 +1,6 @@
 //! The mouse in a window: wheel scrolling, mouse reports to programs,
-//! focusing panes by clicking (or hovering), and dragging dividers.
+//! focusing panes by clicking (or hovering), dragging dividers, selecting
+//! text (carried out in `select.rs`) and opening links (`links.rs`).
 //!
 //! The decisions are pure functions in [`crate::input::mouse`]; this file
 //! tracks the pointer and carries them out.
@@ -15,6 +16,8 @@ use winit::event::{ElementState, MouseScrollDelta, TouchPhase};
 use winit::window::CursorIcon;
 
 use super::TermWindow;
+use super::links::Hover;
+use super::select::{Autoscroll, Selecting};
 use super::tab_bar::BarInput;
 use crate::actions::Request;
 use crate::app::Shared;
@@ -24,6 +27,7 @@ use crate::input::mouse::{
     self, Buttons, CellPos, DIVIDER_GRAB, Hit, Wheel, WheelTarget, cell_in, hit_test, reports,
     wheel_target,
 };
+use crate::input::selection::ClickCounter;
 use crate::pane::PaneId;
 use crate::script::MouseStep;
 
@@ -51,6 +55,17 @@ pub(super) struct Pointer {
     icon: CursorIcon,
     /// The pointer is hidden while typing.
     hidden: bool,
+    /// Counts double and triple clicks.
+    pub(super) clicks: ClickCounter,
+    /// A selection being made with the left button.
+    pub(super) selecting: Option<Selecting>,
+    /// Scrolling while a selection drag is outside its pane.
+    pub(super) autoscroll: Option<Autoscroll>,
+    /// The link under the pointer while the link modifier is held.
+    pub(super) hover: Option<Hover>,
+    /// A left press on a link: its pane and cell. Releasing it on the
+    /// same cell opens the link.
+    link_press: Option<(PaneId, u32, u32)>,
 }
 
 impl Pointer {
@@ -61,12 +76,12 @@ impl Pointer {
 }
 
 impl TermWindow {
-    fn cell_size(&self) -> Size {
+    pub(super) fn cell_size(&self) -> Size {
         let m = self.fonts.metrics();
         Size::new(m.cell_width, m.cell_height)
     }
 
-    fn mouse_mods(&self) -> Modifiers {
+    pub(super) fn mouse_mods(&self) -> Modifiers {
         keyboard::convert_modifiers(self.modifiers.state())
     }
 
@@ -89,7 +104,7 @@ impl TermWindow {
         let layout = self.mux.active_tab().layout(&params);
         let cell = self.cell_size();
         let hit = hit_test(&layout, point, cell);
-        self.set_pointer_icon(self.icon_for(hit));
+        self.set_icon_and_hover(hit, shared);
         if let Hit::Pane(pane, _) = hit
             && config.panes.focus_follows_mouse
             && self.pointer.held.is_empty()
@@ -104,12 +119,16 @@ impl TermWindow {
         if let Some(pos) = cell_in(&layout, target, point, cell) {
             self.report_motion(target, pos);
         }
+        if self.pointer.selecting.is_some() {
+            self.selection_drag(&layout, point);
+        }
     }
 
     /// The pointer left the window.
     pub(super) fn cursor_left(&mut self) {
         self.pointer.pos = None;
         self.pointer.last_motion = None;
+        self.clear_hover();
     }
 
     /// Report motion over `pane` at `pos` if its program asked for motion
@@ -154,6 +173,20 @@ impl TermWindow {
         let params = self.layout_params(config);
         let cell = self.cell_size();
         if !pressed {
+            if button == MouseButton::Left
+                && let Some((pane, col, row)) = self.pointer.link_press.take()
+            {
+                let layout = self.mux.active_tab().layout(&params);
+                if let Hit::Pane(over, pos) = hit_test(&layout, point, cell)
+                    && (over, pos.col, pos.row) == (pane, col, row)
+                    && self.link_hovered(pane, pos)
+                {
+                    self.open_hovered_link();
+                }
+            }
+            if button == MouseButton::Left && self.pointer.selecting.is_some() {
+                self.selection_release(shared);
+            }
             if button == MouseButton::Left && self.pointer.drag.take().is_some() {
                 let layout = self.mux.active_tab().layout(&params);
                 self.set_pointer_icon(self.icon_for(hit_test(&layout, point, cell)));
@@ -196,7 +229,15 @@ impl TermWindow {
             return;
         };
         let mods = self.mouse_mods();
-        let report = reports(&modes, mods.contains(Modifiers::SHIFT));
+        let mut report = reports(&modes, mods.contains(Modifiers::SHIFT));
+        if button == MouseButton::Left {
+            // A click on a link is meltty's, not the program's.
+            let hit = Hit::Pane(pane, pos);
+            if self.update_hover(hit, shared) && self.link_hovered(pane, pos) {
+                self.pointer.link_press = Some((pane, pos.col, pos.row));
+                report = false;
+            }
+        }
         if self.pointer.capture.is_none() {
             self.pointer.capture = Some((pane, report));
             self.pointer.last_motion = None;
@@ -207,9 +248,9 @@ impl TermWindow {
         } else if button == MouseButton::Middle {
             // The clicked pane has the focus now.
             self.paste(shared, Selection::Primary);
+        } else if button == MouseButton::Left {
+            self.selection_press(pane, pos);
         }
-        // TODO(term): a left press starts a selection (double and triple
-        // click select words and lines) once the terminal has one.
     }
 
     /// The wheel turned or the trackpad scrolled.
@@ -311,6 +352,26 @@ impl TermWindow {
         mouse::pointer_icon(hit, reporting, requested)
     }
 
+    /// Set the pointer shape for `hit`: a hand over a link (looked for
+    /// with the link modifier held and no button down), else
+    /// [`icon_for`](Self::icon_for).
+    fn set_icon_and_hover(&mut self, hit: Hit, shared: &Shared) {
+        let link = if self.pointer.held.is_empty() {
+            self.update_hover(hit, shared)
+        } else {
+            self.pointer.hover.as_ref().is_some_and(|_| match hit {
+                Hit::Pane(pane, pos) => self.link_hovered(pane, pos),
+                _ => false,
+            })
+        };
+        let icon = if link {
+            CursorIcon::Pointer
+        } else {
+            self.icon_for(hit)
+        };
+        self.set_pointer_icon(icon);
+    }
+
     fn set_pointer_icon(&mut self, icon: CursorIcon) {
         if icon != self.pointer.icon {
             self.pointer.icon = icon;
@@ -329,7 +390,7 @@ impl TermWindow {
             .active_tab()
             .layout(&self.layout_params(&shared.settings.config));
         let hit = hit_test(&layout, point, self.cell_size());
-        self.set_pointer_icon(self.icon_for(hit));
+        self.set_icon_and_hover(hit, shared);
     }
 
     /// Hide the pointer while typing (`mouse.hide_while_typing`); it comes

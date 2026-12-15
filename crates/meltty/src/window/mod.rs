@@ -23,12 +23,14 @@ use meltty_term::{Attention, Scroll, TermEvent, TermModes, TermSize};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{Ime, Modifiers, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
+use winit::keyboard::PhysicalKey;
 use winit::window::{Fullscreen, UserAttentionType, Window, WindowId};
 
 use crate::actions::{self, Request};
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::config;
+use crate::input::drop::shell_quoted;
 use crate::input::keyboard::{self, RawKey, SwallowedKeys};
 use crate::layout::{self, Mux};
 use crate::paint::cursor::Preedit;
@@ -47,16 +49,23 @@ use crate::tabs::progress::animates;
 mod appearance;
 mod bell;
 mod confirm;
+mod copy;
 mod events;
+mod find;
+mod history;
+mod links;
 mod notifications;
 mod osc52;
+mod overlays;
 mod panes;
 mod pointer;
 mod progress;
 mod reconfigure;
+mod select;
 mod shell;
 mod tab_bar;
 
+use overlays::{OverlayKey, Overlays};
 use pointer::Pointer;
 use tab_bar::TabBarState;
 
@@ -156,6 +165,8 @@ pub struct TermWindow {
     pointer: Pointer,
     /// The tab bar.
     tab_bar: TabBarState,
+    /// The search bar, copy mode and other modes that take the keyboard.
+    overlays: Overlays,
     /// The window focus and focused pane last brought up to date by
     /// [`TermWindow::sync_focus`].
     synced_focus: (bool, PaneId),
@@ -294,6 +305,7 @@ impl TermWindow {
             title_check: TitleCheck::default(),
             pointer: Pointer::default(),
             tab_bar: TabBarState::default(),
+            overlays: Overlays::default(),
             sync_deadline: None,
             layout_dirty: false,
             titlebar,
@@ -628,6 +640,8 @@ impl TermWindow {
                 return self.mouse_button(state, button, shared);
             }
             WindowEvent::MouseWheel { delta, phase, .. } => self.mouse_wheel(delta, phase, shared),
+            // One event per file: each pastes its quoted path.
+            WindowEvent::DroppedFile(path) => self.paste_text(&shell_quoted(&path)),
             _ => {}
         }
         None
@@ -657,17 +671,59 @@ impl TermWindow {
         if key.state == KeyState::Release && self.swallowed.take(event.physical_key) {
             return None;
         }
-        if let Some(binding) = config.keybindings.lookup(&key) {
+        self.dispatch_key(&key, Some(event.physical_key), shared)
+    }
+
+    /// A key after conversion: its keybinding's action, else the focused
+    /// pane's program. `physical` is the key whose release to drop when
+    /// a binding takes the press.
+    fn dispatch_key(
+        &mut self,
+        key: &KeyEvent,
+        physical: Option<PhysicalKey>,
+        shared: &mut Shared,
+    ) -> Option<Request> {
+        match self.overlay_key(key, shared) {
+            OverlayKey::Handled(request) => return request,
+            OverlayKey::BindingsOnly => {
+                let action = shared
+                    .settings
+                    .config
+                    .keybindings
+                    .lookup(key)
+                    .map(|b| b.action.clone())?;
+                if let Some(physical) = physical {
+                    self.swallowed.swallow(physical);
+                }
+                return self.perform(&action, shared);
+            }
+            OverlayKey::Pass => {}
+        }
+        let config = &shared.settings.config;
+        if let Some(binding) = config.keybindings.lookup(key) {
             let action = binding.action.clone();
             log::debug!("{:?} → {action}", binding.combo);
-            self.swallowed.swallow(event.physical_key);
+            if let Some(physical) = physical {
+                self.swallowed.swallow(physical);
+            }
             return self.perform(&action, shared);
         }
-        if key.state != KeyState::Release && !keyboard::is_modifier(&key) {
+        if key.state != KeyState::Release && !keyboard::is_modifier(key) {
             self.hide_pointer_while_typing(shared);
         }
-        self.send_key(&key);
+        self.send_key(key);
         None
+    }
+
+    /// A simulated key press from `MELTTY_DEBUG_ACTIONS`.
+    pub fn simulate_key(&mut self, key: &KeyEvent, shared: &mut Shared) -> Option<Request> {
+        self.dispatch_key(key, None, shared)
+    }
+
+    /// Simulated typing from `MELTTY_DEBUG_ACTIONS`, as an input method
+    /// would commit it.
+    pub fn simulate_text(&mut self, text: String) {
+        self.ime(Ime::Commit(text));
     }
 
     fn send_key(&mut self, key: &KeyEvent) {
@@ -684,6 +740,14 @@ impl TermWindow {
     }
 
     fn ime(&mut self, ime: Ime) {
+        let taken = match &ime {
+            Ime::Preedit(text, _) => self.overlay_ime(None, Some(text)),
+            Ime::Commit(text) => self.overlay_ime(Some(text), None),
+            Ime::Enabled | Ime::Disabled => false,
+        };
+        if taken {
+            return;
+        }
         let focused = self.mux.focused_pane();
         match ime {
             Ime::Enabled => {}
@@ -792,9 +856,18 @@ impl TermWindow {
     /// Paste text from `selection` into the focused pane (bracketed when
     /// the program asked for it).
     pub fn paste(&mut self, shared: &mut Shared, selection: Selection) {
-        let Some(text) = shared.clipboard.text(selection) else {
+        if let Some(text) = shared.clipboard.text(selection) {
+            shared.clipboard.record_paste(&text);
+            self.paste_text(&text);
+        }
+    }
+
+    /// Paste `text` into the focused pane (or its overlay), bracketed
+    /// when the program asked for it.
+    pub(crate) fn paste_text(&mut self, text: &str) {
+        if self.overlay_paste(text) {
             return;
-        };
+        }
         let Some(pane) = self.focused_pane() else {
             return;
         };
@@ -803,12 +876,12 @@ impl TermWindow {
             .lock()
             .modes()
             .contains(TermModes::BRACKETED_PASTE);
-        if let Some(danger) = meltty_input::paste_danger(&text, bracketed) {
+        if let Some(danger) = meltty_input::paste_danger(text, bracketed) {
             // TODO(app): stage 2 asks before pasting.
             log::info!("pasting text with {danger:?}");
         }
         let mut input = Vec::with_capacity(text.len() + 12);
-        if encode_paste(&text, bracketed, &mut input) {
+        if encode_paste(text, bracketed, &mut input) {
             self.write_input(&input);
         }
     }
@@ -852,6 +925,7 @@ impl TermWindow {
     pub fn next_deadline(&mut self, now: Instant) -> Option<Instant> {
         let mut next = earliest(self.sync_deadline, self.title_check.due);
         next = earliest(next, self.progress_deadline(now));
+        next = earliest(next, self.autoscroll_deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
             let interval = self.blink.interval?;
             let blink = *self.blink.next.get_or_insert(now + interval);
@@ -880,6 +954,7 @@ impl TermWindow {
             self.update_title();
         }
         self.progress_timer(now);
+        self.autoscroll(now);
         if self.sync_deadline.is_some_and(|d| d <= now) {
             self.sync_deadline = None;
             self.window.request_redraw();
@@ -908,6 +983,7 @@ impl TermWindow {
         if self.animate_bell(Instant::now()) {
             self.window.request_redraw();
         }
+        self.update_overlays();
         let config = &shared.settings.config;
         let Some(renderer) = shared.renderer.as_mut() else {
             return Ok(FrameStatus::Skipped);
@@ -940,6 +1016,10 @@ impl TermWindow {
                 continue;
             };
             (pane.render.snapshot).set_minimum_contrast(config.colors.minimum_contrast);
+            pane.render
+                .highlights
+                .colors
+                .set_search(&config.colors.search);
             pane.update_snapshot();
             let is_focused = pane.id() == focused;
             paints.push(PanePaint {

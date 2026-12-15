@@ -312,7 +312,7 @@ To use the integration elsewhere (over ssh, or with `-e`), source
 | --- | --- | --- | --- |
 | `hide_while_typing` | bool | `true` | Hide the mouse pointer while typing; it comes back when moved. |
 | `copy_on_select` | bool | `true` (macOS), `false` (Linux) | Copy selected text to the clipboard as soon as it is selected. On Linux the primary selection is always set (paste it with a middle click or `paste_selection`). |
-| `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks and detected URLs) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
+| `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks, detected URLs and names of files that exist) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
 | `word_separators` | string | ``",│`\|:\"'()[]{}<>"`` | Characters that end a word for double-click selection, besides whitespace. |
 | `scroll_multiplier` | float, 0.01–100 | `1.0` | Multiplier for mouse wheel and trackpad scrolling. |
 
@@ -322,6 +322,19 @@ and the wheel instead; hold Shift to keep the mouse for meltty. Full-screen
 programs that do not report the mouse (less, man) get the wheel as arrow
 keys (alternate scroll mode). Dragging a divider resizes the panes next to
 it; clicking a pane focuses it.
+
+Dragging selects text; Alt/Option-drag selects a block, Shift-click
+extends the selection, and dragging above or below the pane scrolls it. A
+double click selects a word, or the URL, email address, quoted string or
+file path under the pointer; a triple click selects a line.
+
+With `url_modifier` held, links under the pointer are underlined and the
+pointer becomes a hand; a click opens them, also in programs that take the
+mouse (unless `url_modifier` is `"none"`). Only `http`, `https`, `ftp`,
+`mailto` and `file` links open. File names in the text (`src/main.rs:12`,
+`~/notes.txt`) are found relative to the pane's working directory and
+open with their default application; files that would run something
+(executables, scripts, app bundles) are shown in the file manager instead.
 
 ## `[macos]`
 
@@ -459,6 +472,8 @@ Terminator's shortcuts.
 | `alt+right` | `focus_pane_right` | |
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
+| `ctrl+shift+space` | `copy_mode` | |
+| `ctrl+shift+h` | `paste_history` | |
 
 #### macOS only
 
@@ -513,7 +528,9 @@ send what shells and readline-style line editors understand.
 | `cmd+0` | `reset_font_size` | |
 | `cmd+shift+up` | `jump_to_previous_prompt` | |
 | `cmd+shift+down` | `jump_to_next_prompt` | |
-| `cmd+shift+a` | `select_last_command_output` | Copies it (iTerm2) |
+| `cmd+shift+a` | `select_last_command_output` | Selects and copies it (iTerm2) |
+| `cmd+shift+c` | `copy_mode` | |
+| `cmd+shift+h` | `paste_history` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+,` | `open_config_file` | |
@@ -550,6 +567,7 @@ send what shells and readline-style line editors understand.
 | `copy` | Copy the selection to the clipboard |
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
+| `paste_history` | Choose a recently copied or pasted text to paste |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
@@ -565,7 +583,8 @@ send what shells and readline-style line editors understand.
 | `scroll_to_bottom` | Scroll to the bottom (live output) |
 | `jump_to_previous_prompt` | Scroll to the previous shell prompt (OSC 133 marks) |
 | `jump_to_next_prompt` | Scroll to the next shell prompt (OSC 133 marks) |
-| `select_last_command_output` | Copy the output of the last command to the clipboard (OSC 133 marks) |
+| `select_last_command_output` | Select the output of the last command and copy it to the clipboard (OSC 133 marks) |
+| `copy_mode` | Select text with the keyboard, vi style (y copies, Escape leaves) |
 | `increase_font_size` | Make the font bigger in this window |
 | `decrease_font_size` | Make the font smaller in this window |
 | `reset_font_size` | Restore the configured font size in this window |
@@ -576,6 +595,62 @@ send what shells and readline-style line editors understand.
 | `open_config_file` | Open the config file in the default editor (created if missing) |
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |
 | `send_text` | `{ send_text = "…" }`: write text to the focused pane as if typed |
+
+### The search bar
+
+`find` opens a search bar at the top right of the focused pane, with the
+selected text (one short line) or the last query. The search is literal
+and smart about case: it matches case only if the query has an upper case
+letter. In the bar:
+
+| Key | Does |
+| --- | --- |
+| typing, pasting, an input method | edit the query; matches in view are highlighted as you type |
+| `enter`, `up` | next match up into the scrollback (`find_next`) |
+| `shift+enter`, `down` | previous match, back down (`find_previous`) |
+| `alt+r` | toggle regular expressions |
+| `alt+c` | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
+| `backspace`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character, a word, everything |
+| `escape` | close the bar and select the current match |
+
+Searches wrap around at both ends. The counter shows which match is
+current, counting from the newest, and how many there are ("3/17").
+Other key combos work as usual; text they would send to the program is
+dropped while the bar is open.
+
+### Copy mode
+
+`copy_mode` selects text with the keyboard, vi style, like iTerm2's Copy
+Mode. A cursor of its own (an outlined block) starts at the terminal's
+cursor, or at the bottom of the view when it is scrolled back; the mode
+shows at the bottom right of the pane. The view follows the cursor.
+
+| Key | Does |
+| --- | --- |
+| `h` `j` `k` `l`, arrows | move a cell, a line |
+| `w` `b` `e` | next word, back a word, end of the word |
+| `0` `^` `$`, `home` `end` | start of the line, first non-blank, end of the line |
+| `gg` `G` | top of the scrollback, last line with text |
+| `ctrl+u` `ctrl+d`, `page_up` `page_down` | half a screen up, down |
+| `H` `M` `L` | top, middle, bottom of the view |
+| a count (`3w`, `10j`) | repeat a move |
+| `v` `V` `ctrl+v` | select characters, lines, a block from the cursor (again to stop) |
+| `y` | copy the selection (or the cursor's line) and leave |
+| `/` `?` | search down, up with the search bar; `escape` there moves the cursor to the match |
+| `n` `N` | the next match of that search, the one the other way |
+| `escape`, `q`, `ctrl+c` | leave |
+
+Other key combos work as usual (text they would send to the program is
+dropped); pasting leaves copy mode.
+
+### Paste history
+
+meltty remembers the last 20 texts copied to the clipboard or pasted (in
+memory only; texts over 1 MiB are skipped). `paste_history` lists them,
+newest first, in the middle of the focused pane: `up` and `down` (or
+`ctrl+p`, `ctrl+n`), `page_up`, `page_down`, `home` and `end` choose,
+`enter` pastes (bracketed when the program asked for it) and `escape`
+closes. Other key combos close the list and work as usual.
 
 ## Platform differences
 

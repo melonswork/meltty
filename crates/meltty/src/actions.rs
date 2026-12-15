@@ -9,7 +9,7 @@
 
 use meltty_config::Action;
 use meltty_mux::Direction;
-use meltty_term::Scroll;
+use meltty_term::{Direction as SearchDirection, Scroll};
 
 use crate::app::Shared;
 use crate::clipboard::Selection;
@@ -59,12 +59,21 @@ pub enum Command {
     Copy,
     /// Select everything.
     SelectAll,
+    /// Select the output of the focused pane's last command and copy it
+    /// to the clipboard (OSC 133 marks).
+    SelectLastCommandOutput,
+    /// Open the search bar (or select its query).
+    Find,
+    /// Go to the next match up (`Backward`) or down (`Forward`).
+    FindNext(SearchDirection),
+    /// Enter or leave copy mode.
+    CopyMode,
+    /// Show or close the paste history.
+    PasteHistory,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
     JumpToPrompt(Jump),
-    /// Copy the output of the focused pane's last command (OSC 133 marks).
-    CopyLastOutput,
     /// Drop the focused pane's scrollback and the screen above the cursor line.
     ClearScrollback,
     /// Soft reset (DECSTR): modes, colours and charsets, but not the text.
@@ -135,10 +144,12 @@ pub fn command(action: &Action) -> Command {
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
-        // TODO(term): select the output once the terminal has a selection.
-        Action::SelectLastCommandOutput => C::CopyLastOutput,
-        // TODO(term): search.
-        Action::Find | Action::FindNext | Action::FindPrevious => C::Unavailable("search"),
+        Action::SelectLastCommandOutput => C::SelectLastCommandOutput,
+        Action::Find => C::Find,
+        Action::FindNext => C::FindNext(SearchDirection::Backward),
+        Action::FindPrevious => C::FindNext(SearchDirection::Forward),
+        Action::CopyMode => C::CopyMode,
+        Action::PasteHistory => C::PasteHistory,
     }
 }
 
@@ -152,11 +163,20 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::Layout(command) => return window.run_layout(command, shared),
         Command::SendText(text) => window.write_input(text.as_bytes()),
         Command::Paste(selection) => window.paste(shared, selection),
-        // TODO(term): copy and select once the terminal has a selection.
-        Command::Copy | Command::SelectAll => not_available_yet(action, "selection"),
+        Command::Copy => {
+            window.copy_selection(shared);
+        }
+        Command::SelectAll => window.select_all(shared),
+        Command::SelectLastCommandOutput => {
+            window.select_last_command_output(shared);
+            window.copy_last_output(shared);
+        }
+        Command::Find => window.find(),
+        Command::FindNext(direction) => window.find_next(direction),
+        Command::CopyMode => window.copy_mode(),
+        Command::PasteHistory => window.paste_history(shared),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
-        Command::CopyLastOutput => window.copy_last_output(shared),
         Command::ClearScrollback => window.update_focused(shared, |term| term.clear_above_cursor()),
         // DECSTR: modes, colours and charsets, but not the text.
         Command::ResetTerminal => window.update_focused(shared, |term| term.advance(b"\x1b[!p")),
@@ -200,7 +220,7 @@ mod tests {
 
     #[test]
     fn only_actions_waiting_for_the_terminal_are_unavailable() {
-        let waiting = [Action::Find, Action::FindNext, Action::FindPrevious];
+        let waiting: [Action; 0] = [];
         let actions = all_actions();
         assert!(actions.len() > 50, "{}", actions.len());
         for action in actions {
@@ -243,6 +263,23 @@ mod tests {
             (Action::ScrollPageDown, Command::Scroll(Scroll::PageDown)),
             (Action::PasteSelection, Command::Paste(Selection::Primary)),
             (Action::ResetFontSize, Command::FontSize(FontStep::Reset)),
+            (Action::Copy, Command::Copy),
+            (Action::SelectAll, Command::SelectAll),
+            (Action::Find, Command::Find),
+            (Action::CopyMode, Command::CopyMode),
+            (Action::PasteHistory, Command::PasteHistory),
+            (
+                Action::FindNext,
+                Command::FindNext(SearchDirection::Backward),
+            ),
+            (
+                Action::FindPrevious,
+                Command::FindNext(SearchDirection::Forward),
+            ),
+            (
+                Action::SelectLastCommandOutput,
+                Command::SelectLastCommandOutput,
+            ),
             (
                 Action::SendText("\x01".into()),
                 Command::SendText("\x01".into()),

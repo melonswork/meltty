@@ -1,0 +1,219 @@
+//! The search bar in a window: opening it on the focused pane (with the
+//! selected text or the last query), keys, typing and pastes, running
+//! the search a little every frame, and closing it with the current
+//! match selected. The bar itself is [`crate::find::FindBar`].
+
+use std::time::Duration;
+
+use meltty_config::Action;
+use meltty_input::KeyEvent;
+use meltty_term::{Direction, Point, SelectionType};
+
+use super::TermWindow;
+use super::overlays::OverlayKey;
+use crate::app::Shared;
+use crate::find::{FindBar, FindKey};
+use crate::paint::highlight::SearchMarks;
+use crate::paint::overlay::{FindView, Overlay};
+use crate::pane::PaneId;
+
+/// Time spent searching per frame.
+const SEARCH_BUDGET: Duration = Duration::from_millis(4);
+
+/// Longest selection that becomes the query, in bytes.
+const MAX_SELECTION_QUERY: usize = 256;
+
+/// A search bar open on a pane.
+#[derive(Debug)]
+pub(super) struct Find {
+    pane: PaneId,
+    bar: FindBar,
+}
+
+impl TermWindow {
+    /// Whether the focused pane's search bar takes the keys.
+    pub(super) fn find_has_keyboard(&self) -> bool {
+        let focused = self.mux.focused_pane();
+        self.overlays
+            .find
+            .as_ref()
+            .is_some_and(|f| f.pane == focused)
+    }
+
+    /// Open the search bar on the focused pane (`find`), or select its
+    /// query if it is open. It starts with the selected text if that is
+    /// one short line, else the last query.
+    pub fn find(&mut self) {
+        let pane = self.mux.focused_pane();
+        if let Some(find) = &mut self.overlays.find
+            && find.pane == pane
+        {
+            find.bar.select_query();
+            self.window.request_redraw();
+            return;
+        }
+        self.close_find(false);
+        let Some(p) = self.panes.get(&pane) else {
+            return;
+        };
+        let mut term = p.term().lock();
+        let selected = term
+            .selection_text()
+            .filter(|t| !t.is_empty() && t.len() <= MAX_SELECTION_QUERY && !t.contains('\n'));
+        let query = selected.unwrap_or_else(|| self.overlays.last_query.clone());
+        // Searches go up from the bottom of the view.
+        let grid = term.grid();
+        let origin = Point::new(grid.viewport_top_line() + grid.rows() as u64, 0);
+        term.clear_selection();
+        drop(term);
+        self.overlays.find = Some(Find {
+            pane,
+            bar: FindBar::new(&query, origin),
+        });
+        self.window.request_redraw();
+    }
+
+    /// Open the search bar on the focused pane with the last query,
+    /// searching `direction` from `origin` first (copy mode's `/`, `?`).
+    pub(super) fn find_from(&mut self, origin: Point, direction: Direction) {
+        self.close_find(false);
+        let pane = self.mux.focused_pane();
+        let bar = FindBar::with_direction(&self.overlays.last_query, origin, direction);
+        self.overlays.find = Some(Find { pane, bar });
+        self.window.request_redraw();
+    }
+
+    /// Go to the next match up (`Backward`, `find_next`) or down
+    /// (`Forward`, `find_previous`), opening the search bar if the
+    /// focused pane has none.
+    pub fn find_next(&mut self, direction: Direction) {
+        if !self.find_has_keyboard() {
+            self.find();
+            return;
+        }
+        if let Some(find) = &mut self.overlays.find {
+            find.bar.go(direction);
+        }
+        self.window.request_redraw();
+    }
+
+    /// Close the search bar; with `select`, select its current match.
+    pub(super) fn close_find(&mut self, select: bool) {
+        let Some(find) = self.overlays.find.take() else {
+            return;
+        };
+        self.overlays.last_query = find.bar.query().to_owned();
+        if let Some(p) = self.panes.get_mut(&find.pane) {
+            p.render.highlights.search = None;
+            p.render.overlay = None;
+        }
+        if select && let Some(m) = find.bar.current() {
+            let search = find.bar.search().map(|(regex, _)| regex);
+            // Copy mode moves its cursor to the match instead.
+            if !self.copy_mode_found(find.pane, m, search, find.bar.direction())
+                && let Some(p) = self.panes.get(&find.pane)
+            {
+                p.term()
+                    .lock()
+                    .select(SelectionType::Simple, m.start, m.end);
+            }
+        }
+        self.window.request_redraw();
+    }
+
+    /// A key while the search bar has the keyboard.
+    pub(super) fn find_key(&mut self, key: &KeyEvent, shared: &mut Shared) -> OverlayKey {
+        // Option still counts as Alt for the toggles when it types
+        // characters on macOS.
+        let raw = self.mouse_mods() | key.mods;
+        let Some(find) = &mut self.overlays.find else {
+            return OverlayKey::Pass;
+        };
+        let result = find.bar.key(key, raw);
+        match result {
+            FindKey::Edited | FindKey::Swallowed => {}
+            FindKey::Next => find.bar.go(find.bar.direction()),
+            FindKey::Previous => find.bar.go(opposite(find.bar.direction())),
+            FindKey::Close => self.close_find(true),
+            FindKey::NotMine => {
+                // Text sent by a binding would go to the program.
+                let binding = shared.settings.config.keybindings.lookup(key);
+                if binding.is_some_and(|b| matches!(b.action, Action::SendText(_))) {
+                    return OverlayKey::Handled(None);
+                }
+                return OverlayKey::BindingsOnly;
+            }
+        }
+        if result != FindKey::Swallowed {
+            self.window.request_redraw();
+        }
+        OverlayKey::Handled(None)
+    }
+
+    /// Input method text for the search bar.
+    pub(super) fn find_ime(&mut self, commit: Option<&str>, preedit: Option<&str>) {
+        let Some(find) = &mut self.overlays.find else {
+            return;
+        };
+        match commit {
+            Some(text) => {
+                find.bar.set_preedit(None);
+                find.bar.insert(text);
+            }
+            None => find.bar.set_preedit(preedit.map(str::to_owned)),
+        }
+        self.window.request_redraw();
+    }
+
+    /// A paste into the search bar.
+    pub(super) fn find_paste(&mut self, text: &str) {
+        if let Some(find) = &mut self.overlays.find {
+            find.bar.paste(text);
+            self.window.request_redraw();
+        }
+    }
+
+    /// Before a frame: search on for a while and show the bar and its
+    /// matches.
+    pub(super) fn update_find(&mut self) {
+        let keyboard = self.find_has_keyboard();
+        let Some(find) = &mut self.overlays.find else {
+            return;
+        };
+        let Some(p) = self.panes.get_mut(&find.pane) else {
+            self.overlays.find = None;
+            return;
+        };
+        let busy = {
+            let mut term = p.term().lock();
+            find.bar.step(&mut term, SEARCH_BUDGET);
+            find.bar.is_busy()
+        };
+        p.render.highlights.search = find.bar.search().map(|(regex, serial)| SearchMarks {
+            regex,
+            serial,
+            current: find.bar.current(),
+        });
+        p.render.overlay = Some(Overlay::Find(FindView {
+            query: find.bar.query().to_owned(),
+            preedit: find.bar.preedit().map(str::to_owned),
+            selected: find.bar.is_selected(),
+            invalid: find.bar.is_invalid(),
+            regex: find.bar.is_regex(),
+            case: find.bar.case(),
+            counter: find.bar.counter(),
+            focused: keyboard,
+        }));
+        if busy {
+            self.window.request_redraw();
+        }
+    }
+}
+
+/// The other way.
+pub(super) fn opposite(direction: Direction) -> Direction {
+    match direction {
+        Direction::Forward => Direction::Backward,
+        Direction::Backward => Direction::Forward,
+    }
+}

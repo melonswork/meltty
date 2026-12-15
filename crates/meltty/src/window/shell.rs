@@ -42,8 +42,7 @@ fn finished_notification(command: &CommandInfo, duration: Duration) -> Option<No
 
 impl TermWindow {
     /// Copy the output of the focused pane's last finished command to the
-    /// clipboard.
-    // TODO(term): select it instead, once the terminal has a selection.
+    /// clipboard (`select_last_command_output` also selects it).
     pub fn copy_last_output(&mut self, shared: &mut Shared) {
         let Some(pane) = self.focused_pane() else {
             return;

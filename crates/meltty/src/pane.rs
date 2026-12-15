@@ -351,7 +351,7 @@ fn spawn_options(
 /// Whether `host` from an OSC 7 URL is this machine (`local`): no host,
 /// `localhost`, or the same name up to the domain (`mac` and
 /// `mac.local`), ignoring case.
-fn is_local_host(host: Option<&str>, local: Option<&str>) -> bool {
+pub(crate) fn is_local_host(host: Option<&str>, local: Option<&str>) -> bool {
     let first_label = |name: &str| name.split('.').next().unwrap_or("").to_ascii_lowercase();
     match host {
         None | Some("") => true,

@@ -247,6 +247,8 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+right", FocusPaneRight),
         ("alt+up", FocusPaneUp),
         ("alt+down", FocusPaneDown),
+        ("ctrl+shift+space", CopyMode),
+        ("ctrl+shift+h", PasteHistory),
     ])
 }
 
@@ -301,6 +303,8 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+shift+up", JumpToPreviousPrompt),
         ("cmd+shift+down", JumpToNextPrompt),
         ("cmd+shift+a", SelectLastCommandOutput),
+        ("cmd+shift+c", CopyMode),
+        ("cmd+shift+h", PasteHistory),
         ("cmd+alt+i", ToggleBroadcastInput),
         ("cmd+ctrl+f", ToggleFullscreen),
         ("cmd+,", OpenConfigFile),
@@ -394,10 +398,12 @@ mod tests {
             ("alt+right", FocusPaneRight),
             ("alt+up", FocusPaneUp),
             ("alt+down", FocusPaneDown),
+            ("ctrl+shift+space", CopyMode),
+            ("ctrl+shift+h", PasteHistory),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 33);
+        assert_eq!(t.len(), 35);
         // No Command-key bindings on Linux.
         assert!(t.iter().all(|b| !b.combo.mods.contains(Modifiers::SUPER)));
     }
@@ -446,6 +452,8 @@ mod tests {
             ("cmd+shift+up", JumpToPreviousPrompt),
             ("cmd+shift+down", JumpToNextPrompt),
             ("cmd+shift+a", SelectLastCommandOutput),
+            ("cmd+shift+c", CopyMode),
+            ("cmd+shift+h", PasteHistory),
             ("cmd+alt+i", ToggleBroadcastInput),
             ("cmd+ctrl+f", ToggleFullscreen),
             ("cmd+,", OpenConfigFile),
@@ -461,7 +469,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 29 + 50);
+        assert_eq!(t.len(), 29 + 52);
     }
 
     #[test]

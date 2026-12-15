@@ -200,10 +200,21 @@ integration tests can drive the painter and panes directly):
   zoom are per window), keyboard/IME state, cursor blink and redraw
   scheduling. `panes.rs` starts and closes panes and reports focus
   changes, `pointer.rs` the mouse (wheel, reports, click focus, divider
-  drags, pointer shape), `reconfigure.rs` applies a reloaded config,
-  `tab_bar.rs` decides where the tab bar goes, keeps tab titles fresh
-  and handles clicks and drags on it, `progress.rs` keeps the progress
-  programs report (OSC 9;4) and animates it.
+  drags, pointer shape), `select.rs` mouse selection, copying and
+  autoscroll, `links.rs` hovering and opening links, `reconfigure.rs`
+  applies a reloaded config, `tab_bar.rs` decides where the tab bar goes,
+  keeps tab titles fresh and handles clicks and drags on it,
+  `progress.rs` keeps the progress programs report (OSC 9;4) and animates
+  it. `overlays.rs` routes keys, IME text and pastes to the modes that
+  take the keyboard from a pane's program, in order: the paste history
+  picker (`history.rs`), the search bar (`find.rs`) and copy mode
+  (`copy.rs`).
+- `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the
+  search bar (query editing, incremental search and match counting with
+  a time budget per frame), vi-style copy mode (motions on the grid) and
+  the paste history; the window glue only applies what they decide.
+- `links.rs`: which link-opening requests are allowed (URL schemes, local
+  `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, title bar inset, tab bar,
   cell-snapped tiles) and `LayoutCommand`s (split, focus, resize, zoom,
   tabs …) applied to the mux model; the window and `--layout` snapshots
@@ -218,7 +229,9 @@ integration tests can drive the painter and panes directly):
   the prompt jumps scroll to.
 - `input/`: winit → input model; `mouse.rs` has the pure mouse decisions
   (hit testing, cell mapping, wheel routing and accumulation, pointer
-  shapes).
+  shapes), `selection.rs` click counting and selection gestures,
+  `smart.rs` the units a double click selects (URLs, emails, quoted
+  strings, paths), `drop.rs` shell quoting of dropped files.
 - `pane.rs` (terminal + PTY + painter state), `io.rs` (reader thread,
   wake-up coalescing, synchronized output hold), `clipboard.rs`,
   `platform/{macos,linux}.rs` (`macos/dock.rs`: progress on the Dock
@@ -238,12 +251,14 @@ integration tests can drive the painter and panes directly):
 - `paint/`: `snapshot.rs` copies changed rows (keyed by absolute line and
   row generation) with resolved colours under the lock; `cells.rs` builds
   and caches per-row instances (merged backgrounds, glyphs, decorations);
-  `cursor.rs` the cursor and IME preedit; `ui.rs` window-level drawing
-  (dividers, broadcast outlines, and the hook for search); `tab_bar.rs`
-  the tab bar and progress bars; `fonts.rs` salts each window's glyph
-  keys so windows share one atlas; `text_size.rs` draws kitty text sizing
-  characters one row of their block at a time (scaled glyphs clipped to
-  the row).
+  `cursor.rs` the cursor and IME preedit; `highlight.rs` marks the
+  selection, search matches and hovered links on snapshot rows (rows
+  whose marks change are rebuilt); `overlay.rs` the boxes over a pane
+  (search bar, lists, copy mode's cursor); `ui.rs` window-level drawing
+  (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar and
+  progress bars; `fonts.rs` salts each window's glyph keys so windows
+  share one atlas; `text_size.rs` draws kitty text sizing characters one
+  row of their block at a time (scaled glyphs clipped to the row).
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
   [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]`
   renders headlessly with the real painter; `--layout split_right,…`
@@ -252,9 +267,10 @@ integration tests can drive the painter and panes directly):
   drawn too, indeterminate bars caught mid-animation.
 - Debugging the GUI: `MELTTY_DEBUG_FRAME_PNG=/path.png` writes every drawn
   frame to that file; `MELTTY_DEBUG_ACTIONS="split_right,sleep=200,
-  send_text=ls\r,move=400x300,press=left,release=left,wheel=-3,quit"`
-  (`script.rs`) runs actions and simulated mouse input in the window,
-  which then opens without taking the keyboard focus.
+  send_text=ls\r,move=400x300,press=left,release=left,wheel=-3,
+  key=enter,type=hello,drop=/tmp/f,quit"` (`script.rs`) runs actions and
+  simulated mouse, keyboard and file drop input in the window, which then
+  opens without taking the keyboard focus.
 
 ## Protocol support matrix
 

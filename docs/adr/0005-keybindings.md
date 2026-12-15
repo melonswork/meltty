@@ -57,7 +57,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+k | clear scrollback |
 | cmd+plus / cmd+minus / cmd+0 | font size |
 | cmd+shift+up / cmd+shift+down | jump to previous / next prompt |
-| cmd+shift+a | copy the output of the last command (iTerm2) |
+| cmd+shift+a | select and copy the output of the last command (iTerm2) |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
 | cmd+ctrl+f | fullscreen |
 | cmd+, | open config file |

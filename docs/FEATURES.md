@@ -40,12 +40,12 @@ not done (with the reason).
 | Dim inactive panes, focus follows mouse | [x] |
 | Maximize pane (zoom), resize with keys and mouse | [x] |
 | Broadcast input to all panes in a tab | [x] |
-| Find with regex, highlights, next/previous | [ ] |
-| Copy mode (keyboard selection) | [ ] |
-| Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [ ] |
-| Copy on select, paste history | [ ] |
-| cmd+click URLs and file paths | [ ] |
-| OSC 8 hyperlinks | [ ] |
+| Find with regex, highlights, next/previous | [x] |
+| Copy mode (keyboard selection) | [x] |
+| Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
+| Copy on select, paste history | [x] |
+| cmd+click URLs and file paths | [x] |
+| OSC 8 hyperlinks | [x] |
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
@@ -58,7 +58,7 @@ not done (with the reason).
 | 24-bit color, colored/styled underlines, ligatures, emoji | [x] |
 | Transparency and blur | [x] |
 | Fullscreen | [x] |
-| Drag and drop files → quoted path | [ ] |
+| Drag and drop files → quoted path | [x] |
 | Secure keyboard entry (macOS) | [x] |
 | Hotkey window (global show/hide) | [x] |
 | Triggers (regex on output → highlight / notify) | [x] |
