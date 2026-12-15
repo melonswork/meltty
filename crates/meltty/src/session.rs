@@ -7,8 +7,8 @@
 //! lines or what programs ran, and nothing is run again. The file is
 //! untrusted input when read back (it may be corrupt or written by
 //! someone else): its size, the number of windows, tabs and panes, ratios,
-//! names and paths are all checked, and a file that does not parse is
-//! ignored.
+//! names and paths are all checked, and a file that does not parse or is
+//! not a regular file is ignored.
 //!
 //! The file is `session.json` in the state directory
 //! (`~/Library/Application Support/meltty` on macOS,
@@ -412,9 +412,9 @@ pub fn session_path() -> Option<PathBuf> {
 }
 
 /// Read the session saved at `path`. `None` if there is none, or it is
-/// too big or not a session (logged).
+/// not a regular file, too big or not a session (logged).
 pub fn load(path: &Path) -> Option<Session> {
-    let file = match fs::File::open(path) {
+    let file = match open_regular(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
         Err(e) => {
@@ -443,6 +443,24 @@ pub fn load(path: &Path) -> Option<Session> {
     }
 }
 
+/// Open `path` for reading if it is a regular file. Opening never waits:
+/// a FIFO put there would block until something wrote to it, and a
+/// device could be endless.
+fn open_regular(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    Ok(file)
+}
+
 /// Write `text` to `path` through a temporary file next to it, so a crash
 /// never leaves half a file; readable by the user only.
 fn write_file(path: &Path, text: &str) -> io::Result<()> {
@@ -452,8 +470,15 @@ fn write_file(path: &Path, text: &str) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
+    // A new file of our own: never one left there, which may be a FIFO
+    // (opening it would wait for a reader) or a link to another file.
+    if let Err(e) = fs::remove_file(&tmp)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(e);
+    }
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -670,6 +695,35 @@ mod tests {
         );
         fs::write(&path, deep).unwrap();
         assert_eq!(load(&path), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Make a FIFO at `path`.
+    fn mkfifo(path: &Path) {
+        let status = std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn fifos_and_directories_are_not_read_or_written_through() {
+        let dir = temp_dir("fifo");
+        // Opening a FIFO for reading would wait for a writer: the test
+        // would hang.
+        let fifo = dir.join("fifo.json");
+        mkfifo(&fifo);
+        assert_eq!(load(&fifo), None);
+        assert_eq!(load(&dir), None);
+        assert_eq!(load(Path::new("/dev/zero")), None);
+        // Nor does a FIFO in place of the temporary file stop saving.
+        let path = dir.join("session.json");
+        mkfifo(&dir.join("session.json.tmp"));
+        let session = sample(&dir);
+        let now = Instant::now();
+        SessionFile::new(path.clone(), now).save(&session, now);
+        assert_eq!(load(&path), Some(session));
         let _ = fs::remove_dir_all(&dir);
     }
 

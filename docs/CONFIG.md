@@ -186,7 +186,7 @@ are never saved, and nothing but the shell is started again.
 | File | `~/Library/Application Support/meltty/session.json` on macOS; `$XDG_STATE_HOME/meltty/session.json` on Linux, or `~/.local/state/meltty/session.json` when `XDG_STATE_HOME` is unset or not absolute. Only the user can read it. |
 | Override | The environment variable `MELTTY_SESSION_FILE` names another file (meant for tests and scripted runs). Scripted runs (`MELTTY_DEBUG_ACTIONS`) neither read nor write a session file unless it is set. |
 | When it is saved | About a second after windows, tabs or splits change, every 30 seconds (directories change without that), and when meltty quits. Closing the last window keeps it in the session like quitting does; when the last pane of the last window closes or its program exits, the saved session is emptied, so the next launch opens one new window. |
-| Restoring | Directories that no longer exist start in the configured or home directory; windows whose saved place is on no display go where new windows go. A file that is corrupt, of another version or larger than 1 MiB is ignored (logged) and one new window opens; at most 32 windows of 64 tabs of 32 panes each are restored. |
+| Restoring | Directories that no longer exist start in the configured or home directory; windows whose saved place is on no display go where new windows go. A file that is corrupt, of another version, larger than 1 MiB or not a regular file (a FIFO, a device) is ignored (logged) and one new window opens; at most 32 windows of 64 tabs of 32 panes each are restored. |
 
 ## `[tabs]`
 
