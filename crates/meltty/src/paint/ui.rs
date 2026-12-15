@@ -1,6 +1,7 @@
 //! Window-level drawing on the unclipped UI layer: split dividers,
-//! dimming of inactive panes, and the hooks for the tab bar, progress
-//! bars and the search overlay.
+//! dimming of inactive panes, and the hooks for the tab bar and progress
+//! bars. (The search bar is drawn over its pane: see
+//! [`overlay`](super::overlay).)
 
 use meltty_render::{Color, Layer, Quad, Rect};
 use meltty_term::Rgb;
@@ -36,7 +37,3 @@ pub fn paint_tab_bar(_layer: &mut Layer<'_>, _area: Rect) {}
 /// is hidden.
 // TODO(app): stage 2, once the terminal reports progress.
 pub fn paint_progress(_layer: &mut Layer<'_>, _tile: Rect) {}
-
-/// The search bar and match highlights of a pane.
-// TODO(app): stage 2, once the terminal has search.
-pub fn paint_search(_layer: &mut Layer<'_>, _tile: Rect) {}

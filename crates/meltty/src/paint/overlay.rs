@@ -1,0 +1,288 @@
+//! Boxes drawn over a pane: the search bar.
+//!
+//! The window describes what to show in the pane's
+//! [`PaneRender::overlay`](super::PaneRender::overlay); the painter draws
+//! it in its own layer above the text and the cursor, in the pane's
+//! colours, with the search colours as the accent.
+
+use meltty_font::Decoration;
+use meltty_render::{AtlasReset, Layer, Quad, Rect};
+use meltty_term::Rgb;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+use super::cells::{CellPainter, GlyphInst, rgb};
+use super::highlight::MarkColors;
+use super::snapshot::SnapColors;
+use crate::find::CaseMode;
+
+/// What to draw over a pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Overlay {
+    /// The search bar.
+    Find(FindView),
+}
+
+/// The search bar as drawn.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FindView {
+    /// The query.
+    pub query: String,
+    /// Text an input method is composing, after the query.
+    pub preedit: Option<String>,
+    /// The query is selected (typing replaces it).
+    pub selected: bool,
+    /// The query is not a valid regular expression.
+    pub invalid: bool,
+    /// Regular expressions are on.
+    pub regex: bool,
+    /// The case mode.
+    pub case: CaseMode,
+    /// The match counter ("3/17").
+    pub counter: String,
+    /// The bar takes the keys (draw the caret).
+    pub focused: bool,
+}
+
+/// Widest search bar, in cells (padding excluded).
+const FIND_COLS: usize = 44;
+
+/// Colour of an invalid query.
+const ERROR: Rgb = Rgb {
+    r: 0xe8,
+    g: 0x5c,
+    b: 0x5c,
+};
+
+/// `a` moved towards `b` by `t` (0–1).
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let channel = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    Rgb {
+        r: channel(a.r, b.r),
+        g: channel(a.g, b.g),
+        b: channel(a.b, b.b),
+    }
+}
+
+/// The colours of a box over a pane.
+#[derive(Debug, Clone, Copy)]
+struct Palette {
+    text: Rgb,
+    dim: Rgb,
+    fill: Rgb,
+    border: Rgb,
+    accent: Rgb,
+    accent_text: Rgb,
+    selection: Rgb,
+}
+
+impl Palette {
+    fn new(colors: &SnapColors, marks: &MarkColors) -> Palette {
+        let (fg, bg) = (colors.foreground, colors.background);
+        Palette {
+            text: fg,
+            dim: mix(bg, fg, 0.55),
+            fill: mix(bg, fg, 0.1),
+            border: mix(bg, fg, 0.3),
+            accent: marks.current_background,
+            accent_text: marks.current_foreground,
+            selection: marks.selection_background.unwrap_or(mix(bg, fg, 0.35)),
+        }
+    }
+}
+
+/// Text laid out in cells, drawn at a pixel origin.
+struct TextLine<'p, 'a> {
+    painter: &'p mut CellPainter<'a>,
+    glyphs: &'p mut Vec<GlyphInst>,
+}
+
+impl TextLine<'_, '_> {
+    /// Lay out `text` from cell `col`; returns the column after it.
+    fn text(&mut self, text: &str, col: usize, color: Rgb) -> Result<usize, AtlasReset> {
+        let mut col = col;
+        for g in text.graphemes(true) {
+            let width = g.width().clamp(1, 2);
+            self.painter
+                .cluster_glyphs(g, col, width as u8, color, self.glyphs)?;
+            col += width;
+        }
+        Ok(col)
+    }
+
+    /// Underline cells `cols`.
+    fn underline(&mut self, cols: std::ops::Range<usize>, color: Rgb) -> Result<(), AtlasReset> {
+        for col in cols {
+            self.painter
+                .decoration_glyph(Decoration::Underline, col, color, self.glyphs)?;
+        }
+        Ok(())
+    }
+}
+
+/// Width of `text` in cells.
+fn cells(text: &str) -> usize {
+    text.graphemes(true).map(|g| g.width().clamp(1, 2)).sum()
+}
+
+/// The last graphemes of `text` that fit in `cols` cells.
+fn tail(text: &str, cols: usize) -> &str {
+    let mut width = cells(text);
+    let mut start = 0;
+    for (i, g) in text.grapheme_indices(true) {
+        if width <= cols {
+            break;
+        }
+        width -= g.width().clamp(1, 2);
+        start = i + g.len();
+    }
+    &text[start..]
+}
+
+/// Draw `overlay` over the pane at `tile`.
+pub fn paint_overlay(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    overlay: &Overlay,
+    tile: Rect,
+    colors: &SnapColors,
+    marks: &MarkColors,
+    glyphs: &mut Vec<GlyphInst>,
+) -> Result<(), AtlasReset> {
+    let palette = Palette::new(colors, marks);
+    match overlay {
+        Overlay::Find(view) => paint_find(layer, painter, view, tile, &palette, glyphs),
+    }
+}
+
+/// The search bar: a box at the top right of the pane with the query,
+/// the counter and the case and regex toggles.
+fn paint_find(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    view: &FindView,
+    tile: Rect,
+    palette: &Palette,
+    glyphs: &mut Vec<GlyphInst>,
+) -> Result<(), AtlasReset> {
+    let m = painter.metrics();
+    let (cw, ch) = (m.cell_width.max(1) as f32, m.cell_height.max(1) as f32);
+    let pad = (ch / 4.0).round();
+    let margin = (ch / 3.0).round();
+    let fit = ((tile.width - 2.0 * (margin + pad)) / cw).floor().max(0.0) as usize;
+    let cols = fit.min(FIND_COLS);
+    if cols < 4 {
+        return Ok(());
+    }
+    let width = cols as f32 * cw + 2.0 * pad;
+    let height = ch + 2.0 * pad;
+    let x = tile.x + tile.width - margin - width;
+    let y = tile.y + margin;
+    let thickness = m.box_thickness.max(1) as f32;
+    layer.background_quad(
+        Quad::new(Rect::new(x, y, width, height), rgb(palette.fill))
+            .with_border(thickness, rgb(palette.border))
+            .with_corner_radius(pad),
+    );
+    let (tx, ty) = (x + pad, y + pad);
+    let cell = |col: usize, n: usize| Rect::new(tx + col as f32 * cw, ty, n as f32 * cw, ch);
+
+    // The right side: counter, case and regex toggles.
+    let case_tag = match view.case {
+        CaseMode::Smart | CaseMode::Sensitive => "Aa",
+        CaseMode::Insensitive => "aa",
+    };
+    let toggles = [(case_tag, view.case != CaseMode::Smart), (".*", view.regex)];
+    let counter_cols = cells(&view.counter);
+    let right = counter_cols + 1 + 2 + 1 + 2;
+    glyphs.clear();
+    let mut line = TextLine { painter, glyphs };
+    let mut col = cols.saturating_sub(right);
+    // Narrow bars drop the counter first.
+    let show_right = col >= 6;
+    if show_right {
+        col = line.text(&view.counter, col, palette.dim)? + 1;
+        for (i, (tag, on)) in toggles.into_iter().enumerate() {
+            if i > 0 {
+                col += 1;
+            }
+            let color = if on {
+                layer.background_quad(
+                    Quad::new(cell(col, 2), rgb(palette.accent)).with_corner_radius(pad / 2.0),
+                );
+                palette.accent_text
+            } else {
+                palette.dim
+            };
+            col = line.text(tag, col, color)?;
+        }
+    }
+
+    // The query and the input method's text, the end of it if long.
+    let area = if show_right {
+        cols.saturating_sub(right + 1)
+    } else {
+        cols
+    };
+    let preedit = view.preedit.as_deref().unwrap_or("");
+    let room = area.saturating_sub(1);
+    let preedit_shown = tail(preedit, room);
+    let query_shown = tail(&view.query, room.saturating_sub(cells(preedit_shown)));
+    let query_cols = cells(query_shown);
+    if view.selected && query_cols > 0 {
+        layer.background(cell(0, query_cols), rgb(palette.selection));
+    }
+    let color = if view.invalid { ERROR } else { palette.text };
+    let mut end = line.text(query_shown, 0, color)?;
+    if !preedit_shown.is_empty() {
+        let start = end;
+        end = line.text(preedit_shown, start, palette.text)?;
+        line.underline(start..end, palette.text)?;
+    }
+    for g in line.glyphs.iter() {
+        layer.glyph(tx + g.x, ty + g.y, g.glyph, g.color);
+    }
+    if view.focused {
+        let bar = (cw / 8.0).round().max(1.0);
+        layer.overlay(
+            Rect::new(tx + end as f32 * cw, ty, bar, ch),
+            rgb(palette.text),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_text_shows_its_end() {
+        assert_eq!(tail("hello", 10), "hello");
+        assert_eq!(tail("hello", 3), "llo");
+        assert_eq!(tail("日本語", 4), "本語");
+        assert_eq!(tail("日本語", 3), "語");
+        assert_eq!(tail("abc", 0), "");
+        assert_eq!(cells("a日"), 3);
+    }
+
+    #[test]
+    fn mixing_colours() {
+        let black = Rgb { r: 0, g: 0, b: 0 };
+        let white = Rgb {
+            r: 255,
+            g: 255,
+            b: 255,
+        };
+        assert_eq!(mix(black, white, 0.0), black);
+        assert_eq!(mix(black, white, 1.0), white);
+        assert_eq!(
+            mix(white, black, 0.5),
+            Rgb {
+                r: 128,
+                g: 128,
+                b: 128
+            }
+        );
+    }
+}

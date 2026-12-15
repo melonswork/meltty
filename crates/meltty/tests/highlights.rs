@@ -8,6 +8,7 @@ use meltty_app::config;
 use meltty_app::paint::PaneRender;
 use meltty_app::paint::fonts::Fonts;
 use meltty_app::paint::highlight::{LinkMarks, SearchMarks};
+use meltty_app::paint::overlay::{FindView, Overlay};
 use meltty_app::snapshot_mode::{feed, render_terminal};
 use meltty_config::{Config, LoadedConfig, Platform};
 use meltty_render::{RenderError, Renderer, RendererOptions, RgbaImage};
@@ -171,4 +172,52 @@ fn a_hovered_link_is_underlined() {
     };
     let (linked, plain) = (low_ink(1), low_ink(5));
     assert!(linked >= plain + cw as usize / 2, "{linked} vs {plain}");
+}
+
+#[test]
+fn the_search_bar_is_drawn_at_the_top_right() {
+    let accent_pixels = |shot: &Shot| {
+        let accent = shot.rgb(shot.config.colors.search.current_background);
+        let (w, h) = (shot.image.width, shot.image.height);
+        let mut left = 0;
+        let mut right = 0;
+        for y in 0..h / 2 {
+            for x in 0..w {
+                if distance(shot.px(x, y), accent) < 30 {
+                    if x < w / 2 { left += 1 } else { right += 1 }
+                }
+            }
+        }
+        (left, right)
+    };
+    let view = FindView {
+        query: "abc".into(),
+        regex: true,
+        counter: "1/3".into(),
+        focused: true,
+        ..FindView::default()
+    };
+    let Some(shot) = Shot::new(b"\r\n\r\n\r\nabc abc\x1b[?25l", 50, 4, |_, render| {
+        render.overlay = Some(Overlay::Find(view));
+    }) else {
+        return;
+    };
+    // The regex toggle is on: an accent box on the right.
+    let (left, right) = accent_pixels(&shot);
+    assert_eq!(left, 0);
+    assert!(right > 50, "{right}");
+    // The query is drawn in the bar: text in the top row, where the
+    // terminal has none.
+    let (cw, ch) = shot.cell;
+    let fg = shot.rgb(shot.config.colors.foreground);
+    let w = shot.image.width;
+    let text = (0..w)
+        .flat_map(|x| (0..shot.origin.1 + ch).map(move |y| (x, y)))
+        .filter(|&(x, y)| distance(shot.px(x, y), fg) < 60)
+        .count();
+    assert!(text > cw as usize, "{text}");
+    let Some(plain) = Shot::new(b"\r\n\r\n\r\nabc abc\x1b[?25l", 50, 4, |_, _| {}) else {
+        return;
+    };
+    assert_eq!(accent_pixels(&plain), (0, 0));
 }

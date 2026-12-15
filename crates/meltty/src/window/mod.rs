@@ -40,12 +40,15 @@ use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
 
+mod find;
 mod links;
+mod overlays;
 mod panes;
 mod pointer;
 mod reconfigure;
 mod select;
 
+use overlays::{OverlayKey, Overlays};
 use pointer::Pointer;
 
 /// Title of windows whose program set none.
@@ -142,6 +145,8 @@ pub struct TermWindow {
     title_check: TitleCheck,
     /// The mouse.
     pointer: Pointer,
+    /// The search bar and other modes that take the keyboard.
+    overlays: Overlays,
     /// The window focus and focused pane last brought up to date by
     /// [`TermWindow::sync_focus`].
     synced_focus: (bool, PaneId),
@@ -264,6 +269,7 @@ impl TermWindow {
             synced_focus: (false, pane),
             title_check: TitleCheck::default(),
             pointer: Pointer::default(),
+            overlays: Overlays::default(),
             sync_deadline: None,
             layout_dirty: false,
             titlebar,
@@ -576,6 +582,22 @@ impl TermWindow {
         physical: Option<PhysicalKey>,
         shared: &mut Shared,
     ) -> Option<Request> {
+        match self.overlay_key(key, shared) {
+            OverlayKey::Handled(request) => return request,
+            OverlayKey::BindingsOnly => {
+                let action = shared
+                    .settings
+                    .config
+                    .keybindings
+                    .lookup(key)
+                    .map(|b| b.action.clone())?;
+                if let Some(physical) = physical {
+                    self.swallowed.swallow(physical);
+                }
+                return self.perform(&action, shared);
+            }
+            OverlayKey::Pass => {}
+        }
         let config = &shared.settings.config;
         if let Some(binding) = config.keybindings.lookup(key) {
             let action = binding.action.clone();
@@ -617,6 +639,14 @@ impl TermWindow {
     }
 
     fn ime(&mut self, ime: Ime) {
+        let taken = match &ime {
+            Ime::Preedit(text, _) => self.overlay_ime(None, Some(text)),
+            Ime::Commit(text) => self.overlay_ime(Some(text), None),
+            Ime::Enabled | Ime::Disabled => false,
+        };
+        if taken {
+            return;
+        }
         let focused = self.mux.focused_pane();
         match ime {
             Ime::Enabled => {}
@@ -728,6 +758,9 @@ impl TermWindow {
         let Some(text) = shared.clipboard.text(selection) else {
             return;
         };
+        if self.overlay_paste(&text) {
+            return;
+        }
         let Some(pane) = self.focused_pane() else {
             return;
         };
@@ -825,6 +858,7 @@ impl TermWindow {
         if self.layout_dirty {
             self.resize_panes(shared);
         }
+        self.update_overlays();
         let config = &shared.settings.config;
         let Some(renderer) = shared.renderer.as_mut() else {
             return Ok(FrameStatus::Skipped);

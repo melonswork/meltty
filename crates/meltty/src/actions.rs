@@ -9,7 +9,7 @@
 
 use meltty_config::Action;
 use meltty_mux::Direction;
-use meltty_term::Scroll;
+use meltty_term::{Direction as SearchDirection, Scroll};
 
 use crate::app::Shared;
 use crate::clipboard::Selection;
@@ -59,6 +59,10 @@ pub enum Command {
     SelectAll,
     /// Select the output of the last command (OSC 133 marks).
     SelectLastCommandOutput,
+    /// Open the search bar (or select its query).
+    Find,
+    /// Go to the next match up (`Backward`) or down (`Forward`).
+    FindNext(SearchDirection),
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
@@ -133,8 +137,9 @@ pub fn command(action: &Action) -> Command {
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
         Action::SelectLastCommandOutput => C::SelectLastCommandOutput,
-        // TODO(app): the search bar.
-        Action::Find | Action::FindNext | Action::FindPrevious => C::Unavailable("search"),
+        Action::Find => C::Find,
+        Action::FindNext => C::FindNext(SearchDirection::Backward),
+        Action::FindPrevious => C::FindNext(SearchDirection::Forward),
     }
 }
 
@@ -149,6 +154,8 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         }
         Command::SelectAll => window.select_all(shared),
         Command::SelectLastCommandOutput => window.select_last_command_output(shared),
+        Command::Find => window.find(),
+        Command::FindNext(direction) => window.find_next(direction),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
         Command::ClearScrollback => window.update_focused(shared, |term| term.clear_above_cursor()),
@@ -194,7 +201,7 @@ mod tests {
 
     #[test]
     fn only_actions_waiting_for_the_terminal_are_unavailable() {
-        let waiting = [Action::Find, Action::FindNext, Action::FindPrevious];
+        let waiting: [Action; 0] = [];
         let actions = all_actions();
         assert!(actions.len() > 50, "{}", actions.len());
         for action in actions {
@@ -239,6 +246,15 @@ mod tests {
             (Action::ResetFontSize, Command::FontSize(FontStep::Reset)),
             (Action::Copy, Command::Copy),
             (Action::SelectAll, Command::SelectAll),
+            (Action::Find, Command::Find),
+            (
+                Action::FindNext,
+                Command::FindNext(SearchDirection::Backward),
+            ),
+            (
+                Action::FindPrevious,
+                Command::FindNext(SearchDirection::Forward),
+            ),
             (
                 Action::SelectLastCommandOutput,
                 Command::SelectLastCommandOutput,

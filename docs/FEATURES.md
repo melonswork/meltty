@@ -40,7 +40,7 @@ not done (with the reason).
 | Dim inactive panes, focus follows mouse | [x] |
 | Maximize pane (zoom), resize with keys and mouse | [x] |
 | Broadcast input to all panes in a tab | [x] |
-| Find with regex, highlights, next/previous | [ ] |
+| Find with regex, highlights, next/previous | [x] |
 | Copy mode (keyboard selection) | [ ] |
 | Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
 | Copy on select, paste history | [ ] |

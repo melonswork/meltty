@@ -1,0 +1,807 @@
+//! The search bar of a pane: its text field, toggles and the search it
+//! runs.
+//!
+//! - Typing (keys, an input method, a paste) edits the query; the search
+//!   is literal and case-smart (case matters only if the query has an
+//!   upper case letter). Alt+R toggles regular expressions, Alt+C cycles
+//!   the case mode (smart, sensitive, insensitive).
+//! - Every change searches again from where the bar was opened (the
+//!   bottom of the view) upwards, so the current match is the nearest
+//!   one above. Enter (and `find_next`) goes to the next match up into
+//!   the history, Shift+Enter (`find_previous`) back down; both wrap.
+//! - The bar counts the matches (from the newest, so the first match
+//!   found is 1) and shows "3/17".
+//!
+//! Searching and counting are incremental ([`FindBar::step`] runs them
+//! for a time budget per frame), so a huge scrollback never blocks
+//! typing. The window (`window/find.rs`) routes keys here and paints the
+//! bar (`paint/overlay.rs`).
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use meltty_input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
+use meltty_term::search::MAX_CHUNK_ROWS;
+use meltty_term::{
+    CellFlags, Direction, Grid, Match, Point, RegexSearch, SearchJob, SearchStep, Terminal,
+};
+use unicode_segmentation::UnicodeSegmentation;
+
+/// Longest query, in bytes.
+pub const MAX_QUERY: usize = 1024;
+
+/// Most matches counted; more show as "10000+".
+pub const MAX_COUNT: usize = 10_000;
+
+/// Rows scanned per search step (checked against the time budget
+/// between steps).
+const ROWS_PER_STEP: usize = 2_000;
+
+/// How the search treats case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CaseMode {
+    /// Case matters only if the query has an upper case letter.
+    #[default]
+    Smart,
+    /// Case always matters.
+    Sensitive,
+    /// Case never matters.
+    Insensitive,
+}
+
+impl CaseMode {
+    /// The next mode for Alt+C.
+    fn cycle(self) -> CaseMode {
+        match self {
+            CaseMode::Smart => CaseMode::Sensitive,
+            CaseMode::Sensitive => CaseMode::Insensitive,
+            CaseMode::Insensitive => CaseMode::Smart,
+        }
+    }
+}
+
+/// What a key did to the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindKey {
+    /// The query or a toggle changed (searching again).
+    Edited,
+    /// Go to the next match (up).
+    Next,
+    /// Go to the previous match (down).
+    Previous,
+    /// Close the bar.
+    Close,
+    /// Nothing to do, but the key belongs to the bar.
+    Swallowed,
+    /// Not a key for the bar: try the keybindings.
+    NotMine,
+}
+
+/// The match count.
+#[derive(Debug, Clone, Default)]
+struct Count {
+    /// What the count is for: pattern serial, damage epoch, end line,
+    /// columns.
+    key: Option<(u64, u64, u64, usize)>,
+    /// Starts of the matches found so far, newest first.
+    starts: Vec<Point>,
+    /// The last line of the next chunk to count, while counting (lines
+    /// are counted from the newest up).
+    next: Option<u64>,
+    /// Counting stopped at [`MAX_COUNT`].
+    capped: bool,
+    /// Text of the chunk being counted.
+    text: String,
+    /// `(byte offset, cell)` of each cell's text in `text`.
+    cells: Vec<(usize, Point)>,
+}
+
+impl Count {
+    /// Count the matches of `search` in the chunk ending at line `last`
+    /// the way the terminal searches it (soft wraps joined, at most
+    /// `MAX_CHUNK_ROWS` rows, trailing blanks trimmed). Returns the
+    /// chunk's first line.
+    fn count_chunk(&mut self, grid: &Grid, search: &RegexSearch, last: u64) -> u64 {
+        let wrapped = |l: u64| grid.line(l).is_some_and(|row| row.is_wrapped());
+        let mut first = last;
+        while first > grid.first_line()
+            && last - first + 1 < MAX_CHUNK_ROWS as u64
+            && wrapped(first - 1)
+        {
+            first -= 1;
+        }
+        self.text.clear();
+        self.cells.clear();
+        for line in first..=last {
+            let Some(row) = grid.line(line) else {
+                continue;
+            };
+            let cells = row.cells();
+            let joined = row.is_wrapped() && line != last;
+            let len = if joined {
+                cells.len()
+            } else {
+                cells
+                    .iter()
+                    .rposition(|c| c.c != ' ' || !c.grapheme_tail().is_empty())
+                    .map_or(0, |i| i + 1)
+            };
+            for (col, cell) in cells[..len].iter().enumerate() {
+                if cell
+                    .flags
+                    .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)
+                {
+                    continue;
+                }
+                self.cells.push((self.text.len(), Point::new(line, col)));
+                cell.push_text(&mut self.text);
+            }
+            if !joined && line != last {
+                self.text.push('\n');
+            }
+        }
+        let found = self.starts.len();
+        for m in search.regex().find_iter(&self.text) {
+            if m.is_empty() {
+                continue;
+            }
+            let i = self.cells.partition_point(|&(o, _)| o <= m.start());
+            if let Some(&(_, p)) = i.checked_sub(1).and_then(|i| self.cells.get(i)) {
+                self.starts.push(p);
+            }
+        }
+        // Newest first.
+        self.starts[found..].reverse();
+        first
+    }
+}
+
+/// The state of a search bar. See the [module docs](self).
+#[derive(Debug, Clone, Default)]
+pub struct FindBar {
+    query: String,
+    regex: bool,
+    case: CaseMode,
+    /// Text being composed with an input method.
+    preedit: Option<String>,
+    /// The query is selected: typing replaces it.
+    selected: bool,
+    /// The compiled query; `None` when it is empty or invalid.
+    search: Option<Arc<RegexSearch>>,
+    /// The query does not compile.
+    invalid: bool,
+    /// Changes whenever the pattern does.
+    serial: u64,
+    /// Where searches start when there is no current match.
+    origin: Point,
+    /// The match the bar is at.
+    current: Option<Match>,
+    /// A search for the current match, still running.
+    job: Option<SearchJob>,
+    /// The damage epoch `job` started in.
+    job_epoch: u64,
+    count: Count,
+}
+
+impl FindBar {
+    /// A bar searching from `origin` upwards (the cell after the bottom
+    /// of the view), with `query` selected.
+    pub fn new(query: &str, origin: Point) -> FindBar {
+        let mut bar = FindBar {
+            origin,
+            ..FindBar::default()
+        };
+        bar.insert(query);
+        bar.selected = !bar.query.is_empty();
+        bar
+    }
+
+    /// The query.
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Text being composed with an input method.
+    pub fn preedit(&self) -> Option<&str> {
+        self.preedit.as_deref()
+    }
+
+    /// Whether the query is selected (typing replaces it).
+    pub fn is_selected(&self) -> bool {
+        self.selected
+    }
+
+    /// Whether the query is a regular expression.
+    pub fn is_regex(&self) -> bool {
+        self.regex
+    }
+
+    /// The case mode.
+    pub fn case(&self) -> CaseMode {
+        self.case
+    }
+
+    /// Whether the query does not compile.
+    pub fn is_invalid(&self) -> bool {
+        self.invalid
+    }
+
+    /// The compiled query and its serial, to highlight its matches.
+    pub fn search(&self) -> Option<(Arc<RegexSearch>, u64)> {
+        self.search.clone().map(|s| (s, self.serial))
+    }
+
+    /// The match the bar is at.
+    pub fn current(&self) -> Option<Match> {
+        self.current
+    }
+
+    /// Select the query, so typing replaces it (`find` again).
+    pub fn select_query(&mut self) {
+        self.selected = !self.query.is_empty();
+    }
+
+    /// Handle a key. `raw` are the modifiers held, Option included on
+    /// macOS even when it types characters.
+    pub fn key(&mut self, key: &KeyEvent, raw: Modifiers) -> FindKey {
+        if key.state == KeyState::Release {
+            return FindKey::Swallowed;
+        }
+        let command = raw.intersects(Modifiers::CTRL | Modifiers::SUPER);
+        let alt = raw.contains(Modifiers::ALT);
+        let shift = raw.contains(Modifiers::SHIFT);
+        match key.key {
+            Key::Named(NamedKey::Escape) => return FindKey::Close,
+            Key::Named(NamedKey::Enter) if !command && !alt => {
+                self.selected = false;
+                return if shift {
+                    FindKey::Previous
+                } else {
+                    FindKey::Next
+                };
+            }
+            Key::Named(NamedKey::ArrowUp) if !command => {
+                self.selected = false;
+                return FindKey::Next;
+            }
+            Key::Named(NamedKey::ArrowDown) if !command => {
+                self.selected = false;
+                return FindKey::Previous;
+            }
+            Key::Named(NamedKey::Backspace) => {
+                if raw.contains(Modifiers::SUPER) {
+                    self.set_query(String::new());
+                } else if raw.intersects(Modifiers::CTRL | Modifiers::ALT) {
+                    self.delete_word();
+                } else {
+                    self.backspace();
+                }
+                return FindKey::Edited;
+            }
+            Key::Char('r') if alt && !command => {
+                self.regex = !self.regex;
+                self.selected = false;
+                self.compile();
+                return FindKey::Edited;
+            }
+            Key::Char('c') if alt && !command => {
+                self.case = self.case.cycle();
+                self.selected = false;
+                self.compile();
+                return FindKey::Edited;
+            }
+            Key::Char('u') if raw == Modifiers::CTRL => {
+                self.set_query(String::new());
+                return FindKey::Edited;
+            }
+            Key::Char('w') if raw == Modifiers::CTRL => {
+                self.delete_word();
+                return FindKey::Edited;
+            }
+            _ => {}
+        }
+        if command {
+            return FindKey::NotMine;
+        }
+        match key.text.as_deref() {
+            Some(text) if !text.is_empty() && !text.chars().any(char::is_control) => {
+                self.insert(text);
+                FindKey::Edited
+            }
+            _ => FindKey::Swallowed,
+        }
+    }
+
+    /// Type `text` (keys, an input method's commit).
+    pub fn insert(&mut self, text: &str) {
+        let mut query = if self.selected {
+            String::new()
+        } else {
+            self.query.clone()
+        };
+        for c in text.chars().filter(|c| !c.is_control()) {
+            if query.len() + c.len_utf8() > MAX_QUERY {
+                break;
+            }
+            query.push(c);
+        }
+        self.set_query(query);
+    }
+
+    /// Paste `text`: its first line.
+    pub fn paste(&mut self, text: &str) {
+        let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        self.insert(line.trim_end_matches('\r'));
+    }
+
+    /// Set what an input method is composing.
+    pub fn set_preedit(&mut self, preedit: Option<String>) {
+        self.preedit = preedit.filter(|p| !p.is_empty());
+    }
+
+    fn backspace(&mut self) {
+        let mut query = std::mem::take(&mut self.query);
+        if self.selected {
+            query.clear();
+        } else if let Some((i, _)) = query.grapheme_indices(true).next_back() {
+            query.truncate(i);
+        }
+        self.set_query(query);
+    }
+
+    fn delete_word(&mut self) {
+        let mut query = std::mem::take(&mut self.query);
+        if self.selected {
+            query.clear();
+        } else {
+            let trimmed = query.trim_end().len();
+            let start = query[..trimmed]
+                .char_indices()
+                .rev()
+                .find(|&(_, c)| c.is_whitespace())
+                .map_or(0, |(i, c)| i + c.len_utf8());
+            query.truncate(start);
+        }
+        self.set_query(query);
+    }
+
+    fn set_query(&mut self, query: String) {
+        self.selected = false;
+        if query != self.query || self.search.is_none() {
+            self.query = query;
+            self.compile();
+        }
+    }
+
+    /// Compile the query and search again from the origin.
+    fn compile(&mut self) {
+        self.serial += 1;
+        self.count = Count::default();
+        self.current = None;
+        self.job = None;
+        self.invalid = false;
+        self.search = None;
+        if self.query.is_empty() {
+            return;
+        }
+        let pattern = if self.regex {
+            self.query.clone()
+        } else {
+            escape(&self.query)
+        };
+        let compiled = match self.case {
+            CaseMode::Smart => RegexSearch::new(&pattern),
+            CaseMode::Sensitive => RegexSearch::with_case(&pattern, true),
+            CaseMode::Insensitive => RegexSearch::with_case(&pattern, false),
+        };
+        match compiled {
+            Ok(search) => {
+                self.search = Some(Arc::new(search));
+                self.job = Some(SearchJob::new(self.origin, Direction::Backward));
+            }
+            Err(_) => self.invalid = true,
+        }
+    }
+
+    /// Go to the next match up (`Backward`) or down (`Forward`) from the
+    /// current one.
+    pub fn go(&mut self, direction: Direction) {
+        if self.search.is_none() {
+            return;
+        }
+        let from = self.current.map_or(self.origin, |m| m.start);
+        self.job = Some(SearchJob::new(from, direction));
+    }
+
+    /// Whether [`step`](FindBar::step) has work left (a search or the
+    /// count).
+    pub fn is_busy(&self) -> bool {
+        self.job.is_some() || self.count.next.is_some()
+    }
+
+    /// Run the search and the count on `term` for about `budget`. A new
+    /// current match is scrolled into view. Returns whether the current
+    /// match or the count changed.
+    pub fn step(&mut self, term: &mut Terminal, budget: Duration) -> bool {
+        let deadline = Instant::now() + budget;
+        let Some(search) = self.search.clone() else {
+            return false;
+        };
+        let epoch = term.damage_epoch();
+        let mut changed = false;
+        if let Some(job) = &mut self.job {
+            if self.job_epoch != epoch {
+                // Reflowed: lines were renumbered.
+                *job = SearchJob::new(job.origin(), job.direction());
+                self.job_epoch = epoch;
+            }
+            loop {
+                match term.search_step(&search, job, ROWS_PER_STEP) {
+                    SearchStep::Found(m) => {
+                        self.current = Some(m);
+                        self.job = None;
+                        term.reveal_line(m.end.line);
+                        term.reveal_line(m.start.line);
+                        changed = true;
+                        break;
+                    }
+                    SearchStep::NotFound => {
+                        self.current = None;
+                        self.job = None;
+                        changed = true;
+                        break;
+                    }
+                    SearchStep::Pending if Instant::now() >= deadline => return changed,
+                    SearchStep::Pending => {}
+                }
+            }
+        }
+        changed | self.count_step(term, &search, deadline)
+    }
+
+    /// Count on until `deadline`. Returns whether the count changed.
+    fn count_step(&mut self, term: &Terminal, search: &RegexSearch, deadline: Instant) -> bool {
+        let grid = term.grid();
+        let key = (
+            self.serial,
+            term.damage_epoch(),
+            grid.end_line(),
+            grid.cols(),
+        );
+        let mut changed = false;
+        if self.count.key != Some(key) {
+            self.count.key = Some(key);
+            self.count.starts.clear();
+            self.count.capped = false;
+            self.count.next = grid.end_line().checked_sub(1);
+            changed = true;
+        }
+        while let Some(last) = self.count.next {
+            changed = true;
+            let first = self.count.count_chunk(grid, search, last);
+            self.count.next = (first > grid.first_line()).then(|| first - 1);
+            if self.count.starts.len() > MAX_COUNT {
+                self.count.starts.truncate(MAX_COUNT);
+                self.count.capped = true;
+                self.count.next = None;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+        }
+        changed
+    }
+
+    /// The counter: "3/17", "?/17" when the current match is not among
+    /// those counted, "3/…" while counting, "10000+" past [`MAX_COUNT`],
+    /// "0/0" without matches, "…" while looking for the first one, and
+    /// nothing for an empty query.
+    pub fn counter(&self) -> String {
+        if self.search.is_none() {
+            return String::new();
+        }
+        if self.job.is_some() && self.current.is_none() {
+            return "…".into();
+        }
+        let Some(current) = self.current else {
+            return "0/0".into();
+        };
+        // Newest first: descending.
+        let index = self
+            .count
+            .starts
+            .binary_search_by(|p| current.start.cmp(p))
+            .ok()
+            .map_or_else(|| "?".to_owned(), |i| (i + 1).to_string());
+        let total = if self.count.capped {
+            format!("{MAX_COUNT}+")
+        } else if self.count.next.is_some() || self.count.key.is_none() {
+            "…".to_owned()
+        } else {
+            self.count.starts.len().to_string()
+        };
+        format!("{index}/{total}")
+    }
+}
+
+/// `text` with regex metacharacters escaped, for a literal search.
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if "\\.+*?()|[]{}^$#&-~".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use meltty_term::{TermConfig, TermSize};
+
+    use super::*;
+
+    fn press(key: Key, text: Option<&str>) -> KeyEvent {
+        KeyEvent {
+            key,
+            text: text.map(str::to_owned),
+            ..KeyEvent::default()
+        }
+    }
+
+    fn typed(c: char) -> KeyEvent {
+        press(Key::Char(c), Some(&c.to_string()))
+    }
+
+    fn named(key: NamedKey) -> KeyEvent {
+        press(Key::Named(key), None)
+    }
+
+    const NONE: Modifiers = Modifiers::empty();
+
+    #[test]
+    fn typing_and_deleting() {
+        let mut bar = FindBar::new("", Point::default());
+        for c in "foo bar".chars() {
+            assert_eq!(bar.key(&typed(c), NONE), FindKey::Edited);
+        }
+        assert_eq!(bar.query(), "foo bar");
+        bar.key(&named(NamedKey::Backspace), NONE);
+        assert_eq!(bar.query(), "foo ba");
+        bar.key(&named(NamedKey::Backspace), Modifiers::ALT);
+        assert_eq!(bar.query(), "foo ");
+        bar.key(&typed('x'), NONE);
+        bar.key(&press(Key::Char('w'), None), Modifiers::CTRL);
+        assert_eq!(bar.query(), "foo ");
+        bar.key(&press(Key::Char('u'), None), Modifiers::CTRL);
+        assert_eq!(bar.query(), "");
+        // Graphemes go whole.
+        bar.insert("e\u{301}");
+        bar.key(&named(NamedKey::Backspace), NONE);
+        assert_eq!(bar.query(), "");
+        // Control characters are not typed.
+        bar.insert("a\x1bb\n");
+        assert_eq!(bar.query(), "ab");
+        bar.key(&named(NamedKey::Backspace), Modifiers::SUPER);
+        assert_eq!(bar.query(), "", "cmd+backspace clears");
+    }
+
+    #[test]
+    fn a_selected_query_is_replaced_by_typing() {
+        let mut bar = FindBar::new("old", Point::default());
+        assert!(bar.is_selected());
+        bar.key(&typed('n'), NONE);
+        assert_eq!(bar.query(), "n");
+        assert!(!bar.is_selected());
+        let mut bar = FindBar::new("old", Point::default());
+        bar.key(&named(NamedKey::Backspace), NONE);
+        assert_eq!(bar.query(), "", "backspace deletes the selection");
+        let mut bar = FindBar::new("old", Point::default());
+        assert_eq!(bar.key(&named(NamedKey::Enter), NONE), FindKey::Next);
+        bar.key(&typed('s'), NONE);
+        assert_eq!(bar.query(), "olds", "Enter keeps the query");
+    }
+
+    #[test]
+    fn keys_for_moving_and_closing() {
+        let mut bar = FindBar::new("x", Point::default());
+        let enter = named(NamedKey::Enter);
+        assert_eq!(bar.key(&enter, NONE), FindKey::Next);
+        assert_eq!(bar.key(&enter, Modifiers::SHIFT), FindKey::Previous);
+        assert_eq!(bar.key(&named(NamedKey::ArrowUp), NONE), FindKey::Next);
+        assert_eq!(
+            bar.key(&named(NamedKey::ArrowDown), NONE),
+            FindKey::Previous
+        );
+        assert_eq!(bar.key(&named(NamedKey::Escape), NONE), FindKey::Close);
+        assert_eq!(bar.key(&named(NamedKey::Tab), NONE), FindKey::Swallowed);
+        // Shortcuts go to the keybindings.
+        let v = press(Key::Char('v'), None);
+        assert_eq!(bar.key(&v, Modifiers::SUPER), FindKey::NotMine);
+        assert_eq!(
+            bar.key(&v, Modifiers::CTRL | Modifiers::SHIFT),
+            FindKey::NotMine
+        );
+        // Releases are the bar's.
+        let release = KeyEvent {
+            state: KeyState::Release,
+            ..typed('a')
+        };
+        assert_eq!(bar.key(&release, NONE), FindKey::Swallowed);
+        assert_eq!(bar.query(), "x");
+    }
+
+    #[test]
+    fn toggles() {
+        let mut bar = FindBar::new("a.c", Point::default());
+        assert!(!bar.is_regex());
+        assert_eq!(bar.case(), CaseMode::Smart);
+        // Option+R types ® on a Mac: the raw modifiers still say Alt.
+        let r = press(Key::Char('r'), Some("®"));
+        assert_eq!(bar.key(&r, Modifiers::ALT), FindKey::Edited);
+        assert!(bar.is_regex());
+        assert_eq!(bar.query(), "a.c", "no ® typed");
+        let c = press(Key::Char('c'), Some("ç"));
+        bar.key(&c, Modifiers::ALT);
+        assert_eq!(bar.case(), CaseMode::Sensitive);
+        bar.key(&c, Modifiers::ALT);
+        assert_eq!(bar.case(), CaseMode::Insensitive);
+        bar.key(&c, Modifiers::ALT);
+        assert_eq!(bar.case(), CaseMode::Smart);
+        // Other Option characters are typed.
+        let a = press(Key::Char('a'), Some("ą"));
+        bar.key(&a, Modifiers::ALT);
+        assert_eq!(bar.query(), "a.cą");
+    }
+
+    #[test]
+    fn invalid_regexes_and_literal_escapes() {
+        let mut bar = FindBar::new("(", Point::default());
+        assert!(!bar.is_invalid(), "literal");
+        assert!(bar.search().is_some());
+        bar.key(&press(Key::Char('r'), None), Modifiers::ALT);
+        assert!(bar.is_invalid());
+        assert!(bar.search().is_none());
+        assert_eq!(bar.counter(), "");
+        assert_eq!(escape("a.b*(c)"), r"a\.b\*\(c\)");
+        let long = "x".repeat(MAX_QUERY + 10);
+        assert_eq!(
+            FindBar::new(&long, Point::default()).query().len(),
+            MAX_QUERY
+        );
+    }
+
+    #[test]
+    fn pasting_takes_the_first_line() {
+        let mut bar = FindBar::new("", Point::default());
+        bar.paste("\n  \nfirst line\r\nsecond");
+        assert_eq!(bar.query(), "first line");
+    }
+
+    fn term(rows: u16, text: &str) -> Terminal {
+        let size = TermSize {
+            cols: 20,
+            rows,
+            cell_width: 10,
+            cell_height: 20,
+        };
+        let mut t = Terminal::new(size, TermConfig::default());
+        t.advance(text.as_bytes());
+        t
+    }
+
+    /// Run the bar until it is idle.
+    fn settle(bar: &mut FindBar, t: &mut Terminal) {
+        for _ in 0..1000 {
+            bar.step(t, Duration::from_millis(50));
+            if !bar.is_busy() {
+                return;
+            }
+        }
+        panic!("the search does not finish");
+    }
+
+    fn current_line(bar: &FindBar, t: &Terminal) -> Option<u64> {
+        bar.current()
+            .map(|m| m.start.line - t.grid().screen_top_line())
+    }
+
+    #[test]
+    fn searches_up_from_the_view_and_counts() {
+        // Five matches; the view shows all ten lines.
+        let mut t = term(
+            10,
+            "x\r\nfoo 1\r\nfoo 2\r\nx\r\nfoo 3\r\nFOO 4\r\nx\r\nfoo 5",
+        );
+        let bottom = t.grid().viewport_top_line() + 10;
+        let mut bar = FindBar::new("", Point::new(bottom, 0));
+        bar.insert("foo");
+        assert_eq!(bar.counter(), "…");
+        settle(&mut bar, &mut t);
+        assert_eq!(current_line(&bar, &t), Some(7), "the nearest one up");
+        assert_eq!(bar.counter(), "1/5");
+        bar.go(Direction::Backward);
+        settle(&mut bar, &mut t);
+        assert_eq!(current_line(&bar, &t), Some(5));
+        assert_eq!(bar.counter(), "2/5");
+        bar.go(Direction::Forward);
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), "1/5");
+        // Past the newest match it wraps to the oldest.
+        bar.go(Direction::Forward);
+        settle(&mut bar, &mut t);
+        assert_eq!(current_line(&bar, &t), Some(1));
+        assert_eq!(bar.counter(), "5/5");
+        bar.go(Direction::Backward);
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), "1/5", "and from the oldest to the newest");
+        // Smart case: an upper case letter makes case matter.
+        bar.set_query("FOO".into());
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), "1/1");
+        bar.key(&press(Key::Char('c'), None), Modifiers::ALT);
+        bar.key(&press(Key::Char('c'), None), Modifiers::ALT);
+        assert_eq!(bar.case(), CaseMode::Insensitive);
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), "1/5");
+        bar.set_query("nothing".into());
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), "0/0");
+        assert_eq!(bar.current(), None);
+    }
+
+    #[test]
+    fn regex_search_and_the_count_cap() {
+        let mut t = term(4, "a1 b22 c333");
+        let mut bar = FindBar::new("", Point::new(u64::MAX, 0));
+        bar.key(&press(Key::Char('r'), None), Modifiers::ALT);
+        bar.insert(r"\d+");
+        settle(&mut bar, &mut t);
+        let m = bar.current().expect("a match");
+        assert_eq!(t.text_between(m.start, m.end), "333");
+        assert_eq!(bar.counter(), "1/3");
+        // More matches than counted: ten a line.
+        let line = "z ".repeat(10);
+        let mut t = term(4, &format!("{line}\r\n").repeat(MAX_COUNT / 10 + 1));
+        let mut bar = FindBar::new("z", Point::new(u64::MAX, 0));
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), format!("1/{MAX_COUNT}+"));
+    }
+
+    #[test]
+    fn counts_like_the_terminal_searches() {
+        // Wrapped lines are one text; wide characters; empty matches and
+        // trailing blanks do not count.
+        // 23 characters in 20 columns: the line wraps between "ab" and
+        // " ab", and one "b a" spans the rows.
+        let mut t = term(4, "ab ab ab ab ab ab ab ab\r\n日本ab   \r\n");
+        let mut bar = FindBar::new("", Point::new(u64::MAX, 0));
+        bar.key(&press(Key::Char('r'), None), Modifiers::ALT);
+        bar.insert("b a|本a");
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), "1/8");
+        bar.set_query("x*".into());
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), "0/0");
+        bar.set_query(" +$".into());
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), "0/0");
+    }
+
+    #[test]
+    fn a_new_match_out_of_view_is_scrolled_to() {
+        let mut text = String::from("needle\r\n");
+        for i in 0..50 {
+            text.push_str(&format!("line {i}\r\n"));
+        }
+        let mut t = term(5, &text);
+        let bottom = t.grid().viewport_top_line() + 5;
+        let mut bar = FindBar::new("needle", Point::new(bottom, 0));
+        settle(&mut bar, &mut t);
+        let m = bar.current().expect("found");
+        let top = t.grid().viewport_top_line();
+        assert!((top..top + 5).contains(&m.start.line), "in view");
+        assert!(t.grid().display_offset() > 0);
+    }
+}

@@ -492,6 +492,28 @@ send what shells and readline-style line editors understand.
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |
 | `send_text` | `{ send_text = "…" }`: write text to the focused pane as if typed |
 
+### The search bar
+
+`find` opens a search bar at the top right of the focused pane, with the
+selected text (one short line) or the last query. The search is literal
+and smart about case: it matches case only if the query has an upper case
+letter. In the bar:
+
+| Key | Does |
+| --- | --- |
+| typing, pasting, an input method | edit the query; matches in view are highlighted as you type |
+| `enter`, `up` | next match up into the scrollback (`find_next`) |
+| `shift+enter`, `down` | previous match, back down (`find_previous`) |
+| `alt+r` | toggle regular expressions |
+| `alt+c` | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
+| `backspace`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character, a word, everything |
+| `escape` | close the bar and select the current match |
+
+Searches wrap around at both ends. The counter shows which match is
+current, counting from the newest, and how many there are ("3/17").
+Other key combos work as usual; text they would send to the program is
+dropped while the bar is open.
+
 ## Platform differences
 
 | Option | macOS | Linux |

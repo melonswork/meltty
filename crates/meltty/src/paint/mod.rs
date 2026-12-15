@@ -6,8 +6,9 @@
 //!    enough to copy the rows that changed (see [`snapshot`]).
 //! 2. [`Painter::build`] turns snapshots into the scene without any lock:
 //!    one layer per pane (background, cached row instances, images), one
-//!    layer on top of it for the cursor and IME preedit, and the window's
-//!    UI layer (dividers, dimming, tab bar hooks).
+//!    layer on top of it for the cursor and IME preedit, one for an
+//!    [`overlay`] such as the search bar, and the window's UI layer
+//!    (dividers, dimming, tab bar hooks).
 //!
 //! When the glyph atlas fills up and is reset while building, every
 //! cached instance is stale; the frame is simply built again.
@@ -17,6 +18,7 @@ pub mod cursor;
 pub mod fonts;
 pub mod highlight;
 pub mod images;
+pub mod overlay;
 pub mod snapshot;
 pub mod ui;
 
@@ -32,6 +34,7 @@ use cells::{CellPainter, GlyphInst, Scratch, emit_row, rgb};
 use cursor::{CursorLook, Preedit, paint_cursor, paint_preedit};
 use fonts::Fonts;
 use highlight::Highlights;
+use overlay::{Overlay, paint_overlay};
 use snapshot::PaneSnapshot;
 
 /// A pane's painting state, kept between frames.
@@ -44,6 +47,8 @@ pub struct PaneRender {
     pub instance: u64,
     /// The selection, search matches and hovered link drawn over the text.
     pub highlights: Highlights,
+    /// A box drawn over the pane, such as the search bar.
+    pub overlay: Option<Overlay>,
 }
 
 /// Copy what changed in `term` into `render`'s snapshot. While an
@@ -234,6 +239,18 @@ impl Painter {
                     &mut self.glyphs,
                 )?;
             }
+            if let Some(overlay) = &pane.render.overlay {
+                let mut layer = self.scene.layer(clip);
+                paint_overlay(
+                    &mut layer,
+                    &mut painter,
+                    overlay,
+                    pane.tile,
+                    &pane.render.snapshot.colors,
+                    &pane.render.highlights.colors,
+                    &mut self.glyphs,
+                )?;
+            }
         }
         let mut ui = self.scene.ui_layer();
         ui::paint_dividers(&mut ui, params.dividers, params.divider_color);
@@ -246,7 +263,6 @@ impl Painter {
                 ui::paint_outline(&mut ui, pane.tile, color, outline);
             }
             ui::paint_progress(&mut ui, pane.tile);
-            ui::paint_search(&mut ui, pane.tile);
         }
         Ok(())
     }
