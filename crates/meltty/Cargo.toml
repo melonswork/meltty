@@ -87,5 +87,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = "4.19.0"
+# Waits on notify-rust's async calls (platform/notify_linux.rs).
+pollster = "1.0.3"
 # Wayland clipboard (X11 works without it).
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
