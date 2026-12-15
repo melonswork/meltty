@@ -204,7 +204,10 @@ impl FontSystem {
         // Primary glyphs keep their size and are centred by the cell width
         // adjustment only, so ligature parts stay connected. Fallback
         // glyphs are fitted into the cells they occupy.
-        let (size, shift) = if is_primary {
+        let (size, shift) = if self.proportional {
+            // Laid out by advances: every glyph at its natural place.
+            (px, 0.0)
+        } else if is_primary {
             (px, (m.cell_width as f32 - m.advance) / 2.0)
         } else if advance > span * 1.05 {
             (px * span / advance, 0.0)

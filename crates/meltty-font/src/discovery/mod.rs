@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use fontdb::{Database, FaceInfo, Family, Language, Query, Source, Stretch, Weight};
 
+use crate::face::DataCache;
 use crate::platform;
 use crate::spec::{FontSpec, Style};
 use index_file::{FaceRecord, IndexFile, Stamp};
@@ -211,6 +212,38 @@ impl FontIndex {
         names
     }
 
+    /// The families whose regular face is fixed-pitch, sorted like
+    /// [`families`] (hidden system families left out): the fonts made for
+    /// a terminal. Faces that do not declare themselves fixed-pitch (many
+    /// do not, Monaco for one) are measured: their `i`, `M`, `W`, `0` and
+    /// `.` must be equally wide.
+    ///
+    /// Measuring maps the font files and reads their metrics: tens of
+    /// milliseconds for a few hundred families. Call it once and keep the
+    /// result.
+    ///
+    /// [`families`]: FontIndex::families
+    pub fn monospace_families(&self) -> Vec<&str> {
+        let mut files = DataCache::default();
+        self.families()
+            .into_iter()
+            .filter(|name| !platform::is_placeholder_family(name))
+            .filter(|name| {
+                self.query(name, 400, false)
+                    .is_some_and(|face| face.monospaced || measures_fixed_pitch(&mut files, face))
+            })
+            .collect()
+    }
+
+    /// The installed family for user interface text: the platform's
+    /// interface font (San Francisco on macOS; Inter, Cantarell, Noto Sans
+    /// … on Linux), as the fonts name it. `None` when none is installed.
+    pub fn ui_family(&self) -> Option<&str> {
+        platform::ui_families()
+            .iter()
+            .find_map(|family| self.canonical_family(family))
+    }
+
     /// Whether a family with this name (case-insensitive) is installed.
     pub fn has_family(&self, name: &str) -> bool {
         self.canonical_family(name).is_some()
@@ -263,6 +296,31 @@ impl FontIndex {
         self.query(family, weight, style.is_italic())
             .and_then(FaceDescriptor::new)
     }
+}
+
+/// Whether the face's common Latin characters are all equally wide.
+fn measures_fixed_pitch(files: &mut DataCache, face: &FaceInfo) -> bool {
+    let Source::File(path) = &face.source else {
+        return false;
+    };
+    let Some(data) = files.get(path) else {
+        return false;
+    };
+    let Some(font) = swash::FontRef::from_index(&data, face.index as usize) else {
+        return false;
+    };
+    let charmap = font.charmap();
+    let metrics = font.glyph_metrics(&[]);
+    let mut widths = ['i', 'M', 'W', '0', '.']
+        .into_iter()
+        .map(|ch| match charmap.map(ch) {
+            0 => None,
+            glyph => Some(metrics.advance_width(glyph)),
+        });
+    let Some(Some(first)) = widths.next() else {
+        return false;
+    };
+    first > 0.0 && widths.all(|w| w.is_some_and(|w| (w - first).abs() <= first * 0.01))
 }
 
 /// A face found by discovery.
@@ -632,6 +690,52 @@ pub(crate) mod tests {
         assert_eq!(face.family, family);
         assert_eq!(face.path, font);
         assert!(!index.has_family("No Such Family 1234"));
+    }
+
+    /// A proportional font installed on this machine, if any.
+    fn some_proportional_font() -> Option<PathBuf> {
+        [
+            "/System/Library/Fonts/Geneva.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+    }
+
+    #[test]
+    fn monospace_families_leave_proportional_fonts_out() {
+        let (Some(mono), Some(sans)) = (some_small_font(), some_proportional_font()) else {
+            eprintln!("skipping: no monospace and proportional system fonts found");
+            return;
+        };
+        let index = FontIndex::load(&DiscoveryOptions::files_only([mono, sans]));
+        let all = index.families();
+        let mono = index.monospace_families();
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert_eq!(mono.len(), 1, "{mono:?}");
+        assert!(all.contains(&mono[0]));
+    }
+
+    #[test]
+    fn ui_family_is_an_installed_interface_font() {
+        let index = FontIndex::load(&DiscoveryOptions::files_only([]));
+        assert_eq!(index.ui_family(), None, "no fonts, no interface font");
+        let Some(sans) = some_proportional_font() else {
+            return;
+        };
+        let index = FontIndex::load(&DiscoveryOptions::files_only([sans]));
+        if let Some(family) = index.ui_family() {
+            assert!(index.has_family(family));
+            assert!(
+                platform::ui_families()
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(family))
+            );
+        }
     }
 
     #[test]
