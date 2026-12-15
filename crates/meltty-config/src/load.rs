@@ -271,6 +271,13 @@ pub fn load_for(path: &Path, platform: Platform) -> Result<LoadedConfig, ConfigE
     }
 }
 
+/// The text of the config file at `path` (at most
+/// [`MAX_CONFIG_FILE_SIZE`] bytes, UTF-8); `Ok(None)` if it does not
+/// exist.
+pub fn read_config_text(path: &Path) -> Result<Option<String>, ConfigError> {
+    read_config_file(path)
+}
+
 /// Read the config file; `Ok(None)` if it does not exist.
 pub(crate) fn read_config_file(path: &Path) -> Result<Option<String>, ConfigError> {
     let read_error = |source| ConfigError::Read {
@@ -1484,6 +1491,19 @@ mod tests {
         // A directory is not a config file.
         assert!(matches!(
             load_for(dir.path(), Platform::Linux),
+            Err(ConfigError::Read { .. })
+        ));
+    }
+
+    #[test]
+    fn read_config_text_reads_the_file_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meltty.toml");
+        assert_eq!(read_config_text(&path).unwrap(), None);
+        std::fs::write(&path, "[font\n").unwrap();
+        assert_eq!(read_config_text(&path).unwrap().as_deref(), Some("[font\n"));
+        assert!(matches!(
+            read_config_text(dir.path()),
             Err(ConfigError::Read { .. })
         ));
     }
