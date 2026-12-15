@@ -195,6 +195,25 @@ fn xtgettcap_underline_and_sync() {
 }
 
 #[test]
+fn xtgettcap_clipboard_only_while_programs_may_copy() {
+    assert_eq!(
+        xtgettcap(&["Ms"]),
+        format!(
+            "\x1bP1+r{}={}\x1b\\",
+            hex("Ms"),
+            hex("\x1b]52;%p1%s;%p2%s\x07")
+        )
+    );
+    let config = TermConfig {
+        osc52_copy: false,
+        ..TermConfig::default()
+    };
+    let input = format!("\x1bP+q{}\x1b\\", hex("Ms"));
+    let (_, events) = feed_into(|| new_term_with(80, 24, config.clone()), input.as_bytes());
+    assert_eq!(replies(&events), format!("\x1bP0+r{}\x1b\\", hex("Ms")));
+}
+
+#[test]
 fn xtgettcap_unknown_names_fail() {
     assert_eq!(
         xtgettcap(&["nope"]),

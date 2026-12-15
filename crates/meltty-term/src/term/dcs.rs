@@ -50,7 +50,8 @@ pub(crate) enum DcsKind {
 
 /// What the terminal reports through XTGETTCAP. String values are the
 /// expanded bytes (escapes resolved, parameters as in terminfo), like
-/// xterm; `None` marks a boolean capability.
+/// xterm; `None` marks a boolean capability. `Ms` (OSC 52) is only
+/// reported while programs may set the clipboard.
 const CAPABILITIES: &[(&str, Option<&str>)] = &[
     ("TN", Some("xterm-256color")),
     ("name", Some("xterm-256color")),
@@ -206,6 +207,7 @@ impl Terminal {
 
     /// Answer XTGETTCAP for the hex-encoded, `;`-separated `names`.
     fn xtgettcap(&mut self, names: &[u8]) {
+        let osc52 = self.config.osc52_copy;
         let mut reply = String::new();
         for hex_name in names.split(|&b| b == b';').take(MAX_XTGETTCAP_NAMES) {
             let Ok(hex_name) = std::str::from_utf8(hex_name) else {
@@ -214,6 +216,7 @@ impl Terminal {
             let found = hex_decode(hex_name).and_then(|name| {
                 CAPABILITIES
                     .iter()
+                    .filter(|(cap, _)| osc52 || *cap != "Ms")
                     .find(|(cap, _)| cap.as_bytes() == name.as_slice())
             });
             // Echo the name in upper case hex, as received names may not be.

@@ -32,8 +32,9 @@ pub struct TermConfig {
     /// image protocols off.
     pub image_memory_limit: usize,
     /// Whether programs may set the clipboard with OSC 52. The terminal
-    /// only advertises it (attribute 52 in the DA1 reply); its owner
-    /// decides what to do with [`TermEvent::ClipboardStore`].
+    /// only advertises it (attribute 52 in the DA1 reply, `Ms` through
+    /// XTGETTCAP); its owner decides what to do with
+    /// [`TermEvent::ClipboardStore`].
     ///
     /// [`TermEvent::ClipboardStore`]: crate::TermEvent::ClipboardStore
     pub osc52_copy: bool,
