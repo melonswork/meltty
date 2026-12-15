@@ -1,0 +1,459 @@
+//! The kitty graphics protocol: commands and their answers.
+//!
+//! Behaviour follows kitty's implementation where the specification is
+//! silent: which keys a chunk continuation keeps, when answers are sent,
+//! the error codes and messages.
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use super::command::{self, Command};
+use super::decode::{self, Pixels};
+use super::file::{self, MAX_NAME_LEN, ReadRequest};
+use super::placement::CellSize;
+use super::store::{Frame, Image, ImageData};
+use super::{Graphics, GraphicsError, MAX_DIMENSION, Screen, shm};
+
+/// Formats (`f`).
+const INDEXED: u32 = 8;
+const INDEXED_ALPHA: u32 = 16;
+const RGB: u32 = 24;
+const RGBA: u32 = 32;
+const PNG: u32 = 100;
+
+/// Initial size guess of PNG data sent without `S`.
+const PNG_GUESS: usize = 100 * 1024;
+
+/// The terminal state a command needs, and the cursor movement it asks
+/// for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Context {
+    /// The active screen.
+    pub screen: Screen,
+    /// Cursor position on the screen.
+    pub cursor_x: usize,
+    pub cursor_y: usize,
+    /// Absolute line of screen row 0.
+    pub screen_top: i64,
+    pub cell: CellSize,
+    /// Set by a placement: move the cursor right by this many columns and
+    /// down by this many rows.
+    pub cursor_move: Option<(u32, u32)>,
+}
+
+/// A chunked direct transmission (`m=1`) in progress.
+#[derive(Debug, Clone)]
+pub(crate) struct Loading {
+    /// The command that started it, with the assigned image id; chunks
+    /// only update `m` and `q`.
+    cmd: Command,
+    /// The screen it was started on.
+    screen: Screen,
+    /// Data received so far.
+    data: Vec<u8>,
+    /// Most bytes accepted.
+    cap: usize,
+    /// Expected size of the (decompressed) data.
+    expected: usize,
+    /// The client id a query (`a=q`) answers with.
+    query: Option<u32>,
+}
+
+/// What a finished transmission produced.
+struct Decoded {
+    width: u32,
+    height: u32,
+    pixels: Pixels,
+}
+
+/// Build the answer `ESC _ G <keys> ; <message> ESC \` to a command with
+/// these keys, honouring the quiet mode. `None`: nothing to send.
+pub(crate) fn answer(
+    cmd: &Command,
+    result: &Result<(), GraphicsError>,
+    extra: &str,
+) -> Option<Vec<u8>> {
+    let ok = result.is_ok();
+    if (ok && cmd.quiet >= 1) || cmd.quiet >= 2 {
+        return None;
+    }
+    if cmd.id == 0 && cmd.number == 0 {
+        return None;
+    }
+    let mut keys = Vec::new();
+    if cmd.id != 0 {
+        keys.push(format!("i={}", cmd.id));
+    }
+    if cmd.number != 0 {
+        keys.push(format!("I={}", cmd.number));
+    }
+    if cmd.placement != 0 {
+        keys.push(format!("p={}", cmd.placement));
+    }
+    if cmd.rows != 0 && matches!(cmd.action, b'f' | b'a') {
+        keys.push(format!("r={}", cmd.rows));
+    }
+    let mut body = keys.join(",");
+    if ok {
+        body.push_str(extra);
+        body.push_str(";OK");
+    } else if let Err(e) = result {
+        let _ = write!(body, ";{}:{}", e.code, e.msg);
+    }
+    // Messages are ours, but keep the answer a well-formed string
+    // whatever they contain.
+    let body: String = body.chars().filter(|c| !c.is_control()).collect();
+    let mut out = Vec::with_capacity(body.len() + 5);
+    out.extend_from_slice(b"\x1b_G");
+    out.extend_from_slice(body.as_bytes());
+    out.extend_from_slice(b"\x1b\\");
+    Some(out)
+}
+
+impl Graphics {
+    /// Handle the graphics command `data` (the APC payload after `G`).
+    /// Returns the answer to send to the client, if any.
+    pub fn command(&mut self, data: &[u8], ctx: &mut Context) -> Option<Vec<u8>> {
+        let (cmd, encoded) = match command::parse(data) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                log::debug!("graphics: malformed command: {e:?}");
+                return None;
+            }
+        };
+        let mut payload = std::mem::take(&mut self.payload);
+        let answer = if super::base64::decode(encoded, &mut payload) {
+            self.dispatch(&cmd, &payload, ctx)
+        } else {
+            log::debug!("graphics: invalid base64 payload");
+            None
+        };
+        payload.clear();
+        // Keep a small buffer around, not the largest chunk ever seen.
+        if payload.capacity() <= 1 << 20 {
+            self.payload = payload;
+        }
+        answer
+    }
+
+    fn dispatch(&mut self, cmd: &Command, payload: &[u8], ctx: &mut Context) -> Option<Vec<u8>> {
+        if cmd.id != 0 && cmd.number != 0 {
+            let err =
+                GraphicsError::new("EINVAL", "Must not specify both image id and image number");
+            return answer(cmd, &Err(err), "");
+        }
+        match cmd.action {
+            0 | b't' | b'T' | b'q' => self.transmit(cmd, payload, ctx),
+            b'p' => {
+                if cmd.id == 0 && cmd.number == 0 {
+                    log::debug!("graphics: put without image id or number");
+                    return None;
+                }
+                let screen = ctx.screen;
+                let result = self.put(cmd, screen, ctx);
+                let id = match &result {
+                    Ok(id) | Err((id, _)) => *id,
+                };
+                let reply = Command { id, ..*cmd };
+                answer(&reply, &result.map(|_| ()).map_err(|(_, e)| e), "")
+            }
+            b'd' => {
+                self.delete(cmd, ctx);
+                None
+            }
+            other => {
+                log::debug!("graphics: unsupported action {:?}", char::from(other));
+                None
+            }
+        }
+    }
+
+    // ----- transmission ------------------------------------------------------
+
+    /// `a=t`, `a=T`, `a=q` and chunk continuations.
+    fn transmit(&mut self, cmd: &Command, payload: &[u8], ctx: &mut Context) -> Option<Vec<u8>> {
+        let is_query = cmd.action == b'q';
+        if is_query && cmd.id == 0 {
+            log::debug!("graphics: query without image id");
+            return None;
+        }
+        if is_query && cmd.report != 0 {
+            // A feature query: transmits nothing, and must not disturb a
+            // chunked transmission in progress.
+            let q = Command {
+                id: cmd.id,
+                quiet: cmd.quiet,
+                ..Command::default()
+            };
+            return answer(&q, &Ok(()), &command::supported_keys(cmd));
+        }
+        let medium = if cmd.medium == 0 { b'd' } else { cmd.medium };
+        let (load, done) = if medium == b'd'
+            && let Some(mut load) = self.loading.take()
+        {
+            // Any direct transmission continues the one in progress.
+            load.cmd.more = cmd.more;
+            if cmd.quiet != 0 {
+                load.cmd.quiet = cmd.quiet;
+            }
+            if let Err(e) = append(&mut load.data, payload, load.cap) {
+                return self.finish(&load, Err(e), cmd, ctx);
+            }
+            let done = load.cmd.more == 0;
+            (load, done)
+        } else {
+            self.loading = None;
+            match self.start(cmd, payload, medium, ctx) {
+                Ok(started) => started,
+                Err((start, e)) => return self.finish(&start, Err(e), cmd, ctx),
+            }
+        };
+        if !done {
+            self.loading = Some(load);
+            return None;
+        }
+        let mut load = load;
+        let result = decode(&mut load, medium != b'd', self.max_data());
+        self.finish(&load, result, cmd, ctx)
+    }
+
+    /// Start a transmission: validate the keys, assign the image id, and
+    /// read the data (all of it for files, the first chunk otherwise).
+    #[allow(clippy::result_large_err)]
+    fn start(
+        &mut self,
+        cmd: &Command,
+        payload: &[u8],
+        medium: u8,
+        ctx: &Context,
+    ) -> Result<(Loading, bool), (Loading, GraphicsError)> {
+        let is_query = cmd.action == b'q';
+        let mut load = Loading {
+            cmd: *cmd,
+            screen: ctx.screen,
+            data: Vec::new(),
+            cap: 0,
+            expected: 0,
+            query: is_query.then_some(cmd.id),
+        };
+        if is_query {
+            load.cmd.id = 0;
+        }
+        if cmd.data_width > MAX_DIMENSION || cmd.data_height > MAX_DIMENSION {
+            let msg = format!("Image too large, width or height greater than {MAX_DIMENSION}");
+            return Err((load, GraphicsError::new("EINVAL", msg)));
+        }
+        if !is_query {
+            let set = self.set_mut(ctx.screen);
+            // Retransmitting an id replaces the image (and its placements).
+            if let Some(i) = set.by_id(cmd.id) {
+                set.images.remove(i);
+            }
+            // Anonymous images nothing refers to are useless now.
+            set.images
+                .retain(|img| img.id != 0 || !img.placements.is_empty());
+            if cmd.id == 0 && cmd.number != 0 {
+                load.cmd.id = set.free_id();
+            }
+            self.remove_orphans(ctx.screen);
+        }
+        let format = if cmd.format == 0 { RGBA } else { cmd.format };
+        let bpp = match format {
+            PNG => {
+                if cmd.data_size as usize > self.max_data() {
+                    return Err((
+                        load,
+                        GraphicsError::new("EINVAL", "PNG data size too large"),
+                    ));
+                }
+                0
+            }
+            RGB | RGBA | INDEXED | INDEXED_ALPHA => format as usize / 8,
+            _ => {
+                let msg = format!("Unknown image format: {format}");
+                return Err((load, GraphicsError::new("EINVAL", msg)));
+            }
+        };
+        if bpp == 0 {
+            load.expected = if cmd.data_size != 0 {
+                cmd.data_size as usize
+            } else {
+                PNG_GUESS
+            };
+        } else {
+            let pixels = u64::from(cmd.data_width) * u64::from(cmd.data_height);
+            if pixels == 0 {
+                return Err((
+                    load,
+                    GraphicsError::new("EINVAL", "Zero width/height not allowed"),
+                ));
+            }
+            // Both bounded by MAX_DIMENSION, so no overflow.
+            load.expected = (pixels * bpp as u64) as usize;
+            if pixels as usize * 4 > self.limit {
+                let msg = "Image larger than the image memory limit";
+                return Err((load, GraphicsError::new("ENOSPC", msg)));
+            }
+        }
+        let compressed = cmd.compression != 0;
+        if medium == b'd' {
+            load.cap = if bpp == 0 {
+                self.max_data()
+            } else {
+                load.expected + if compressed { 1024 } else { 10 }
+            };
+            if let Err(e) = append(&mut load.data, payload, load.cap) {
+                return Err((load, e));
+            }
+            let done = cmd.more == 0;
+            return Ok((load, done));
+        }
+        if payload.len() > MAX_NAME_LEN {
+            return Err((load, GraphicsError::new("EINVAL", "Filename too long")));
+        }
+        let req = ReadRequest {
+            size: cmd.data_size,
+            offset: cmd.data_offset,
+            max: if compressed || bpp == 0 {
+                self.max_data()
+            } else {
+                load.expected
+            },
+        };
+        let read = match medium {
+            b's' => shm::read_shm(payload, req),
+            b't' => file::read_file(payload, req, true),
+            _ => file::read_file(payload, req, false),
+        };
+        match read {
+            Ok(data) => {
+                load.data = data;
+                Ok((load, true))
+            }
+            Err(e) => Err((load, e)),
+        }
+    }
+
+    /// Store a finished transmission's image, place it for `a=T`, and
+    /// answer.
+    fn finish(
+        &mut self,
+        load: &Loading,
+        result: Result<Decoded, GraphicsError>,
+        last: &Command,
+        ctx: &mut Context,
+    ) -> Option<Vec<u8>> {
+        let mut cmd = load.cmd;
+        if last.quiet != 0 {
+            cmd.quiet = last.quiet;
+        }
+        if let Some(id) = load.query {
+            // Queries only check the data; the image is not kept.
+            let q = Command {
+                id,
+                quiet: cmd.quiet,
+                ..Command::default()
+            };
+            return answer(&q, &result.map(|_| ()), "");
+        }
+        let decoded = match result {
+            Ok(decoded) => decoded,
+            Err(e) => return answer(&cmd, &Err(e), ""),
+        };
+        let data = match decoded.pixels {
+            Pixels::Rgba(px) => ImageData::Rgba(vec![Frame {
+                pixels: Arc::new(px),
+            }]),
+            Pixels::Indexed { data, alpha } => ImageData::Indexed {
+                data,
+                alpha,
+                rgba: None,
+            },
+        };
+        let mut image = Image::new(decoded.width, decoded.height, data);
+        image.id = cmd.id;
+        image.number = cmd.number;
+        image.transient = cmd.hints & 1 != 0;
+        image.atime = self.tick();
+        let key = image.key;
+        let set = self.set_mut(load.screen);
+        if let Some(i) = set.by_id(cmd.id) {
+            // Retransmitted while this one was loading.
+            set.images.remove(i);
+        }
+        set.images.push(image);
+        self.remove_orphans(load.screen);
+        // The answer is about the transmission; errors placing the image
+        // are not reported (like kitty).
+        let reply = answer(&cmd, &Ok(()), "");
+        if cmd.action == b'T'
+            && let Err((_, e)) = self.put_image(&cmd, load.screen, key, ctx)
+        {
+            log::debug!("graphics: cannot place image: {}:{}", e.code, e.msg);
+        }
+        self.enforce_quota(Some(key));
+        reply
+    }
+}
+
+/// Append a chunk, refusing to grow past `cap`.
+fn append(data: &mut Vec<u8>, chunk: &[u8], cap: usize) -> Result<(), GraphicsError> {
+    if data.len() + chunk.len() > cap {
+        return Err(GraphicsError::new("EFBIG", "Too much data"));
+    }
+    data.extend_from_slice(chunk);
+    Ok(())
+}
+
+/// Turn the received bytes into pixels (taking them out of `load`).
+/// `max`: most bytes a decoded PNG may take.
+fn decode(load: &mut Loading, from_file: bool, max: usize) -> Result<Decoded, GraphicsError> {
+    let cmd = load.cmd;
+    let received = std::mem::take(&mut load.data);
+    let format = if cmd.format == 0 { RGBA } else { cmd.format };
+    let insufficient = |got: usize, want: usize| {
+        if from_file {
+            log::debug!("graphics: insufficient image data in file: {got} < {want}");
+            file::file_error()
+        } else {
+            GraphicsError::new(
+                "ENODATA",
+                format!("Insufficient image data: {got} < {want}"),
+            )
+        }
+    };
+    if format == PNG {
+        let data = if cmd.compression != 0 {
+            decode::inflate_unknown(&received, max)?
+        } else {
+            received
+        };
+        let (width, height, rgba) = decode::png(&data, max)?;
+        return Ok(Decoded {
+            width,
+            height,
+            pixels: Pixels::Rgba(rgba),
+        });
+    }
+    let mut data = if cmd.compression != 0 {
+        decode::inflate(&received, load.expected)?
+    } else {
+        received
+    };
+    if data.len() < load.expected {
+        return Err(insufficient(data.len(), load.expected));
+    }
+    data.truncate(load.expected);
+    let pixels = match format {
+        INDEXED | INDEXED_ALPHA => Pixels::Indexed {
+            data,
+            alpha: format == INDEXED_ALPHA,
+        },
+        _ => Pixels::Rgba(decode::raw_to_rgba(format, data)),
+    };
+    Ok(Decoded {
+        width: cmd.data_width,
+        height: cmd.data_height,
+        pixels,
+    })
+}

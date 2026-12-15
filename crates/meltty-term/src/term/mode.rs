@@ -219,6 +219,7 @@ impl Terminal {
                 let blank = self.cursor.pen.blank();
                 let rows = self.rows();
                 self.alternate.clear_rows(0..rows, &blank);
+                self.clear_images(crate::graphics::Screen::Alternate, true);
             }
             self.primary.reset_display_offset();
         } else {

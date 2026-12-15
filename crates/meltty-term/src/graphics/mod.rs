@@ -1,0 +1,412 @@
+//! Terminal graphics: an image store shared by the image protocols, and
+//! the kitty graphics protocol on top of it.
+//!
+//! Images are decoded to RGBA (or kept as palette indices) when they
+//! arrive and charged to a per-terminal memory quota
+//! ([`TermConfig::image_memory_limit`](crate::TermConfig::image_memory_limit));
+//! when the quota is exceeded, images without visible placements go
+//! first, least recently used first. Like kitty, the primary and
+//! alternate screens have separate images.
+//!
+//! Placements are anchored to absolute grid lines, so they scroll with
+//! the text into the scrollback and are dropped with it. The renderer
+//! gets them with [`Terminal::image_draws`](crate::Terminal::image_draws)
+//! and the pixels with
+//! [`Terminal::image_pixels`](crate::Terminal::image_pixels).
+//!
+//! See <https://sw.kovidgoyal.net/kitty/graphics-protocol/>.
+
+mod base64;
+mod command;
+mod decode;
+mod delete;
+mod file;
+mod kitty;
+mod placement;
+mod put;
+mod shm;
+mod store;
+
+use std::sync::Arc;
+
+use store::{ImageSet, MAX_IMAGES};
+
+pub(crate) use decode::IndexedPalette;
+pub(crate) use kitty::Context;
+pub(crate) use placement::{CellSize, ScrollEvent};
+
+/// Largest width or height of an image, in pixels (as in kitty).
+pub const MAX_DIMENSION: u32 = 10_000;
+
+/// Placements with a z-index below this are drawn under the cell
+/// backgrounds (kitty: below -1,073,741,824).
+pub const BELOW_BACKGROUND_Z: i32 = i32::MIN / 2;
+
+/// Most transmitted bytes accepted for one image (kitty's limit; the
+/// memory limit can lower it).
+const MAX_DATA_SIZE: usize = 400_000_000;
+
+/// A rectangle in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ImageRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// One image placement to draw.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImageDraw {
+    /// The image ([`Terminal::image_pixels`](crate::Terminal::image_pixels)).
+    /// Keys are unique in the process, so they can key a texture cache
+    /// shared by several terminals.
+    pub image: u64,
+    /// The part of the image to draw, in image pixels (within the image).
+    pub src: ImageRect,
+    /// Where to draw it, in pixels relative to the top-left corner of the
+    /// cell grid (the first visible row). May extend past the grid.
+    pub dst: ImageRect,
+    /// Stacking order: negative below the text, below
+    /// [`BELOW_BACKGROUND_Z`] also below cell backgrounds.
+    pub z: i32,
+}
+
+/// The pixels of an image, as currently shown.
+#[derive(Debug, Clone)]
+pub struct ImagePixels {
+    pub width: u32,
+    pub height: u32,
+    /// Straight (not premultiplied) RGBA, `width × height × 4` bytes.
+    pub rgba: Arc<Vec<u8>>,
+    /// Changes whenever the pixels change (animation frames, edits, a new
+    /// palette for indexed colour images): re-upload when it does.
+    pub version: u64,
+}
+
+/// What the image store holds (both screens).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ImageStats {
+    /// Stored images.
+    pub images: usize,
+    /// Their placements (virtual ones included).
+    pub placements: usize,
+    /// Memory charged to the quota, in bytes.
+    pub bytes: usize,
+}
+
+/// An error answered to the client: `CODE:message`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GraphicsError {
+    /// POSIX-style error name (`ENOENT`, `EINVAL`, …).
+    pub code: &'static str,
+    pub msg: String,
+}
+
+impl GraphicsError {
+    pub fn new(code: &'static str, msg: impl Into<String>) -> GraphicsError {
+        GraphicsError {
+            code,
+            msg: msg.into(),
+        }
+    }
+}
+
+/// Which screen's images a command works on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Screen {
+    Primary = 0,
+    Alternate = 1,
+}
+
+/// The visible part of a screen, for drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct View {
+    pub screen: Screen,
+    /// Absolute line of the first visible row.
+    pub top: i64,
+    pub rows: usize,
+    pub cell: CellSize,
+}
+
+/// The graphics state of a terminal.
+#[derive(Debug, Clone)]
+pub(crate) struct Graphics {
+    /// Images of the primary and alternate screens.
+    screens: [ImageSet; 2],
+    /// Memory limit in bytes; 0 turns graphics off.
+    limit: usize,
+    /// Logical clock for least-recently-used eviction.
+    clock: u64,
+    /// A chunked transmission in progress.
+    loading: Option<kitty::Loading>,
+    /// Decoded payload of the command being handled (reused).
+    payload: Vec<u8>,
+    /// What was drawn last, to tell visible placements from others.
+    last_view: Option<View>,
+}
+
+impl Graphics {
+    /// Graphics with a memory limit of `limit` bytes (0 = off).
+    pub fn new(limit: usize) -> Graphics {
+        Graphics {
+            screens: Default::default(),
+            limit,
+            clock: 0,
+            loading: None,
+            payload: Vec::new(),
+            last_view: None,
+        }
+    }
+
+    /// Whether image protocols are enabled.
+    pub fn enabled(&self) -> bool {
+        self.limit > 0
+    }
+
+    /// Change the memory limit, evicting images if needed (0 frees
+    /// everything).
+    pub fn set_limit(&mut self, limit: usize) {
+        self.limit = limit;
+        if limit == 0 {
+            *self = Graphics::new(0);
+        } else {
+            self.enforce_quota(None);
+        }
+    }
+
+    /// Full reset (RIS): the grids are new, so every placement on them is
+    /// gone, and with them the images without virtual placements.
+    pub fn hard_reset(&mut self) {
+        self.loading = None;
+        self.last_view = None;
+        for set in &mut self.screens {
+            for img in &mut set.images {
+                img.placements.retain(|p| p.is_virtual);
+            }
+            set.images.retain(|img| !img.placements.is_empty());
+        }
+    }
+
+    fn set(&self, screen: Screen) -> &ImageSet {
+        &self.screens[screen as usize]
+    }
+
+    fn set_mut(&mut self, screen: Screen) -> &mut ImageSet {
+        &mut self.screens[screen as usize]
+    }
+
+    /// Advance the logical clock.
+    fn tick(&mut self) -> u64 {
+        self.clock += 1;
+        self.clock
+    }
+
+    /// Memory charged for all images.
+    fn used(&self) -> usize {
+        self.screens.iter().map(ImageSet::cost).sum()
+    }
+
+    /// Largest number of bytes a transmission may carry.
+    fn max_data(&self) -> usize {
+        self.limit.min(MAX_DATA_SIZE)
+    }
+
+    /// Whether the screen has any placements that scrolling moves.
+    pub fn has_placements(&self, screen: Screen) -> bool {
+        self.set(screen)
+            .images
+            .iter()
+            .any(|img| img.placements.iter().any(|p| !p.is_virtual))
+    }
+
+    /// Move placements with a scroll of the screen's text.
+    pub fn scroll(&mut self, screen: Screen, ev: &ScrollEvent, cell: CellSize) {
+        let set = self.set_mut(screen);
+        for img in &mut set.images {
+            img.placements.retain_mut(|p| p.scroll(ev, cell));
+        }
+        // Anonymous images can no longer be referred to once their last
+        // placement is gone.
+        set.images
+            .retain(|img| img.id != 0 || img.number != 0 || !img.placements.is_empty());
+        self.remove_orphans(screen);
+    }
+
+    /// Drop placements whose lines all left the scrollback (`first_line`
+    /// is the oldest line still stored).
+    pub fn prune(&mut self, screen: Screen, first_line: i64, cell: CellSize) {
+        let set = self.set_mut(screen);
+        let mut changed = false;
+        for img in &mut set.images {
+            img.placements.retain(|p| {
+                let keep = p.is_virtual || p.line + p.height_in_rows(cell) > first_line;
+                changed |= !keep;
+                keep
+            });
+        }
+        if changed {
+            set.images
+                .retain(|img| img.id != 0 || img.number != 0 || !img.placements.is_empty());
+            self.remove_orphans(screen);
+        }
+    }
+
+    /// Whether a placement of `img` on `screen` was visible when last
+    /// drawn (virtual placements count as visible).
+    fn visible(&self, screen: Screen, img: &store::Image) -> bool {
+        let Some(view) = self.last_view else {
+            return false;
+        };
+        view.screen == screen
+            && img.placements.iter().any(|p| {
+                p.is_virtual || {
+                    let rows = p.height_in_rows(view.cell);
+                    p.line < view.top + view.rows as i64 && p.line + rows > view.top
+                }
+            })
+    }
+
+    /// Evict images until the quota and the image count limit hold:
+    /// images without visible placements first, transient ones first,
+    /// least recently used first. `keep` (the image just added) goes
+    /// last.
+    fn enforce_quota(&mut self, keep: Option<u64>) {
+        let over = |g: &Graphics| {
+            g.used() > g.limit || g.screens.iter().any(|s| s.images.len() > MAX_IMAGES)
+        };
+        if !over(self) {
+            return;
+        }
+        let mut candidates: Vec<(bool, bool, bool, u64, u64)> = Vec::new();
+        for (screen, set) in [Screen::Primary, Screen::Alternate]
+            .into_iter()
+            .zip(&self.screens)
+        {
+            for img in &set.images {
+                candidates.push((
+                    Some(img.key) == keep,
+                    self.visible(screen, img),
+                    !img.transient,
+                    img.atime,
+                    img.key,
+                ));
+            }
+        }
+        candidates.sort_unstable();
+        for (.., key) in candidates {
+            if !over(self) {
+                break;
+            }
+            for set in &mut self.screens {
+                set.images.retain(|img| img.key != key);
+            }
+        }
+        self.remove_orphans(Screen::Primary);
+        self.remove_orphans(Screen::Alternate);
+    }
+
+    // ----- drawing -----------------------------------------------------------------
+
+    /// The placements visible in `view`, in drawing order (by z-index,
+    /// then image, then placement age).
+    pub fn draws(&mut self, view: View, out: &mut Vec<ImageDraw>) {
+        out.clear();
+        self.last_view = Some(view);
+        let cell = view.cell;
+        let height = view.rows as f64 * f64::from(cell.h);
+        let set = self.set(view.screen);
+        let mut order: Vec<(i32, u64, u64, ImageDraw)> = Vec::new();
+        for img in &set.images {
+            for p in &img.placements {
+                if p.is_virtual {
+                    continue;
+                }
+                let Some((line, col)) = resolve(set, p) else {
+                    continue;
+                };
+                let row = (line - view.top) as f64;
+                let r = p.dest(row, col as f64, cell);
+                if r.top >= height || r.bottom <= 0.0 || r.right <= r.left || r.bottom <= r.top {
+                    continue;
+                }
+                let draw = ImageDraw {
+                    image: img.key,
+                    src: ImageRect {
+                        x: p.src.x,
+                        y: p.src.y,
+                        width: p.src.w,
+                        height: p.src.h,
+                    },
+                    dst: ImageRect {
+                        x: r.left as f32,
+                        y: r.top as f32,
+                        width: (r.right - r.left) as f32,
+                        height: (r.bottom - r.top) as f32,
+                    },
+                    z: p.z,
+                };
+                order.push((p.z, img.key, p.serial, draw));
+            }
+        }
+        order.sort_unstable_by_key(|&(z, key, serial, _)| (z, key, serial));
+        out.extend(order.into_iter().map(|(.., d)| d));
+    }
+
+    /// The pixels of image `key` (on either screen), converting indexed
+    /// colour with `palette`.
+    pub fn pixels(
+        &mut self,
+        key: u64,
+        palette: impl FnOnce() -> (u64, IndexedPalette),
+    ) -> Option<ImagePixels> {
+        let img = self
+            .screens
+            .iter_mut()
+            .flat_map(|s| s.images.iter_mut())
+            .find(|img| img.key == key)?;
+        let rgba = img.rgba(palette);
+        Some(ImagePixels {
+            width: img.width,
+            height: img.height,
+            rgba,
+            version: img.version,
+        })
+    }
+
+    /// What the store holds.
+    pub fn stats(&self) -> ImageStats {
+        let images = self.screens.iter().flat_map(|s| s.images.iter());
+        ImageStats {
+            images: images.clone().count(),
+            placements: images.map(|img| img.placements.len()).sum(),
+            bytes: self.used(),
+        }
+    }
+
+    /// Whether image `key` exists.
+    pub fn has_image(&self, key: u64) -> bool {
+        self.screens
+            .iter()
+            .any(|s| s.images.iter().any(|img| img.key == key))
+    }
+}
+
+/// The top-left cell of a placement, following relative placements to
+/// their root. `None` if an ancestor is missing or virtual.
+fn resolve(set: &ImageSet, p: &placement::Placement) -> Option<(i64, i64)> {
+    let mut current = p;
+    let (mut dx, mut dy) = (0i64, 0i64);
+    for _ in 0..=put::PARENT_DEPTH_LIMIT {
+        let Some(parent) = current.parent else {
+            return Some((current.line + dy, current.col + dx));
+        };
+        dx += i64::from(parent.dx);
+        dy += i64::from(parent.dy);
+        current = set.placement(parent.image, parent.placement)?;
+        if current.is_virtual {
+            return None;
+        }
+    }
+    None
+}

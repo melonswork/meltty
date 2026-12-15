@@ -1,0 +1,1230 @@
+//! The kitty graphics protocol: transmission, answers, placement, scrolling,
+//! clearing and deletion, fed through a `Terminal` as escape sequences.
+
+mod common;
+
+use std::time::Instant;
+
+use common::{CELL_H, CELL_W, cursor, new_term, new_term_with, replies};
+use meltty_term::graphics::{ImageDraw, ImageRect};
+use meltty_term::{Scroll, TermConfig, TermEvent, Terminal};
+
+// ----- helpers ---------------------------------------------------------------------
+
+fn b64(data: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = |i: usize| u32::from(*chunk.get(i).unwrap_or(&0));
+        let n = b(0) << 16 | b(1) << 8 | b(2);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(A[(n >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The escape sequence of a graphics command.
+fn gr(ctrl: &str, payload: &[u8]) -> Vec<u8> {
+    format!("\x1b_G{ctrl};{}\x1b\\", b64(payload)).into_bytes()
+}
+
+/// Send a command and return the answers it produced.
+fn send(t: &mut Terminal, ctrl: &str, payload: &[u8]) -> String {
+    t.advance(&gr(ctrl, payload));
+    drain(t)
+}
+
+fn drain(t: &mut Terminal) -> String {
+    let events: Vec<TermEvent> = t.drain_events().collect();
+    replies(&events)
+}
+
+/// The answer `ESC _ G body ESC \`.
+fn ans(body: &str) -> String {
+    format!("\x1b_G{body}\x1b\\")
+}
+
+fn draws(t: &mut Terminal) -> Vec<ImageDraw> {
+    let mut out = Vec::new();
+    t.image_draws(Instant::now(), &mut out);
+    out
+}
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> ImageRect {
+    ImageRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// `w × h` RGB pixels with distinct values.
+fn rgb(w: usize, h: usize) -> Vec<u8> {
+    (0..w * h * 3).map(|i| (i % 251) as u8).collect()
+}
+
+/// `w × h` RGBA pixels with distinct values.
+fn rgba(w: usize, h: usize) -> Vec<u8> {
+    (0..w * h * 4).map(|i| (i % 253) as u8).collect()
+}
+
+fn png(w: u32, h: u32, px: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().unwrap();
+    writer.write_image_data(px).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+fn zlib(data: &[u8]) -> Vec<u8> {
+    miniz_oxide::deflate::compress_to_vec_zlib(data, 6)
+}
+
+/// Transmit a 1-cell (10×20) RGB image with id `id` (no answer).
+fn transmit_cell(t: &mut Terminal, id: u32) {
+    send(t, &format!("a=t,f=24,s=10,v=20,i={id},q=1"), &rgb(10, 20));
+}
+
+/// Transmit and place a `w × h` RGB image at the cursor, quietly.
+fn put_rgb(t: &mut Terminal, ctrl: &str, w: usize, h: usize) -> String {
+    send(t, &format!("a=T,f=24,s={w},v={h},{ctrl}"), &rgb(w, h))
+}
+
+fn pixels(t: &mut Terminal, d: &ImageDraw) -> Vec<u8> {
+    t.image_pixels(d.image).unwrap().rgba.to_vec()
+}
+
+fn count(t: &Terminal) -> (usize, usize) {
+    let s = t.image_stats();
+    (s.images, s.placements)
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("meltty-graphics-it-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+// ----- transmission and answers ------------------------------------------------------
+
+#[test]
+fn rgb_transmission_answers_ok_and_stores_rgba() {
+    let mut t = new_term(80, 24);
+    let reply = send(&mut t, "a=t,f=24,s=2,v=1,i=1", &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(reply, ans("i=1;OK"));
+    assert_eq!(count(&t), (1, 0));
+    assert_eq!(send(&mut t, "a=p,i=1", &[]), ans("i=1;OK"));
+    let d = draws(&mut t);
+    assert_eq!(pixels(&mut t, &d[0]), [1, 2, 3, 255, 4, 5, 6, 255]);
+}
+
+#[test]
+fn rgba_is_the_default_format() {
+    let mut t = new_term(80, 24);
+    let px = rgba(2, 2);
+    assert_eq!(send(&mut t, "a=T,s=2,v=2,i=3", &px), ans("i=3;OK"));
+    let d = draws(&mut t);
+    assert_eq!(pixels(&mut t, &d[0]), px);
+    let p = t.image_pixels(d[0].image).unwrap();
+    assert_eq!((p.width, p.height), (2, 2));
+}
+
+#[test]
+fn no_answer_without_id_or_number() {
+    let mut t = new_term(80, 24);
+    assert_eq!(send(&mut t, "a=T,f=24,s=1,v=1", &[1, 2, 3]), "");
+    assert_eq!(count(&t), (1, 1));
+    // Errors are not answered either.
+    assert_eq!(send(&mut t, "a=T,f=24,s=1,v=1", &[1]), "");
+}
+
+#[test]
+fn quiet_modes() {
+    let mut t = new_term(80, 24);
+    assert_eq!(send(&mut t, "a=t,f=24,s=1,v=1,i=1,q=1", &[1, 2, 3]), "");
+    assert_eq!(
+        send(&mut t, "a=t,f=24,s=1,v=1,i=2,q=1", &[1]),
+        ans("i=2;ENODATA:Insufficient image data: 1 < 3")
+    );
+    assert_eq!(send(&mut t, "a=t,f=24,s=1,v=1,i=2,q=2", &[1]), "");
+    assert_eq!(
+        send(&mut t, "a=t,f=24,s=1,v=1,i=2,q=0", &[1, 2, 3]),
+        ans("i=2;OK")
+    );
+}
+
+#[test]
+fn chunked_transmission_answers_once_complete() {
+    let mut t = new_term(80, 24);
+    let px = rgba(4, 4);
+    assert_eq!(send(&mut t, "a=T,s=4,v=4,i=5,m=1", &px[..30]), "");
+    assert_eq!(send(&mut t, "m=1", &px[30..45]), "");
+    assert_eq!(count(&t), (0, 0));
+    assert_eq!(send(&mut t, "m=0", &px[45..]), ans("i=5;OK"));
+    let d = draws(&mut t);
+    assert_eq!(pixels(&mut t, &d[0]), px);
+    assert_eq!(cursor(&t), (1, 0));
+}
+
+#[test]
+fn quiet_of_the_last_chunk_wins() {
+    let mut t = new_term(80, 24);
+    let px = rgba(2, 2);
+    assert_eq!(send(&mut t, "a=t,s=2,v=2,i=5,m=1", &px[..6]), "");
+    assert_eq!(send(&mut t, "m=0,q=1", &px[6..]), "");
+    assert_eq!(count(&t), (1, 0));
+    assert_eq!(send(&mut t, "a=t,s=2,v=2,i=6,q=1,m=1", &px[..6]), "");
+    assert_eq!(send(&mut t, "m=0", &px[6..]), "");
+}
+
+#[test]
+fn chunks_cannot_exceed_the_announced_size() {
+    let mut t = new_term(80, 24);
+    assert_eq!(send(&mut t, "a=t,f=24,s=1,v=1,i=1,m=1", &[0; 9]), "");
+    assert_eq!(send(&mut t, "m=1", &[0; 9]), ans("i=1;EFBIG:Too much data"));
+    // The transmission was abandoned: the next chunk is a new command.
+    assert_eq!(send(&mut t, "m=0", &[0; 3]), "");
+    assert_eq!(count(&t), (0, 0));
+}
+
+#[test]
+fn compressed_rgb() {
+    let mut t = new_term(80, 24);
+    let px = rgb(8, 8);
+    assert_eq!(
+        send(&mut t, "a=T,f=24,o=z,s=8,v=8,i=1", &zlib(&px)),
+        ans("i=1;OK")
+    );
+    let d = draws(&mut t);
+    assert_eq!(
+        pixels(&mut t, &d[0])[..8],
+        [px[0], px[1], px[2], 255, px[3], px[4], px[5], 255]
+    );
+    // Wrong decompressed size.
+    assert_eq!(
+        send(&mut t, "a=t,f=24,o=z,s=8,v=7,i=2", &zlib(&px)),
+        ans("i=2;EINVAL:Image data size post inflation does not match expected size")
+    );
+    assert_eq!(
+        send(&mut t, "a=t,f=24,o=z,s=8,v=8,i=2", b"not zlib at all"),
+        ans("i=2;EINVAL:Failed to inflate image data with error: Failed")
+    );
+}
+
+#[test]
+fn png_direct_and_compressed() {
+    let mut t = new_term(80, 24);
+    let px = rgba(3, 2);
+    let data = png(3, 2, &px);
+    assert_eq!(send(&mut t, "a=T,f=100,i=1", &data), ans("i=1;OK"));
+    let d = draws(&mut t);
+    assert_eq!(pixels(&mut t, &d[0]), px);
+    assert_eq!(d[0].dst, rect(0.0, 0.0, 3.0, 2.0));
+    assert_eq!(
+        send(&mut t, "a=t,f=100,o=z,i=2", &zlib(&data)),
+        ans("i=2;OK")
+    );
+    // Chunked PNG without a size.
+    let (a, b) = data.split_at(data.len() / 3 * 2 / 3 * 3);
+    assert_eq!(send(&mut t, "a=t,f=100,i=3,m=1", a), "");
+    assert_eq!(send(&mut t, "m=0", b), ans("i=3;OK"));
+}
+
+#[test]
+fn bad_png_is_reported() {
+    let mut t = new_term(80, 24);
+    let data = png(4, 4, &rgba(4, 4));
+    let reply = send(&mut t, "a=t,f=100,i=1", &data[..data.len() - 20]);
+    assert!(reply.starts_with("\x1b_Gi=1;EBADPNG:"), "{reply:?}");
+    let reply = send(&mut t, "a=t,f=100,i=1", b"GIF89a");
+    assert!(reply.starts_with("\x1b_Gi=1;EBADPNG:"), "{reply:?}");
+    assert_eq!(count(&t), (0, 0));
+}
+
+#[test]
+fn invalid_keys_are_errors() {
+    let mut t = new_term(80, 24);
+    assert_eq!(
+        send(&mut t, "a=t,f=24,s=0,v=1,i=1", &[]),
+        ans("i=1;EINVAL:Zero width/height not allowed")
+    );
+    assert_eq!(
+        send(&mut t, "a=t,f=24,s=10001,v=1,i=1", &[]),
+        ans("i=1;EINVAL:Image too large, width or height greater than 10000")
+    );
+    assert_eq!(
+        send(&mut t, "a=t,f=7,s=1,v=1,i=1", &[]),
+        ans("i=1;EINVAL:Unknown image format: 7")
+    );
+    assert_eq!(
+        send(&mut t, "a=t,f=24,s=1,v=1,i=1,I=2", &[1, 2, 3]),
+        ans("i=1,I=2;EINVAL:Must not specify both image id and image number")
+    );
+}
+
+#[test]
+fn malformed_commands_are_ignored() {
+    let mut t = new_term(80, 24);
+    for bad in [
+        &b"\x1b_Gi=1,j=2;AAAA\x1b\\"[..],
+        b"\x1b_Gi=x;AAAA\x1b\\",
+        b"\x1b_Ga=Z,i=1;AAAA\x1b\\",
+        b"\x1b_Gi=99999999999;AAAA\x1b\\",
+        b"\x1b_Gi=1,f=24,s=1,v=1;!!!!\x1b\\",
+        b"\x1b_Gi=1,f=24,s=1,v=1;A\x1b\\",
+        b"\x1b_G\x1b\\",
+        b"\x1b_\x1b\\",
+        b"\x1b_Gi\x1b\\",
+    ] {
+        t.advance(bad);
+        assert_eq!(drain(&mut t), "", "{:?}", String::from_utf8_lossy(bad));
+    }
+    assert_eq!(count(&t), (0, 0));
+    assert_eq!(t.grid().screen_row(0).unwrap().text(), "");
+}
+
+#[test]
+fn image_numbers_get_free_ids_and_address_the_newest() {
+    let mut t = new_term(80, 24);
+    transmit_cell(&mut t, 1);
+    assert_eq!(
+        send(&mut t, "a=t,f=24,s=1,v=1,I=7", &[1, 1, 1]),
+        ans("i=2,I=7;OK")
+    );
+    assert_eq!(
+        send(&mut t, "a=t,f=24,s=1,v=1,I=7", &[2, 2, 2]),
+        ans("i=3,I=7;OK")
+    );
+    assert_eq!(send(&mut t, "a=p,I=7", &[]), ans("i=3,I=7;OK"));
+    let d = draws(&mut t);
+    assert_eq!(pixels(&mut t, &d[0]), [2, 2, 2, 255]);
+    assert_eq!(
+        send(&mut t, "a=p,I=8", &[]),
+        ans("I=8;ENOENT:Put command refers to non-existent image with id: 0 and number: 8")
+    );
+}
+
+#[test]
+fn retransmitting_an_id_replaces_the_image_and_its_placements() {
+    let mut t = new_term(80, 24);
+    put_rgb(&mut t, "i=1,q=2", 1, 1);
+    assert_eq!(count(&t), (1, 1));
+    send(&mut t, "a=t,f=24,s=1,v=1,i=1", &[9, 9, 9]);
+    assert_eq!(count(&t), (1, 0));
+}
+
+#[test]
+fn query_checks_without_storing() {
+    let mut t = new_term(80, 24);
+    assert_eq!(
+        send(&mut t, "a=q,i=31,f=24,s=1,v=1", &[1, 2, 3]),
+        ans("i=31;OK")
+    );
+    assert_eq!(count(&t), (0, 0));
+    assert_eq!(
+        send(&mut t, "a=q,i=31,f=24,s=2,v=1", &[1, 2, 3]),
+        ans("i=31;ENODATA:Insufficient image data: 3 < 6")
+    );
+    assert_eq!(send(&mut t, "a=q,f=24,s=1,v=1", &[1, 2, 3]), "");
+    // Indexed formats are supported.
+    assert_eq!(send(&mut t, "a=q,i=1,f=8,s=1,v=1", &[3]), ans("i=1;OK"));
+    // Querying does not disturb an existing image with that id.
+    transmit_cell(&mut t, 31);
+    send(&mut t, "a=q,i=31,f=24,s=1,v=1", &[1, 2, 3]);
+    assert_eq!(count(&t), (1, 0));
+}
+
+#[test]
+fn feature_queries() {
+    let mut t = new_term(80, 24);
+    assert_eq!(
+        send(&mut t, "a=q,i=31,e=T,s=1,v=1,f=24", &[]),
+        ans("i=31,e=T,f=24,s=1,v=1;OK")
+    );
+    assert_eq!(
+        send(&mut t, "a=q,i=31,e=T,s=1,v=1,f=24,t=d,C=1,z=-3,N=1", &[]),
+        ans("i=31,e=T,t=d,f=24,s=1,v=1,N=1,C=1,z=-3;OK")
+    );
+    assert_eq!(
+        send(&mut t, "a=q,i=31,e=d,d=F,p=2,s=1", &[]),
+        ans("i=31,e=d,d=F,p=2;OK")
+    );
+    assert_eq!(
+        send(&mut t, "a=q,i=31,e=t,f=42,s=100000", &[]),
+        ans("i=31,e=t;OK")
+    );
+    assert_eq!(send(&mut t, "a=q,i=31,e=a,s=1", &[]), ans("i=31;OK"));
+    assert_eq!(send(&mut t, "a=q,i=31,e=Z", &[]), ans("i=31;OK"));
+    assert_eq!(send(&mut t, "a=q,i=31,e=T,q=1", &[]), "");
+}
+
+#[test]
+fn feature_query_does_not_disturb_a_chunked_transmission() {
+    let mut t = new_term(80, 24);
+    let px = rgba(2, 2);
+    assert_eq!(send(&mut t, "a=t,s=2,v=2,i=4,m=1", &px[..6]), "");
+    assert_eq!(send(&mut t, "a=q,i=31,e=t", &[]), ans("i=31,e=t;OK"));
+    assert_eq!(send(&mut t, "m=0", &px[6..]), ans("i=4;OK"));
+}
+
+#[test]
+fn images_off_when_the_limit_is_zero() {
+    let config = TermConfig {
+        image_memory_limit: 0,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(80, 24, config);
+    assert_eq!(send(&mut t, "a=T,f=24,s=1,v=1,i=1", &[1, 2, 3]), "");
+    assert_eq!(count(&t), (0, 0));
+    assert_eq!(cursor(&t), (0, 0));
+}
+
+// ----- files and shared memory ----------------------------------------------------------
+
+#[test]
+fn file_transmission() {
+    let mut t = new_term(80, 24);
+    let path = scratch("rgb-file");
+    let mut data = vec![7u8; 5];
+    data.extend_from_slice(&rgb(2, 1));
+    std::fs::write(&path, &data).unwrap();
+    let name = path.to_str().unwrap().as_bytes();
+    assert_eq!(
+        send(&mut t, "a=T,t=f,f=24,s=2,v=1,i=1,O=5,S=6", name),
+        ans("i=1;OK")
+    );
+    let d = draws(&mut t);
+    assert_eq!(pixels(&mut t, &d[0]), [0, 1, 2, 255, 3, 4, 5, 255]);
+    // Regular files are not deleted.
+    assert!(path.exists());
+    // Too little data in the file: the generic file error.
+    assert_eq!(
+        send(&mut t, "a=t,t=f,f=24,s=2,v=2,i=2", name),
+        ans("i=2;EBADF:Failed to read image file")
+    );
+}
+
+#[test]
+fn file_errors_are_all_alike() {
+    let mut t = new_term(80, 24);
+    let dir = scratch("");
+    let fifo = scratch("fifo");
+    let _ = std::fs::remove_file(&fifo);
+    let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    // SAFETY: valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    for name in [
+        "/nonexistent/x.rgb",
+        "/dev/zero",
+        "/dev/urandom",
+        "/proc/self/mem",
+        "/sys/power/state",
+        "relative.rgb",
+        dir.to_str().unwrap(),
+        fifo.to_str().unwrap(),
+    ] {
+        assert_eq!(
+            send(&mut t, "a=t,t=f,f=24,s=1,v=1,i=1", name.as_bytes()),
+            ans("i=1;EBADF:Failed to read image file"),
+            "{name}"
+        );
+    }
+    let long = format!("/tmp/{}", "x".repeat(3000));
+    assert_eq!(
+        send(&mut t, "a=t,t=f,f=24,s=1,v=1,i=1", long.as_bytes()),
+        ans("i=1;EINVAL:Filename too long")
+    );
+    assert_eq!(count(&t), (0, 0));
+}
+
+#[test]
+fn temporary_files_are_deleted() {
+    let mut t = new_term(80, 24);
+    let path = scratch("tty-graphics-protocol-it.rgb");
+    std::fs::write(&path, rgb(1, 1)).unwrap();
+    let name = path.to_str().unwrap().as_bytes();
+    assert_eq!(
+        send(&mut t, "a=t,t=t,f=24,s=1,v=1,i=1", name),
+        ans("i=1;OK")
+    );
+    assert!(!path.exists());
+    // Without the marker in the name the file stays.
+    let kept = scratch("kept.rgb");
+    std::fs::write(&kept, rgb(1, 1)).unwrap();
+    let name = kept.to_str().unwrap().as_bytes();
+    assert_eq!(
+        send(&mut t, "a=t,t=t,f=24,s=1,v=1,i=2", name),
+        ans("i=2;OK")
+    );
+    assert!(kept.exists());
+}
+
+#[test]
+fn png_file() {
+    let mut t = new_term(80, 24);
+    let path = scratch("image.png");
+    let px = rgba(5, 3);
+    std::fs::write(&path, png(5, 3, &px)).unwrap();
+    let name = path.to_str().unwrap().as_bytes();
+    assert_eq!(send(&mut t, "a=T,t=f,f=100,i=1", name), ans("i=1;OK"));
+    let d = draws(&mut t);
+    assert_eq!(pixels(&mut t, &d[0]), px);
+}
+
+#[test]
+fn shared_memory_transmission() {
+    let mut t = new_term(80, 24);
+    let name = format!("/meltty-it-{}", std::process::id());
+    let data = rgb(2, 2);
+    let c = std::ffi::CString::new(name.clone()).unwrap();
+    // SAFETY: plain FFI calls on a valid name; the descriptor and mapping
+    // are released before the block ends.
+    unsafe {
+        let fd = libc::shm_open(
+            c.as_ptr(),
+            libc::O_RDWR | libc::O_CREAT | libc::O_EXCL,
+            0o600 as libc::c_uint,
+        );
+        assert!(fd >= 0);
+        assert_eq!(libc::ftruncate(fd, data.len() as libc::off_t), 0);
+        let addr = libc::mmap(
+            std::ptr::null_mut(),
+            data.len(),
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED,
+            fd,
+            0,
+        );
+        assert_ne!(addr, libc::MAP_FAILED);
+        std::ptr::copy_nonoverlapping(data.as_ptr(), addr.cast::<u8>(), data.len());
+        libc::munmap(addr, data.len());
+        libc::close(fd);
+    }
+    assert_eq!(
+        send(&mut t, "a=T,t=s,f=24,s=2,v=2,i=1", name.as_bytes()),
+        ans("i=1;OK")
+    );
+    let d = draws(&mut t);
+    assert_eq!(pixels(&mut t, &d[0])[..4], [0, 1, 2, 255]);
+    // Unlinked: a second read fails.
+    assert_eq!(
+        send(&mut t, "a=t,t=s,f=24,s=2,v=2,i=2", name.as_bytes()),
+        ans("i=2;EBADF:Failed to read image file")
+    );
+}
+
+// ----- quota -------------------------------------------------------------------------------
+
+fn small_quota(images: usize) -> Terminal {
+    // A 10×20 RGB cell image costs 800 bytes of pixels plus overhead.
+    let config = TermConfig {
+        image_memory_limit: images * (10 * 20 * 4 + 1024),
+        ..TermConfig::default()
+    };
+    new_term_with(80, 24, config)
+}
+
+fn exists(t: &mut Terminal, id: u32) -> bool {
+    let reply = send(t, &format!("a=p,i={id},C=1"), &[]);
+    let ok = reply == ans(&format!("i={id};OK"));
+    send(t, &format!("a=d,d=i,i={id}"), &[]);
+    ok
+}
+
+#[test]
+fn quota_evicts_the_least_recently_used() {
+    let mut t = small_quota(2);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    put_rgb(&mut t, "i=2,q=2", 10, 20);
+    put_rgb(&mut t, "i=3,q=2", 10, 20);
+    assert_eq!(count(&t).0, 2);
+    assert!(t.image_stats().bytes <= 2 * (800 + 1024));
+    assert!(!exists(&mut t, 1));
+}
+
+#[test]
+fn quota_evicts_transient_images_first() {
+    let mut t = small_quota(2);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    put_rgb(&mut t, "i=2,N=1,q=2", 10, 20);
+    put_rgb(&mut t, "i=3,q=2", 10, 20);
+    assert_eq!(count(&t).0, 2);
+    assert!(!exists(&mut t, 2));
+}
+
+#[test]
+fn quota_evicts_images_without_visible_placements_first() {
+    let mut t = small_quota(2);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    transmit_cell(&mut t, 2);
+    draws(&mut t);
+    put_rgb(&mut t, "i=3,q=2", 10, 20);
+    assert_eq!(count(&t).0, 2);
+    assert!(!exists(&mut t, 2), "the unplaced image goes first");
+}
+
+#[test]
+fn image_larger_than_the_quota_is_refused() {
+    let mut t = small_quota(1);
+    assert_eq!(
+        send(&mut t, "a=t,f=32,s=100,v=100,i=1", &[]),
+        ans("i=1;ENOSPC:Image larger than the image memory limit")
+    );
+    let mut t = new_term(80, 24);
+    // 10000×10000 RGBA is 400 MB, over the default 320 MiB.
+    assert_eq!(
+        send(&mut t, "a=t,f=32,s=10000,v=10000,i=1,m=1", &[0; 30]),
+        ans("i=1;ENOSPC:Image larger than the image memory limit")
+    );
+}
+
+#[test]
+fn lowering_the_limit_evicts() {
+    let mut t = new_term(80, 24);
+    for id in 1..=4 {
+        put_rgb(&mut t, &format!("i={id},q=2"), 10, 20);
+    }
+    let config = TermConfig {
+        image_memory_limit: 2 * (800 + 1024),
+        ..TermConfig::default()
+    };
+    t.set_config(config);
+    assert_eq!(count(&t).0, 2);
+    t.set_config(TermConfig {
+        image_memory_limit: 0,
+        ..TermConfig::default()
+    });
+    assert_eq!(count(&t), (0, 0));
+}
+
+// ----- placement ---------------------------------------------------------------------------
+
+#[test]
+fn put_moves_the_cursor_past_the_image() {
+    let mut t = new_term(80, 24);
+    put_rgb(&mut t, "i=1", 10, 20);
+    assert_eq!(cursor(&t), (1, 0));
+    put_rgb(&mut t, "i=2", 25, 45);
+    assert_eq!(cursor(&t), (4, 2));
+    // C=1 keeps the cursor.
+    put_rgb(&mut t, "i=3,C=1", 25, 45);
+    assert_eq!(cursor(&t), (4, 2));
+}
+
+#[test]
+fn put_with_pixel_offsets() {
+    let mut t = new_term(80, 24);
+    put_rgb(&mut t, "i=1,X=5,Y=5", 10, 20);
+    assert_eq!(cursor(&t), (2, 1));
+    let d = draws(&mut t);
+    assert_eq!(d[0].dst, rect(5.0, 5.0, 10.0, 20.0));
+}
+
+#[test]
+fn put_wraps_and_scrolls() {
+    let mut t = new_term(10, 5);
+    t.advance(b"\x1b[1;10H");
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    assert_eq!(cursor(&t), (0, 1));
+    t.advance(b"\x1b[5;1Habc\r");
+    put_rgb(&mut t, "i=2,q=2", 10, 60);
+    // Three rows from the last row: scrolled up by two.
+    assert_eq!(cursor(&t), (1, 4));
+    let d = draws(&mut t);
+    let tall = d.iter().find(|d| d.dst.height == 60.0).unwrap();
+    assert_eq!(tall.dst.y, 2.0 * f32::from(CELL_H));
+    assert_eq!(t.grid().screen_row(2).unwrap().text(), "abc");
+}
+
+#[test]
+fn huge_row_counts_do_not_hang() {
+    let mut t = new_term(80, 24);
+    t.advance(b"abc");
+    let reply = put_rgb(&mut t, "i=1,c=1,r=2147483648", 1, 1);
+    assert_eq!(reply, ans("i=1;OK"));
+    assert_eq!(cursor(&t).1, 23);
+    put_rgb(&mut t, "i=2,c=4294967295,r=4294967295", 1, 1);
+    assert_eq!(cursor(&t).1, 23);
+}
+
+#[test]
+fn tall_image_pushes_text_into_scrollback() {
+    let config = TermConfig {
+        scrollback_lines: 100,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(10, 5, config);
+    t.advance(b"abc\r\n");
+    put_rgb(&mut t, "i=1,c=1,r=20,q=2", 1, 1);
+    assert_eq!(cursor(&t), (1, 4));
+    // The image ends on the cursor line; the text is above it.
+    let d = draws(&mut t);
+    assert_eq!(d[0].dst.y + d[0].dst.height, 5.0 * f32::from(CELL_H));
+    let h = t.primary_grid().history_len();
+    assert_eq!(
+        t.primary_grid().lines().nth(h - 16).unwrap().1.text(),
+        "abc"
+    );
+}
+
+#[test]
+fn source_rectangle_and_cell_box() {
+    let mut t = new_term(80, 24);
+    transmit_cell(&mut t, 1);
+    send(&mut t, "a=p,i=1,p=1,x=2,y=3,w=5,h=6,q=2", &[]);
+    send(&mut t, "a=p,i=1,p=2,x=8,w=100,q=2", &[]);
+    send(&mut t, "a=p,i=1,p=3,c=4,r=2,q=2", &[]);
+    send(&mut t, "a=p,i=1,p=4,r=2,q=2", &[]);
+    send(&mut t, "a=p,i=1,p=5,c=3,q=2", &[]);
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 5);
+    assert_eq!(
+        (d[0].src, d[0].dst.width, d[0].dst.height),
+        (rect(2.0, 3.0, 5.0, 6.0), 5.0, 6.0)
+    );
+    // Clamped to the image.
+    assert_eq!(d[1].src, rect(8.0, 0.0, 2.0, 20.0));
+    // Both given: stretched over 4×2 cells.
+    assert_eq!((d[2].dst.width, d[2].dst.height), (40.0, 40.0));
+    // Rows given: aspect ratio kept.
+    assert_eq!((d[3].dst.width, d[3].dst.height), (20.0, 40.0));
+    assert_eq!((d[4].dst.width, d[4].dst.height), (30.0, 60.0));
+}
+
+#[test]
+fn placement_ids_replace_placements() {
+    let mut t = new_term(80, 24);
+    transmit_cell(&mut t, 1);
+    assert_eq!(send(&mut t, "a=p,i=1,p=7", &[]), ans("i=1,p=7;OK"));
+    t.advance(b"\x1b[5;5H");
+    send(&mut t, "a=p,i=1,p=7,q=1", &[]);
+    assert_eq!(count(&t), (1, 1));
+    let d = draws(&mut t);
+    assert_eq!((d[0].dst.x, d[0].dst.y), (40.0, 80.0));
+    send(&mut t, "a=p,i=1,p=8,q=1", &[]);
+    assert_eq!(count(&t), (1, 2));
+}
+
+#[test]
+fn draw_order_follows_z_index() {
+    let mut t = new_term(80, 24);
+    transmit_cell(&mut t, 1);
+    transmit_cell(&mut t, 2);
+    send(&mut t, "a=p,i=2,z=5,q=2", &[]);
+    send(&mut t, "a=p,i=1,z=-1,q=2", &[]);
+    send(&mut t, "a=p,i=1,z=-1073741825,q=2", &[]);
+    send(&mut t, "a=p,i=2,z=0,q=2", &[]);
+    let z: Vec<i32> = draws(&mut t).iter().map(|d| d.z).collect();
+    assert_eq!(z, [-1073741825, -1, 0, 5]);
+}
+
+#[test]
+fn put_errors() {
+    let mut t = new_term(80, 24);
+    assert_eq!(
+        send(&mut t, "a=p,i=9", &[]),
+        ans("i=9;ENOENT:Put command refers to non-existent image with id: 9 and number: 0")
+    );
+    assert_eq!(send(&mut t, "a=p", &[]), "");
+    assert_eq!(cursor(&t), (0, 0));
+}
+
+#[test]
+fn placements_scroll_into_the_scrollback() {
+    let mut t = new_term(10, 5);
+    // Two rows tall.
+    put_rgb(&mut t, "i=1,q=2", 10, 40);
+    t.advance(b"\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n");
+    assert!(draws(&mut t).is_empty());
+    // The cursor ended on the image's second row, seven lines scrolled.
+    t.scroll_display(Scroll::Delta(7));
+    assert_eq!(draws(&mut t)[0].dst, rect(0.0, 0.0, 10.0, 40.0));
+    // Half of it above the viewport.
+    t.scroll_display(Scroll::Delta(-1));
+    assert_eq!(
+        draws(&mut t)[0].dst,
+        rect(0.0, -f32::from(CELL_H), 10.0, 40.0)
+    );
+    t.scroll_display(Scroll::Delta(-1));
+    assert!(draws(&mut t).is_empty());
+}
+
+#[test]
+fn placements_go_with_the_scrollback() {
+    let config = TermConfig {
+        scrollback_lines: 2,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(10, 5, config);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    put_rgb(&mut t, "q=2", 10, 20);
+    assert_eq!(count(&t), (2, 2));
+    t.advance(b"\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n");
+    // The image with an id stays (it can be placed again); the
+    // anonymous one is gone with its last placement.
+    assert_eq!(count(&t), (1, 0));
+}
+
+#[test]
+fn scrollback_clear_drops_placements() {
+    let mut t = new_term(10, 5);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    t.advance(b"\r\n\r\n\r\n\r\n\r\n\r\n");
+    assert_eq!(count(&t), (1, 1));
+    t.clear_scrollback();
+    assert_eq!(count(&t), (1, 0));
+}
+
+#[test]
+fn alternate_screen_scrolls_images_off() {
+    let mut t = new_term(10, 5);
+    t.advance(b"\x1b[?1049h");
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    t.advance(b"\x1b[5;1H\n");
+    assert_eq!(draws(&mut t).len(), 0);
+    assert_eq!(count(&t), (1, 0));
+}
+
+#[test]
+fn scroll_region_clips_images() {
+    let mut t = new_term(10, 10);
+    // Region rows 3–7 (screen rows 2–6), a 1×2 cell image at its top.
+    t.advance(b"\x1b[3;7r\x1b[3;1H");
+    put_rgb(&mut t, "i=1,q=2", 10, 40);
+    t.advance(b"\x1b[7;1H\n");
+    let d = draws(&mut t);
+    assert_eq!(d[0].dst, rect(0.0, 40.0, 10.0, 20.0));
+    assert_eq!(d[0].src, rect(0.0, 20.0, 10.0, 20.0));
+    t.advance(b"\n");
+    assert!(draws(&mut t).is_empty());
+    // Reverse index at the top margin clips at the bottom.
+    t.advance(b"\x1b[6;1H");
+    put_rgb(&mut t, "i=2,q=2", 10, 40);
+    t.advance(b"\x1b[3;1H\x1bM");
+    let d = draws(&mut t);
+    assert_eq!(d[0].dst, rect(0.0, 120.0, 10.0, 20.0));
+    assert_eq!(d[0].src, rect(0.0, 0.0, 10.0, 20.0));
+}
+
+#[test]
+fn images_outside_the_scroll_region_stay() {
+    let mut t = new_term(10, 10);
+    t.advance(b"\x1b[8;1H");
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    t.advance(b"\x1b[1;5r\x1b[5;1H\n\n\n");
+    let d = draws(&mut t);
+    assert_eq!(d[0].dst.y, 7.0 * f32::from(CELL_H));
+    // Scrolling the whole screen moves it again.
+    t.advance(b"\x1b[r\x1b[10;1H\n");
+    assert_eq!(draws(&mut t)[0].dst.y, 6.0 * f32::from(CELL_H));
+}
+
+#[test]
+fn reverse_scroll_moves_images_down() {
+    let mut t = new_term(10, 10);
+    t.advance(b"\x1b[3;1H");
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    t.advance(b"\x1b[2T");
+    assert_eq!(draws(&mut t)[0].dst.y, 4.0 * f32::from(CELL_H));
+    t.advance(b"\x1b[2S");
+    assert_eq!(draws(&mut t)[0].dst.y, 2.0 * f32::from(CELL_H));
+}
+
+// ----- clearing ----------------------------------------------------------------------------
+
+#[test]
+fn erase_display_clears_images_on_screen() {
+    let mut t = new_term(10, 5);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    transmit_cell(&mut t, 2);
+    t.advance(b"\r\n\r\n\r\n\r\n\r\n\r\n");
+    t.advance(b"\x1b[3;1H");
+    put_rgb(&mut t, "i=3,q=2", 10, 20);
+    t.advance(b"\x1b[2J");
+    // The image in the scrollback stays, the one on the screen and the
+    // unplaced one are gone.
+    assert_eq!(count(&t), (1, 1));
+    t.advance(b"\x1b[3J");
+    assert_eq!(count(&t), (0, 0));
+}
+
+#[test]
+fn alternate_screen_has_its_own_images() {
+    let mut t = new_term(10, 5);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    t.advance(b"\x1b[?1049h");
+    assert!(draws(&mut t).is_empty());
+    // Ids are per screen.
+    assert_eq!(
+        send(&mut t, "a=p,i=1", &[]),
+        ans("i=1;ENOENT:Put command refers to non-existent image with id: 1 and number: 0")
+    );
+    put_rgb(&mut t, "i=1,q=2", 20, 20);
+    assert_eq!(draws(&mut t)[0].dst.width, 20.0);
+    t.advance(b"\x1b[?1049l");
+    assert_eq!(draws(&mut t)[0].dst.width, 10.0);
+    // 47 does not clear the alternate screen, 1049 does.
+    t.advance(b"\x1b[?47h");
+    assert_eq!(draws(&mut t)[0].dst.width, 20.0);
+    t.advance(b"\x1b[?47l\x1b[?1049h");
+    assert!(draws(&mut t).is_empty());
+}
+
+#[test]
+fn full_reset_clears_placements() {
+    let mut t = new_term(10, 5);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    t.advance(b"\x1bc");
+    assert_eq!(count(&t), (0, 0));
+    assert_eq!(cursor(&t), (0, 0));
+}
+
+// ----- deletion ----------------------------------------------------------------------------
+
+/// Images 1 and 2 (one cell each), each placed twice: placement 1 at
+/// (0,0) z=1 and placement 2 at (5,2) z=2 for image 1, at (0,4) z=1 and
+/// (9,4) z=3 for image 2. A third image is only transmitted.
+fn delete_setup() -> Terminal {
+    let mut t = new_term(20, 10);
+    transmit_cell(&mut t, 1);
+    transmit_cell(&mut t, 2);
+    transmit_cell(&mut t, 3);
+    send(&mut t, "a=p,i=1,p=1,z=1,q=2", &[]);
+    t.advance(b"\x1b[3;6H");
+    send(&mut t, "a=p,i=1,p=2,z=2,q=2", &[]);
+    t.advance(b"\x1b[5;1H");
+    send(&mut t, "a=p,i=2,p=1,z=1,q=2", &[]);
+    t.advance(b"\x1b[5;10H");
+    send(&mut t, "a=p,i=2,p=2,z=3,q=2", &[]);
+    assert_eq!(count(&t), (3, 4));
+    t
+}
+
+#[test]
+fn delete_all() {
+    let mut t = delete_setup();
+    send(&mut t, "a=d", &[]);
+    assert_eq!(count(&t), (3, 0));
+    let mut t = delete_setup();
+    send(&mut t, "a=d,d=A", &[]);
+    // Uppercase frees the images left without placements; the unplaced
+    // image was not matched and stays.
+    assert_eq!(count(&t), (1, 0));
+}
+
+#[test]
+fn delete_by_id_and_placement() {
+    let mut t = delete_setup();
+    send(&mut t, "a=d,d=i,i=1,p=2", &[]);
+    assert_eq!(count(&t), (3, 3));
+    send(&mut t, "a=d,d=i,i=1", &[]);
+    assert_eq!(count(&t), (3, 2));
+    send(&mut t, "a=d,d=I,i=2", &[]);
+    assert_eq!(count(&t), (2, 0));
+    // An image without placements is freed by I without p.
+    send(&mut t, "a=d,d=I,i=3", &[]);
+    assert_eq!(count(&t), (1, 0));
+    send(&mut t, "a=d,d=I,i=1", &[]);
+    assert_eq!(count(&t), (0, 0));
+}
+
+#[test]
+fn delete_by_number() {
+    let mut t = new_term(20, 10);
+    send(&mut t, "a=T,f=24,s=1,v=1,I=4,p=1,q=2", &[0; 3]);
+    send(&mut t, "a=p,I=4,p=2,q=2", &[]);
+    send(&mut t, "a=d,d=n,I=4,p=1", &[]);
+    assert_eq!(count(&t), (1, 1));
+    send(&mut t, "a=d,d=N,I=4", &[]);
+    assert_eq!(count(&t), (0, 0));
+}
+
+#[test]
+fn delete_at_cursor_point_column_row_and_z() {
+    let mut t = delete_setup();
+    t.advance(b"\x1b[3;6H");
+    send(&mut t, "a=d,d=c", &[]);
+    assert_eq!(count(&t), (3, 3));
+
+    let mut t = delete_setup();
+    send(&mut t, "a=d,d=p,x=10,y=5", &[]);
+    assert_eq!(count(&t), (3, 3));
+    send(&mut t, "a=d,d=p,x=10,y=4", &[]);
+    assert_eq!(count(&t), (3, 3));
+
+    let mut t = delete_setup();
+    send(&mut t, "a=d,d=q,x=1,y=5,z=2", &[]);
+    assert_eq!(count(&t), (3, 4));
+    send(&mut t, "a=d,d=q,x=1,y=5,z=1", &[]);
+    assert_eq!(count(&t), (3, 3));
+
+    let mut t = delete_setup();
+    send(&mut t, "a=d,d=x,x=1", &[]);
+    assert_eq!(count(&t), (3, 2));
+
+    let mut t = delete_setup();
+    send(&mut t, "a=d,d=Y,y=5", &[]);
+    assert_eq!(count(&t), (2, 2));
+
+    let mut t = delete_setup();
+    send(&mut t, "a=d,d=z,z=1", &[]);
+    assert_eq!(count(&t), (3, 2));
+    send(&mut t, "a=d,d=Z,z=3", &[]);
+    assert_eq!(count(&t), (2, 1));
+}
+
+#[test]
+fn delete_id_range() {
+    let mut t = delete_setup();
+    send(&mut t, "a=d,d=r,x=2,y=3", &[]);
+    assert_eq!(count(&t), (3, 2));
+    send(&mut t, "a=d,d=R,x=1,y=3", &[]);
+    assert_eq!(count(&t), (0, 0));
+}
+
+#[test]
+fn delete_frames_of_a_still_image() {
+    let mut t = delete_setup();
+    send(&mut t, "a=d,d=f,i=1", &[]);
+    assert_eq!(count(&t), (3, 4));
+    send(&mut t, "a=d,d=F,i=1", &[]);
+    assert_eq!(count(&t), (2, 2));
+}
+
+#[test]
+fn delete_frees_anonymous_images() {
+    let mut t = new_term(20, 10);
+    send(&mut t, "a=T,f=24,s=1,v=1", &rgb(1, 1));
+    assert_eq!(count(&t), (1, 1));
+    send(&mut t, "a=d", &[]);
+    assert_eq!(count(&t), (0, 0));
+}
+
+#[test]
+fn delete_aborts_a_chunked_transmission() {
+    let mut t = new_term(20, 10);
+    let px = rgba(2, 2);
+    send(&mut t, "a=t,s=2,v=2,i=4,m=1", &px[..6]);
+    send(&mut t, "a=d,d=z,z=9", &[]);
+    assert_eq!(send(&mut t, "m=0", &px[6..]), "");
+    assert_eq!(count(&t), (0, 0));
+}
+
+// ----- relative placements -----------------------------------------------------------------
+
+#[test]
+fn relative_placements_follow_their_parent() {
+    let mut t = new_term(20, 10);
+    transmit_cell(&mut t, 1);
+    transmit_cell(&mut t, 2);
+    t.advance(b"\x1b[3;6H");
+    send(&mut t, "a=p,i=1,p=1,q=2", &[]);
+    let before = cursor(&t);
+    assert_eq!(
+        send(&mut t, "a=p,i=2,p=1,P=1,Q=1,H=2,V=-1", &[]),
+        ans("i=2,p=1;OK")
+    );
+    assert_eq!(
+        cursor(&t),
+        before,
+        "relative placements do not move the cursor"
+    );
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 2);
+    let child = d
+        .iter()
+        .find(|d| d.dst.x == 70.0)
+        .expect("child at column 7");
+    assert_eq!(child.dst.y, 20.0);
+    // Moving the parent moves the child.
+    t.advance(b"\x1b[4;1H");
+    send(&mut t, "a=p,i=1,p=1,q=2", &[]);
+    let d = draws(&mut t);
+    assert!(
+        d.iter().any(|d| (d.dst.x, d.dst.y) == (20.0, 40.0)),
+        "{d:?}"
+    );
+}
+
+#[test]
+fn deleting_a_parent_deletes_its_children() {
+    let mut t = new_term(20, 10);
+    transmit_cell(&mut t, 1);
+    transmit_cell(&mut t, 2);
+    transmit_cell(&mut t, 3);
+    send(&mut t, "a=p,i=1,p=1,q=2", &[]);
+    send(&mut t, "a=p,i=2,p=1,P=1,Q=1,q=2", &[]);
+    send(&mut t, "a=p,i=3,p=1,P=2,Q=1,H=1,q=2", &[]);
+    assert_eq!(count(&t), (3, 3));
+    send(&mut t, "a=d,d=i,i=1", &[]);
+    // The children went with the parent, and their images with them.
+    assert_eq!(count(&t), (1, 0));
+}
+
+#[test]
+fn relative_placement_errors() {
+    let mut t = new_term(20, 10);
+    transmit_cell(&mut t, 1);
+    transmit_cell(&mut t, 2);
+    assert_eq!(
+        send(&mut t, "a=p,i=2,P=9", &[]),
+        ans("i=2;ENOPARENT:Put command refers to a parent image with id: 9 that does not exist")
+    );
+    assert_eq!(
+        send(&mut t, "a=p,i=2,P=1", &[]),
+        ans("i=2;ENOPARENT:Put command refers to a parent image with id: 1 that has no placements")
+    );
+    send(&mut t, "a=p,i=1,p=1,q=2", &[]);
+    assert_eq!(
+        send(&mut t, "a=p,i=2,P=1,Q=5", &[]),
+        ans(
+            "i=2;ENOPARENT:Put command refers to a parent image placement with id: 1 and \
+             placement id: 5 that does not exist"
+        )
+    );
+    assert_eq!(
+        send(&mut t, "a=p,i=2,U=1,P=1", &[]),
+        ans("i=2;EINVAL:Put command creating a virtual placement cannot refer to a parent")
+    );
+    assert_eq!(
+        send(&mut t, "a=p,i=1,p=1,P=1,Q=1", &[]),
+        ans("i=1,p=1;EINVAL:Put command refers to itself as its own parent")
+    );
+    // A cycle: 2 is relative to 1, then 1 relative to 2.
+    send(&mut t, "a=p,i=2,p=1,P=1,Q=1,q=2", &[]);
+    assert_eq!(
+        send(&mut t, "a=p,i=1,p=1,P=2,Q=1", &[]),
+        ans("i=1,p=1;ECYCLE:This parent reference creates a cycle")
+    );
+    assert_eq!(count(&t), (2, 2));
+}
+
+#[test]
+fn relative_chains_are_limited() {
+    let mut t = new_term(20, 10);
+    for id in 1..=10 {
+        transmit_cell(&mut t, id);
+    }
+    send(&mut t, "a=p,i=1,p=1,q=2", &[]);
+    for id in 2..=9 {
+        let reply = send(&mut t, &format!("a=p,i={id},p=1,P={},Q=1,H=1", id - 1), &[]);
+        assert_eq!(reply, ans(&format!("i={id},p=1;OK")));
+    }
+    assert_eq!(
+        send(&mut t, "a=p,i=10,p=1,P=9,Q=1", &[]),
+        ans("i=10,p=1;ETOODEEP:Too many levels of parent references")
+    );
+    assert_eq!(draws(&mut t).len(), 9);
+    assert_eq!(draws(&mut t)[8].dst.x.max(draws(&mut t)[0].dst.x), 80.0);
+}
+
+// ----- indexed colour ----------------------------------------------------------------------
+
+#[test]
+fn indexed_colour_uses_the_palette() {
+    let mut t = new_term(20, 10);
+    assert_eq!(
+        send(&mut t, "a=T,f=8,s=4,v=1,i=1", &[1, 248, 249, 255]),
+        ans("i=1;OK")
+    );
+    let d = draws(&mut t);
+    let p = t.image_pixels(d[0].image).unwrap();
+    let pal = t.palette().clone();
+    let c = |rgb: meltty_term::Rgb| [rgb.r, rgb.g, rgb.b, 255];
+    let expected: Vec<u8> = [
+        c(pal.colors[1]),
+        c(pal.background),
+        c(pal.foreground),
+        c(pal.foreground),
+    ]
+    .concat();
+    assert_eq!(*p.rgba, expected);
+    // A palette change recolours the image.
+    let mut config = TermConfig::default();
+    config.palette.colors[1] = meltty_term::Rgb {
+        r: 0x12,
+        g: 0x34,
+        b: 0x56,
+    };
+    t.set_config(config);
+    let q = t.image_pixels(d[0].image).unwrap();
+    assert_ne!(q.version, p.version);
+    assert_eq!(q.rgba[..4], [0x12, 0x34, 0x56, 255]);
+}
+
+#[test]
+fn indexed_colour_with_alpha() {
+    let mut t = new_term(20, 10);
+    send(&mut t, "a=T,f=16,s=2,v=1,i=1,q=2", &[2, 0, 249, 128]);
+    let d = draws(&mut t);
+    let p = t.image_pixels(d[0].image).unwrap();
+    assert_eq!(p.rgba[3], 0);
+    assert_eq!(p.rgba[7], 128);
+}
+
+// ----- hostile input -----------------------------------------------------------------------
+
+#[test]
+fn garbage_does_not_panic() {
+    let mut t = new_term(20, 10);
+    let mut seed = 0x1234_5678_9abc_def0u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let keys = b"atdoefmiIpqwhxyvsSOcrXYCUPQNzHV";
+    for _ in 0..3000 {
+        let mut ctrl = String::new();
+        for k in 0..(next() % 6) {
+            if k > 0 {
+                ctrl.push(',');
+            }
+            let key = keys[(next() % keys.len() as u64) as usize];
+            ctrl.push(char::from(key));
+            ctrl.push('=');
+            match next() % 4 {
+                0 => ctrl.push_str(&(next() % 5).to_string()),
+                1 => ctrl.push_str(&(next() % 20000).to_string()),
+                2 => ctrl.push_str(&(next() as u32).to_string()),
+                _ => ctrl.push(char::from(b"TtqpdfacAizZ"[(next() % 12) as usize])),
+            }
+        }
+        let len = (next() % 64) as usize;
+        let payload: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+        send(&mut t, &ctrl, &payload);
+        let _ = draws(&mut t);
+    }
+}
+
+#[test]
+fn split_sequences_work() {
+    let mut whole = new_term(20, 10);
+    let seq = gr("a=T,f=24,s=2,v=2,i=1", &rgb(2, 2));
+    whole.advance(&seq);
+    let mut bytewise = new_term(20, 10);
+    for b in &seq {
+        bytewise.advance(std::slice::from_ref(b));
+    }
+    assert_eq!(drain(&mut whole), drain(&mut bytewise));
+    assert_eq!(draws(&mut whole), {
+        let mut d = draws(&mut bytewise);
+        // Image keys differ between terminals.
+        for x in &mut d {
+            x.image = draws(&mut whole)[0].image;
+        }
+        d
+    });
+    assert_eq!(cursor(&whole), cursor(&bytewise));
+    let _ = CELL_W;
+}

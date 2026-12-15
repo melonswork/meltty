@@ -25,11 +25,16 @@ pub struct TermConfig {
     /// Initial state of mode 1007: in the alternate screen, the mouse
     /// wheel sends cursor keys (scrolls in `less`, `man`, …).
     pub alternate_scroll: bool,
+    /// Memory for images (kitty graphics protocol) in bytes; 0 turns
+    /// image protocols off.
+    pub image_memory_limit: usize,
 }
 
 impl TermConfig {
     /// Default scrollback length.
     pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+    /// Default image memory limit: 320 MiB, like kitty.
+    pub const DEFAULT_IMAGE_MEMORY_LIMIT: usize = 320 << 20;
 }
 
 impl Default for TermConfig {
@@ -42,6 +47,7 @@ impl Default for TermConfig {
             max_apc_bytes: meltty_vt::ParserConfig::DEFAULT_MAX_APC_LEN,
             cursor_style: CursorStyle::default(),
             alternate_scroll: true,
+            image_memory_limit: TermConfig::DEFAULT_IMAGE_MEMORY_LIMIT,
         }
     }
 }

@@ -16,6 +16,9 @@ log.workspace = true
 bitflags.workspace = true
 unicode-width = "0.2.3"
 unicode-segmentation = "1.14.0"
+png = "0.18.1"
+miniz_oxide = "0.8.9"
+libc = "0.2.191"
 
 [dev-dependencies]
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }

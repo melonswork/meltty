@@ -1279,9 +1279,12 @@ version = "0.1.0"
 dependencies = [
  "bitflags 2.13.2",
  "criterion",
+ "libc",
  "log",
  "meltty-input",
  "meltty-vt",
+ "miniz_oxide 0.8.9",
+ "png",
  "unicode-segmentation",
  "unicode-width",
 ]

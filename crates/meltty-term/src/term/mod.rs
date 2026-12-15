@@ -37,6 +37,7 @@ use crate::color::{Color, Palette};
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
 use crate::event::TermEvent;
+use crate::graphics::Graphics;
 use crate::grid::{Grid, GridCursor, Scroll};
 use crate::modes::{ColorScheme, TermModes};
 use crate::tabs::TabStops;
@@ -247,6 +248,8 @@ pub struct Terminal {
     title: Option<String>,
     /// Titles saved by XTWINOPS 22.
     title_stack: Vec<Option<String>>,
+    /// Images and their placements (kitty graphics protocol).
+    graphics: Graphics,
 }
 
 impl Terminal {
@@ -284,6 +287,7 @@ impl Terminal {
             color_scheme: ColorScheme::default(),
             title: None,
             title_stack: Vec::new(),
+            graphics: Graphics::new(config.image_memory_limit),
             size,
             config,
         };
@@ -324,6 +328,7 @@ impl Terminal {
         self.last_char = None;
         self.sync_since = None;
         self.title_stack.clear();
+        self.graphics.hard_reset();
         self.damage_epoch += 1;
         self.set_generation();
     }
@@ -425,6 +430,7 @@ impl Terminal {
     pub fn clear_scrollback(&mut self) {
         self.begin_update();
         self.primary.clear_history();
+        self.prune_images();
         self.damage_epoch += 1;
     }
 
@@ -447,6 +453,8 @@ impl Terminal {
             self.push_event(TermEvent::CursorStyleChanged(self.cursor_style));
         }
         self.primary.set_max_history(config.scrollback_lines);
+        self.graphics.set_limit(config.image_memory_limit);
+        self.prune_images();
         self.parser.set_config(parser_config(&config));
         self.palette = config.palette.clone();
         self.config = config;

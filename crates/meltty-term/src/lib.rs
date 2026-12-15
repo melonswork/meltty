@@ -17,6 +17,7 @@ pub mod color;
 pub mod config;
 pub mod cursor;
 pub mod event;
+pub mod graphics;
 pub mod grid;
 pub mod modes;
 pub mod row;

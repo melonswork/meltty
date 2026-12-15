@@ -265,27 +265,38 @@ impl Terminal {
         let (x, y) = (self.cursor.x, self.cursor.y);
         let (cols, rows) = (self.cols(), self.rows());
         let alt = self.alt_active;
-        let grid = grid_mut!(self);
         match mode {
             0 => {
+                let grid = grid_mut!(self);
                 let row = grid.row_mut(y);
                 row.erase(x..cols, &blank);
                 row.flags.remove(RowFlags::WRAPPED);
                 grid.clear_rows(y + 1..rows, &blank);
             }
             1 => {
+                let grid = grid_mut!(self);
                 grid.clear_rows(0..y, &blank);
                 grid.row_mut(y).erase(0..x + 1, &blank);
             }
             2 => {
+                // Images on the screen go (kitty), before the text moves
+                // into the scrollback.
+                self.clear_images(self.graphics_screen(), false);
+                let grid = grid_mut!(self);
                 if !alt && let Some(last) = grid.last_content_row() {
                     grid.scroll_up(0, rows - 1, last + 1, &Cell::default(), true);
                 }
                 grid.clear_rows(0..rows, &blank);
+                if !alt {
+                    self.prune_images();
+                }
             }
-            3 if !alt => {
-                self.primary.clear_history();
-                self.damage_epoch += 1;
+            3 => {
+                self.clear_images(self.graphics_screen(), true);
+                if !alt {
+                    self.primary.clear_history();
+                    self.damage_epoch += 1;
+                }
             }
             _ => {}
         }
@@ -407,7 +418,10 @@ impl Terminal {
         let history = !self.alt_active;
         let grid = grid_mut!(self);
         if full {
+            let before = grid.screen_top_line();
             grid.scroll_up(top, bottom, n, &blank, history);
+            let n = n.min(bottom + 1 - top) as i64;
+            self.scroll_images(-n, before, history && top == 0);
         } else {
             grid.scroll_rect_up(top, bottom, left, right, n, &blank);
         }
@@ -422,7 +436,10 @@ impl Terminal {
         let full = self.full_width();
         let grid = grid_mut!(self);
         if full {
+            let before = grid.screen_top_line();
             grid.scroll_down(top, bottom, n, &blank);
+            let n = n.min(bottom + 1 - top) as i64;
+            self.scroll_images(n, before, false);
         } else {
             grid.scroll_rect_down(top, bottom, left, right, n, &blank);
         }

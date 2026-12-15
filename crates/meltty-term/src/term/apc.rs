@@ -1,17 +1,222 @@
-//! Application program commands (`ESC _ … ESC \`).
-//!
-//! Extension point for the kitty graphics protocol: payloads starting with
-//! `G` are `G<control data>;<base64 payload>`
-//! (<https://sw.kovidgoyal.net/kitty/graphics-protocol/>).
+//! APC string sequences: the kitty graphics protocol (`ESC _ G … ESC \`),
+//! and the hooks that keep image placements in step with the text.
+
+use std::time::Instant;
 
 use super::Terminal;
+use crate::color::Palette;
+use crate::graphics::{
+    CellSize, Context, ImageDraw, ImagePixels, ImageStats, IndexedPalette, Screen, ScrollEvent,
+    View,
+};
+
+/// Blank lines at most added to the scrollback to scroll past a tall image
+/// (kitty's limit); further scrolling only moves images.
+const MAX_BLANK_LINES_PAST_IMAGE: u64 = 10_000;
 
 impl Terminal {
-    /// Handle an APC payload.
     pub(crate) fn apc(&mut self, payload: &[u8]) {
-        log::trace!(
-            "unhandled APC {:?}",
-            String::from_utf8_lossy(&payload[..payload.len().min(64)])
-        );
+        match payload.split_first() {
+            Some((b'G', data)) if self.graphics.enabled() => self.graphics_command(data),
+            _ => log::trace!(
+                "unhandled APC {:?}",
+                String::from_utf8_lossy(&payload[..payload.len().min(64)])
+            ),
+        }
     }
+
+    /// The images of the active screen.
+    pub(crate) fn graphics_screen(&self) -> Screen {
+        if self.alt_active {
+            Screen::Alternate
+        } else {
+            Screen::Primary
+        }
+    }
+
+    pub(crate) fn cell_size(&self) -> CellSize {
+        CellSize::new(self.size.cell_width, self.size.cell_height)
+    }
+
+    /// A kitty graphics command.
+    fn graphics_command(&mut self, data: &[u8]) {
+        let mut ctx = Context {
+            screen: self.graphics_screen(),
+            cursor_x: self.cursor.x,
+            cursor_y: self.cursor.y,
+            screen_top: self.grid().screen_top_line() as i64,
+            cell: self.cell_size(),
+            cursor_move: None,
+        };
+        if let Some(answer) = self.graphics.command(data, &mut ctx) {
+            self.reply(answer);
+        }
+        if let Some((cols, rows)) = ctx.cursor_move {
+            self.move_past_image(cols, rows);
+        }
+    }
+
+    /// Move the cursor after placing an image: right by `cols`, down by
+    /// `rows`, to the next line if past the right edge, scrolling if past
+    /// the bottom margin (like kitty).
+    fn move_past_image(&mut self, cols: u32, rows: u32) {
+        let (top, bottom) = (self.scroll_top as u64, self.scroll_bottom as u64);
+        let mut x = self.cursor.x as u64 + u64::from(cols);
+        let mut y = self.cursor.y as u64 + u64::from(rows);
+        let in_margins = (top..=bottom).contains(&y);
+        if x >= self.cols() as u64 {
+            x = 0;
+            y += 1;
+        }
+        if y > bottom {
+            self.scroll_past_image(y - bottom);
+        }
+        let (min_y, max_y) = if in_margins {
+            (top, bottom)
+        } else {
+            (0, self.rows() as u64 - 1)
+        };
+        self.cursor.x = x.min(self.cols() as u64 - 1) as usize;
+        self.cursor.y = y.clamp(min_y, max_y) as usize;
+        self.cursor.pending_wrap = false;
+    }
+
+    /// Scroll up by `count` lines after placing an image taller than the
+    /// space below the cursor. Unlike SU this goes on after the region is
+    /// blank, so the image (and the text above it) moves by the full
+    /// amount, with a bounded number of blank scrollback lines.
+    fn scroll_past_image(&mut self, mut count: u64) {
+        let region = (self.scroll_bottom + 1 - self.scroll_top) as u64;
+        let mut text = count.min(self.rows() as u64);
+        let history = !self.alt_active && self.scroll_top == 0 && self.full_width();
+        if history {
+            let max = (self.primary.max_history() as u64).min(MAX_BLANK_LINES_PAST_IMAGE);
+            text += (count - text).min(max);
+        }
+        count -= text;
+        while text > 0 {
+            let n = text.min(region);
+            self.scroll_region_up(n as usize);
+            text -= n;
+        }
+        if count > 0 && self.full_width() {
+            let amount = count.min(i32::MAX as u64 / 2) as i64;
+            let top = self.grid().screen_top_line();
+            self.scroll_images(-amount, top, history);
+        }
+    }
+
+    /// Move the active screen's placements after its scroll region
+    /// scrolled by `amount` lines (negative: up); `before` is the absolute
+    /// line of the top screen row before the scroll.
+    pub(crate) fn scroll_images(&mut self, amount: i64, before: u64, history: bool) {
+        let screen = self.graphics_screen();
+        if !self.graphics.has_placements(screen) {
+            return;
+        }
+        let cell = self.cell_size();
+        let grid = self.grid();
+        let ev = ScrollEvent {
+            amount,
+            top: self.scroll_top as i64,
+            bottom: self.scroll_bottom as i64,
+            has_margins: self.scroll_top != 0 || self.scroll_bottom + 1 != self.rows(),
+            history,
+            screen_top_before: before as i64,
+            screen_top_after: grid.screen_top_line() as i64,
+            no_scrollback: self.alt_active,
+        };
+        let first = grid.first_line() as i64;
+        self.graphics.scroll(screen, &ev, cell);
+        if history {
+            self.graphics.prune(screen, first, cell);
+        }
+    }
+
+    /// Drop the primary screen's placements on lines that left the
+    /// scrollback.
+    pub(crate) fn prune_images(&mut self) {
+        let cell = self.cell_size();
+        let first = self.primary.first_line() as i64;
+        self.graphics.prune(Screen::Primary, first, cell);
+    }
+
+    /// Clear the active screen's placements (ED 2: those not in the
+    /// scrollback; ED 3 and entering the alternate screen: all).
+    pub(crate) fn clear_images(&mut self, screen: Screen, all: bool) {
+        let cell = self.cell_size();
+        let top = match screen {
+            Screen::Primary => self.primary.screen_top_line(),
+            Screen::Alternate => self.alternate.screen_top_line(),
+        };
+        self.graphics.clear(screen, all, top as i64, cell);
+    }
+
+    // ----- drawing ------------------------------------------------------------------------
+
+    /// The image placements visible in the viewport of the active screen,
+    /// in drawing order, into `out` (cleared first). Positions are in
+    /// pixels relative to the top-left corner of the cell grid, using the
+    /// cell size of the last [`resize`](Terminal::resize).
+    ///
+    /// Returns when the next animation frame is due, if any image is
+    /// animating (call again then).
+    pub fn image_draws(&mut self, now: Instant, out: &mut Vec<ImageDraw>) -> Option<Instant> {
+        let _ = now;
+        let view = View {
+            screen: self.graphics_screen(),
+            top: self.grid().viewport_top_line() as i64,
+            rows: self.rows(),
+            cell: self.cell_size(),
+        };
+        self.graphics.draws(view, out);
+        None
+    }
+
+    /// The current pixels of image `key` (from an [`ImageDraw`]). Indexed
+    /// colour images are drawn with the terminal's current colours.
+    pub fn image_pixels(&mut self, key: u64) -> Option<ImagePixels> {
+        let palette = &self.palette;
+        self.graphics.pixels(key, || indexed_palette(palette))
+    }
+
+    /// Whether image `key` still exists (for dropping cached textures).
+    pub fn has_image(&self, key: u64) -> bool {
+        self.graphics.has_image(key)
+    }
+
+    /// How many images the terminal stores, and their memory.
+    pub fn image_stats(&self) -> ImageStats {
+        self.graphics.stats()
+    }
+}
+
+/// The colours of indexed colour images (`f=8`, `f=16`) and a fingerprint
+/// of them. Indices 0–247 are the 256-colour palette; 248 is the default
+/// background, 249 the default foreground, 250/251 the selection colours
+/// (the default foreground/background here, as selections take the cell
+/// colours), 252/253 the cursor colours, 254 the URL colour and 255 the
+/// foreground.
+fn indexed_palette(palette: &Palette) -> (u64, IndexedPalette) {
+    let mut colors = [[0u8; 3]; 256];
+    let rgb = |c: crate::Rgb| [c.r, c.g, c.b];
+    for (slot, c) in colors.iter_mut().zip(palette.colors.iter()) {
+        *slot = rgb(*c);
+    }
+    let fg = rgb(palette.foreground);
+    let bg = rgb(palette.background);
+    colors[248] = bg;
+    colors[249] = fg;
+    colors[250] = fg;
+    colors[251] = bg;
+    colors[252] = palette.cursor.map_or(fg, rgb);
+    colors[253] = palette.cursor_text.map_or(bg, rgb);
+    colors[254] = fg;
+    colors[255] = fg;
+    // FNV-1a.
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for b in colors.iter().flatten() {
+        hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    (hash, colors)
 }
