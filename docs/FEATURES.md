@@ -53,7 +53,7 @@ not done (with the reason).
 | Tab colors (OSC 6 tab color escape) | [ ] |
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [ ] |
 | New tab/pane in the same directory | [x] |
-| Clipboard escape (OSC 52) with a read/write policy | [ ] |
+| Clipboard escape (OSC 52) with a read/write policy | [x] |
 | Option as Meta (left/right/both/none) | [x] |
 | 24-bit color, colored/styled underlines, ligatures, emoji | [x] |
 | Transparency and blur | [x] |

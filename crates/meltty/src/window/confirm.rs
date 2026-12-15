@@ -2,8 +2,10 @@
 //! Enter or `y` answers yes and Escape or `n` answers no, with every other
 //! key swallowed while it shows. Asked before closing panes, tabs and
 //! windows (or quitting) while programs run in them
-//! (`window.confirm_close`).
+//! (`window.confirm_close`), and before a program reads the clipboard
+//! (see `osc52.rs`).
 
+use meltty_term::ClipboardRequest;
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{Key, NamedKey};
 
@@ -29,6 +31,10 @@ enum OnYes {
     Layout(LayoutCommand),
     /// Hand a request to the application (closing the window, quitting).
     Request(Request),
+    /// Answer a clipboard read of the pane with the clipboard, and let the
+    /// pane read it from now on (a no answers with nothing, and keeps
+    /// answering so).
+    ClipboardRead(ClipboardRequest),
 }
 
 /// What a key does while a question shows.
@@ -137,6 +143,12 @@ impl TermWindow {
         true
     }
 
+    /// Ask whether the program in `pane` may read the clipboard.
+    pub(super) fn ask_clipboard_read(&mut self, pane: PaneId, request: ClipboardRequest) {
+        let text = "Let the program read the clipboard?  Enter: yes  Esc: no";
+        self.ask_in(pane, text.to_owned(), OnYes::ClipboardRead(request));
+    }
+
     /// Show a question in the focused pane, replacing one that shows.
     fn ask(&mut self, text: String, on_yes: OnYes) {
         let pane = self.mux.focused_pane();
@@ -144,7 +156,9 @@ impl TermWindow {
     }
 
     fn ask_in(&mut self, pane: PaneId, text: String, on_yes: OnYes) {
-        self.clear_question();
+        if let Some(old) = self.clear_question() {
+            self.dismiss(old);
+        }
         let Some(target) = self.panes.get_mut(&pane) else {
             return;
         };
@@ -187,6 +201,12 @@ impl TermWindow {
         };
         let question = self.clear_question()?;
         match question.on_yes {
+            OnYes::ClipboardRead(request) => {
+                self.set_clipboard_access(question.pane, yes);
+                let shared = yes.then_some(shared);
+                self.answer_clipboard_read(question.pane, &request, shared);
+                None
+            }
             _ if !yes => None,
             OnYes::Layout(command) => self.run_layout(command, shared),
             OnYes::Request(request) => {
@@ -208,8 +228,18 @@ impl TermWindow {
             return;
         };
         let gone = !self.panes.contains_key(&question.pane);
-        if gone || question.pane != self.mux.focused_pane() {
-            self.clear_question();
+        if (gone || question.pane != self.mux.focused_pane())
+            && let Some(question) = self.clear_question()
+        {
+            self.dismiss(question);
+        }
+    }
+
+    /// A question taken down without an answer: a program waiting for the
+    /// clipboard gets nothing (and may ask again).
+    fn dismiss(&mut self, question: Question) {
+        if let OnYes::ClipboardRead(request) = question.on_yes {
+            self.answer_clipboard_read(question.pane, &request, None);
         }
     }
 }

@@ -41,6 +41,8 @@ use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
 
 mod confirm;
+mod events;
+mod osc52;
 mod panes;
 mod pointer;
 mod reconfigure;
@@ -168,6 +170,9 @@ pub struct TermWindow {
     question: Option<confirm::Question>,
     /// A request the user just said yes to (closing the window, quitting).
     confirmed: Option<Request>,
+    /// Whether the program in a pane may read the clipboard (OSC 52), as
+    /// answered the first time it asked.
+    clipboard_access: HashMap<PaneId, bool>,
 }
 
 impl std::fmt::Debug for TermWindow {
@@ -280,6 +285,7 @@ impl TermWindow {
             frames: 0,
             question: None,
             confirmed: None,
+            clipboard_access: HashMap::new(),
         };
         this.spawn_pane(pane, launch, shared)?;
         this.window.request_redraw();
@@ -447,7 +453,7 @@ impl TermWindow {
                     }
                     self.refresh_pointer(shared);
                 }
-                _ => {}
+                other => self.on_other_event(id, other, shared),
             }
         }
     }

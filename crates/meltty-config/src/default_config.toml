@@ -248,7 +248,8 @@
 # grapheme_clustering = true
 
 # Clipboard access for programs (OSC 52): "copy" (they may set the
-# clipboard but not read it), "copy-paste" (also read) or "none".
+# clipboard but not read it), "copy-paste" (also read, once you allow it
+# in the pane) or "none".
 # osc52 = "copy"
 
 # The bell: "visual" (flash the pane, mark its tab), "audible" (system
