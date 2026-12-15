@@ -829,8 +829,15 @@ impl Terminal {
     }
 
     /// Queue an event, coalescing it with the previous one of the same
-    /// kind if it is a reply or a state change.
+    /// kind if it is a reply or a state change. Replies that would take a
+    /// `PtyWrite` past [`MAX_REPLY_BYTES`] are dropped.
     pub(crate) fn push_event(&mut self, event: TermEvent) {
+        if let TermEvent::PtyWrite(bytes) = &event
+            && bytes.len() > MAX_REPLY_BYTES
+        {
+            log::warn!("dropping a {} byte terminal reply", bytes.len());
+            return;
+        }
         if let Some(last) = self.events.last_mut()
             && std::mem::discriminant(last) == std::mem::discriminant(&event)
             && (event.is_state() || matches!(event, TermEvent::PtyWrite(_)))
@@ -942,5 +949,26 @@ impl Perform for Terminal {
 
     fn apc_dispatch(&mut self, payload: &[u8]) {
         self.apc(payload);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replies_over_the_cap_are_dropped() {
+        let mut t = Terminal::new(TermSize::new(10, 3), TermConfig::default());
+        t.reply(vec![b'x'; MAX_REPLY_BYTES + 1]);
+        assert!(!t.has_events(), "a single oversized reply");
+        t.reply(vec![b'x'; MAX_REPLY_BYTES - 1]);
+        t.reply("ab");
+        t.reply("c");
+        let events: Vec<TermEvent> = t.drain_events().collect();
+        let [TermEvent::PtyWrite(bytes)] = events.as_slice() else {
+            panic!("one coalesced reply expected: {events:?}");
+        };
+        assert_eq!(bytes.len(), MAX_REPLY_BYTES);
+        assert_eq!(bytes.last(), Some(&b'c'));
     }
 }

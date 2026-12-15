@@ -5,7 +5,8 @@
 //! - `>a,b`: push shapes, the last becomes current,
 //! - `<`: pop one,
 //! - `?a,b`: ask which shapes are supported (`1,0`), or for
-//!   `__current__`, `__default__` and `__grabbed__`.
+//!   `__current__`, `__default__` and `__grabbed__`; the first
+//!   [`MAX_POINTER_QUERY`] names are answered.
 //!
 //! The primary and alternate screens have their own stacks, at most
 //! [`MAX_POINTER_STACK`] deep (pushing more drops the oldest). Unknown
@@ -18,6 +19,10 @@ use crate::term::Terminal;
 /// Depth of each pointer shape stack.
 pub(crate) const MAX_POINTER_STACK: usize = 16;
 
+/// Most names answered per query (more than there are names to ask
+/// about), so the reply stays small whatever the payload.
+const MAX_POINTER_QUERY: usize = 64;
+
 impl Terminal {
     /// OSC 22.
     pub(super) fn osc_pointer_shape(&mut self, rest: &[u8], terminator: Terminator) {
@@ -27,21 +32,22 @@ impl Terminal {
         let before = self.pointer_shape();
         match text.as_bytes().first() {
             Some(b'?') => {
-                let answers: Vec<&str> = text[1..]
-                    .split(',')
-                    .map(|name| match name {
+                let mut reply = String::from("\x1b]22;");
+                let names = text[1..].split(',').take(MAX_POINTER_QUERY);
+                for (i, name) in names.enumerate() {
+                    if i > 0 {
+                        reply.push(',');
+                    }
+                    reply.push_str(match name {
                         "__current__" => before.map_or("0", PointerShape::name),
                         "__default__" => PointerShape::Text.name(),
                         "__grabbed__" => PointerShape::Default.name(),
                         name if PointerShape::from_name(name).is_some() => "1",
                         _ => "0",
-                    })
-                    .collect();
-                self.reply(format!(
-                    "\x1b]22;{}{}",
-                    answers.join(","),
-                    terminator.as_str()
-                ));
+                    });
+                }
+                reply.push_str(terminator.as_str());
+                self.reply(reply);
                 return;
             }
             Some(b'>') => {
