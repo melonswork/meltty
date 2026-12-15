@@ -269,10 +269,14 @@ impl FontSystem {
             }
             log::warn!("font: family {family:?} is not installed, using the default");
         }
-        let defaults = platform::default_families()
+        // The system's choice for `monospace` (fontconfig on Linux) wins
+        // over meltty's own list of popular coding fonts.
+        let defaults = self
+            .index
+            .monospace_aliases()
             .iter()
-            .copied()
-            .chain(self.index.monospace_aliases().iter().map(String::as_str));
+            .map(String::as_str)
+            .chain(platform::default_families().iter().copied());
         for family in defaults {
             if let Some(face) = self.index.query(family, 400, false) {
                 return FaceDescriptor::new(face).ok_or_else(no_font);
@@ -539,6 +543,39 @@ pub(crate) mod tests {
             fs.style_face(Style::Regular),
             default.style_face(Style::Regular)
         );
+    }
+
+    #[test]
+    fn the_systems_monospace_choice_beats_the_built_in_list() {
+        // An installed family from the built-in list, and another one the
+        // system prefers for `monospace`.
+        let index = system_index();
+        let Some(listed) = platform::default_families()
+            .iter()
+            .find_map(|f| index.query(f, 400, false))
+        else {
+            eprintln!("skipping: no family of the built-in list installed");
+            return;
+        };
+        let fontdb::Source::File(listed) = &listed.source else {
+            return;
+        };
+        let preferred = std::path::PathBuf::from(crate::colr::tests::TEST_FONT_PATH);
+        let load = |aliases: Vec<String>| {
+            let files = [listed.clone(), preferred.clone()];
+            let mut index = FontIndex::load(&DiscoveryOptions::files_only(files));
+            index.set_monospace_aliases(aliases);
+            let fs = FontSystem::with_index(Arc::new(index), &FontSpec::default(), 1.0).unwrap();
+            fs.style_face(Style::Regular).face.family
+        };
+        let builtin = load(Vec::new());
+        assert!(platform::default_families().contains(&builtin.as_str()));
+        let other = FontIndex::load(&DiscoveryOptions::files_only([preferred.clone()])).families()
+            [0]
+        .to_owned();
+        assert_eq!(load(vec!["Not Installed".into(), other.clone()]), other);
+        // Nothing the system prefers is installed: the built-in list.
+        assert_eq!(load(vec!["Not Installed".into()]), builtin);
     }
 
     #[test]

@@ -221,6 +221,11 @@ impl FontIndex {
         &self.monospace
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_monospace_aliases(&mut self, families: Vec<String>) {
+        self.monospace = families;
+    }
+
     /// The family name as stored in the fonts, for a case-insensitive name.
     pub(crate) fn canonical_family(&self, name: &str) -> Option<&str> {
         self.families
@@ -600,7 +605,7 @@ pub(crate) mod tests {
         let index_path = tmp.0.join(INDEX_FILE_NAME);
         std::fs::write(
             &index_path,
-            b"meltty-font-index\t1\nK\tgarbage\tF\n\xff\xfe",
+            b"meltty-font-index\t2\nK\tgarbage\tF\n\xff\xfe",
         )
         .unwrap();
         let index = FontIndex::load(&options(&fonts, &index_path));

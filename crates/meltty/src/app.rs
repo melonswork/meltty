@@ -540,6 +540,12 @@ impl ApplicationHandler<UserEvent> for App {
             platform::sync_menu_keys(&self.shared.settings.config.keybindings);
             self.hotkeys_supported = platform::global_hotkeys(event_loop);
             self.sync_hotkey();
+            if !platform::file_drops(event_loop) {
+                log::info!(
+                    "dropping files on windows does not work on Wayland; \
+                     it does under XWayland (start meltty with WAYLAND_DISPLAY= )"
+                );
+            }
         }
         if let StartCause::ResumeTimeReached { .. } = cause {
             let now = Instant::now();

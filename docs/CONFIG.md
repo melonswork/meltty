@@ -95,7 +95,7 @@ them). An invalid regular expression is reported and the whole
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `family` | string | `"Menlo"` (macOS), `"monospace"` (Linux) | Font family. `"monospace"` is the system's default monospace font. Must not be empty. |
+| `family` | string | `"Menlo"` (macOS), `"monospace"` (Linux) | Font family. `"monospace"` is the system's default monospace font: on Linux the first installed family fontconfig prefers for `monospace` (from its `<alias>` rules and `<match>` rules on `monospace`); when none is installed, and on macOS, the first installed of a list of common coding fonts (JetBrains Mono, SF Mono, Menlo, DejaVu Sans Mono …). Must not be empty. |
 | `bold_family` | string | unset | Family for bold text. Unset: the bold face of `family`. |
 | `italic_family` | string | unset | Family for italic text. Unset: the italic face of `family`. |
 | `bold_italic_family` | string | unset | Family for bold italic text. Unset: the bold italic face of `family`. |
@@ -115,7 +115,7 @@ them). An invalid regular expression is reported and the whole
 | `padding` | number, or `{ x, y }`, 0–1000 | `{ x = 6, y = 4 }` | Space between the window edge and the terminal grid: `x` left and right, `y` top and bottom. One number sets both (`padding = 8`). |
 | `opacity` | float, 0–1 | `1.0` | Background opacity; text stays opaque. |
 | `blur` | bool | `false` | Blur what is behind a translucent window. macOS only. |
-| `decorations` | `"full"`, `"transparent"`, `"none"` | `"full"` | `full`: the system title bar and border. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's 28 pt plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges. A live reload switches between `none` and the others; a change to or from `transparent` applies to new windows. |
+| `decorations` | `"full"`, `"transparent"`, `"none"` | `"full"` | `full`: the system title bar and border. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's 28 pt plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges (on Linux, where the window manager drops its frame with the edges, meltty itself resizes the window when its edges or corners are dragged); moving it takes the window manager's own gesture, such as Super+drag on Linux. A live reload switches between `none` and the others; a change to or from `transparent` applies to new windows. |
 | `columns` | integer, 10–1000 | `100` | Width of a new window in cells. |
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
@@ -281,7 +281,7 @@ the values a reset returns to.
 | `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard (up to 8 MiB) but not read it, `copy-paste` also lets them read it after you allow it (a question in the pane, the first time each pane asks; the answer holds for that pane), `none` ignores OSC 52. Reads that are not allowed get an empty clipboard. Unless `none`, meltty advertises OSC 52 (attribute 52 in its device attributes reply, `Ms` through XTGETTCAP), so programs know they can copy. |
 | `confirm_paste` | bool | `true` | Ask before pasting text into a program that did not turn on bracketed paste when the text has a line break (a shell would run it) or control characters such as Esc or Ctrl-C (they would act as keys): a bar over the bottom of the pane says which; Enter or `y` pastes, Escape or `n` drops the paste. With bracketed paste (zsh, fish, bash 5.1 and later, most editors) control characters are removed and nothing is asked. |
 | `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound (on Linux with `canberra-gtk-play` when it is installed), or nothing. Unless `none`, a bell in a window without focus also asks for attention (the Dock icon bounces once, or the taskbar entry flashes). |
-| `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux. At most 5 per pane in 10 seconds. |
+| `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux, where a click focuses the pane and raises the window on X11 (Wayland does not let meltty raise it: the compositor is asked for attention instead). At most 5 per pane in 10 seconds. |
 | `notify_command_after_ms` | integer, 0–86400000 | `0` | Send a desktop notification when a command that ran at least this many milliseconds finishes in a pane without focus (a background tab, another window, or meltty in the background), with its exit status and how long it took. Needs the shell's OSC 133 marks (see `shell_integration`) and `notifications`. `0` turns it off. |
 | `image_memory_limit_mb` | integer, 0–65536 | `320` | Memory for images per pane (kitty graphics protocol, iTerm2 inline images, sixel), in MB. Least recently used images that are not on screen are evicted first. `0` turns images off. |
 
@@ -484,6 +484,12 @@ Terminator's shortcuts.
 
 #### Linux only
 
+Terminator's pane focus and the rest of its shortcuts, and keys for
+what macOS has on Command. `quit` has no default (closing the last
+window quits; `ctrl+shift+q` closes a window, as in Terminator), nor do
+`find_next` and `find_previous` (Enter and Shift+Enter in the search
+bar).
+
 | Keys | Action | |
 | --- | --- | --- |
 | `alt+left` | `focus_pane_left` | Terminator's pane focus |
@@ -503,6 +509,16 @@ Terminator's shortcuts.
 | `alt+shift+m` | `set_mark` | |
 | `ctrl+shift+space` | `copy_mode` | |
 | `ctrl+shift+h` | `paste_history` | |
+| `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
+| `alt+2` | `{ goto_tab = 2 }` | |
+| `alt+3` | `{ goto_tab = 3 }` | |
+| `alt+4` | `{ goto_tab = 4 }` | |
+| `alt+5` | `{ goto_tab = 5 }` | |
+| `alt+6` | `{ goto_tab = 6 }` | |
+| `alt+7` | `{ goto_tab = 7 }` | |
+| `alt+8` | `{ goto_tab = 8 }` | |
+| `alt+9` | `{ goto_tab = 9 }` | |
+| `ctrl+shift+,` | `open_config_file` | |
 
 #### macOS only
 

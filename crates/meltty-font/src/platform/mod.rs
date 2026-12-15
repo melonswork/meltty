@@ -119,9 +119,14 @@ pub fn cache_dir() -> Option<PathBuf> {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
+    absolute(std::env::var_os("HOME"))
+}
+
+/// A directory from an environment variable, if it is an absolute path.
+/// The XDG base directory spec says relative (and empty) values are
+/// invalid and must be ignored; a relative `$HOME` is as useless.
+fn absolute(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
 #[cfg(test)]
@@ -173,9 +178,23 @@ mod tests {
     }
 
     #[test]
+    fn only_absolute_directories_are_used() {
+        let dir = |s: &str| absolute(Some(s.into()));
+        assert_eq!(
+            dir("/home/me/.cache"),
+            Some(PathBuf::from("/home/me/.cache"))
+        );
+        assert_eq!(dir("cache"), None);
+        assert_eq!(dir("./cache"), None);
+        assert_eq!(dir(""), None);
+        assert_eq!(absolute(None), None);
+    }
+
+    #[test]
     fn cache_dir_is_named_after_the_app() {
         if let Some(dir) = cache_dir() {
             assert!(dir.ends_with("meltty"));
+            assert!(dir.is_absolute());
         }
     }
 }

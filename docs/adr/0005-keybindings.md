@@ -31,6 +31,13 @@ rebound or removed (`"none"`). Defaults:
 
 ## Linux only
 
+Terminator's pane focus and the rest of its set, plus keys for what
+macOS binds to Command: tabs by number on alt+1 … alt+9 as in GNOME
+Terminal and Konsole, the others on keys Terminator leaves free. Quit
+has no key: closing the last window quits, and ctrl+shift+q closes a
+window as in Terminator. Find next/previous are Enter/Shift+Enter in
+the search bar.
+
 | Keys | Action |
 | --- | --- |
 | alt+arrows | focus pane in that direction (Terminator) |
@@ -45,6 +52,8 @@ rebound or removed (`"none"`). Defaults:
 | alt+shift+m | set a mark (a stop for the prompt jumps) |
 | ctrl+shift+space | copy mode (vi-style keyboard selection) |
 | ctrl+shift+h | paste history |
+| alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
+| ctrl+shift+, | open config file |
 
 Terminator's super+shift+t (ungroup) is not bound: broadcast is one
 toggle, so super+t stops it again. Prompt jumps sit on alt+shift+arrows,

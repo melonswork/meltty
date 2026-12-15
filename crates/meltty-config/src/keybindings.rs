@@ -247,7 +247,8 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
 }
 
 /// Linux only: Terminator's pane focus on Alt+arrows, the rest of its
-/// set and the keys other Linux terminals share.
+/// set, the keys other Linux terminals share and keys for what macOS
+/// binds to Command (GNOME Terminal's and Konsole's where they have one).
 pub(crate) fn linux_defaults() -> Vec<Binding> {
     use Action::*;
     table(vec![
@@ -268,6 +269,16 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+shift+m", SetMark),
         ("ctrl+shift+space", CopyMode),
         ("ctrl+shift+h", PasteHistory),
+        ("alt+1", GotoTab(1)),
+        ("alt+2", GotoTab(2)),
+        ("alt+3", GotoTab(3)),
+        ("alt+4", GotoTab(4)),
+        ("alt+5", GotoTab(5)),
+        ("alt+6", GotoTab(6)),
+        ("alt+7", GotoTab(7)),
+        ("alt+8", GotoTab(8)),
+        ("alt+9", GotoTab(9)),
+        ("ctrl+shift+,", OpenConfigFile),
     ])
 }
 
@@ -445,10 +456,13 @@ mod tests {
             ("alt+shift+m", SetMark),
             ("ctrl+shift+space", CopyMode),
             ("ctrl+shift+h", PasteHistory),
+            ("alt+1", GotoTab(1)),
+            ("alt+9", GotoTab(9)),
+            ("ctrl+shift+,", OpenConfigFile),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 49);
+        assert_eq!(t.len(), 59);
         // The only Super-key binding on Linux is Terminator's.
         let super_combos: Vec<_> = t
             .iter()
@@ -468,18 +482,15 @@ mod tests {
             .filter(|a| {
                 !matches!(
                     a,
-                    // Text editing keys, tab numbers (Alt+digits are
-                    // readline's), line scrolling (the ctrl+shift+up/down
-                    // of other terminals resize panes in Terminator), the
-                    // search bar's own Enter and Shift+Enter, and macOS
-                    // app conventions.
+                    // Text editing keys, line scrolling (the
+                    // ctrl+shift+up/down of other terminals resize panes
+                    // in Terminator), the search bar's own Enter and
+                    // Shift+Enter, and macOS app conventions.
                     Action::SendText(_)
-                        | Action::GotoTab(_)
                         | Action::ScrollLineUp
                         | Action::ScrollLineDown
                         | Action::FindNext
                         | Action::FindPrevious
-                        | Action::OpenConfigFile
                         | Action::Minimize
                         | Action::Hide
                         | Action::HideOthers

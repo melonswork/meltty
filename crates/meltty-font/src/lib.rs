@@ -52,6 +52,7 @@
 
 mod bitmap;
 mod builtin;
+mod colr;
 mod decoration;
 mod discovery;
 mod emoji;

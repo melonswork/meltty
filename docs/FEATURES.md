@@ -63,7 +63,7 @@ not done (with the reason).
 | 24-bit color, colored/styled underlines, ligatures, emoji | [x] |
 | Transparency and blur | [x] |
 | Fullscreen | [x] |
-| Drag and drop files → quoted path | [x] |
+| Drag and drop files → quoted path | [x] macOS and X11 (also XWayland); not on Wayland, which winit 0.30 has no drag and drop for |
 | Secure keyboard entry (macOS) | [x] |
 | Hotkey window (global show/hide) | [x] |
 | Triggers (regex on output → highlight / notify) | [x] |

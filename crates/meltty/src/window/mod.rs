@@ -182,6 +182,12 @@ pub struct TermWindow {
     titlebar: f32,
     /// The window is fullscreen (where title bars hide).
     fullscreen: bool,
+    /// The size the window was given for `columns` × `lines`, while it
+    /// still has it and the cells have not changed (no font zoom or
+    /// reload): a scale change sizes it for the new scale. On Wayland the
+    /// scale is often only known once the window is shown, after it was
+    /// sized for a guess.
+    config_size: Option<PhysicalSize<u32>>,
     /// When the font size last changed, until the frame showing it (for
     /// the zoom latency log line).
     zoomed: Option<Instant>,
@@ -235,9 +241,10 @@ impl TermWindow {
             .get_or_insert_with(|| fonts.index().clone());
         let transparent = config.window.opacity < 1.0;
         let titlebar = platform::titlebar_inset(config);
+        let mut size = initial_size(config, &fonts, titlebar, 1);
         let mut attributes = Window::default_attributes()
             .with_title(DEFAULT_TITLE)
-            .with_inner_size(initial_size(config, &fonts, titlebar))
+            .with_inner_size(size)
             .with_transparent(transparent)
             .with_blur(config.window.blur && transparent)
             .with_active(!shared.background)
@@ -250,6 +257,7 @@ impl TermWindow {
             }
         };
         let attributes = platform::window_attributes(attributes, config);
+        let attributes = platform::startup_token(attributes, event_loop);
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -257,8 +265,10 @@ impl TermWindow {
         );
         // Placed on a display with another scale than the guess.
         if fonts.set_scale_factor(window.scale_factor() as f32) {
-            let _ = window.request_inner_size(initial_size(config, &fonts, titlebar));
+            size = initial_size(config, &fonts, titlebar, 1);
+            let _ = window.request_inner_size(size);
         }
+        let config_size = (config.window.startup_mode == StartupMode::Windowed).then_some(size);
         let inner = window.inner_size();
         let surface_options = SurfaceOptions {
             transparent,
@@ -313,6 +323,7 @@ impl TermWindow {
             layout_dirty: false,
             titlebar,
             fullscreen: false,
+            config_size,
             zoomed: None,
             title: DEFAULT_TITLE.to_owned(),
             secure_mark: shared.secure_input.is_on(),
@@ -578,9 +589,10 @@ impl TermWindow {
         self.window.set_visible(visible);
     }
 
-    /// Bring the window to the front with the keyboard focus.
+    /// Bring the window to the front with the keyboard focus (on Wayland,
+    /// ask for attention: see [`platform::focus_window`]).
     pub fn focus(&self) {
-        self.window.focus_window();
+        platform::focus_window(&self.window);
     }
 
     /// Mark the title while secure keyboard entry is on.
@@ -603,14 +615,29 @@ impl TermWindow {
         match event {
             WindowEvent::CloseRequested => return Some(Request::CloseWindow),
             WindowEvent::Resized(size) => {
+                if self.config_size != Some(size) {
+                    self.config_size = None;
+                }
                 self.surface.resize(size.width, size.height);
                 // Entering and leaving fullscreen always resizes.
                 self.fullscreen = self.window.fullscreen().is_some();
                 self.relayout();
             }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+            WindowEvent::ScaleFactorChanged {
+                scale_factor,
+                mut inner_size_writer,
+            } => {
                 if self.fonts.set_scale_factor(scale_factor as f32) {
                     log::debug!("scale factor {scale_factor}");
+                    if self.config_size.is_some() {
+                        let tabs = self.mux.tabs().len();
+                        let config = &shared.settings.config;
+                        let size = initial_size(config, &self.fonts, self.titlebar, tabs);
+                        self.config_size = inner_size_writer
+                            .request_inner_size(size)
+                            .is_ok()
+                            .then_some(size);
+                    }
                     self.relayout();
                 }
             }
@@ -920,6 +947,7 @@ impl TermWindow {
         let points = points.clamp(FONT_MIN, FONT_MAX);
         if self.fonts.set_size(points) {
             self.zoomed = Some(Instant::now());
+            self.config_size = None;
             self.relayout();
         }
     }
@@ -1160,13 +1188,13 @@ impl TermWindow {
 }
 
 /// The inner size for `window.columns × window.lines` cells plus padding,
-/// a transparent title bar and a tab bar shown for one tab.
-fn initial_size(config: &Config, fonts: &Fonts, titlebar: f32) -> PhysicalSize<u32> {
+/// a transparent title bar and a tab bar if it shows for `tabs` tabs.
+fn initial_size(config: &Config, fonts: &Fonts, titlebar: f32, tabs: usize) -> PhysicalSize<u32> {
     let m = fonts.metrics();
     let scale = fonts.system().scale_factor();
     let cols = u32::from(config.window.columns.max(2));
     let rows = u32::from(config.window.lines.max(1));
-    let tab_bar = if config.tabs.visibility.is_visible(1) {
+    let tab_bar = if config.tabs.visibility.is_visible(tabs) {
         crate::tabs::bar::height(m.cell_height)
     } else {
         0

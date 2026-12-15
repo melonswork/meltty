@@ -1,6 +1,11 @@
 //! Notifications on Linux: the desktop's notification service over D-Bus
 //! (`org.freedesktop.Notifications`, through `notify-rust`).
 //!
+//! Servers that advertise `body-markup` (GNOME Shell, Plasma, dunst, mako)
+//! parse the body as markup, so its text is escaped for them: bodies come
+//! from programs' output and command lines (`a && b`, `grep <x>`), never
+//! from meltty's own markup.
+//!
 //! D-Bus calls block, so a worker thread shows and closes notifications.
 //! Clicks, button presses and closes are awaited on a thread per
 //! notification, at most [`MAX_WAITERS`] at a time; notifications beyond
@@ -47,10 +52,12 @@ pub fn notification_backend(sink: FeedbackSink) -> Box<dyn Backend> {
 fn run(jobs: &mpsc::Receiver<Job>, sink: &FeedbackSink) {
     let waiters = Arc::new(AtomicUsize::new(0));
     let mut handles: BTreeMap<u64, NotificationHandle> = BTreeMap::new();
+    let mut markup = None;
     for job in jobs {
         match job {
             Job::Show(toast) => {
-                let Some(handle) = show(&toast) else {
+                let markup = *markup.get_or_insert_with(body_markup);
+                let Some(handle) = show(&toast, markup) else {
                     continue;
                 };
                 watch(handle.id(), toast.key, sink, &waiters);
@@ -68,12 +75,47 @@ fn run(jobs: &mpsc::Receiver<Job>, sink: &FeedbackSink) {
     }
 }
 
-/// Send `toast` to the notification service.
-fn show(toast: &Toast) -> Option<NotificationHandle> {
+/// Whether the notification service parses markup in bodies; assumed
+/// when it cannot be asked (all the common ones do).
+fn body_markup() -> bool {
+    match notify_rust::get_capabilities() {
+        Ok(caps) => caps.iter().any(|c| c == "body-markup"),
+        Err(e) => {
+            log::debug!("notifications: no capabilities: {e}");
+            true
+        }
+    }
+}
+
+/// `text` with the characters markup gives a meaning escaped.
+fn escape_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Send `toast` to the notification service, its body escaped if the
+/// service parses `markup`. The summary is always plain text.
+fn show(toast: &Toast, markup: bool) -> Option<NotificationHandle> {
+    let body = if markup {
+        escape_markup(&toast.body)
+    } else {
+        toast.body.clone()
+    };
     let mut n = notify_rust::Notification::new();
     n.appname("meltty")
+        // `meltty.desktop`: the server shows its icon and files the
+        // notification under the app (GNOME, KDE).
+        .hint(Hint::DesktopEntry("meltty".into()))
         .summary(&toast.title)
-        .body(&toast.body)
+        .body(&body)
         .urgency(match toast.urgency {
             Urgency::Low => notify_rust::Urgency::Low,
             Urgency::Normal => notify_rust::Urgency::Normal,
@@ -163,5 +205,24 @@ impl Backend for DbusBackend {
 
     fn reports_close(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markup_characters_are_escaped() {
+        assert_eq!(
+            escape_markup("make 2>&1 | grep <x> && echo ok"),
+            "make 2&gt;&amp;1 | grep &lt;x&gt; &amp;&amp; echo ok"
+        );
+        assert_eq!(
+            escape_markup(r#"<a href="https://example.com">Update</a>"#),
+            r#"&lt;a href="https://example.com"&gt;Update&lt;/a&gt;"#
+        );
+        assert_eq!(escape_markup("plain text, ünïcödé"), "plain text, ünïcödé");
+        assert_eq!(escape_markup("&amp;"), "&amp;amp;");
     }
 }

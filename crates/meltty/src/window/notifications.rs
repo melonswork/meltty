@@ -61,7 +61,7 @@ impl TermWindow {
                 self.relayout();
                 self.sync_focus();
             }
-            self.window.focus_window();
+            self.focus();
         }
         if let (Some(reply), Some(pane)) = (
             notification.activation_response(button),

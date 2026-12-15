@@ -13,7 +13,7 @@ use meltty_mux::{DividerDrag, Point, Size};
 use meltty_term::Scroll;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseScrollDelta, TouchPhase};
-use winit::window::CursorIcon;
+use winit::window::{CursorIcon, ResizeDirection};
 
 use super::TermWindow;
 use super::links::Hover;
@@ -34,6 +34,10 @@ use crate::script::MouseStep;
 /// Most wheel steps reported to a program for one event, so a flick on a
 /// trackpad does not flood it.
 const MAX_WHEEL_REPORTS: u32 = 64;
+
+/// How far from its edges, in logical pixels, an undecorated window is
+/// resized from where meltty has to do it itself.
+const RESIZE_BORDER: f64 = 6.0;
 
 /// What the window knows about the mouse.
 #[derive(Debug, Default)]
@@ -356,10 +360,37 @@ impl TermWindow {
         mouse::pointer_icon(hit, reporting, requested)
     }
 
-    /// Set the pointer shape for `hit`: a hand over a link (looked for
-    /// with the link modifier held and no button down), else
+    /// The edge or corner under the pointer that resizes the window: only
+    /// when the window manager gives an undecorated window no edges of its
+    /// own (Linux), and the window is neither maximized nor fullscreen.
+    fn resize_edge(&self) -> Option<ResizeDirection> {
+        if !crate::platform::UNDECORATED_EDGE_RESIZE
+            || self.window.is_decorated()
+            || self.fullscreen
+        {
+            return None;
+        }
+        let point = self.pointer.pos?;
+        // The surface's size: X11 would ask the server for the window's.
+        let (width, height) = self.surface.size();
+        let border = (RESIZE_BORDER * self.window.scale_factor()).round() as i32;
+        let edge = mouse::resize_edge(width, height, point, border)?;
+        // Asked only at the edges: X11 asks the server on every call.
+        (!self.window.is_maximized()).then_some(edge)
+    }
+
+    /// Set the pointer shape for `hit`: a resize arrow on the edges of an
+    /// undecorated window, a hand over a link (looked for with the link
+    /// modifier held and no button down), else
     /// [`icon_for`](Self::icon_for).
     fn set_icon_and_hover(&mut self, hit: Hit, shared: &Shared) {
+        if self.pointer.held.is_empty()
+            && let Some(edge) = self.resize_edge()
+        {
+            self.clear_hover();
+            self.set_pointer_icon(mouse::resize_icon(edge));
+            return;
+        }
         let link = if self.pointer.held.is_empty() {
             self.update_hover(hit, shared)
         } else {
@@ -439,13 +470,26 @@ impl TermWindow {
         self.drag_tab(shared);
     }
 
-    /// A mouse button: the tab bar first, then the panes.
+    /// A mouse button: the edges of an undecorated window first, then the
+    /// tab bar, then the panes.
     pub(super) fn mouse_button(
         &mut self,
         state: ElementState,
         button: winit::event::MouseButton,
         shared: &mut Shared,
     ) -> Option<Request> {
+        if state == ElementState::Pressed
+            && button == winit::event::MouseButton::Left
+            && self.pointer.held.is_empty()
+            && let Some(edge) = self.resize_edge()
+        {
+            // The window manager takes the pointer until the button is
+            // released; the press is not tracked as held.
+            if let Err(e) = self.window.drag_resize_window(edge) {
+                log::debug!("window: cannot resize from the edge: {e}");
+            }
+            return None;
+        }
         if let BarInput::Handled(request) = self.tab_bar_button(state, button, shared) {
             return request;
         }
