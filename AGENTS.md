@@ -26,6 +26,11 @@ These are not suggestions. Breaking one is a bug in your work.
      `font`, `render`, `config`, `input`, `pty`, `mux`, `app`) or a short
      area name. Add a body explaining *why* when it is not obvious.
    - Tests belong in the same commit as the code they test.
+   - Merge commits only merge. Subject `Merge branch '<name>': <short
+     summary>` within 72 characters. A conflict resolution keeps both
+     sides' intent and changes no behaviour; anything else the merged code
+     needs (a fix, a behaviour change, a refactor) is its own atomic commit
+     right after the merge. The merge commit must pass `mise run check` too.
 2. **Use mise.** Run the toolchain through mise tasks (`mise run build`,
    `mise run test`, `mise run lint`, `mise run check`, `mise run run`).
    Do not install a different toolchain; the version is pinned in `mise.toml`.
