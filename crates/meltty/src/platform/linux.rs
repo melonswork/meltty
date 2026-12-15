@@ -156,6 +156,13 @@ pub fn global_hotkeys(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
     !event_loop.is_wayland()
 }
 
+/// Files dropped on a window arrive: on X11, not on Wayland (winit 0.30
+/// has no Wayland drag and drop).
+pub fn file_drops(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
+    use winit::platform::wayland::ActiveEventLoopExtWayland;
+    !event_loop.is_wayland()
+}
+
 /// There is no app-wide hide: the caller hides the windows.
 pub fn hide_application() -> bool {
     false

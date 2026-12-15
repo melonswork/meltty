@@ -89,6 +89,11 @@ pub fn global_hotkeys(_event_loop: &winit::event_loop::ActiveEventLoop) -> bool 
     true
 }
 
+/// Files dropped on a window arrive.
+pub fn file_drops(_event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
+    true
+}
+
 /// Hide the whole app (cmd+h). Returns whether it did (so the caller need
 /// not hide the windows one by one).
 pub fn hide_application() -> bool {
