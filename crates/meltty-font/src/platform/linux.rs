@@ -102,9 +102,7 @@ pub(super) fn fallback_families(cjk: CjkLocale) -> Vec<&'static str> {
 pub(super) fn font_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     let home = super::home_dir();
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+    let data_home = super::absolute(std::env::var_os("XDG_DATA_HOME"))
         .or_else(|| home.as_ref().map(|h| h.join(".local/share")));
     if let Some(dir) = data_home {
         roots.push(dir.join("fonts"));
@@ -131,9 +129,7 @@ pub(super) fn system_font_config() -> super::SystemFontConfig {
         merge(&mut fc, Path::new(&file));
     } else {
         merge(&mut fc, Path::new("/etc/fonts/fonts.conf"));
-        let config_home = std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
+        let config_home = super::absolute(std::env::var_os("XDG_CONFIG_HOME"))
             .or_else(|| super::home_dir().map(|h| h.join(".config")));
         if let Some(dir) = config_home {
             // Already read if fonts.conf includes it; merge_config skips
@@ -171,10 +167,10 @@ fn merge(fc: &mut fontconfig_parser::FontConfig, path: &Path) {
     }
 }
 
+/// `$XDG_CACHE_HOME/meltty`, else `~/.cache/meltty`, like the cache
+/// directory of the `meltty` binary.
 pub(super) fn cache_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_CACHE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+    super::absolute(std::env::var_os("XDG_CACHE_HOME"))
         .or_else(|| super::home_dir().map(|h| h.join(".cache")))
         .map(|d| d.join("meltty"))
 }
