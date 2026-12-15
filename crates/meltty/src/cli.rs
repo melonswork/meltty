@@ -23,6 +23,8 @@ Options:
   -d, --working-directory DIR      Start in DIR (default: the current
                                    directory)
       --config PATH                Read the configuration from PATH
+      --no-restore                 Open a new window instead of the windows
+                                   open when meltty last quit
       --print-default-config       Print the default configuration and exit
   -V, --version                    Print the version and exit
   -h, --help                       Print this help and exit
@@ -53,6 +55,8 @@ pub struct Cli {
     pub working_directory: Option<PathBuf>,
     /// `--config PATH`.
     pub config: Option<PathBuf>,
+    /// `--no-restore`: do not restore the session.
+    pub no_restore: bool,
     /// `--print-default-config`.
     pub print_default_config: bool,
     /// `--version`.
@@ -155,6 +159,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
             }
             "--config" => cli.config = Some(PathBuf::from(value(&name)?)),
             "--print-default-config" => cli.print_default_config = true,
+            "--no-restore" => cli.no_restore = true,
             "-V" | "--version" => cli.version = true,
             "-h" | "--help" => cli.help = true,
             "--snapshot" => snapshot_out = Some(PathBuf::from(value(&name)?)),
@@ -286,6 +291,8 @@ mod tests {
     fn flags() {
         let cli = args(&["--version", "--print-default-config", "--config=/x.toml"]).unwrap();
         assert!(cli.version && cli.print_default_config);
+        assert!(!cli.no_restore);
+        assert!(args(&["--no-restore"]).unwrap().no_restore);
         assert_eq!(cli.config, Some(PathBuf::from("/x.toml")));
         assert!(args(&["-h"]).unwrap().help);
         assert!(args(&["--bogus"]).is_err());

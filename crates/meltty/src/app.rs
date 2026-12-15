@@ -38,6 +38,7 @@ use crate::pane::{PaneId, PaneLaunch};
 use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
+use crate::session::{self, Session, SessionFile, WindowSetup};
 use crate::tabs::ChromeColors;
 use crate::tabs::progress;
 use crate::triggers;
@@ -153,12 +154,20 @@ impl Shared {
 pub struct App {
     shared: Shared,
     windows: HashMap<WindowId, TermWindow>,
+    /// The windows in the order they were opened.
+    order: Vec<WindowId>,
     /// The window that had focus last (or was opened last).
     active_window: Option<WindowId>,
     /// `MELTTY_DEBUG_ACTIONS`.
     script: Script,
     /// What the first window runs (`-e`, `--working-directory`).
     first_launch: Option<PaneLaunch>,
+    /// The saved session may be opened instead of the first window (no
+    /// `-e`, `-d` or `--no-restore`).
+    restore: bool,
+    /// Where the session is saved; `None` without a home directory, and
+    /// in scripted runs unless `MELTTY_SESSION_FILE` names a file.
+    session: Option<SessionFile>,
     started: Instant,
     first_frame: bool,
     error: Option<anyhow::Error>,
@@ -220,6 +229,8 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         cli.working_directory.clone(),
         &settings.config,
     );
+    let restore = cli.command.is_none() && cli.working_directory.is_none() && !cli.no_restore;
+    let session = session_file(background).map(|path| SessionFile::new(path, Instant::now()));
     let mut app = App {
         shared: Shared {
             settings,
@@ -233,9 +244,12 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             proxy: event_loop.create_proxy(),
         },
         windows: HashMap::new(),
+        order: Vec::new(),
         active_window: None,
         script,
         first_launch: Some(launch),
+        restore,
+        session,
         started,
         first_frame: false,
         error: None,
@@ -259,23 +273,118 @@ impl App {
     fn open_window(
         &mut self,
         event_loop: &ActiveEventLoop,
-        launch: &PaneLaunch,
+        setup: WindowSetup,
     ) -> anyhow::Result<()> {
-        let window = TermWindow::open(event_loop, &mut self.shared, launch)?;
+        let window = TermWindow::open(event_loop, &mut self.shared, setup)?;
         self.active_window = Some(window.id());
+        self.order.push(window.id());
         self.windows.insert(window.id(), window);
         Ok(())
     }
 
+    /// Close window `id`; meltty quits with its last window. The session
+    /// keeps the last window when it was closed with its panes (as
+    /// quitting does), not when its last pane closed or exited.
     fn close_window(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
+        if self.windows.len() == 1 {
+            match self.windows.get(&id) {
+                Some(window) if window.has_panes() => self.save_session(),
+                Some(_) => self.save_session_of(&Session::new(Vec::new())),
+                None => {}
+            }
+        }
         if let Some(window) = self.windows.remove(&id) {
             log::debug!("window closed after {} frames", window.frames());
             // Dropping the panes hangs up their programs.
             drop(window);
         }
+        self.order.retain(|&other| other != id);
         if self.windows.is_empty() {
             event_loop.exit();
+        } else if let Some(session) = &mut self.session {
+            session.changed(Instant::now());
         }
+    }
+
+    /// Open the windows of the saved session, if restoring is on and
+    /// there is one. Returns whether a window opened.
+    fn restore_session(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        if !self.restore || !self.shared.settings.config.window.restore_session {
+            return false;
+        }
+        let Some(saved) = self.session.as_ref().and_then(|s| session::load(s.path())) else {
+            return false;
+        };
+        let mut opened = 0;
+        // The active window is saved first and opened last, on top.
+        for state in saved.windows.iter().rev() {
+            let Some(setup) = WindowSetup::restore(state) else {
+                continue;
+            };
+            match self.open_window(event_loop, setup) {
+                Ok(()) => opened += 1,
+                Err(e) => log::error!("session: cannot open a saved window: {e:#}"),
+            }
+        }
+        log::info!("session: restored {opened} windows");
+        opened > 0
+    }
+
+    /// The open windows as the session saves them, the active one first.
+    fn session_now(&self) -> Session {
+        let mut ids: Vec<WindowId> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|id| self.windows.contains_key(id))
+            .collect();
+        if let Some(i) = ids.iter().position(|&id| Some(id) == self.active_window) {
+            let active = ids.remove(i);
+            ids.insert(0, active);
+        }
+        let windows = ids
+            .iter()
+            .filter_map(|id| self.windows.get(id))
+            .map(TermWindow::session_state)
+            .collect();
+        Session::new(windows)
+    }
+
+    /// Save the open windows (`window.restore_session`).
+    fn save_session(&mut self) {
+        if self.session.is_some() {
+            let session = self.session_now();
+            self.save_session_of(&session);
+        }
+    }
+
+    fn save_session_of(&mut self, session: &Session) {
+        if !self.shared.settings.config.window.restore_session {
+            return;
+        }
+        if let Some(file) = &mut self.session {
+            file.save(session, Instant::now());
+        }
+    }
+
+    /// Save the session when it changed a moment ago or it is time anyway.
+    /// Returns when to look again.
+    fn session_timer(&mut self, now: Instant) -> Option<Instant> {
+        if !self.shared.settings.config.window.restore_session || self.windows.is_empty() {
+            return None;
+        }
+        let mut changed = false;
+        for window in self.windows.values_mut() {
+            changed |= window.take_layout_changed();
+        }
+        let file = self.session.as_mut()?;
+        if changed {
+            file.changed(now);
+        }
+        if file.is_due(now) {
+            self.save_session();
+        }
+        self.session.as_ref().map(SessionFile::deadline)
     }
 
     /// Show the progress of all windows on the Dock tile (`tabs.show_progress`).
@@ -380,6 +489,7 @@ impl App {
             }
             Request::Quit => {
                 if !self.ask_before(window, request, true) {
+                    self.save_session();
                     self.windows.clear();
                     event_loop.exit();
                 }
@@ -390,7 +500,7 @@ impl App {
                     .get(&window)
                     .map(|w| w.new_pane_launch(&self.shared.settings.config))
                     .unwrap_or_default();
-                if let Err(e) = self.open_window(event_loop, &launch) {
+                if let Err(e) = self.open_window(event_loop, WindowSetup::new(launch)) {
                     log::error!("cannot open a window: {e:#}");
                 }
             }
@@ -592,6 +702,20 @@ impl App {
     }
 }
 
+/// Where to save the session: in scripted runs (`background`) only a
+/// file named by `MELTTY_SESSION_FILE`, so they never touch the user's.
+fn session_file(background: bool) -> Option<PathBuf> {
+    let named = std::env::var_os(session::SESSION_FILE_ENV).is_some_and(|v| !v.is_empty());
+    if background && !named {
+        log::info!(
+            "session: not saved or restored in scripted runs without {}",
+            session::SESSION_FILE_ENV
+        );
+        return None;
+    }
+    session::session_path()
+}
+
 /// The script in `MELTTY_DEBUG_ACTIONS`, if any.
 fn debug_script() -> Script {
     let Some(text) = std::env::var_os(script::DEBUG_ACTIONS_ENV) else {
@@ -644,7 +768,9 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(launch) = self.first_launch.take() else {
             return;
         };
-        if let Err(e) = self.open_window(event_loop, &launch) {
+        if !self.restore_session(event_loop)
+            && let Err(e) = self.open_window(event_loop, WindowSetup::new(launch))
+        {
             self.error = Some(e);
             event_loop.exit();
             return;
@@ -704,6 +830,9 @@ impl ApplicationHandler<UserEvent> for App {
             self.redraw(event_loop, id);
             return;
         }
+        if let (WindowEvent::Moved(_), Some(session)) = (&event, &mut self.session) {
+            session.changed(Instant::now());
+        }
         if let WindowEvent::Focused(focused) = event {
             if focused {
                 self.active_window = Some(id);
@@ -722,12 +851,14 @@ impl ApplicationHandler<UserEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.update_dock();
         let now = Instant::now();
+        let session = self.session_timer(now);
         let next = self
             .windows
             .values_mut()
             .filter_map(|w| w.next_deadline(now))
             .chain(self.script.deadline())
             .chain(self.gpu_retry)
+            .chain(session)
             .min();
         event_loop.set_control_flow(match next {
             Some(deadline) => ControlFlow::WaitUntil(deadline),
@@ -736,6 +867,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        if !self.windows.is_empty() {
+            self.save_session();
+        }
         self.windows.clear();
         self.dock.show(None);
     }

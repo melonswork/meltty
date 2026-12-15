@@ -16,13 +16,13 @@ use meltty_config::schema::{
 };
 use meltty_config::{Action, Config};
 use meltty_input::{KeyEvent, KeyState};
-use meltty_mux::{LayoutParams, Tab};
+use meltty_mux::LayoutParams;
 use meltty_pty::ExitStatus;
 use meltty_render::{
     FrameStatus, Rect, RenderError, Renderer, RendererOptions, SurfaceOptions, WindowSurface,
 };
 use meltty_term::{Attention, Scroll, TermEvent, TermModes, TermSize};
-use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, Modifiers, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
@@ -42,10 +42,11 @@ use crate::paint::fonts::Fonts;
 use crate::paint::tab_bar::{ChromePaint, TabBarPaint};
 use crate::paint::timestamps::Timestamps;
 use crate::paint::{FrameParams, Painter, PanePaint, images};
-use crate::pane::{Pane, PaneId, PaneLaunch};
+use crate::pane::{Pane, PaneId};
 use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::secure_input;
+use crate::session::WindowSetup;
 use crate::snapshot_mode::{unix_now, write_scene_png};
 use crate::tabs::ChromeColors;
 use crate::tabs::progress::animates;
@@ -69,6 +70,7 @@ mod pointer;
 mod progress;
 mod reconfigure;
 mod select;
+mod session;
 mod shell;
 mod tab_bar;
 mod undo;
@@ -308,6 +310,9 @@ pub struct TermWindow {
     timestamps: Option<TimeFormat>,
     /// Panes and tabs the user closed, kept for `undo_close`.
     closed: ClosedPanes<Pane>,
+    /// The tabs, splits, names or window size changed since the session
+    /// last asked (see [`TermWindow::take_layout_changed`]).
+    layout_changed: bool,
 }
 
 impl std::fmt::Debug for TermWindow {
@@ -320,12 +325,18 @@ impl std::fmt::Debug for TermWindow {
 }
 
 impl TermWindow {
-    /// Open a window running `launch` in its first pane.
+    /// Open a window as `setup` says: its tabs and panes, and where.
     pub fn open(
         event_loop: &ActiveEventLoop,
         shared: &mut Shared,
-        launch: &PaneLaunch,
+        setup: WindowSetup,
     ) -> anyhow::Result<TermWindow> {
+        let WindowSetup {
+            mux,
+            launches,
+            names,
+            frame,
+        } = setup;
         let config = &shared.settings.config;
         let guess = event_loop
             .primary_monitor()
@@ -337,15 +348,32 @@ impl TermWindow {
             .get_or_insert_with(|| fonts.index().clone());
         let transparent = config.window.opacity < 1.0;
         let titlebar = platform::titlebar_inset(config);
-        let mut size = initial_size(config, &fonts, titlebar, 1);
+        let mut size = initial_size(config, &fonts, titlebar, mux.len());
+        let saved_size = frame.and_then(|f| f.size);
+        let position = frame
+            .and_then(|f| f.position)
+            .filter(|&p| on_a_monitor(event_loop, p))
+            .map(|(x, y)| PhysicalPosition::new(x, y));
         let mut attributes = Window::default_attributes()
             .with_title(DEFAULT_TITLE)
-            .with_inner_size(size)
             .with_transparent(transparent)
             .with_blur(config.window.blur && transparent)
             .with_active(!shared.background)
             .with_decorations(config.window.decorations != Decorations::None);
-        attributes = match config.window.startup_mode {
+        attributes = match saved_size {
+            Some((width, height)) => attributes.with_inner_size(LogicalSize::new(width, height)),
+            None => attributes.with_inner_size(size),
+        };
+        if let Some(position) = position {
+            attributes = attributes.with_position(position);
+        }
+        let mode = match frame {
+            Some(f) if f.fullscreen => StartupMode::Fullscreen,
+            Some(f) if f.maximized => StartupMode::Maximized,
+            Some(_) => StartupMode::Windowed,
+            None => config.window.startup_mode,
+        };
+        attributes = match mode {
             StartupMode::Windowed => attributes,
             StartupMode::Maximized => attributes.with_maximized(true),
             StartupMode::Fullscreen => {
@@ -359,12 +387,17 @@ impl TermWindow {
                 .create_window(attributes)
                 .context("creating the window")?,
         );
+        if let Some(position) = position {
+            // Where `with_position` puts the content on macOS, this puts
+            // the title bar, as saved.
+            window.set_outer_position(position);
+        }
         // Placed on a display with another scale than the guess.
-        if fonts.set_scale_factor(window.scale_factor() as f32) {
-            size = initial_size(config, &fonts, titlebar, 1);
+        if fonts.set_scale_factor(window.scale_factor() as f32) && saved_size.is_none() {
+            size = initial_size(config, &fonts, titlebar, mux.len());
             let _ = window.request_inner_size(size);
         }
-        let config_size = (config.window.startup_mode == StartupMode::Windowed).then_some(size);
+        let config_size = (mode == StartupMode::Windowed && saved_size.is_none()).then_some(size);
         let inner = window.inner_size();
         let surface_options = SurfaceOptions {
             transparent,
@@ -397,11 +430,11 @@ impl TermWindow {
         window.set_ime_allowed(true);
         platform::configure_window(&window, config);
 
-        let pane = PaneId::next();
+        let focused = mux.focused_pane();
         let mut this = TermWindow {
             window,
             surface,
-            mux: Mux::new(Tab::new(pane)),
+            mux,
             panes: HashMap::new(),
             fonts,
             painter: Painter::new(),
@@ -410,7 +443,7 @@ impl TermWindow {
             modifiers: Modifiers::default(),
             swallowed: SwallowedKeys::default(),
             blink: Blink::new(config),
-            synced_focus: (false, pane),
+            synced_focus: (false, focused),
             title_check: TitleCheck::default(),
             frame_retry: FrameRetry::default(),
             pointer: Pointer::default(),
@@ -437,9 +470,23 @@ impl TermWindow {
             last_bell: None,
             timestamps: None,
             closed: ClosedPanes::default(),
+            layout_changed: false,
         };
-        this.spawn_pane(pane, launch, shared)?;
-        this.window.request_redraw();
+        for (tab, name) in names {
+            this.tab_bar.set_name(tab, &name);
+        }
+        let mut failure = None;
+        for (pane, launch) in launches {
+            if let Err(e) = this.spawn_pane(pane, &launch, shared) {
+                log::error!("{e:#}");
+                failure.get_or_insert(e);
+                // The model has a pane without a program: take it out.
+                if this.close_pane(pane) {
+                    return Err(failure.unwrap_or_else(|| anyhow::anyhow!("no panes started")));
+                }
+            }
+        }
+        this.relayout();
         Ok(this)
     }
 
@@ -525,6 +572,7 @@ impl TermWindow {
     /// when reflowing is slow (see [`ResizePace`]).
     fn relayout(&mut self) {
         self.layout_dirty = true;
+        self.layout_changed = true;
         self.window.request_redraw();
     }
 
@@ -1365,6 +1413,21 @@ impl TermWindow {
 /// never moves away from a configured size and resetting returns to it.
 fn font_size(points: f32) -> f32 {
     points.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+}
+
+/// Whether a window whose top-left corner is at `(x, y)` (physical
+/// pixels) would show on one of the displays: its title bar must be
+/// reachable, or it is placed where new windows go.
+fn on_a_monitor(event_loop: &ActiveEventLoop, (x, y): (i32, i32)) -> bool {
+    // A corner of the title bar that must be on screen.
+    let (x, y) = (i64::from(x) + 40, i64::from(y) + 10);
+    event_loop.available_monitors().any(|monitor| {
+        let origin = monitor.position();
+        let size = monitor.size();
+        let (left, top) = (i64::from(origin.x), i64::from(origin.y));
+        (left..left + i64::from(size.width)).contains(&x)
+            && (top..top + i64::from(size.height)).contains(&y)
+    })
 }
 
 /// The inner size for `window.columns × window.lines` cells plus padding,

@@ -319,6 +319,7 @@ impl TermWindow {
             && to != from
             && self.mux.move_tab(from, to).is_ok()
         {
+            self.layout_changed = true;
             self.window.request_redraw();
         }
     }

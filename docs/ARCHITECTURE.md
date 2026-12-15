@@ -252,6 +252,13 @@ integration tests can drive the painter and panes directly):
   marks drive (copying the last output, notifying about long commands);
   `bell.rs` the bell; `appearance.rs` the dark or light appearance that
   programs ask for (`CSI ? 996 n`, mode 2031).
+- `session.rs`: session restoration: the state file's format (serde,
+  checked when read back: sizes, counts, ratios, names, directories),
+  where it is (`platform::state_dir`, `MELTTY_SESSION_FILE`), when it is
+  written (`SessionFile`: a second after a change, every 30 s, on quit,
+  atomically) and `WindowSetup`, what a new or restored window opens
+  with. `window/session.rs` captures a window; `app.rs` saves and, at
+  launch, restores.
 - `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the
   search bar (query editing, incremental search and match counting with
   a time budget per frame), vi-style copy mode (motions on the grid) and

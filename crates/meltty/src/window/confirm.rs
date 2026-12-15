@@ -398,6 +398,7 @@ impl TermWindow {
             OnYes::NameTab(tab) => {
                 self.tab_bar
                     .set_name(tab, question.input.as_deref().unwrap_or_default());
+                self.layout_changed = true;
                 self.update_title();
                 self.window.request_redraw();
                 None

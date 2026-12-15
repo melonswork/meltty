@@ -92,7 +92,7 @@ not done (with the reason).
 | Timestamps (when each line was written) | [x] `toggle_timestamps` (cmd+shift+e / ctrl+shift+d) shows each line's time at the right of the panes, with the date for older lines; rows keep the time through scrolling, the scrollback and reflow; `terminal.timestamps_format` |
 | Password manager | [-] secrets stay in the system keychain or a password manager; meltty never stores them (secure keyboard entry protects typing them) |
 | Undo close (bring back a closed pane or tab) | [x] `undo_close` (cmd+z / ctrl+alt+z) within `window.undo_close_seconds`: the closed panes keep running, hidden, and come back where they were |
-| Session restoration on relaunch | [-] the shells end with meltty, so restoring layouts and directories would only bring back fresh shells; tmux or zellij keep sessions |
+| Session restoration on relaunch | [x] windows (frame), tabs with names, splits, focus and each pane's directory are saved (on changes, every 30 s, on quit) and opened again with fresh login shells (`window.restore_session`, `--no-restore`); scrollback and commands are never saved or run again (tmux or zellij keep running programs) |
 | tmux integration, instant replay, Python API, AI, badges, annotations, status bar | [-] out of scope (minimal chrome, not needed) |
 
 ## Protocols

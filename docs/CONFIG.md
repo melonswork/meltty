@@ -127,6 +127,25 @@ them). An invalid regular expression is reported and the whole
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
 | `confirm_close` | bool | `true` | Ask before closing a window, tab or pane (or quitting) while a shell in it runs another program: a bar over the bottom of the focused pane names the programs; Enter or `y` closes, Escape or `n` keeps them. |
 | `undo_close_seconds` | integer, 0–3600 | `5` | How long a pane or tab closed with `close_pane`, `close_tab` or a middle click on the tab bar keeps running, hidden, so `undo_close` can bring it back where it was (with its scrollback and running programs). After that its programs are hung up (SIGHUP), as closing does at once with `0`. Panes whose program exits, and the last pane of a window (which closes the window), are not kept. At most 16 closes per window are kept; closing more ends the oldest. |
+| `restore_session` | bool | `true` | Save the open windows and open them again at the next launch, see [Session restoration](#session-restoration). |
+
+### Session restoration
+
+With `restore_session` on, meltty saves its windows to a state file and
+opens them again when it starts without `-e`/`--command`,
+`-d`/`--working-directory` or `--no-restore`: the same windows (where they
+were and how big, maximized or fullscreen), tabs (with the names given
+with `rename_tab`), splits and focus, with a fresh login shell in each
+pane, started in the directory the pane was in (as OSC 7 reported it,
+else its program's). Scrollback, command lines and the programs that ran
+are never saved, and nothing but the shell is started again.
+
+| | |
+| --- | --- |
+| File | `~/Library/Application Support/meltty/session.json` on macOS; `$XDG_STATE_HOME/meltty/session.json` on Linux, or `~/.local/state/meltty/session.json` when `XDG_STATE_HOME` is unset or not absolute. Only the user can read it. |
+| Override | The environment variable `MELTTY_SESSION_FILE` names another file (meant for tests and scripted runs). Scripted runs (`MELTTY_DEBUG_ACTIONS`) neither read nor write a session file unless it is set. |
+| When it is saved | About a second after windows, tabs or splits change, every 30 seconds (directories change without that), and when meltty quits. Closing the last window keeps it in the session like quitting does; when the last pane of the last window closes or its program exits, the saved session is emptied, so the next launch opens one new window. |
+| Restoring | Directories that no longer exist start in the configured or home directory; windows whose saved place is on no display go where new windows go. A file that is corrupt, of another version or larger than 1 MiB is ignored (logged) and one new window opens; at most 32 windows of 64 tabs of 32 panes each are restored. |
 
 ## `[tabs]`
 

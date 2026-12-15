@@ -1,0 +1,856 @@
+//! Session restoration: the windows (frame, tabs with their names, split
+//! layout, focus) and each pane's working directory are saved to a state
+//! file, and a launch without `-e`/`-d` opens them again with fresh
+//! shells in the saved directories (`window.restore_session`).
+//!
+//! Only the layout and directories are saved: never scrollback, command
+//! lines or what programs ran, and nothing is run again. The file is
+//! untrusted input when read back (it may be corrupt or written by
+//! someone else): its size, the number of windows, tabs and panes, ratios,
+//! names and paths are all checked, and a file that does not parse is
+//! ignored.
+//!
+//! The file is `session.json` in the state directory
+//! (`~/Library/Application Support/meltty` on macOS,
+//! `$XDG_STATE_HOME/meltty` on Linux), or [`SESSION_FILE_ENV`].
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use meltty_mux::{Axis, SplitTree, Tab, TabId};
+use serde::{Deserialize, Serialize};
+
+use crate::layout::Mux;
+use crate::pane::{PaneId, PaneLaunch};
+use crate::platform;
+
+/// Environment variable naming the session file instead of the default
+/// one (tests and scripted runs).
+pub const SESSION_FILE_ENV: &str = "MELTTY_SESSION_FILE";
+
+/// The file format's version; files of other versions are ignored.
+const VERSION: u32 = 1;
+/// Largest session file read, in bytes.
+pub const MAX_FILE_BYTES: u64 = 1 << 20;
+/// Windows restored at most.
+pub const MAX_WINDOWS: usize = 32;
+/// Tabs restored per window at most.
+pub const MAX_TABS: usize = 64;
+/// Panes per tab at most: a tab with more is neither saved nor
+/// restored. Also keeps the file's nesting well within what the JSON
+/// parser accepts (128 levels; a split takes two).
+pub const MAX_PANES: usize = 32;
+/// Longest tab name kept, in characters.
+const MAX_NAME: usize = 256;
+/// Longest directory kept, in bytes.
+const MAX_PATH: usize = 4096;
+/// Window sizes outside this range (logical points) are not restored.
+const SIZE_RANGE: std::ops::RangeInclusive<f64> = 50.0..=100_000.0;
+/// Window positions further out than this (physical pixels) are not
+/// restored.
+const MAX_POSITION: i32 = 1_000_000;
+
+/// How long after a change the session is saved (changes come in bursts:
+/// a window being dragged, several splits).
+const SAVE_DELAY: Duration = Duration::from_secs(1);
+/// How often the session is saved anyway (directories change without a
+/// layout change).
+const SAVE_PERIOD: Duration = Duration::from_secs(30);
+
+/// The saved windows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Session {
+    /// The file format's version.
+    pub version: u32,
+    /// The windows, the active one first.
+    pub windows: Vec<WindowState>,
+}
+
+/// A saved window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindowState {
+    /// Where it was and how big.
+    #[serde(default)]
+    pub frame: Frame,
+    /// Its tabs, in tab bar order.
+    pub tabs: Vec<TabState>,
+    /// The index of the active tab.
+    #[serde(default)]
+    pub active_tab: usize,
+}
+
+/// A window's place on the desktop.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Frame {
+    /// The top-left corner of the window (with its title bar), physical
+    /// pixels on the desktop; `None` where windows cannot tell (Wayland).
+    #[serde(default)]
+    pub position: Option<(i32, i32)>,
+    /// The size of the window's content, logical points.
+    #[serde(default)]
+    pub size: Option<(f64, f64)>,
+    /// The window was maximized.
+    #[serde(default)]
+    pub maximized: bool,
+    /// The window was fullscreen.
+    #[serde(default)]
+    pub fullscreen: bool,
+}
+
+/// A saved tab.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TabState {
+    /// The name given with `rename_tab`.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Its panes and splits.
+    pub layout: Layout,
+    /// The focused pane, by its index in tree order.
+    #[serde(default)]
+    pub focused: usize,
+}
+
+/// A saved split tree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    /// A pane, with its working directory.
+    Pane {
+        /// Absolute, as text (a directory that is not UTF-8 is not saved).
+        #[serde(default)]
+        cwd: Option<String>,
+    },
+    /// Two parts side by side or stacked.
+    Split {
+        /// `"horizontal"`: side by side; `"vertical"`: stacked.
+        axis: SavedAxis,
+        /// The first part's share, 0 to 1 (anything else, `null`
+        /// included, is an even split).
+        #[serde(default = "even", deserialize_with = "lenient_ratio")]
+        ratio: f64,
+        /// Left or top part.
+        first: Box<Layout>,
+        /// Right or bottom part.
+        second: Box<Layout>,
+    },
+}
+
+fn even() -> f64 {
+    0.5
+}
+
+/// A ratio, `null` (how NaN is written) being an even split.
+fn lenient_ratio<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Ok(Option::<f64>::deserialize(d)?.unwrap_or(0.5))
+}
+
+/// [`Axis`] in the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedAxis {
+    /// Side by side.
+    Horizontal,
+    /// Stacked.
+    Vertical,
+}
+
+impl From<Axis> for SavedAxis {
+    fn from(axis: Axis) -> SavedAxis {
+        match axis {
+            Axis::Horizontal => SavedAxis::Horizontal,
+            Axis::Vertical => SavedAxis::Vertical,
+        }
+    }
+}
+
+impl From<SavedAxis> for Axis {
+    fn from(axis: SavedAxis) -> Axis {
+        match axis {
+            SavedAxis::Horizontal => Axis::Horizontal,
+            SavedAxis::Vertical => Axis::Vertical,
+        }
+    }
+}
+
+impl Session {
+    /// A session of `windows`, within the limits a session file is
+    /// restored with (see [`Session::sanitize`]).
+    pub fn new(windows: Vec<WindowState>) -> Session {
+        let mut session = Session {
+            version: VERSION,
+            windows,
+        };
+        session.limit();
+        session
+    }
+
+    /// At most [`MAX_WINDOWS`] windows with tabs, [`MAX_TABS`] tabs per
+    /// window, tabs of at most [`MAX_PANES`] panes.
+    fn limit(&mut self) {
+        self.windows.truncate(MAX_WINDOWS);
+        for window in &mut self.windows {
+            window.tabs.truncate(MAX_TABS);
+            window
+                .tabs
+                .retain(|tab| tab.layout.pane_count() <= MAX_PANES);
+        }
+        self.windows.retain(|window| !window.tabs.is_empty());
+    }
+
+    /// Parse and check a session file's text. Errors only when it is not
+    /// a session at all; parts that are too big or odd are dropped or
+    /// fixed (see [`Session::sanitize`]).
+    pub fn parse(text: &[u8]) -> Result<Session, String> {
+        let session: Session = serde_json::from_slice(text).map_err(|e| e.to_string())?;
+        if session.version != VERSION {
+            return Err(format!("unknown version {}", session.version));
+        }
+        Ok(session.sanitize())
+    }
+
+    /// Keep what can be restored: at most [`MAX_WINDOWS`] windows with
+    /// tabs, [`MAX_TABS`] tabs per window, tabs of at most [`MAX_PANES`]
+    /// panes; ratios within 0–1, indexes in range, names without control
+    /// characters, sizes and positions in sane ranges, and only working
+    /// directories that are absolute and exist.
+    pub fn sanitize(mut self) -> Session {
+        self.limit();
+        for window in &mut self.windows {
+            for tab in &mut window.tabs {
+                tab.layout.sanitize();
+                tab.name = tab.name.take().and_then(|name| clean_name(&name));
+                tab.focused = tab.focused.min(tab.layout.pane_count() - 1);
+            }
+            window.active_tab = window.active_tab.min(window.tabs.len().saturating_sub(1));
+            window.frame.sanitize();
+        }
+        self
+    }
+
+    /// The session as the file's text.
+    pub fn to_json(&self) -> String {
+        // Plain data: serializing cannot fail.
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+}
+
+impl Frame {
+    fn sanitize(&mut self) {
+        let ok = |(w, h): (f64, f64)| SIZE_RANGE.contains(&w) && SIZE_RANGE.contains(&h);
+        self.size = self.size.filter(|&size| ok(size));
+        let near = |v: i32| v.checked_abs().is_some_and(|v| v <= MAX_POSITION);
+        self.position = self.position.filter(|&(x, y)| near(x) && near(y));
+    }
+}
+
+impl Layout {
+    /// The layout of a tab's `tree`, each pane with the working directory
+    /// `cwd` gives for it.
+    pub fn from_tree<P>(tree: SplitTree<P>, cwd: &mut dyn FnMut(P) -> Option<PathBuf>) -> Layout {
+        match tree {
+            SplitTree::Pane(pane) => Layout::Pane {
+                cwd: cwd(pane)
+                    .filter(|dir| dir.is_absolute())
+                    .and_then(|dir| dir.to_str().map(str::to_owned)),
+            },
+            SplitTree::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                let first = Layout::from_tree(*first, cwd);
+                Layout::Split {
+                    axis: axis.into(),
+                    ratio,
+                    first: Box::new(first),
+                    second: Box::new(Layout::from_tree(*second, cwd)),
+                }
+            }
+        }
+    }
+
+    /// The split tree to rebuild, with each pane's working directory.
+    pub fn to_tree(&self) -> SplitTree<Option<PathBuf>> {
+        match self {
+            Layout::Pane { cwd } => SplitTree::Pane(cwd.as_ref().map(PathBuf::from)),
+            Layout::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => SplitTree::split((*axis).into(), *ratio, first.to_tree(), second.to_tree()),
+        }
+    }
+
+    /// Number of panes.
+    pub fn pane_count(&self) -> usize {
+        match self {
+            Layout::Pane { .. } => 1,
+            Layout::Split { first, second, .. } => {
+                first.pane_count().saturating_add(second.pane_count())
+            }
+        }
+    }
+
+    fn sanitize(&mut self) {
+        match self {
+            Layout::Pane { cwd } => *cwd = cwd.take().filter(|dir| usable_dir(dir)),
+            Layout::Split {
+                ratio,
+                first,
+                second,
+                ..
+            } => {
+                *ratio = if ratio.is_finite() {
+                    ratio.clamp(0.0, 1.0)
+                } else {
+                    0.5
+                };
+                first.sanitize();
+                second.sanitize();
+            }
+        }
+    }
+}
+
+/// Whether a saved working directory can be started in: an absolute path
+/// of an existing directory, of sane length, without NUL.
+fn usable_dir(dir: &str) -> bool {
+    dir.len() <= MAX_PATH
+        && !dir.contains('\0')
+        && Path::new(dir).is_absolute()
+        && Path::new(dir).is_dir()
+}
+
+/// A tab name as shown: no control characters, at most [`MAX_NAME`]
+/// characters, `None` if blank.
+fn clean_name(name: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME)
+        .collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// A window to open: its tabs and splits, what to start in each pane,
+/// the names of its tabs and where it goes.
+#[derive(Debug)]
+pub struct WindowSetup {
+    /// The tabs and splits, with fresh pane ids.
+    pub mux: Mux,
+    /// What each pane runs, in tab and tree order.
+    pub launches: Vec<(PaneId, PaneLaunch)>,
+    /// Names given to tabs.
+    pub names: Vec<(TabId, String)>,
+    /// Where the window goes (`None`: where new windows go).
+    pub frame: Option<Frame>,
+}
+
+impl WindowSetup {
+    /// A new window with one pane running `launch`.
+    pub fn new(launch: PaneLaunch) -> WindowSetup {
+        let pane = PaneId::next();
+        WindowSetup {
+            mux: Mux::new(Tab::new(pane)),
+            launches: vec![(pane, launch)],
+            names: Vec::new(),
+            frame: None,
+        }
+    }
+
+    /// A saved window again: its tabs with their splits, names and focus,
+    /// a fresh shell in each pane in its saved directory (the configured
+    /// one when it was not saved). `None` if it has no tabs.
+    pub fn restore(state: &WindowState) -> Option<WindowSetup> {
+        let mut mux: Option<Mux> = None;
+        let mut launches = Vec::new();
+        let mut names = Vec::new();
+        for saved in &state.tabs {
+            let tree = saved.layout.to_tree().map(&mut |cwd| {
+                let pane = PaneId::next();
+                launches.push((pane, PaneLaunch { command: None, cwd }));
+                pane
+            });
+            let panes: Vec<PaneId> = tree.panes().into_iter().copied().collect();
+            let focused = panes.get(saved.focused).or(panes.first()).copied();
+            let Some(tab) = focused.and_then(|f| Tab::from_split_tree(tree, f).ok()) else {
+                continue; // Invariant: fresh ids are unique.
+            };
+            if let Some(name) = &saved.name {
+                names.push((tab.id(), name.clone()));
+            }
+            match &mut mux {
+                None => mux = Some(Mux::new(tab)),
+                Some(mux) => {
+                    let _ = mux.add_tab(tab);
+                }
+            }
+        }
+        let mut mux = mux?;
+        let _ = mux.select(state.active_tab.min(mux.len() - 1));
+        Some(WindowSetup {
+            mux,
+            launches,
+            names,
+            frame: Some(state.frame),
+        })
+    }
+}
+
+/// Where the session is saved: [`SESSION_FILE_ENV`], else `session.json`
+/// in the state directory. `None` without a home directory.
+pub fn session_path() -> Option<PathBuf> {
+    match std::env::var_os(SESSION_FILE_ENV).filter(|v| !v.is_empty()) {
+        Some(path) => Some(PathBuf::from(path)),
+        None => Some(platform::state_dir()?.join("session.json")),
+    }
+}
+
+/// Read the session saved at `path`. `None` if there is none, or it is
+/// too big or not a session (logged).
+pub fn load(path: &Path) -> Option<Session> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            log::warn!("session: cannot read {}: {e}", path.display());
+            return None;
+        }
+    };
+    let mut text = Vec::new();
+    if let Err(e) = file.take(MAX_FILE_BYTES + 1).read_to_end(&mut text) {
+        log::warn!("session: cannot read {}: {e}", path.display());
+        return None;
+    }
+    if text.len() as u64 > MAX_FILE_BYTES {
+        log::warn!(
+            "session: {} is larger than {MAX_FILE_BYTES} bytes; not restored",
+            path.display()
+        );
+        return None;
+    }
+    match Session::parse(&text) {
+        Ok(session) => Some(session),
+        Err(e) => {
+            log::warn!("session: {} is not restored: {e}", path.display());
+            None
+        }
+    }
+}
+
+/// Write `text` to `path` through a temporary file next to it, so a crash
+/// never leaves half a file; readable by the user only.
+fn write_file(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        create_private_dir(dir)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    drop(file);
+    fs::rename(&tmp, path)
+}
+
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
+/// The session file while meltty runs: when to save, and what was saved
+/// last (an unchanged session is not written again).
+#[derive(Debug)]
+pub struct SessionFile {
+    path: PathBuf,
+    last: Option<String>,
+    /// A change to save, by then.
+    due: Option<Instant>,
+    /// The next save in any case.
+    next_periodic: Instant,
+}
+
+impl SessionFile {
+    /// The session file at `path`.
+    pub fn new(path: PathBuf, now: Instant) -> SessionFile {
+        SessionFile {
+            path,
+            last: None,
+            due: None,
+            next_periodic: now + SAVE_PERIOD,
+        }
+    }
+
+    /// Where it is.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The windows changed at `now`: save soon.
+    pub fn changed(&mut self, now: Instant) {
+        self.due.get_or_insert(now + SAVE_DELAY);
+    }
+
+    /// When to save next.
+    pub fn deadline(&self) -> Instant {
+        self.due
+            .map_or(self.next_periodic, |due| due.min(self.next_periodic))
+    }
+
+    /// Whether it is time to save.
+    pub fn is_due(&self, now: Instant) -> bool {
+        self.deadline() <= now
+    }
+
+    /// Save `session` now (if it differs from what was saved last).
+    pub fn save(&mut self, session: &Session, now: Instant) {
+        self.due = None;
+        self.next_periodic = now + SAVE_PERIOD;
+        let text = session.to_json();
+        if self.last.as_ref() == Some(&text) {
+            return;
+        }
+        match write_file(&self.path, &text) {
+            Ok(()) => {
+                log::debug!(
+                    "session: saved {} windows to {}",
+                    session.windows.len(),
+                    self.path.display()
+                );
+                self.last = Some(text);
+            }
+            Err(e) => log::warn!("session: cannot write {}: {e}", self.path.display()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("meltty-session-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn pane(cwd: Option<&Path>) -> Layout {
+        Layout::Pane {
+            cwd: cwd.map(|p| p.to_str().unwrap().to_owned()),
+        }
+    }
+
+    fn split(axis: SavedAxis, ratio: f64, first: Layout, second: Layout) -> Layout {
+        Layout::Split {
+            axis,
+            ratio,
+            first: Box::new(first),
+            second: Box::new(second),
+        }
+    }
+
+    fn sample(dir: &Path) -> Session {
+        Session::new(vec![WindowState {
+            frame: Frame {
+                position: Some((120, -40)),
+                size: Some((900.0, 600.5)),
+                maximized: false,
+                fullscreen: false,
+            },
+            tabs: vec![
+                TabState {
+                    name: Some("build".into()),
+                    layout: split(
+                        SavedAxis::Horizontal,
+                        0.3,
+                        pane(Some(dir)),
+                        split(SavedAxis::Vertical, 0.5, pane(None), pane(Some(dir))),
+                    ),
+                    focused: 2,
+                },
+                TabState {
+                    name: None,
+                    layout: pane(None),
+                    focused: 0,
+                },
+            ],
+            active_tab: 1,
+        }])
+    }
+
+    #[test]
+    fn a_session_survives_saving_and_loading() {
+        let dir = temp_dir("roundtrip");
+        let path = dir.join("state/meltty/session.json");
+        let session = sample(&dir);
+        let now = Instant::now();
+        let mut file = SessionFile::new(path.clone(), now);
+        file.save(&session, now);
+        assert_eq!(load(&path), Some(session.clone()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(!dir.join("state/meltty/session.json.tmp").exists());
+        // The text names what is saved, nothing else.
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"build\"") && text.contains("\"horizontal\""));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn layouts_convert_to_split_trees_and_back() {
+        let dir = temp_dir("tree");
+        let layout = sample(&dir).windows[0].tabs[0].layout.clone();
+        let tree = layout.to_tree();
+        assert_eq!(tree.panes().len(), 3);
+        assert_eq!(*tree.panes()[0], Some(dir.clone()));
+        assert_eq!(*tree.panes()[1], None);
+        let back = Layout::from_tree(tree, &mut |cwd| cwd);
+        assert_eq!(back, layout);
+        // Relative directories are not saved.
+        let relative = Layout::from_tree(SplitTree::Pane(()), &mut |()| Some("src".into()));
+        assert_eq!(relative, pane(None));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_unreadable_and_foreign_files_restore_nothing() {
+        let dir = temp_dir("bad");
+        assert_eq!(load(&dir.join("none.json")), None);
+        let path = dir.join("session.json");
+        for text in [
+            "",
+            "not json",
+            "{\"version\": 1}",
+            "{\"version\": 99, \"windows\": []}",
+            "{\"version\": 1, \"windows\": [{\"tabs\": [{\"layout\": {\"pane\": 5}}]}]}",
+            "[1, 2, 3]",
+        ] {
+            fs::write(&path, text).unwrap();
+            assert_eq!(load(&path), None, "{text}");
+        }
+        // Too big.
+        let big = format!(
+            "{{\"version\": 1, \"windows\": [], \"pad\": \"{}\"}}",
+            "x".repeat(MAX_FILE_BYTES as usize)
+        );
+        fs::write(&path, big).unwrap();
+        assert_eq!(load(&path), None);
+        // Nested deeper than the parser allows: an error, not a crash.
+        let deep = format!(
+            "{{\"version\": 1, \"windows\": [{{\"tabs\": [{{\"layout\": {}{}}}]}}]}}",
+            "{\"split\": {\"axis\": \"vertical\", \"ratio\": 0.5, \"second\": {\"pane\": {}}, \"first\": "
+                .repeat(10_000),
+            "{\"pane\": {}}".to_owned() + &"}}".repeat(10_000)
+        );
+        fs::write(&path, deep).unwrap();
+        assert_eq!(load(&path), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hostile_values_are_dropped_or_tamed() {
+        let dir = temp_dir("hostile");
+        let file = dir.join("a-file");
+        fs::write(&file, "").unwrap();
+        let mut session = sample(&dir);
+        let window = &mut session.windows[0];
+        window.frame.size = Some((1e12, 5.0));
+        window.frame.position = Some((i32::MIN, 3));
+        window.active_tab = 99;
+        window.tabs[0].focused = 99;
+        window.tabs[0].name = Some("\u{1b}]0;evil\u{7}  ".into());
+        window.tabs[1].name = Some(format!("{}x", "n".repeat(MAX_NAME)));
+        window.tabs[0].layout = split(
+            SavedAxis::Horizontal,
+            f64::NAN,
+            Layout::Pane {
+                cwd: Some("relative/dir".into()),
+            },
+            split(
+                SavedAxis::Vertical,
+                -7.0,
+                Layout::Pane {
+                    cwd: Some(file.to_str().unwrap().into()),
+                },
+                Layout::Pane {
+                    cwd: Some("/no/such/dir\0".into()),
+                },
+            ),
+        );
+        // A tab with too many panes, an empty window, too many windows.
+        let mut big = pane(None);
+        for _ in 0..MAX_PANES {
+            big = split(SavedAxis::Vertical, 0.5, big, pane(None));
+        }
+        window.tabs.push(TabState {
+            name: None,
+            layout: big,
+            focused: 0,
+        });
+        let empty = WindowState {
+            frame: Frame::default(),
+            tabs: Vec::new(),
+            active_tab: 0,
+        };
+        session.windows.push(empty);
+        let extra = session.windows[0].clone();
+        session
+            .windows
+            .extend(std::iter::repeat_n(extra, MAX_WINDOWS + 5));
+        let text = session.to_json();
+        let loaded = Session::parse(text.as_bytes()).unwrap();
+        assert_eq!(loaded.windows.len(), MAX_WINDOWS - 1);
+        // What is saved is within the limits too.
+        assert_eq!(
+            Session::new(session.windows.clone()).windows.len(),
+            MAX_WINDOWS - 1
+        );
+        let window = &loaded.windows[0];
+        assert_eq!(window.frame.size, None);
+        assert_eq!(window.frame.position, None);
+        assert_eq!(window.tabs.len(), 2, "the tab with too many panes is gone");
+        assert_eq!(window.active_tab, 1);
+        let tab = &window.tabs[0];
+        assert_eq!(tab.focused, 2);
+        assert_eq!(tab.name.as_deref(), Some("]0;evil"));
+        assert_eq!(
+            window.tabs[1].name.as_ref().map(|n| n.chars().count()),
+            Some(MAX_NAME)
+        );
+        let tree = tab.layout.to_tree();
+        assert!(tree.panes().iter().all(|cwd| cwd.is_none()));
+        let SplitTree::Split { ratio, second, .. } = tree else {
+            panic!("a split");
+        };
+        assert_eq!(ratio, 0.5);
+        let SplitTree::Split { ratio, .. } = *second else {
+            panic!("a split");
+        };
+        assert_eq!(ratio, 0.0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_windows_are_set_up_again() {
+        let dir = temp_dir("setup");
+        let session = sample(&dir);
+        let setup = WindowSetup::restore(&session.windows[0]).unwrap();
+        assert_eq!(setup.mux.len(), 2);
+        assert_eq!(setup.mux.active(), 1);
+        let first = setup.mux.tab(0).unwrap();
+        let panes = first.panes();
+        assert_eq!(panes.len(), 3);
+        assert_eq!(first.focused(), panes[2]);
+        assert_eq!(setup.names, [(first.id(), "build".to_owned())]);
+        assert_eq!(setup.frame, Some(session.windows[0].frame));
+        // Fresh shells, in the saved directories.
+        let launches: Vec<_> = setup.launches.iter().map(|(id, l)| (*id, l)).collect();
+        assert_eq!(launches.len(), 4);
+        assert_eq!(launches[0].0, panes[0]);
+        assert!(launches.iter().all(|(_, l)| l.command.is_none()));
+        assert_eq!(launches[0].1.cwd.as_deref(), Some(dir.as_path()));
+        assert_eq!(launches[1].1.cwd, None);
+        // The tab rebuilt has the saved shape.
+        let layout = Layout::from_tree(first.split_tree(), &mut |id| {
+            setup
+                .launches
+                .iter()
+                .find(|(pane, _)| *pane == id)
+                .and_then(|(_, l)| l.cwd.clone())
+        });
+        assert_eq!(layout, session.windows[0].tabs[0].layout);
+        // A window without tabs is nothing to open.
+        let empty = WindowState {
+            frame: Frame::default(),
+            tabs: Vec::new(),
+            active_tab: 0,
+        };
+        assert!(WindowSetup::restore(&empty).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_largest_tab_is_saved_and_restored() {
+        // A chain of splits as deep as a tab can have.
+        let mut layout = pane(None);
+        for _ in 1..MAX_PANES {
+            layout = split(SavedAxis::Horizontal, 0.5, pane(None), layout);
+        }
+        let tab = TabState {
+            name: None,
+            layout,
+            focused: MAX_PANES - 1,
+        };
+        let session = Session::new(vec![WindowState {
+            frame: Frame::default(),
+            tabs: vec![tab],
+            active_tab: 0,
+        }]);
+        assert_eq!(session.windows.len(), 1);
+        let loaded = Session::parse(session.to_json().as_bytes()).unwrap();
+        assert_eq!(loaded, session);
+        let setup = WindowSetup::restore(&loaded.windows[0]).unwrap();
+        assert_eq!(setup.mux.active_tab().len(), MAX_PANES);
+    }
+
+    #[test]
+    fn saves_wait_for_changes_to_settle_and_skip_repeats() {
+        let dir = temp_dir("timing");
+        let path = dir.join("session.json");
+        let now = Instant::now();
+        let mut file = SessionFile::new(path.clone(), now);
+        assert_eq!(file.deadline(), now + SAVE_PERIOD);
+        file.changed(now);
+        file.changed(now + Duration::from_millis(500));
+        assert_eq!(file.deadline(), now + SAVE_DELAY);
+        assert!(!file.is_due(now));
+        assert!(file.is_due(now + SAVE_DELAY));
+        let session = sample(&dir);
+        file.save(&session, now + SAVE_DELAY);
+        assert!(path.exists());
+        assert_eq!(file.deadline(), now + SAVE_DELAY + SAVE_PERIOD);
+        // The same session is not written again.
+        fs::remove_file(&path).unwrap();
+        file.save(&session, now + SAVE_DELAY * 2);
+        assert!(!path.exists());
+        file.save(&Session::new(Vec::new()), now + SAVE_DELAY * 3);
+        assert_eq!(load(&path), Some(Session::new(Vec::new())));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_session_file_can_be_named_in_the_environment() {
+        // Read only: tests run in parallel, so the variable is not set
+        // here; with it unset the state directory is used.
+        if std::env::var_os(SESSION_FILE_ENV).is_none() {
+            let path = session_path().unwrap();
+            assert!(path.ends_with("meltty/session.json"), "{}", path.display());
+        }
+    }
+}

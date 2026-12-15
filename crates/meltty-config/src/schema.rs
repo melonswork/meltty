@@ -268,6 +268,9 @@ pub struct WindowConfig {
     /// `undo_close`; 0 hangs up its programs at once.
     #[serde(deserialize_with = "undo_close_seconds")]
     pub undo_close_seconds: u32,
+    /// Save the windows, tabs, splits and directories, and open them
+    /// again at the next launch.
+    pub restore_session: bool,
 }
 
 impl Default for WindowConfig {
@@ -282,6 +285,7 @@ impl Default for WindowConfig {
             startup_mode: StartupMode::Windowed,
             confirm_close: true,
             undo_close_seconds: 5,
+            restore_session: true,
         }
     }
 }
