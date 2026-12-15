@@ -23,87 +23,122 @@ use crate::pane::PaneId;
 /// A window's tabs and splits, keyed by pane.
 pub type Mux = meltty_mux::Window<PaneId>;
 
+/// What a window has at its top besides a tab bar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TopChrome {
+    /// Nothing over the content: the system's title bar is outside it, or
+    /// there is none.
+    None,
+    /// A transparent title bar over the content, this many logical points
+    /// high: the panes, and a tab bar at the top, start below it, out of
+    /// the window buttons' way.
+    Inset(f32),
+}
+
+/// Where a window's chrome goes, in physical pixels: what is kept from
+/// the panes at the top and the bottom, and where the tab bar is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChromeLayout {
+    /// The tab bar, while it is shown: across the whole width, at the top
+    /// (below a transparent title bar) or at the bottom, as
+    /// `tabs.position` says.
+    pub tab_bar: Option<meltty_mux::Rect>,
+    /// What is above a tab bar at the top, painted like it: the strip
+    /// under a transparent title bar.
+    pub above: Option<meltty_mux::Rect>,
+    /// Pixels at the top that are not pane area (padding not counted).
+    pub top: u32,
+    /// Pixels at the bottom that are not pane area (padding not counted).
+    pub bottom: u32,
+    /// The part of the window pane tiles may cover (see [`tile_in`]): all
+    /// of it but the tab bar and what is above a bar at the top.
+    pub bounds: meltty_mux::Rect,
+}
+
+impl ChromeLayout {
+    /// The chrome of a window `size` physical pixels big at display
+    /// `scale`, with `top` over its content and a tab bar `tab_bar`
+    /// physical pixels high (0: hidden).
+    pub fn new(
+        config: &Config,
+        size: (u32, u32),
+        scale: f32,
+        top: TopChrome,
+        tab_bar: u32,
+    ) -> ChromeLayout {
+        let (width, height) = size;
+        let inset = match top {
+            TopChrome::None => 0,
+            TopChrome::Inset(points) => px(points, scale),
+        };
+        let whole = meltty_mux::Rect::new(0, 0, width, height);
+        let y = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        if tab_bar == 0 {
+            return ChromeLayout {
+                tab_bar: None,
+                above: None,
+                top: inset,
+                bottom: 0,
+                bounds: whole,
+            };
+        }
+        match config.tabs.position {
+            TabBarPosition::Top => {
+                let bar = meltty_mux::Rect::new(0, y(inset), width, tab_bar.min(height));
+                let below = bar.bottom().clamp(0, y(height)) as u32;
+                ChromeLayout {
+                    tab_bar: Some(bar),
+                    above: (inset > 0).then(|| meltty_mux::Rect::new(0, 0, width, inset)),
+                    top: inset + tab_bar,
+                    bottom: 0,
+                    bounds: meltty_mux::Rect::new(0, y(below), width, height - below),
+                }
+            }
+            TabBarPosition::Bottom => {
+                let bar_y = height.saturating_sub(tab_bar);
+                ChromeLayout {
+                    tab_bar: Some(meltty_mux::Rect::new(
+                        0,
+                        y(bar_y),
+                        width,
+                        tab_bar.min(height),
+                    )),
+                    above: None,
+                    top: inset,
+                    bottom: tab_bar,
+                    bounds: meltty_mux::Rect::new(0, 0, width, bar_y),
+                }
+            }
+        }
+    }
+}
+
 /// The mux layout parameters of a window `size` physical pixels big at
-/// display `scale`: the window minus its padding (and `titlebar` logical
-/// points at the top, under a transparent title bar, and a tab bar
-/// `tab_bar` physical pixels high, see [`tab_bar_rect`]), dividers of the
-/// configured width, panes at least 2×1 cells, splits snapped to the cell
-/// grid.
+/// display `scale` with `chrome`: the window minus its padding and the
+/// chrome, dividers of the configured width, panes at least 2×1 cells,
+/// splits snapped to the cell grid.
 pub fn layout_params(
     config: &Config,
     metrics: &CellMetrics,
     size: (u32, u32),
     scale: f32,
-    titlebar: f32,
-    tab_bar: u32,
+    chrome: &ChromeLayout,
 ) -> LayoutParams {
     let (width, height) = size;
     let pad_x = px(config.window.padding.x, scale);
     let pad_y = px(config.window.padding.y, scale);
-    let (bar_top, bar_bottom) = match config.tabs.position {
-        TabBarPosition::Top => (tab_bar, 0),
-        TabBarPosition::Bottom => (0, tab_bar),
-    };
-    let top = pad_y + px(titlebar, scale) + bar_top;
+    let top = pad_y + chrome.top;
     LayoutParams {
         area: meltty_mux::Rect::new(
             pad_x as i32,
             top as i32,
             width.saturating_sub(2 * pad_x),
-            height.saturating_sub(top + pad_y + bar_bottom),
+            height.saturating_sub(top + pad_y + chrome.bottom),
         ),
         divider: px(config.panes.divider_width, scale),
         min_pane: Size::new(metrics.cell_width * 2, metrics.cell_height),
         cell: Some(Size::new(metrics.cell_width, metrics.cell_height)),
         padding: 0,
-    }
-}
-
-/// Where the tab bar of a window `size` physical pixels big goes when it
-/// is `height` physical pixels high (`None` for 0: no bar): across the
-/// whole width, at the top below a transparent title bar (`titlebar`
-/// logical points, so it stays clear of the window buttons) or at the
-/// bottom, as `tabs.position` says.
-pub fn tab_bar_rect(
-    config: &Config,
-    size: (u32, u32),
-    scale: f32,
-    titlebar: f32,
-    height: u32,
-) -> Option<meltty_mux::Rect> {
-    if height == 0 {
-        return None;
-    }
-    let (width, window_height) = size;
-    let y = match config.tabs.position {
-        TabBarPosition::Top => px(titlebar, scale),
-        TabBarPosition::Bottom => window_height.saturating_sub(height),
-    };
-    Some(meltty_mux::Rect::new(
-        0,
-        i32::try_from(y).unwrap_or(i32::MAX),
-        width,
-        height.min(window_height),
-    ))
-}
-
-/// The part of a window `size` big that pane tiles may cover: all of it
-/// but the tab bar (and what is above a bar at the top).
-pub fn pane_bounds(
-    config: &Config,
-    size: (u32, u32),
-    bar: Option<meltty_mux::Rect>,
-) -> meltty_mux::Rect {
-    let (width, height) = size;
-    match (bar, config.tabs.position) {
-        (None, _) => meltty_mux::Rect::new(0, 0, width, height),
-        (Some(bar), TabBarPosition::Top) => {
-            let top = bar.bottom().max(0);
-            meltty_mux::Rect::new(0, top, width, height.saturating_sub(top as u32))
-        }
-        (Some(bar), TabBarPosition::Bottom) => {
-            meltty_mux::Rect::new(0, 0, width, bar.y.clamp(0, height as i32) as u32)
-        }
     }
 }
 
@@ -347,11 +382,20 @@ mod tests {
         let mut config = Config::default();
         config.window.padding.x = 5.0;
         config.window.padding.y = 4.0;
-        let p = layout_params(&config, &metrics, (1000, 800), 2.0, 0.0, 0);
+        let size = (1000, 800);
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::None, 0);
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
         assert_eq!(p.area, meltty_mux::Rect::new(10, 8, 980, 784));
-        let p = layout_params(&config, &metrics, (1000, 800), 2.0, 28.0, 0);
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::Inset(28.0), 0);
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
         assert_eq!(p.area, meltty_mux::Rect::new(10, 64, 980, 728));
         assert_eq!(p.cell, Some(Size::new(10, 20)));
+        assert_eq!(chrome.above, None, "nothing to paint without a tab bar");
+        assert_eq!(
+            chrome.bounds,
+            meltty_mux::Rect::new(0, 0, 1000, 800),
+            "the panes reach under a transparent title bar"
+        );
     }
 
     #[test]
@@ -365,29 +409,26 @@ mod tests {
             ..test_metrics()
         };
         let size = (1000, 800);
-        let p = layout_params(&config, &metrics, size, 2.0, 28.0, 30);
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::Inset(28.0), 30);
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
         assert_eq!(p.area, meltty_mux::Rect::new(10, 94, 980, 698));
-        let bar = tab_bar_rect(&config, size, 2.0, 28.0, 30);
-        assert_eq!(bar, Some(meltty_mux::Rect::new(0, 56, 1000, 30)));
-        assert_eq!(
-            pane_bounds(&config, size, bar),
-            meltty_mux::Rect::new(0, 86, 1000, 714)
-        );
-        assert_eq!(tab_bar_rect(&config, size, 2.0, 28.0, 0), None);
+        assert_eq!(chrome.tab_bar, Some(meltty_mux::Rect::new(0, 56, 1000, 30)));
+        assert_eq!(chrome.above, Some(meltty_mux::Rect::new(0, 0, 1000, 56)));
+        assert_eq!(chrome.bounds, meltty_mux::Rect::new(0, 86, 1000, 714));
+        let hidden = ChromeLayout::new(&config, size, 2.0, TopChrome::Inset(28.0), 0);
+        assert_eq!(hidden.tab_bar, None);
 
         config.tabs.position = TabBarPosition::Bottom;
-        let p = layout_params(&config, &metrics, size, 2.0, 0.0, 30);
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::None, 30);
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
         assert_eq!(p.area, meltty_mux::Rect::new(10, 8, 980, 754));
-        let bar = tab_bar_rect(&config, size, 2.0, 28.0, 30);
-        assert_eq!(bar, Some(meltty_mux::Rect::new(0, 770, 1000, 30)));
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::Inset(28.0), 30);
         assert_eq!(
-            pane_bounds(&config, size, bar),
-            meltty_mux::Rect::new(0, 0, 1000, 770)
+            chrome.tab_bar,
+            Some(meltty_mux::Rect::new(0, 770, 1000, 30))
         );
-        assert_eq!(
-            pane_bounds(&config, size, None),
-            meltty_mux::Rect::new(0, 0, 1000, 800)
-        );
+        assert_eq!(chrome.above, None);
+        assert_eq!(chrome.bounds, meltty_mux::Rect::new(0, 0, 1000, 770));
     }
 
     #[test]

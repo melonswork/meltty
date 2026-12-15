@@ -33,7 +33,7 @@ use parking_lot::{Condvar, FairMutex, Mutex};
 use crate::cli::{Cli, SnapshotArgs};
 use crate::config::{self, Settings};
 use crate::io::{MAX_PARSE_CHUNK, Notify};
-use crate::layout::{self, Mux, Outcome};
+use crate::layout::{self, ChromeLayout, Mux, Outcome, TopChrome};
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::tab_bar::{ChromePaint, PaneBar, TabBarPaint};
@@ -144,7 +144,8 @@ fn run_layout(
         u32::from(args.cols) * m.cell_width + 2 * layout::px(config.window.padding.x, scale);
     let height =
         u32::from(args.rows) * m.cell_height + 2 * layout::px(config.window.padding.y, scale);
-    let params = layout::layout_params(config, &m, (width, height), scale, 0.0, 0);
+    let edges = ChromeLayout::new(config, (width, height), scale, TopChrome::None, 0);
+    let params = layout::layout_params(config, &m, (width, height), scale, &edges);
     let mut mux = Mux::new(Tab::new(PaneId::next()));
     for &command in &args.layout {
         if let Outcome::Close(panes) = layout::apply(&mut mux, command, &params) {
@@ -163,10 +164,12 @@ fn run_layout(
     };
     let height = height + bar_height;
     let size = (width, height);
-    let params = layout::layout_params(config, &m, size, scale, 0.0, bar_height);
-    let bar = layout::tab_bar_rect(config, size, scale, 0.0, bar_height)
+    let edges = ChromeLayout::new(config, size, scale, TopChrome::None, bar_height);
+    let params = layout::layout_params(config, &m, size, scale, &edges);
+    let bar = edges
+        .tab_bar
         .map(|rect| BarLayout::new(rect, mux.len(), mux.active(), m.cell_width));
-    let bounds = layout::pane_bounds(config, size, bar.as_ref().map(|b| b.rect));
+    let bounds = edges.bounds;
     let tab = mux.active_tab();
     let layout = tab.layout(&params);
     let focused = tab.focused();

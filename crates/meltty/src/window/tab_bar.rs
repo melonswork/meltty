@@ -19,7 +19,7 @@ use winit::event::{ElementState, MouseButton};
 use super::TermWindow;
 use crate::actions::Request;
 use crate::app::Shared;
-use crate::layout;
+use crate::layout::{self, ChromeLayout, TopChrome};
 use crate::pane::{Pane, PaneId};
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::title::tab_title;
@@ -191,21 +191,30 @@ impl TermWindow {
         }
     }
 
-    /// The title bar over the content, in logical points (none in
-    /// fullscreen, where it hides).
-    pub(super) fn titlebar_inset(&self) -> f32 {
-        if self.fullscreen { 0.0 } else { self.titlebar }
+    /// What is over the content at the top: a transparent title bar,
+    /// except in fullscreen, where it hides.
+    pub(super) fn top_chrome(&self) -> TopChrome {
+        if self.fullscreen || self.titlebar <= 0.0 {
+            TopChrome::None
+        } else {
+            TopChrome::Inset(self.titlebar)
+        }
+    }
+
+    /// Where the window chrome is now.
+    pub(super) fn chrome_layout(&self, config: &Config) -> ChromeLayout {
+        ChromeLayout::new(
+            config,
+            self.surface.size(),
+            self.fonts.system().scale_factor(),
+            self.top_chrome(),
+            self.tab_bar_height(config),
+        )
     }
 
     /// Where the tab bar and its tabs are, while it is shown.
     pub(super) fn tab_bar_layout(&self, config: &Config) -> Option<BarLayout> {
-        let rect = layout::tab_bar_rect(
-            config,
-            self.surface.size(),
-            self.fonts.system().scale_factor(),
-            self.titlebar_inset(),
-            self.tab_bar_height(config),
-        )?;
+        let rect = self.chrome_layout(config).tab_bar?;
         Some(BarLayout::new(
             rect,
             self.mux.len(),

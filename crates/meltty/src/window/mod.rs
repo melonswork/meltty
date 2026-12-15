@@ -11,9 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use meltty_config::schema::{
-    Decorations, MAX_FONT_SIZE, MIN_FONT_SIZE, StartupMode, TabBarPosition,
-};
+use meltty_config::schema::{Decorations, MAX_FONT_SIZE, MIN_FONT_SIZE, StartupMode};
 use meltty_config::{Action, Config};
 use meltty_input::{KeyEvent, KeyState};
 use meltty_mux::{LayoutParams, Tab};
@@ -35,7 +33,7 @@ use crate::config;
 use crate::input::drop::shell_quoted;
 use crate::input::keyboard::{self, Keystroke, RawKey, SwallowedKeys};
 use crate::input::typed::Typed;
-use crate::layout::{self, Mux};
+use crate::layout::{self, ChromeLayout, Mux, TopChrome};
 use crate::paint::cursor::Preedit;
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
@@ -328,7 +326,8 @@ impl TermWindow {
             .get_or_insert_with(|| fonts.index().clone());
         let transparent = config.window.opacity < 1.0;
         let titlebar = platform::titlebar_inset(config);
-        let mut size = initial_size(config, &fonts, titlebar, 1);
+        let top = top_chrome(titlebar);
+        let mut size = initial_size(config, &fonts, top, 1);
         let mut attributes = Window::default_attributes()
             .with_title(DEFAULT_TITLE)
             .with_inner_size(size)
@@ -352,7 +351,7 @@ impl TermWindow {
         );
         // Placed on a display with another scale than the guess.
         if fonts.set_scale_factor(window.scale_factor() as f32) {
-            size = initial_size(config, &fonts, titlebar, 1);
+            size = initial_size(config, &fonts, top, 1);
             let _ = window.request_inner_size(size);
         }
         let config_size = (config.window.startup_mode == StartupMode::Windowed).then_some(size);
@@ -480,8 +479,7 @@ impl TermWindow {
             self.fonts.metrics(),
             self.surface.size(),
             self.fonts.system().scale_factor(),
-            self.titlebar_inset(),
-            self.tab_bar_height(config),
+            &self.chrome_layout(config),
         )
     }
 
@@ -735,7 +733,8 @@ impl TermWindow {
                     if self.config_size.is_some() {
                         let tabs = self.mux.tabs().len();
                         let config = &shared.settings.config;
-                        let size = initial_size(config, &self.fonts, self.titlebar, tabs);
+                        let top = top_chrome(self.titlebar);
+                        let size = initial_size(config, &self.fonts, top, tabs);
                         self.config_size = inner_size_writer
                             .request_inner_size(size)
                             .is_ok()
@@ -1178,6 +1177,7 @@ impl TermWindow {
             return Err(RenderError::DeviceLost);
         }
         let params = self.layout_params(config);
+        let chrome_layout = self.chrome_layout(config);
         let bar = self.tab_bar_layout(config);
         self.clear_active_marks();
         if bar.is_some() {
@@ -1191,7 +1191,7 @@ impl TermWindow {
         let layout = tab.layout(&params);
         let focused = tab.focused();
         let (width, height) = self.surface.size();
-        let bounds = layout::pane_bounds(config, (width, height), bar.as_ref().map(|b| b.rect));
+        let bounds = chrome_layout.bounds;
         let single = layout.panes.len() == 1;
         let pane_bars = if bar.is_none() {
             self.pane_bars(config, &layout, |r| layout::tile_in(r, params.area, bounds))
@@ -1234,8 +1234,7 @@ impl TermWindow {
             tab_bar: bar.as_ref().map(|layout| TabBarPaint {
                 layout,
                 tabs: &views,
-                above: (layout.rect.y > 0 && config.tabs.position == TabBarPosition::Top)
-                    .then(|| Rect::new(0.0, 0.0, width as f32, layout.rect.y as f32)),
+                above: chrome_layout.above.map(layout::rect),
             }),
             pane_bars: &pane_bars,
             colors: ChromeColors::new(config),
@@ -1319,6 +1318,16 @@ impl TermWindow {
     }
 }
 
+/// What a transparent title bar `titlebar` logical points high (0: none)
+/// puts over the content of a window that is not fullscreen.
+fn top_chrome(titlebar: f32) -> TopChrome {
+    if titlebar > 0.0 {
+        TopChrome::Inset(titlebar)
+    } else {
+        TopChrome::None
+    }
+}
+
 /// A font size within the sizes the configuration accepts, so zooming
 /// never moves away from a configured size and resetting returns to it.
 fn font_size(points: f32) -> f32 {
@@ -1326,8 +1335,9 @@ fn font_size(points: f32) -> f32 {
 }
 
 /// The inner size for `window.columns × window.lines` cells plus padding,
-/// a transparent title bar and a tab bar if it shows for `tabs` tabs.
-fn initial_size(config: &Config, fonts: &Fonts, titlebar: f32, tabs: usize) -> PhysicalSize<u32> {
+/// the chrome over the content at the top (`top`) and a tab bar if it
+/// shows for `tabs` tabs.
+fn initial_size(config: &Config, fonts: &Fonts, top: TopChrome, tabs: usize) -> PhysicalSize<u32> {
     let m = fonts.metrics();
     let scale = fonts.system().scale_factor();
     let cols = u32::from(config.window.columns.max(2));
@@ -1337,13 +1347,12 @@ fn initial_size(config: &Config, fonts: &Fonts, titlebar: f32, tabs: usize) -> P
     } else {
         0
     };
-    PhysicalSize::new(
+    let grid = (
         cols * m.cell_width + 2 * layout::px(config.window.padding.x, scale),
-        rows * m.cell_height
-            + 2 * layout::px(config.window.padding.y, scale)
-            + layout::px(titlebar, scale)
-            + tab_bar,
-    )
+        rows * m.cell_height + 2 * layout::px(config.window.padding.y, scale),
+    );
+    let chrome = ChromeLayout::new(config, grid, scale, top, tab_bar);
+    PhysicalSize::new(grid.0, grid.1 + chrome.top + chrome.bottom)
 }
 
 #[cfg(test)]
