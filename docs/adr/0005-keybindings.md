@@ -53,13 +53,19 @@ the search bar.
 | ctrl+shift+space | copy mode (vi-style keyboard selection) |
 | ctrl+shift+h | paste history |
 | ctrl+shift+d | show or hide timestamps (iTerm2's cmd+shift+e is split right here) |
-| ctrl+alt+z | undo close (ctrl+shift+z is toggle zoom) |
-| ctrl+alt+f | password manager (iTerm2's cmd+alt+f) |
+| ctrl+alt+shift+z | undo close (ctrl+shift+z is toggle zoom) |
+| ctrl+alt+shift+f | password manager (iTerm2's cmd+alt+f) |
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
 | ctrl+shift+, | open config file |
 
 Terminator's super+shift+t (ungroup) is not bound: broadcast is one
-toggle, so super+t stops it again. Prompt jumps sit on alt+shift+arrows,
+toggle, so super+t stops it again. Programs get ctrl+alt+letter as ESC
+and the control character (Emacs's C-M-f is forward-sexp in `emacs
+-nw`), so new keys do not take them: undo close and the password
+manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f): the usual
+encoding sends those as the same bytes as without shift, so programs
+hardly ever bind them, and C-M-f typed without shift still reaches the
+program. ctrl+alt+a is Terminator's and stays. Prompt jumps sit on alt+shift+arrows,
 next to the alt+arrows pane focus, because Terminator's ctrl+shift+arrows
 resize panes.
 

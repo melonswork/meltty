@@ -176,7 +176,7 @@ removed in `[keybindings]`.
 | --- | --- | --- |
 | Split right / down | `cmd+d` / `cmd+shift+d` | `ctrl+shift+e` / `ctrl+shift+o` |
 | Close pane | `cmd+w` | `ctrl+shift+w` |
-| Bring back the pane or tab closed last | `cmd+z` | `ctrl+alt+z` |
+| Bring back the pane or tab closed last | `cmd+z` | `ctrl+alt+shift+z` |
 | Focus pane left/right/up/down | `cmd+alt+arrows` | `alt+arrows` |
 | Next / previous pane | `cmd+]` / `cmd+[` | `ctrl+shift+n` / `ctrl+shift+p`, `ctrl+tab` / `ctrl+shift+tab` |
 | Resize pane | `cmd+ctrl+arrows` | `ctrl+shift+arrows` |
@@ -194,7 +194,7 @@ removed in `[keybindings]`.
 | Find, next, previous | `cmd+f`, `cmd+g`, `cmd+shift+g` | `ctrl+shift+f`, then Enter / Shift+Enter |
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |
-| Password manager | `cmd+alt+f` | `ctrl+alt+f` |
+| Password manager | `cmd+alt+f` | `ctrl+alt+shift+f` |
 | Show when each line was written | `cmd+shift+e` | `ctrl+shift+d` |
 | Previous / next prompt | `cmd+shift+up` / `cmd+shift+down` | `alt+shift+up` / `alt+shift+down` |
 | Select and copy the last output | `cmd+shift+a` | `alt+shift+a` |

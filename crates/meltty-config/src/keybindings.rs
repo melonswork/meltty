@@ -270,8 +270,10 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("ctrl+shift+space", CopyMode),
         ("ctrl+shift+h", PasteHistory),
         ("ctrl+shift+d", ToggleTimestamps),
-        ("ctrl+alt+z", UndoClose),
-        ("ctrl+alt+f", PasswordManager),
+        // Not ctrl+alt+letter: programs get those as ESC ^letter
+        // (Emacs's C-M-f, C-M-z).
+        ("ctrl+alt+shift+z", UndoClose),
+        ("ctrl+alt+shift+f", PasswordManager),
         ("alt+1", GotoTab(1)),
         ("alt+2", GotoTab(2)),
         ("alt+3", GotoTab(3)),
@@ -463,8 +465,8 @@ mod tests {
             ("ctrl+shift+space", CopyMode),
             ("ctrl+shift+h", PasteHistory),
             ("ctrl+shift+d", ToggleTimestamps),
-            ("ctrl+alt+z", UndoClose),
-            ("ctrl+alt+f", PasswordManager),
+            ("ctrl+alt+shift+z", UndoClose),
+            ("ctrl+alt+shift+f", PasswordManager),
             ("alt+1", GotoTab(1)),
             ("alt+9", GotoTab(9)),
             ("ctrl+shift+,", OpenConfigFile),

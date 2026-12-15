@@ -582,8 +582,8 @@ bar).
 | `ctrl+shift+space` | `copy_mode` | |
 | `ctrl+shift+h` | `paste_history` | |
 | `ctrl+shift+d` | `toggle_timestamps` | |
-| `ctrl+alt+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom` |
-| `ctrl+alt+f` | `password_manager` | iTerm2's cmd+alt+f |
+| `ctrl+alt+shift+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom`; `ctrl+alt+z` reaches programs (`ESC ^Z`) |
+| `ctrl+alt+shift+f` | `password_manager` | iTerm2's cmd+alt+f; `ctrl+alt+f` reaches programs (`ESC ^F`, Emacs's C-M-f) |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
 | `alt+2` | `{ goto_tab = 2 }` | |
 | `alt+3` | `{ goto_tab = 3 }` | |
