@@ -362,15 +362,17 @@ impl TermWindow {
     fn resize_edge(&self) -> Option<ResizeDirection> {
         if !crate::platform::UNDECORATED_EDGE_RESIZE
             || self.window.is_decorated()
-            || self.window.is_maximized()
-            || self.window.fullscreen().is_some()
+            || self.fullscreen
         {
             return None;
         }
         let point = self.pointer.pos?;
-        let size = self.window.inner_size();
+        // The surface's size: X11 would ask the server for the window's.
+        let (width, height) = self.surface.size();
         let border = (RESIZE_BORDER * self.window.scale_factor()).round() as i32;
-        mouse::resize_edge(size.width, size.height, point, border)
+        let edge = mouse::resize_edge(width, height, point, border)?;
+        // Asked only at the edges: X11 asks the server on every call.
+        (!self.window.is_maximized()).then_some(edge)
     }
 
     /// Set the pointer shape for `hit`: a resize arrow on the edges of an
