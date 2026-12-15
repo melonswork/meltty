@@ -26,7 +26,9 @@ use crate::cli::{Cli, SnapshotArgs};
 use crate::config::{self, Settings};
 use crate::io::{MAX_PARSE_CHUNK, Notify};
 use crate::paint::fonts::Fonts;
-use crate::paint::{FrameParams, FrameStats, Painter, PanePaint, PaneRender, update_snapshot};
+use crate::paint::{
+    FrameParams, FrameStats, Painter, PanePaint, PaneRender, images, update_snapshot,
+};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 
 /// Largest `--input` file read.
@@ -62,6 +64,7 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
     };
 
     let mut renderer = Renderer::new_headless(RendererOptions::default())?;
+    renderer.set_image_budget(images::gpu_budget(config));
     let mut render = PaneRender::default();
     let (image, stats) = render_terminal(&mut renderer, &mut fonts, &term, &mut render, config)?;
     log::info!(

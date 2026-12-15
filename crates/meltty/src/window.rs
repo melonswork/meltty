@@ -33,7 +33,7 @@ use crate::input::keyboard::{self, RawKey, SwallowedKeys};
 use crate::io::Notify;
 use crate::paint::cursor::Preedit;
 use crate::paint::fonts::Fonts;
-use crate::paint::{FrameParams, Painter, PanePaint};
+use crate::paint::{FrameParams, Painter, PanePaint, images};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::platform;
 use crate::snapshot_mode::write_scene_png;
@@ -175,13 +175,14 @@ impl TermWindow {
             None => {
                 let options = RendererOptions::default()
                     .with_display_handle(event_loop.owned_display_handle());
-                let (renderer, surface) = Renderer::new_with_window(
+                let (mut renderer, surface) = Renderer::new_with_window(
                     options,
                     window.clone(),
                     inner.width,
                     inner.height,
                     surface_options,
                 )?;
+                renderer.set_image_budget(images::gpu_budget(config));
                 let info = renderer.adapter_info();
                 log::info!("GPU: {} ({:?})", info.name, info.backend);
                 shared.renderer = Some(renderer);
@@ -688,6 +689,14 @@ impl TermWindow {
                 self.window.request_redraw();
             }
         }
+        if !self.occluded {
+            // The next frame of an animated image.
+            let frames = self
+                .panes
+                .values()
+                .filter_map(|p| p.render.images.next_frame());
+            next = next.into_iter().chain(frames).min();
+        }
         next
     }
 
@@ -703,6 +712,11 @@ impl TermWindow {
             self.blink.on = !self.blink.on;
             self.blink.next = Some(now + interval);
             self.window.request_redraw();
+        }
+        for pane in self.panes.values_mut() {
+            if pane.render.images.take_due(now) {
+                self.window.request_redraw();
+            }
         }
     }
 

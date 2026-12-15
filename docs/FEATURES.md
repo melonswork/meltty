@@ -15,7 +15,7 @@ not done (with the reason).
    - [ ] cmd+left/right → line start/end, alt+left/right → word back/forward
    - [ ] alt+backspace, cmd+backspace, alt+delete word/line deletion
 4. **Graphics protocol** — ADR 0003
-   - [ ] kitty graphics protocol (incl. unicode placeholders) — primary
+   - [x] kitty graphics protocol (incl. unicode placeholders) — primary
    - [ ] iTerm2 inline images (OSC 1337 File=), so `imgcat` works
    - [ ] sixel
 5. **kitty text sizing protocol** (OSC 66, as used by presenterm)

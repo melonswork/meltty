@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use meltty_term::graphics::PLACEHOLDER;
 use meltty_term::{
     Cell, CellExtra, CellFlags, Color, CursorShape, Rgb, Row, TermModes, Terminal, UnderlineStyle,
 };
@@ -294,13 +295,16 @@ impl Resolver<'_> {
         let decoration = cell
             .underline_color()
             .map_or(fg, |c| self.palette.resolve(c, self.foreground));
+        // Unicode placeholders show part of an image (drawn with the
+        // images), not text: their character and diacritics are blank.
+        let placeholder = cell.c == PLACEHOLDER;
         let tail = cell
             .extra
             .as_ref()
-            .filter(|e| !e.grapheme_tail.is_empty())
+            .filter(|e| !e.grapheme_tail.is_empty() && !placeholder)
             .cloned();
         SnapCell {
-            ch: cell.c,
+            ch: if placeholder { ' ' } else { cell.c },
             fg,
             bg,
             decoration,
@@ -342,6 +346,18 @@ mod tests {
             Some((9, 0)),
             "pending wrap in the last column"
         );
+    }
+
+    #[test]
+    fn unicode_placeholders_are_blank() {
+        let mut t = term(10, 3);
+        t.advance("\x1b[38;5;42m\u{10EEEE}\u{305}\u{30D}x".as_bytes());
+        let mut s = PaneSnapshot::default();
+        s.update(&t, 0);
+        let row = &s.rows[0].cells;
+        assert_eq!(row[0].ch, ' ');
+        assert!(row[0].tail.is_none());
+        assert_eq!(row[1].ch, 'x');
     }
 
     #[test]

@@ -37,6 +37,8 @@ use snapshot::PaneSnapshot;
 pub struct PaneRender {
     /// The copy of the visible rows, with cached instances.
     pub snapshot: PaneSnapshot,
+    /// The visible images.
+    pub images: images::PaneImages,
     /// Identifies the terminal object; bump it when the terminal is
     /// replaced so nothing cached from the old one is reused.
     pub instance: u64,
@@ -47,14 +49,16 @@ pub struct PaneRender {
 /// [`SYNC_TIMEOUT`]) the previous snapshot stays, so half-drawn updates
 /// are never shown. Returns whether anything changed.
 pub fn update_snapshot(term: &FairMutex<Terminal>, render: &mut PaneRender) -> bool {
-    let term = term.lock();
+    let mut term = term.lock();
     if let Some(since) = term.synchronized_update_since()
         && since.elapsed() < SYNC_TIMEOUT
         && !render.snapshot.rows.is_empty()
     {
         return false;
     }
-    render.snapshot.update(&term, render.instance)
+    let rows = render.snapshot.update(&term, render.instance);
+    let images = render.images.update(&mut term, Instant::now());
+    rows || images
 }
 
 /// One pane in a frame.
@@ -197,7 +201,8 @@ impl Painter {
                     emit_row(&mut layer, &row.cache, x, y + i as f32 * ch, &metrics);
                 }
                 self.stats.rows += snapshot.rows.len();
-                images::paint_images(&mut layer, painter.renderer, snapshot, (x, y));
+                let images = &mut pane.render.images;
+                images::paint_images(&mut layer, painter.renderer, images, (x, y));
             }
             let mut layer = self.scene.layer(clip);
             let look = CursorLook {
