@@ -1,5 +1,5 @@
-//! AppKit glue: the application menu's Quit item and key equivalents, the
-//! alert sound and hiding the app (hotkey).
+//! AppKit glue: the application menu's Quit item, Secure Keyboard Entry
+//! item and key equivalents, the alert sound and hiding the app (hotkey).
 
 use std::sync::OnceLock;
 
@@ -8,33 +8,48 @@ use meltty_input::KeyCombo;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSBeep};
+use objc2_app_kit::{
+    NSApplication, NSBeep, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem,
+};
 use objc2_foundation::NSString;
 
 /// What the menu's Quit item does instead of terminating the app.
 static ON_QUIT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
+/// What the menu's Secure Keyboard Entry item does.
+static ON_SECURE_INPUT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// The title of the Secure Keyboard Entry item (iTerm2's and Terminal's).
+const SECURE_INPUT_TITLE: &str = "Secure Keyboard Entry";
+
 define_class!(
-    // SAFETY: NSObject has no subclassing requirements, and `QuitTarget`
+    // SAFETY: NSObject has no subclassing requirements, and `MenuTarget`
     // does not implement `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "MelttyQuitTarget"]
-    struct QuitTarget;
+    #[name = "MelttyMenuTarget"]
+    struct MenuTarget;
 
-    impl QuitTarget {
+    impl MenuTarget {
         #[unsafe(method(melttyQuit:))]
         fn quit(&self, _sender: Option<&AnyObject>) {
             if let Some(on_quit) = ON_QUIT.get() {
                 on_quit();
             }
         }
+
+        #[unsafe(method(melttyToggleSecureInput:))]
+        fn toggle_secure_input(&self, _sender: Option<&AnyObject>) {
+            if let Some(on_toggle) = ON_SECURE_INPUT.get() {
+                on_toggle();
+            }
+        }
     }
 );
 
-impl QuitTarget {
-    fn new(mtm: MainThreadMarker) -> Retained<QuitTarget> {
-        let this = QuitTarget::alloc(mtm).set_ivars(());
+impl MenuTarget {
+    fn new(mtm: MainThreadMarker) -> Retained<MenuTarget> {
+        let this = MenuTarget::alloc(mtm).set_ivars(());
         // SAFETY: `init` is NSObject's designated initializer.
         unsafe { msg_send![super(this), init] }
     }
@@ -56,7 +71,7 @@ pub fn intercept_quit(on_quit: Box<dyn Fn() + Send + Sync>) {
     let Some(menu) = app.mainMenu() else {
         return;
     };
-    let target = QuitTarget::new(mtm);
+    let target = MenuTarget::new(mtm);
     let mut found = false;
     for top in menu.itemArray().iter() {
         let Some(submenu) = top.submenu() else {
@@ -79,6 +94,72 @@ pub fn intercept_quit(on_quit: Box<dyn Fn() + Send + Sync>) {
         std::mem::forget(target);
     } else {
         log::debug!("no Quit item in the application menu");
+    }
+}
+
+/// The application menu (the one named after the app), if it exists.
+fn app_menu(mtm: MainThreadMarker) -> Option<Retained<NSMenu>> {
+    let menu = NSApplication::sharedApplication(mtm).mainMenu()?;
+    menu.itemArray().iter().next()?.submenu()
+}
+
+/// Add a Secure Keyboard Entry item to the application menu, before
+/// Hide, as iTerm2 and Terminal have it; choosing it calls `on_toggle`.
+/// Call on the main thread once the menu exists; later calls do nothing.
+pub fn add_secure_input_item(on_toggle: Box<dyn Fn() + Send + Sync>) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if ON_SECURE_INPUT.set(on_toggle).is_err() {
+        return;
+    }
+    let Some(menu) = app_menu(mtm) else {
+        return;
+    };
+    let hide = menu
+        .itemArray()
+        .iter()
+        .position(|item| item.action() == Some(sel!(hide:)));
+    let Some(at) = hide.and_then(|i| isize::try_from(i).ok()) else {
+        log::debug!("no Hide item in the application menu");
+        return;
+    };
+    let target = MenuTarget::new(mtm);
+    // SAFETY: `melttyToggleSecureInput:` is a method of `MenuTarget`.
+    let item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(SECURE_INPUT_TITLE),
+            Some(sel!(melttyToggleSecureInput:)),
+            &NSString::from_str(""),
+        )
+    };
+    // SAFETY: `target` responds to the item's action and stays alive
+    // (below).
+    unsafe { item.setTarget(Some(&target)) };
+    menu.insertItem_atIndex(&item, at);
+    menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), at + 1);
+    // Menu items hold their target weakly: it lives as long as the app.
+    std::mem::forget(target);
+}
+
+/// Tick (or untick) the Secure Keyboard Entry item.
+pub fn check_secure_input_item(on: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(menu) = app_menu(mtm) else {
+        return;
+    };
+    let state = if on {
+        NSControlStateValueOn
+    } else {
+        NSControlStateValueOff
+    };
+    for item in menu.itemArray().iter() {
+        if item.action() == Some(sel!(melttyToggleSecureInput:)) {
+            item.setState(state);
+        }
     }
 }
 

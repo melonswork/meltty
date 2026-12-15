@@ -381,6 +381,7 @@ impl App {
             Request::OpenConfigFile => self.open_config_file(),
             Request::ToggleSecureInput => {
                 let on = self.shared.secure_input.toggle();
+                platform::check_secure_input_item(on);
                 for window in self.windows.values_mut() {
                     window.set_secure_mark(on);
                 }
@@ -526,6 +527,11 @@ impl ApplicationHandler<UserEvent> for App {
             let proxy = Mutex::new(self.shared.proxy.clone());
             platform::intercept_quit(Box::new(move || {
                 let _ = proxy.lock().send_event(UserEvent::Request(Request::Quit));
+            }));
+            let proxy = Mutex::new(self.shared.proxy.clone());
+            platform::add_secure_input_item(Box::new(move || {
+                let request = Request::ToggleSecureInput;
+                let _ = proxy.lock().send_event(UserEvent::Request(request));
             }));
             platform::sync_menu_keys(&self.shared.settings.config.keybindings);
             self.hotkeys_supported = platform::global_hotkeys(event_loop);
