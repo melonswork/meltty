@@ -10,7 +10,7 @@ the primary one:
 1. **kitty graphics protocol** — the most capable and best specified: image
    ids and placements, z-index above/below text, chunked transfer, direct
    (base64), file, temporary file and shared memory transmission, PNG and raw
-   RGB/RGBA, zlib compression, deletion, animation frames (later), and
+   RGB/RGBA, zlib compression, deletion, animation frames, and
    **unicode placeholders** (U+10EEEE) so images survive tmux and scrolling.
    Used by `kitten icat`, presenterm, yazi, timg, chafa, notcurses, ...
 2. **iTerm2 inline images** (OSC 1337 `File=` and multipart
