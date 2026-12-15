@@ -1,7 +1,11 @@
 //! The password manager overlay (`password_manager`) without the window:
-//! the accounts of a [`PasswordStore`] filtered by what is typed, a form
-//! to add or edit one and a question before deleting one. Keys go in, a
+//! the accounts of a password store filtered by what is typed, a form to
+//! add or edit one and a question before deleting one. Keys go in, a
 //! [`PickerKey`] comes out; [`PasswordPicker::view`] is what to draw.
+//!
+//! The picker never calls the store: it asks ([`PickerKey::Ask`]) and
+//! waits for the [`Reply`] (see [`super::worker`]), keeping only the keys
+//! that close it meanwhile.
 //!
 //! Passwords typed into the form are [`Secret`]s and are drawn as
 //! bullets; the picker never formats one into a message or `Debug`.
@@ -11,7 +15,8 @@ use std::fmt;
 use meltty_input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use zeroize::Zeroizing;
 
-use super::{MAX_ACCOUNT, MAX_PASSWORD, PasswordStore, Secret, valid_account, valid_password};
+use super::worker::{Accounts, Reply, Request};
+use super::{MAX_ACCOUNT, MAX_PASSWORD, Secret, valid_account, valid_password};
 use crate::paint::overlay::ListView;
 
 /// Rows moved by page up and page down.
@@ -39,6 +44,9 @@ pub enum PickerKey {
     /// Not a picker key: keybindings may use it, the program must not
     /// get it.
     Bindings,
+    /// Have the store run this; hand the reply to
+    /// [`PasswordPicker::reply`]. Draw again: the picker waits.
+    Ask(Request),
 }
 
 impl fmt::Debug for PickerKey {
@@ -49,6 +57,7 @@ impl fmt::Debug for PickerKey {
             PickerKey::Close => f.write_str("Close"),
             PickerKey::Send { enter, .. } => write!(f, "Send {{ enter: {enter} }}"),
             PickerKey::Bindings => f.write_str("Bindings"),
+            PickerKey::Ask(request) => f.debug_tuple("Ask").field(request).finish(),
         }
     }
 }
@@ -93,6 +102,8 @@ pub struct PasswordPicker {
     mode: Mode,
     /// A result or an error, shown until the next key.
     message: Option<String>,
+    /// The store is running a request: wait for its reply.
+    waiting: bool,
 }
 
 impl fmt::Debug for PasswordPicker {
@@ -106,6 +117,7 @@ impl fmt::Debug for PasswordPicker {
             .field("store", &self.store)
             .field("accounts", &self.accounts.len())
             .field("mode", &mode)
+            .field("waiting", &self.waiting)
             .finish_non_exhaustive()
     }
 }
@@ -131,19 +143,56 @@ fn append(field: &mut String, text: &str, max: usize) -> bool {
 }
 
 impl PasswordPicker {
-    /// A picker over the accounts of `store`.
-    pub fn open(store: &mut dyn PasswordStore) -> PasswordPicker {
-        let mut picker = PasswordPicker {
-            store: store.name(),
+    /// A picker over the accounts of the store called `store`, and the
+    /// request that lists them.
+    pub fn open(store: &'static str) -> (PasswordPicker, Request) {
+        let picker = PasswordPicker {
+            store,
             accounts: Vec::new(),
             filter: String::new(),
             shown: Vec::new(),
             selected: 0,
             mode: Mode::List,
             message: None,
+            waiting: true,
         };
-        picker.reload(store, None);
-        picker
+        (picker, Request::Accounts)
+    }
+
+    /// Ask the store for `request` and wait for its reply.
+    fn ask(&mut self, request: Request) -> PickerKey {
+        self.waiting = true;
+        PickerKey::Ask(request)
+    }
+
+    /// The store's reply to the last request.
+    pub fn reply(&mut self, reply: Reply) -> PickerKey {
+        self.waiting = false;
+        match reply {
+            Reply::Accounts(accounts) => self.set_accounts(accounts, None),
+            Reply::Password {
+                account,
+                enter,
+                result,
+            } => return self.typed(&account, enter, result),
+            Reply::Saved { account, result } => match result {
+                Ok((message, accounts)) => {
+                    self.mode = Mode::List;
+                    self.set_accounts(accounts, Some(&account));
+                    self.message.get_or_insert(message);
+                }
+                // The form stays, to try again.
+                Err(e) => self.message = Some(e.0),
+            },
+            Reply::Deleted { account, result } => match result {
+                Ok(accounts) => {
+                    self.set_accounts(accounts, None);
+                    self.message.get_or_insert(format!("Deleted {account}"));
+                }
+                Err(e) => self.message = Some(e.0),
+            },
+        }
+        PickerKey::Redraw
     }
 
     /// The chosen account, if any is shown.
@@ -152,12 +201,12 @@ impl PasswordPicker {
         self.accounts.get(i).map(String::as_str)
     }
 
-    /// Read the accounts again and choose `select` (else the same one).
-    fn reload(&mut self, store: &mut dyn PasswordStore, select: Option<&str>) {
+    /// The accounts listed again: choose `select` (else the same one).
+    fn set_accounts(&mut self, accounts: Accounts, select: Option<&str>) {
         let keep = select
             .map(str::to_owned)
             .or_else(|| self.selected_account().map(str::to_owned));
-        match store.accounts() {
+        match accounts {
             Ok(accounts) => self.accounts = accounts,
             Err(e) => self.message = Some(e.0),
         }
@@ -181,6 +230,9 @@ impl PasswordPicker {
     /// Text an input method committed or a paste: into the filter or the
     /// form's field, without control characters.
     pub fn insert(&mut self, text: &str) {
+        if self.waiting {
+            return;
+        }
         self.message = None;
         match &mut self.mode {
             Mode::List => {
@@ -202,21 +254,19 @@ impl PasswordPicker {
     }
 
     /// Handle a key; `raw` are the modifiers held.
-    pub fn key(
-        &mut self,
-        key: &KeyEvent,
-        raw: Modifiers,
-        store: &mut dyn PasswordStore,
-    ) -> PickerKey {
+    pub fn key(&mut self, key: &KeyEvent, raw: Modifiers) -> PickerKey {
         if key.state == KeyState::Release {
             return PickerKey::Swallowed;
         }
         let raw = raw.bindable();
+        if self.waiting {
+            return self.waiting_key(key, raw);
+        }
         let had_message = self.message.take().is_some();
         let result = match self.mode {
-            Mode::List => self.list_key(key, raw, store),
-            Mode::Form(_) => self.form_key(key, raw, store),
-            Mode::Delete { .. } => self.delete_key(key, raw, store),
+            Mode::List => self.list_key(key, raw),
+            Mode::Form(_) => self.form_key(key, raw),
+            Mode::Delete { .. } => self.delete_key(key, raw),
         };
         match result {
             PickerKey::Swallowed | PickerKey::Bindings if had_message => PickerKey::Redraw,
@@ -224,12 +274,19 @@ impl PasswordPicker {
         }
     }
 
-    fn list_key(
-        &mut self,
-        key: &KeyEvent,
-        raw: Modifiers,
-        store: &mut dyn PasswordStore,
-    ) -> PickerKey {
+    /// While the store works (the system may be asking the user): only
+    /// closing, and keybindings.
+    fn waiting_key(&mut self, key: &KeyEvent, raw: Modifiers) -> PickerKey {
+        let ctrl = raw == Modifiers::CTRL;
+        match key.key {
+            Key::Named(NamedKey::Escape) => PickerKey::Close,
+            Key::Char('c' | 'g') if ctrl => PickerKey::Close,
+            _ if raw.intersects(Modifiers::CTRL | Modifiers::SUPER) => PickerKey::Bindings,
+            _ => PickerKey::Swallowed,
+        }
+    }
+
+    fn list_key(&mut self, key: &KeyEvent, raw: Modifiers) -> PickerKey {
         let ctrl = raw == Modifiers::CTRL;
         let command = raw.intersects(Modifiers::CTRL | Modifiers::SUPER);
         let last = self.shown.len().saturating_sub(1);
@@ -237,7 +294,7 @@ impl PasswordPicker {
             Key::Named(NamedKey::Escape) => return PickerKey::Close,
             Key::Char('c' | 'g') if ctrl => return PickerKey::Close,
             Key::Named(NamedKey::Enter) if !command => {
-                return self.send(raw.contains(Modifiers::SHIFT), store);
+                return self.send(raw.contains(Modifiers::SHIFT));
             }
             Key::Named(NamedKey::Backspace) => {
                 if raw.is_empty() || raw == Modifiers::SHIFT {
@@ -306,12 +363,23 @@ impl PasswordPicker {
         PickerKey::Redraw
     }
 
-    /// Enter: the chosen account's password, to type into the pane.
-    fn send(&mut self, enter: bool, store: &mut dyn PasswordStore) -> PickerKey {
+    /// Enter: ask for the chosen account's password, to type into the
+    /// pane.
+    fn send(&mut self, enter: bool) -> PickerKey {
         let Some(account) = self.selected_account().map(str::to_owned) else {
             return PickerKey::Swallowed;
         };
-        match store.password(&account) {
+        self.ask(Request::Password { account, enter })
+    }
+
+    /// The password of `account` came: type it if it can be typed.
+    fn typed(
+        &mut self,
+        account: &str,
+        enter: bool,
+        result: Result<Secret, super::StoreError>,
+    ) -> PickerKey {
+        match result {
             Ok(password) if valid_password(&password) => PickerKey::Send { password, enter },
             Ok(_) => {
                 self.message = Some(format!(
@@ -341,12 +409,7 @@ impl PasswordPicker {
         }
     }
 
-    fn form_key(
-        &mut self,
-        key: &KeyEvent,
-        raw: Modifiers,
-        store: &mut dyn PasswordStore,
-    ) -> PickerKey {
+    fn form_key(&mut self, key: &KeyEvent, raw: Modifiers) -> PickerKey {
         let ctrl = raw == Modifiers::CTRL;
         let command = raw.intersects(Modifiers::CTRL | Modifiers::SUPER);
         let Mode::Form(form) = &mut self.mode else {
@@ -364,7 +427,11 @@ impl PasswordPicker {
             }
             Key::Named(NamedKey::Enter) if !command => match form.field {
                 Field::Account => form.field = Field::Password,
-                Field::Password => self.save(store),
+                Field::Password => {
+                    if let Some(request) = self.save() {
+                        return self.ask(request);
+                    }
+                }
             },
             Key::Named(NamedKey::Backspace) => {
                 let field = match form.field {
@@ -392,15 +459,18 @@ impl PasswordPicker {
         PickerKey::Redraw
     }
 
-    /// Save the form: add the account, or change its name or password.
-    fn save(&mut self, store: &mut dyn PasswordStore) {
+    /// Save the form: the request that adds the account, or changes its
+    /// name or password. `None` when there is nothing to save (and the
+    /// list is back) or the form is not filled in (it says what is
+    /// missing).
+    fn save(&mut self) -> Option<Request> {
         let Mode::Form(form) = &self.mode else {
-            return;
+            return None;
         };
         let account = form.account.trim().to_owned();
         if !valid_account(&account) {
             self.message = Some("Type the account's name".into());
-            return;
+            return None;
         }
         let renamed = form
             .editing
@@ -410,48 +480,29 @@ impl PasswordPicker {
         let taken = self.accounts.contains(&account);
         if taken && (form.editing.is_none() || renamed.is_some()) {
             self.message = Some(format!("{account} is already there"));
-            return;
+            return None;
         }
         let password = if !form.password.is_empty() {
-            form.password.clone()
+            Some(form.password.clone())
         } else if form.editing.is_none() {
             self.message = Some("Type the password".into());
-            return;
-        } else if let Some(old) = &renamed {
-            // A new name, the same password.
-            match store.password(old) {
-                Ok(password) => password,
-                Err(e) => {
-                    self.message = Some(e.0);
-                    return;
-                }
-            }
+            return None;
+        } else if renamed.is_some() {
+            // A new name, the same password: the store copies it.
+            None
         } else {
             // Nothing changed.
             self.mode = Mode::List;
-            return;
+            return None;
         };
-        if let Err(e) = store.save(&account, &password) {
-            self.message = Some(e.0);
-            return;
-        }
-        let mut message = format!("Saved {account}");
-        if let Some(old) = &renamed
-            && let Err(e) = store.delete(old)
-        {
-            message = e.0;
-        }
-        self.mode = Mode::List;
-        self.reload(store, Some(&account));
-        self.message.get_or_insert(message);
+        Some(Request::Save {
+            account,
+            password,
+            renamed_from: renamed,
+        })
     }
 
-    fn delete_key(
-        &mut self,
-        key: &KeyEvent,
-        raw: Modifiers,
-        store: &mut dyn PasswordStore,
-    ) -> PickerKey {
+    fn delete_key(&mut self, key: &KeyEvent, raw: Modifiers) -> PickerKey {
         let ctrl = raw == Modifiers::CTRL;
         let command = raw.intersects(Modifiers::CTRL | Modifiers::SUPER);
         let Mode::Delete { account, keep } = &mut self.mode else {
@@ -479,13 +530,7 @@ impl PasswordPicker {
         let account = std::mem::take(account);
         self.mode = Mode::List;
         if delete {
-            match store.delete(&account) {
-                Ok(()) => {
-                    self.reload(store, None);
-                    self.message.get_or_insert(format!("Deleted {account}"));
-                }
-                Err(e) => self.message = Some(e.0),
-            }
+            return self.ask(Request::Delete { account });
         }
         PickerKey::Redraw
     }
@@ -506,6 +551,10 @@ impl PasswordPicker {
     }
 
     fn footer(&self, hint: &str) -> String {
+        if self.waiting {
+            // The system may be asking the user, in a window of its own.
+            return format!("Waiting for the {}…", self.store);
+        }
         self.message.clone().unwrap_or_else(|| hint.to_owned())
     }
 
@@ -515,7 +564,9 @@ impl PasswordPicker {
         } else {
             format!("Passwords ({}): {}{CARET}", self.store, self.filter)
         };
-        let empty = if self.accounts.is_empty() {
+        let empty = if self.waiting && self.accounts.is_empty() {
+            ""
+        } else if self.accounts.is_empty() {
             "No passwords yet: ctrl+a adds one"
         } else {
             "Nothing matches: ctrl+a adds it"
@@ -570,7 +621,7 @@ impl PasswordPicker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::passwords::MemoryStore;
+    use crate::passwords::{MemoryStore, PasswordStore};
 
     fn named(key: NamedKey) -> KeyEvent {
         KeyEvent {
@@ -587,14 +638,26 @@ mod tests {
         }
     }
 
+    /// Run what the picker asks of `store`, as the store's thread does,
+    /// until it asks no more.
+    fn settle(p: &mut PasswordPicker, store: &mut MemoryStore, mut result: PickerKey) -> PickerKey {
+        while let PickerKey::Ask(request) = result {
+            result = p.reply(request.run(store));
+        }
+        result
+    }
+
     /// A picker over `accounts` (password `secret-NAME` each).
     fn picker(accounts: &str) -> (PasswordPicker, MemoryStore) {
         let mut store = MemoryStore::from_spec(&format!("memory:{accounts}")).unwrap();
-        (PasswordPicker::open(&mut store), store)
+        let (mut p, request) = PasswordPicker::open(store.name());
+        settle(&mut p, &mut store, PickerKey::Ask(request));
+        (p, store)
     }
 
     fn press(p: &mut PasswordPicker, store: &mut MemoryStore, key: KeyEvent) -> PickerKey {
-        p.key(&key, key.mods, store)
+        let result = p.key(&key, key.mods);
+        settle(p, store, result)
     }
 
     fn ctrl(p: &mut PasswordPicker, store: &mut MemoryStore, c: char) -> PickerKey {
@@ -802,12 +865,46 @@ mod tests {
     fn untypeable_passwords_are_not_sent() {
         let (mut p, mut store) = picker("");
         store.save("evil", "x\r\u{1b}[201~rm -rf ~\r").unwrap();
-        p.reload(&mut store, None);
+        settle(&mut p, &mut store, PickerKey::Ask(Request::Accounts));
         assert!(matches!(
             enter(&mut p, &mut store, false),
             PickerKey::Redraw
         ));
         assert!(p.view().footer.contains("cannot be typed"));
+    }
+
+    #[test]
+    fn keys_wait_for_the_store() {
+        let mut store = MemoryStore::from_spec("memory:web").unwrap();
+        let (mut p, listing) = PasswordPicker::open(store.name());
+        // Listing: nothing to choose yet, and nothing typed goes anywhere.
+        assert!(p.view().items.is_empty());
+        assert_eq!(p.view().footer, "Waiting for the test store…");
+        assert!(p.view().empty.is_empty());
+        let key = char_key('w');
+        assert!(matches!(p.key(&key, key.mods), PickerKey::Swallowed));
+        p.insert("pasted");
+        p.reply(listing.run(&mut store));
+        assert_eq!(p.view().items, ["web"]);
+        assert!(p.view().title.ends_with("type to filter"));
+        // Reading the password: enter again does not ask twice.
+        let enter_key = named(NamedKey::Enter);
+        let PickerKey::Ask(reading) = p.key(&enter_key, enter_key.mods) else {
+            panic!("enter asks for the password");
+        };
+        assert!(matches!(
+            p.key(&enter_key, enter_key.mods),
+            PickerKey::Swallowed
+        ));
+        assert!(p.view().footer.starts_with("Waiting"));
+        let reply = reading.run(&mut store);
+        assert_eq!(sent(p.reply(reply)), Some(("secret-web".into(), false)));
+        // Escape closes while waiting (the reply is then dropped).
+        let PickerKey::Ask(_) = p.key(&enter_key, enter_key.mods) else {
+            panic!("enter asks for the password");
+        };
+        let escape = named(NamedKey::Escape);
+        assert!(matches!(p.key(&escape, escape.mods), PickerKey::Close));
     }
 
     #[test]

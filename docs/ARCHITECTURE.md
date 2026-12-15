@@ -75,7 +75,10 @@ main thread ── winit event loop (App)
   ├── per pane: PTY writer thread (channel of byte buffers → write_all,
   │     each buffer wiped once written or dropped unwritten: input can be
   │     a password)
-  └── per pane: child waiter (reports exit → PaneExited)
+  ├── per pane: child waiter (reports exit → PaneExited)
+  └── password store thread, once the password manager opens: runs the
+        store's calls (which can wait for an unlock or access prompt) and
+        sends the replies to the main thread via EventLoopProxy
 ```
 
 - `Terminal` lives in `Arc<FairMutex<Terminal>>`. The reader parses in bounded
@@ -318,10 +321,12 @@ integration tests can drive the painter and panes directly):
 - `passwords/`: the password manager. `PasswordStore` is the store
   (`keychain.rs` on macOS with `security-framework`, `secret_service.rs`
   on Linux with the `secret-service` crate, `MemoryStore` for tests and
-  `MELTTY_TEST_PASSWORD_STORE` in debug builds); `picker.rs` the overlay's pure state
-  (filter, add/edit form, delete question). Passwords are `Zeroizing`
-  strings and never logged; `window/passwords.rs` types one into its
-  pane as text, past the paste history.
+  `MELTTY_TEST_PASSWORD_STORE` in debug builds); `worker.rs` runs it on a
+  thread of its own, the requests the picker makes and their replies
+  matched by ticket; `picker.rs` the overlay's pure state (filter,
+  add/edit form, delete question, waiting for a reply). Passwords are
+  `Zeroizing` strings and never logged; `window/passwords.rs` types one
+  into its pane as text, past the paste history.
 - `triggers.rs`: `[[triggers]]`, run by each pane's reader thread on
   the lines a parsed slice completed (text copied under the terminal
   lock, matched after it); highlights are read by the painter every

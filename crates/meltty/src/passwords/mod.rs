@@ -17,6 +17,7 @@ mod memory;
 pub mod picker;
 #[cfg(target_os = "linux")]
 mod secret_service;
+pub mod worker;
 
 use std::fmt;
 
@@ -59,8 +60,9 @@ impl fmt::Display for StoreError {
 impl std::error::Error for StoreError {}
 
 /// Where the password manager keeps accounts and passwords. Calls may
-/// block while the system asks the user for access.
-pub trait PasswordStore {
+/// block while the system asks the user for access, so they run on a
+/// thread of their own (see [`worker`]).
+pub trait PasswordStore: Send {
     /// What the store is called in messages ("Keychain").
     fn name(&self) -> &'static str;
 

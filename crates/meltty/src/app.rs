@@ -35,7 +35,7 @@ use crate::hotkey::Hotkey;
 use crate::io::Notify;
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
-use crate::passwords::{self, PasswordStore};
+use crate::passwords::{self, worker};
 use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
@@ -76,6 +76,8 @@ pub enum UserEvent {
     Notification(Feedback),
     /// The global hotkey was pressed.
     Hotkey,
+    /// The password store answered the password manager with this ticket.
+    Passwords(worker::Ticket, Box<worker::Reply>),
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -138,18 +140,25 @@ pub struct Shared {
     pub notifier: Notifier,
     /// Secure keyboard entry.
     pub secure_input: SecureInput,
-    /// The password manager's store, opened when first used.
-    passwords: Option<Box<dyn PasswordStore>>,
+    /// The password manager's store on its thread, started when first
+    /// used.
+    passwords: Option<worker::StoreWorker>,
     proxy: EventLoopProxy<UserEvent>,
 }
 
 impl Shared {
-    /// The password manager's store (see [`passwords::open_store`]).
-    pub fn password_store(&mut self) -> &mut dyn PasswordStore {
+    /// The password manager's store (see [`passwords::open_store`]), on a
+    /// thread of its own that answers to the event loop.
+    pub fn password_store(&mut self) -> &worker::StoreWorker {
         let background = self.background;
-        &mut **self
-            .passwords
-            .get_or_insert_with(|| passwords::open_store(background))
+        let proxy = Mutex::new(self.proxy.clone());
+        self.passwords.get_or_insert_with(|| {
+            let sink: worker::Sink = Arc::new(move |ticket, reply| {
+                let event = UserEvent::Passwords(ticket, Box::new(reply));
+                let _ = proxy.lock().send_event(event);
+            });
+            worker::StoreWorker::spawn(passwords::open_store(background), sink)
+        })
     }
 
     /// A [`Notify`] sending `pane`'s events to the event loop.
@@ -825,6 +834,17 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Config(update) => self.reload_config(*update),
             UserEvent::Notification(feedback) => self.notification_feedback(feedback),
             UserEvent::Hotkey => self.hotkey_pressed(),
+            UserEvent::Passwords(ticket, reply) => {
+                // No window waits for it if its picker closed: dropping the
+                // reply wipes a password in it.
+                if let Some(window) = self
+                    .windows
+                    .values_mut()
+                    .find(|w| w.waits_for_passwords(ticket))
+                {
+                    window.password_reply(ticket, *reply, &mut self.shared);
+                }
+            }
             UserEvent::Request(request) => {
                 let window = self
                     .active_window

@@ -812,6 +812,7 @@ store, in the middle of the focused pane, like iTerm2's Password Manager:
 | --- | --- |
 | macOS | Keychain generic passwords with the service `meltty` (Keychain Access shows them as "meltty"). The first time a build of meltty reads one, macOS may ask whether it may. |
 | Linux | The Secret Service (GNOME Keyring, KWallet, KeePassXC): items with the attributes `application=meltty` and `account=NAME`. A locked collection shows the service's unlock prompt. |
+| Waiting | The store is used on a thread of its own: while it works or the system asks for access, the list says it waits for the store and the windows keep drawing; `escape` closes it meanwhile. |
 
 | Key | Does |
 | --- | --- |
