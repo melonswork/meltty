@@ -15,7 +15,8 @@
 //!   files it cannot read (the reason goes to the log);
 //! - temporary files are deleted only inside a temporary directory and
 //!   only if their name contains `tty-graphics-protocol`; shared memory
-//!   objects are always unlinked once opened.
+//!   objects are unlinked once opened, unless they are named semaphores
+//!   or not regular files (see `shm.rs`).
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};

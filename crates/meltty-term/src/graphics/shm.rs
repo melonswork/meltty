@@ -1,8 +1,11 @@
 //! Reading image data from a POSIX shared memory object (`t=s`).
 //!
-//! The object is unlinked as soon as it is opened (the protocol makes the
-//! terminal responsible for that), also when reading fails. Like for files,
-//! every failure produces the same error.
+//! The object is unlinked once it is open and checked (the protocol makes
+//! the terminal responsible for that), also when reading fails. Names come
+//! from untrusted output, and on Linux the namespace (`/dev/shm`) also
+//! holds named semaphores (`sem.NAME`) and whatever else users put there,
+//! so semaphore names and (on Linux) anything but a regular file are left
+//! alone. Like for files, every failure produces the same error.
 
 use std::ffi::CString;
 use std::fs::File;
@@ -17,21 +20,35 @@ pub(crate) fn read_shm(name: &[u8], req: ReadRequest) -> Result<Vec<u8>, Graphic
         log::debug!("graphics: shared memory name contains a NUL byte");
         return Err(file_error());
     };
+    if is_semaphore(name) {
+        log::debug!("graphics: {cname:?} names a semaphore, not shared memory");
+        return Err(file_error());
+    }
     let fd = platform::open(&cname).map_err(|e| {
         log::debug!("graphics: cannot open shared memory {cname:?}: {e}");
         file_error()
     })?;
-    // SAFETY: `cname` is a valid NUL-terminated string.
-    unsafe { libc::shm_unlink(cname.as_ptr()) };
     let file = File::from(fd);
     let meta = file.metadata().map_err(|e| {
         log::debug!("graphics: cannot stat shared memory {cname:?}: {e}");
         file_error()
     })?;
+    if let Err(e) = platform::check(&meta) {
+        log::debug!("graphics: shared memory {cname:?}: {e}");
+        return Err(file_error());
+    }
+    // SAFETY: `cname` is a valid NUL-terminated string.
+    unsafe { libc::shm_unlink(cname.as_ptr()) };
     platform::read(&file, &meta, req).map_err(|e| {
         log::debug!("graphics: cannot read shared memory {cname:?}: {e}");
         file_error()
     })
+}
+
+/// Whether `name` is that of a named semaphore, which glibc keeps in the
+/// shared memory namespace as `sem.NAME`.
+fn is_semaphore(name: &[u8]) -> bool {
+    name.strip_prefix(b"/").unwrap_or(name).starts_with(b"sem.")
 }
 
 /// Take ownership of a descriptor returned by `shm_open`.
@@ -46,7 +63,7 @@ fn owned(fd: libc::c_int) -> std::io::Result<OwnedFd> {
 #[cfg(target_os = "linux")]
 mod platform {
     //! On Linux shared memory objects are files in `/dev/shm`: open them
-    //! non-blocking (in case of a FIFO), require a regular file, and read.
+    //! non-blocking (in case of a FIFO) and read them.
 
     use std::ffi::CStr;
     use std::fs::{File, Metadata};
@@ -61,10 +78,16 @@ mod platform {
         owned(fd)
     }
 
-    pub(super) fn read(file: &File, meta: &Metadata, req: ReadRequest) -> std::io::Result<Vec<u8>> {
-        if !meta.file_type().is_file() {
-            return Err(std::io::Error::other("not a regular file"));
+    /// Only regular files (`/dev/shm` may hold FIFOs, directories …).
+    pub(super) fn check(meta: &Metadata) -> std::io::Result<()> {
+        if meta.file_type().is_file() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("not a regular file"))
         }
+    }
+
+    pub(super) fn read(file: &File, meta: &Metadata, req: ReadRequest) -> std::io::Result<Vec<u8>> {
         read_at(file, req.amount(meta.len()), req.offset)
     }
 }
@@ -79,6 +102,11 @@ mod platform {
     use std::os::fd::{AsRawFd, OwnedFd};
 
     use super::{ReadRequest, owned};
+
+    /// Shared memory has a namespace of its own (and no file type).
+    pub(super) fn check(_meta: &Metadata) -> std::io::Result<()> {
+        Ok(())
+    }
 
     pub(super) fn open(name: &CStr) -> std::io::Result<OwnedFd> {
         // SAFETY: `name` is a valid NUL-terminated string; `shm_open` is
@@ -138,6 +166,10 @@ mod platform {
     use super::ReadRequest;
 
     pub(super) fn open(_name: &CStr) -> std::io::Result<OwnedFd> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+
+    pub(super) fn check(_: &Metadata) -> std::io::Result<()> {
         Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
     }
 
@@ -205,6 +237,24 @@ mod tests {
         assert_eq!(read_shm(name.as_bytes(), req).unwrap(), b"3456");
         assert!(!exists(&name), "the object must be unlinked");
         assert_eq!(read_shm(name.as_bytes(), req).unwrap_err(), file_error());
+    }
+
+    #[test]
+    fn semaphore_names_are_neither_read_nor_unlinked() {
+        let name = format!("/sem.meltty-gr-{}", std::process::id());
+        create(&name, b"0123456789");
+        let req = ReadRequest {
+            size: 0,
+            offset: 0,
+            max: 1 << 20,
+        };
+        let result = read_shm(name.as_bytes(), req);
+        let kept = exists(&name);
+        let c = CString::new(name).unwrap();
+        // SAFETY: valid name.
+        unsafe { libc::shm_unlink(c.as_ptr()) };
+        assert_eq!(result.unwrap_err(), file_error());
+        assert!(kept, "a semaphore's name must survive");
     }
 
     #[test]
