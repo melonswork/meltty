@@ -37,9 +37,10 @@ pub const MAX_SIZE: u32 = MAX_DIMENSION;
 const MAX_ASPECT: u32 = 10;
 
 /// Most pixel writes one image may cost: generous for any real image
-/// (each pixel is written about once), but it stops a few kilobytes of
-/// repeats over the same band from keeping the terminal busy for long.
-const MAX_WORK: u64 = 1 << 30;
+/// (each pixel is written about once; the largest image has 10^8
+/// pixels), but it stops a few kilobytes of repeats over the same band
+/// from keeping the terminal busy for long.
+const MAX_WORK: u64 = 1 << 28;
 
 /// Colour register used until the image selects one (xterm's choice).
 const DEFAULT_REGISTER: usize = 3;
