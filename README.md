@@ -301,8 +301,8 @@ several busy panes shows the most urgent state.
   shells, not the programs or their output.
 - Text sizing does not draw parts of a character (the protocol's `x`,
   `y`, `c` and `r` keys).
-- Keys inside copy mode, the search bar and the paste history list are
-  fixed.
+- Keys inside copy mode, the search bar, the paste history list and the
+  password manager (its list, form and delete question) are fixed.
 - macOS and Linux only.
 
 ## Documentation
