@@ -421,9 +421,15 @@ known one, by the contents:
 | --- | --- | --- |
 | meltty's own | `.toml` | the keys of [`[colors]`](#colors) at the top level, below |
 | Alacritty | `.toml` | `[colors.primary]`, `[colors.normal]`, `[colors.bright]`, `[colors.cursor]`, `[colors.selection]` |
-| iTerm2 | `.itermcolors` | the XML property list iTerm2 exports (sRGB, Display P3 or calibrated colours) |
+| iTerm2 | `.itermcolors` | the XML property list iTerm2 exports (sRGB, Display P3 or calibrated colours; see below) |
 | kitty | `.conf` | `foreground #f8f8f2`, `color0 #21222c` … |
 | Ghostty | no extension | `background = 282a36`, `palette = 0=#21222c` … |
+
+iTerm2 colours are converted to sRGB as iTerm2 shows them. A colour
+without a `Color Space`, as in older files, is calibrated RGB to iTerm2,
+like one marked `Calibrated`: macOS's Generic RGB, which shows lighter
+than the same numbers in sRGB (`#1e1e1e` is `#282828`), and so it does
+in meltty.
 
 Every theme file needs the foreground, the background and the 16 ANSI
 colours; the cursor, cursor text and selection colours are taken when

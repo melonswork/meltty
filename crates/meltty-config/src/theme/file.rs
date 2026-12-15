@@ -577,8 +577,9 @@ fn dict_entries<'a, 'i>(dict: roxmltree::Node<'a, 'i>) -> Vec<(&'a str, roxmltre
 }
 
 /// The colour of a plist colour `<dict>`: components 0 to 1 in its
-/// colour space (sRGB, Display P3, or iTerm2's older calibrated RGB,
-/// taken as sRGB).
+/// `Color Space`, converted to sRGB. `sRGB` and `P3` are what they say;
+/// anything else (`Calibrated`, or no colour space, as in older files) is
+/// calibrated RGB, as iTerm2 reads it.
 fn plist_color(node: roxmltree::Node<'_, '_>) -> Option<u32> {
     if !node.has_tag_name("dict") {
         return None;
@@ -602,11 +603,13 @@ fn plist_color(node: roxmltree::Node<'_, '_>) -> Option<u32> {
         .iter()
         .find(|(k, _)| *k == "Color Space")
         .and_then(|(_, v)| v.text())
-        .unwrap_or("sRGB");
-    let [r, g, b] = if space.eq_ignore_ascii_case("P3") {
+        .unwrap_or_default();
+    let [r, g, b] = if space.eq_ignore_ascii_case("sRGB") {
+        rgb
+    } else if space.eq_ignore_ascii_case("P3") {
         p3_to_srgb(rgb)
     } else {
-        rgb
+        calibrated_to_srgb(rgb)
     };
     let channel = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u32;
     Some((channel(r) << 16) | (channel(g) << 8) | channel(b))
@@ -620,6 +623,29 @@ fn p3_to_srgb(p3: [f64; 3]) -> [f64; 3] {
         srgb_encoded(1.224_940_2 * r - 0.224_940_2 * g),
         srgb_encoded(-0.042_056_9 * r + 1.042_056_9 * g),
         srgb_encoded(-0.019_637_6 * r - 0.078_636_0 * g + 1.098_273_6 * b),
+    ]
+}
+
+/// macOS's calibrated RGB (Apple's Generic RGB, what iTerm2 takes a colour
+/// without a colour space for) to sRGB, as macOS converts it: Generic
+/// RGB's tone curve (a line of slope 1/16 below 1/32, gamma 1.8 above)
+/// to linear light, the matrix between the two spaces' primaries (white
+/// stays white), out of gamut colours clipped. So `#1e1e1e` shows as
+/// `#282828`: files written for iTerm2 in calibrated RGB look as they do
+/// there.
+fn calibrated_to_srgb(rgb: [f64; 3]) -> [f64; 3] {
+    fn linear(v: f64) -> f64 {
+        if v < 1.0 / 32.0 {
+            v / 16.0
+        } else {
+            v.powf(1.8)
+        }
+    }
+    let [r, g, b] = rgb.map(linear);
+    [
+        srgb_encoded(1.025_241_9 * r - 0.026_545_2 * g + 0.001_303_6 * b),
+        srgb_encoded(0.019_400_8 * r + 0.948_008_9 * g + 0.032_590_4 * b),
+        srgb_encoded(-0.001_762_1 * r - 0.001_434_5 * g + 1.003_196_7 * b),
     ]
 }
 
@@ -742,15 +768,21 @@ active_tab_foreground   #282a36
 
     fn iterm_entry(key: &str, hex: u32, space: &str) -> String {
         let c = |shift: u32| f64::from((hex >> shift) & 0xff) / 255.0;
+        iterm_components(key, [c(16), c(8), c(0)], space)
+    }
+
+    /// A colour entry; `space` `""` leaves the colour space out.
+    fn iterm_components(key: &str, [r, g, b]: [f64; 3], space: &str) -> String {
+        let space = if space.is_empty() {
+            String::new()
+        } else {
+            format!("\t\t<key>Color Space</key>\n\t\t<string>{space}</string>\n")
+        };
         format!(
             "\t<key>{key}</key>\n\t<dict>\n\t\t<key>Alpha Component</key>\n\t\t<real>1</real>\n\
-             \t\t<key>Blue Component</key>\n\t\t<real>{}</real>\n\
-             \t\t<key>Color Space</key>\n\t\t<string>{space}</string>\n\
-             \t\t<key>Green Component</key>\n\t\t<real>{}</real>\n\
-             \t\t<key>Red Component</key>\n\t\t<real>{}</real>\n\t</dict>\n",
-            c(0),
-            c(8),
-            c(16)
+             \t\t<key>Blue Component</key>\n\t\t<real>{b}</real>\n{space}\
+             \t\t<key>Green Component</key>\n\t\t<real>{g}</real>\n\
+             \t\t<key>Red Component</key>\n\t\t<real>{r}</real>\n\t</dict>\n"
         )
     }
 
@@ -780,8 +812,78 @@ active_tab_foreground   #282a36
         check_dracula(&parse(&iterm_file("", "sRGB"), "Dracula").unwrap());
         // iTerm2 3.5's light and dark variants.
         check_dracula(&parse(&iterm_file(" (Dark)", "sRGB"), "d.itermcolors").unwrap());
-        // Calibrated is taken as sRGB.
-        check_dracula(&parse(&iterm_file("", "Calibrated"), "d.itermcolors").unwrap());
+    }
+
+    /// Calibrated colours, and colours without a colour space, are
+    /// converted to sRGB as macOS converts them for iTerm2.
+    #[test]
+    fn converts_calibrated_colours() {
+        let srgb = |calibrated: u32| {
+            let c = |shift: u32| f64::from((calibrated >> shift) & 0xff) / 255.0;
+            let [r, g, b] = calibrated_to_srgb([c(16), c(8), c(0)]);
+            let channel = |v: f64| (v * 255.0).round() as u32;
+            (channel(r) << 16) | (channel(g) << 8) | channel(b)
+        };
+        // NSColor(calibratedRed:green:blue:alpha:).usingColorSpace(.sRGB)
+        // on macOS 26. The first five are gruvbox-contrib's
+        // gruvbox-dark.itermcolors, which is gruvbox's palette in
+        // calibrated RGB.
+        for (calibrated, want) in [
+            (0x1e1e1e, 0x282828),
+            (0xbe0f17, 0xcc241d),
+            (0xaab01e, 0xb8bb26),
+            (0x719586, 0x83a598),
+            (0xe6d4a3, 0xebdbb2),
+            (0x050505, 0x040404),
+            (0x808080, 0x929292),
+            (0xff0000, 0xff2600),
+            (0x00ff00, 0x00f900),
+            (0x0000ff, 0x0433ff),
+            (0xffffff, 0xffffff),
+            (0x000000, 0x000000),
+        ] {
+            assert_eq!(srgb(calibrated), want, "{calibrated:06x}");
+        }
+        // The whole of that file (its components to six places) is
+        // gruvbox's palette, as built in.
+        let file = |space: &str| {
+            let components = [
+                [0.900612, 0.829899, 0.638739],
+                [0.117599, 0.117596, 0.117598],
+                [0.117599, 0.117596, 0.117598],
+                [0.745291, 0.058792, 0.090684],
+                [0.525916, 0.530619, 0.082895],
+                [0.801267, 0.532541, 0.103290],
+                [0.216947, 0.450083, 0.458668],
+                [0.626856, 0.296043, 0.451037],
+                [0.340540, 0.556078, 0.341289],
+                [0.592609, 0.531056, 0.443202],
+                [0.498896, 0.439344, 0.379621],
+                [0.967447, 0.188805, 0.157636],
+                [0.665749, 0.690620, 0.116615],
+                [0.969497, 0.692669, 0.144479],
+                [0.442897, 0.585344, 0.525371],
+                [0.780970, 0.438836, 0.538484],
+                [0.490724, 0.712575, 0.411429],
+                [0.900612, 0.829899, 0.638739],
+            ];
+            let keys = ["Foreground Color".to_owned(), "Background Color".to_owned()]
+                .into_iter()
+                .chain((0..16).map(|i| format!("Ansi {i} Color")));
+            let entries: String = keys
+                .zip(components)
+                .map(|(key, c)| iterm_components(&key, c, space))
+                .collect();
+            ITERM.replace("@ENTRIES@", &entries)
+        };
+        let gruvbox = crate::theme::builtin_theme("Gruvbox Dark Medium").unwrap();
+        for space in ["Calibrated", ""] {
+            let colors = parse(&file(space), "gruvbox-dark.itermcolors").unwrap();
+            assert_eq!(colors.background, gruvbox.background, "{space:?}");
+            assert_eq!(colors.foreground, gruvbox.foreground, "{space:?}");
+            assert_eq!(colors.normal, gruvbox.normal, "{space:?}");
+            assert_eq!(colors.bright, gruvbox.bright, "{space:?}");
+        }
     }
 
     #[test]
