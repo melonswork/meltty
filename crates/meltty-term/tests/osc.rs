@@ -341,6 +341,24 @@ fn reset_without_change_sends_no_event() {
     assert!(events_of(b"\x1b]110\x07\x1b]112\x07\x1b]119\x07").is_empty());
 }
 
+#[test]
+fn ris_restores_the_configured_colours() {
+    let make = || {
+        let mut t = new_term(20, 4);
+        t.advance(b"\x1b]11;#ffffff\x07\x1b]4;1;#000000\x07");
+        t.drain_events().for_each(drop);
+        t
+    };
+    let (t, events) = feed_into(make, b"\x1bc");
+    assert_eq!(*t.palette(), Palette::default());
+    assert_eq!(events, [TermEvent::ColorsChanged]);
+}
+
+#[test]
+fn ris_without_colour_changes_sends_no_colour_event() {
+    assert!(events_of(b"\x1bc").is_empty());
+}
+
 // ----- working directory (OSC 7) ----------------------------------------------------------
 
 fn cwd(host: Option<&str>, path: &str) -> WorkingDirectory {

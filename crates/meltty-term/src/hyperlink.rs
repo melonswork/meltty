@@ -2,7 +2,7 @@
 //!
 //! Cells refer to links by a small [`HyperlinkId`] stored in their
 //! [`CellExtra`](crate::CellExtra); the URIs live once in a
-//! [`HyperlinkTable`]. Links with the same application-given `id=` and
+//! `HyperlinkTable`. Links with the same application-given `id=` and
 //! URI share one entry, so a link printed in pieces (wrapped by an
 //! editor, split by a status line) highlights as one. Links without an
 //! `id=` get an entry per OSC 8.
@@ -12,6 +12,9 @@
 //! it marks the ids still used by any cell or pen and frees the rest. An
 //! id is only reused after it is freed, so an id in a cell always refers
 //! to the link it was printed with.
+//!
+//! The table holds at most 65 536 links and 16 MiB of URIs and ids; when
+//! it is full even after a collection, new links print as plain text.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -31,8 +34,11 @@ pub struct Hyperlink {
 /// Most links kept at once. Links printed while the table is full (and
 /// garbage collection frees nothing) are shown as plain text.
 pub(crate) const MAX_HYPERLINKS: usize = 1 << 16;
+/// Most bytes of URIs and ids kept at once; like [`MAX_HYPERLINKS`], a
+/// link that does not fit is shown as plain text.
+pub(crate) const MAX_HYPERLINK_BYTES: usize = 16 << 20;
 /// Smallest number of insertions between two garbage collections.
-const MIN_GC_INTERVAL: usize = 1024;
+pub(crate) const MIN_GC_INTERVAL: usize = 1024;
 
 /// The interned hyperlinks of a terminal.
 #[derive(Debug, Default, Clone)]
@@ -47,6 +53,13 @@ pub(crate) struct HyperlinkTable {
     inserts_since_gc: usize,
     /// Live entries right after the last collection.
     live_after_gc: usize,
+    /// Bytes of URIs and ids of the live entries.
+    bytes: usize,
+}
+
+/// The bytes `link` counts against [`MAX_HYPERLINK_BYTES`].
+fn size_of(link: &Hyperlink) -> usize {
+    link.uri.len() + link.id.as_ref().map_or(0, String::len)
 }
 
 impl HyperlinkTable {
@@ -65,6 +78,17 @@ impl HyperlinkTable {
         self.slots.len()
     }
 
+    /// Bytes of URIs and ids of the live entries.
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Insertions attempted since the last collection.
+    pub fn inserts_since_gc(&self) -> usize {
+        self.inserts_since_gc
+    }
+
     /// `true` when enough insertions happened since the last collection
     /// to pay for scanning the grid again: the cost of a collection is
     /// spread over at least as many insertions as there were live links
@@ -73,13 +97,17 @@ impl HyperlinkTable {
         self.inserts_since_gc >= self.live_after_gc.max(MIN_GC_INTERVAL)
     }
 
-    /// Intern `link`. `None` if the table is full.
+    /// Intern `link`. `None` if the table is full (by count or bytes).
     pub fn insert(&mut self, link: Hyperlink) -> Option<HyperlinkId> {
         self.inserts_since_gc += 1;
         if link.id.is_some()
             && let Some(&id) = self.by_key.get(&link)
         {
             return Some(HyperlinkId(id));
+        }
+        let size = size_of(&link);
+        if self.bytes + size > MAX_HYPERLINK_BYTES {
+            return None;
         }
         let id = match self.free.pop() {
             Some(id) => id,
@@ -95,6 +123,7 @@ impl HyperlinkTable {
             self.by_key.insert(link.clone(), id);
         }
         self.slots[id as usize] = Some(link);
+        self.bytes += size;
         Some(HyperlinkId(id))
     }
 
@@ -103,7 +132,10 @@ impl HyperlinkTable {
     pub fn retain(&mut self, used: &[bool]) {
         self.inserts_since_gc = 0;
         for (i, slot) in self.slots.iter_mut().enumerate() {
-            if slot.is_some() && !used.get(i).copied().unwrap_or(false) {
+            if let Some(link) = slot
+                && !used.get(i).copied().unwrap_or(false)
+            {
+                self.bytes -= size_of(link);
                 *slot = None;
             }
         }
@@ -182,6 +214,23 @@ mod tests {
         t.retain(&[]);
         assert_eq!(t.len(), 0);
         assert!(t.insert(link("u", None)).is_some());
+    }
+
+    #[test]
+    fn bytes_are_capped() {
+        let mut t = HyperlinkTable::default();
+        let uri = "u".repeat(MAX_HYPERLINK_BYTES / 4);
+        for _ in 0..4 {
+            assert!(t.insert(link(&uri, None)).is_some());
+        }
+        assert_eq!(t.bytes(), MAX_HYPERLINK_BYTES);
+        assert_eq!(t.insert(link("x", None)), None);
+        t.retain(&[true, false]);
+        assert_eq!(t.bytes(), MAX_HYPERLINK_BYTES / 4);
+        assert!(t.insert(link("x", Some("id"))).is_some());
+        assert_eq!(t.bytes(), MAX_HYPERLINK_BYTES / 4 + 3);
+        t.clear();
+        assert_eq!(t.bytes(), 0);
     }
 
     #[test]

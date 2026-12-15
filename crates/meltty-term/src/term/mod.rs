@@ -23,6 +23,7 @@ mod mode;
 mod osc;
 mod print;
 mod report;
+mod selection;
 mod sgr;
 
 use std::collections::BTreeMap;
@@ -275,6 +276,8 @@ pub struct Terminal {
     user_vars: BTreeMap<String, String>,
     /// Host from OSC 1337 `RemoteHost`, for `CurrentDir`.
     remote_host: Option<String>,
+    /// The current selection.
+    selection: Option<selection::ActiveSelection>,
     /// The DCS being received, and its data (capped).
     dcs_kind: dcs::DcsKind,
     dcs_buf: Vec<u8>,
@@ -328,6 +331,7 @@ impl Terminal {
             last_command: None,
             user_vars: BTreeMap::new(),
             remote_host: None,
+            selection: None,
             dcs_kind: dcs::DcsKind::Ignore,
             dcs_buf: Vec::new(),
             dcs_overflow: false,
@@ -378,6 +382,7 @@ impl Terminal {
         self.pointer_alt.clear();
         self.command = None;
         self.last_command = None;
+        self.selection = None;
         self.damage_epoch += 1;
         self.set_generation();
     }
@@ -388,6 +393,7 @@ impl Terminal {
         let mut parser = std::mem::take(&mut self.parser);
         parser.advance(self, bytes);
         self.parser = parser;
+        self.check_selection();
     }
 
     /// Start a mutation: bump the generation stamped on modified rows.
@@ -409,9 +415,13 @@ impl Terminal {
         let mouse = self.mouse;
         let style = self.cursor_style;
         let pointer = self.pointer_shape();
+        let colors_changed = self.palette != self.config.palette;
         self.reset_state();
         self.set_progress(None);
         self.pointer_shape_maybe_changed(pointer);
+        if colors_changed {
+            self.push_event(TermEvent::ColorsChanged);
+        }
         if was_alt {
             self.push_event(TermEvent::AlternateScreen(false));
         }
@@ -449,12 +459,20 @@ impl Terminal {
 
     fn resize_grids(&mut self) {
         let (cols, rows) = (self.cols(), self.rows());
-        // Points kept on the primary screen move with their text.
+        // Points kept on a screen move with their text: command marks on
+        // the primary screen, then the selection on the active one.
         let mut primary_anchors: Vec<Option<Point>> = [&self.command, &self.last_command]
             .into_iter()
             .flatten()
             .flat_map(|c| [c.prompt, c.input, c.output, c.end])
             .collect();
+        let command_anchors = primary_anchors.len();
+        let mut alt_anchors = Vec::new();
+        if self.alt_active {
+            alt_anchors = self.selection_anchors();
+        } else {
+            primary_anchors.extend(self.selection_anchors());
+        }
         let mut live = self.cursor.grid_cursor();
         if self.alt_active {
             // The primary screen's cursor is the one 1049 saved, if any.
@@ -467,7 +485,8 @@ impl Terminal {
             if let Some(saved) = &mut self.saved_primary {
                 saved.cursor.set_grid_cursor(primary);
             }
-            self.alternate.resize(cols, rows, false, &mut live, &mut []);
+            self.alternate
+                .resize(cols, rows, false, &mut live, &mut alt_anchors);
             clamp_saved(&mut self.saved_alt, cols, rows);
         } else {
             self.primary
@@ -479,6 +498,12 @@ impl Terminal {
         }
         self.cursor.set_grid_cursor(live);
         // Put the anchors back.
+        let selection_anchors = if self.alt_active {
+            alt_anchors
+        } else {
+            primary_anchors.split_off(command_anchors)
+        };
+        self.restore_selection_anchors(&selection_anchors);
         let mut mapped = primary_anchors.into_iter();
         for command in [&mut self.command, &mut self.last_command]
             .into_iter()
@@ -496,10 +521,55 @@ impl Terminal {
         self.damage_epoch += 1;
     }
 
-    /// Drop the primary screen's scrollback (like `CSI 3 J`).
+    /// Drop the primary screen's scrollback (like `CSI 3 J`). A selection
+    /// that was entirely in the scrollback is cleared.
     pub fn clear_scrollback(&mut self) {
         self.begin_update();
         self.clear_scrollback_from_app();
+        self.check_selection();
+    }
+
+    /// Clear the scrollback and the screen above the cursor line, the
+    /// usual cmd+k: the cursor line and everything below it move to the
+    /// top of the screen, so the prompt being edited stays. If the shell
+    /// marks prompts (OSC 133) and the cursor is in one, the whole prompt
+    /// is kept, so multi-line prompts survive.
+    ///
+    /// On the alternate screen only the primary screen's scrollback is
+    /// cleared: the full-screen program owns its screen.
+    ///
+    /// Kept lines keep their absolute line numbers, so marks and the
+    /// selection on them stay valid; a selection that was entirely in
+    /// the cleared part is cleared.
+    pub fn clear_above_cursor(&mut self) {
+        self.begin_update();
+        if !self.alt_active {
+            let top = self.primary.screen_top_line();
+            let cursor_line = top + self.cursor.y as u64;
+            let keep_from = self
+                .command
+                .as_ref()
+                .filter(|c| c.output.is_none())
+                .and_then(|c| c.prompt)
+                .map(|p| p.line)
+                .filter(|&line| line >= top && line <= cursor_line)
+                .unwrap_or(cursor_line);
+            // At most the cursor row, so it fits.
+            let n = (keep_from - top) as usize;
+            if n > 0 {
+                let rows = self.rows();
+                // Scrolled into the history (keeping line numbers), which
+                // is dropped next.
+                self.primary
+                    .scroll_up(0, rows - 1, n, &Cell::default(), true);
+                self.cursor.y -= n;
+                if let Some(saved) = &mut self.saved_primary {
+                    saved.cursor.y = saved.cursor.y.saturating_sub(n);
+                }
+            }
+        }
+        self.clear_scrollback_from_app();
+        self.check_selection();
     }
 
     /// `CSI 3 J` and friends: drop the primary screen's scrollback.
@@ -516,9 +586,14 @@ impl Terminal {
     }
 
     /// Apply a new configuration (live reload). The palette is replaced
-    /// (dropping colours set by applications), the scrollback limit and
-    /// payload caps take effect immediately, and the cursor style changes
-    /// unless an application has set its own.
+    /// (dropping colours set by applications), the scrollback limit,
+    /// payload caps and word separators take effect immediately, and the
+    /// cursor style changes unless an application has set its own. The
+    /// initial modes (`grapheme_clustering`, `alternate_scroll`) apply
+    /// from the next reset: applications may have changed them.
+    ///
+    /// A shorter scrollback drops the oldest lines; a selection that was
+    /// entirely in them is cleared.
     pub fn set_config(&mut self, config: TermConfig) {
         self.begin_update();
         if self.cursor_style == self.config.cursor_style && self.cursor_style != config.cursor_style
@@ -531,6 +606,7 @@ impl Terminal {
         self.palette = config.palette.clone();
         self.config = config;
         self.damage_epoch += 1;
+        self.check_selection();
     }
 
     // ----- state accessors ------------------------------------------------------
@@ -652,6 +728,32 @@ impl Terminal {
     /// screen has no history, so this does nothing there.
     pub fn scroll_display(&mut self, scroll: Scroll) -> bool {
         grid_mut!(self).scroll_display(scroll)
+    }
+
+    /// Scroll the viewport so that `line` is at its top, as far as the
+    /// history allows. Returns `true` if the viewport moved.
+    pub fn scroll_to_line(&mut self, line: u64) -> bool {
+        let grid = self.grid();
+        let target = grid
+            .screen_top_line()
+            .saturating_sub(line.max(grid.first_line()))
+            .min(grid.history_len() as u64);
+        let delta = target as isize - grid.display_offset() as isize;
+        self.scroll_display(Scroll::Delta(delta))
+    }
+
+    /// Make `line` visible, the way a search match is shown: if it is
+    /// outside the viewport, scroll so that it is in the middle (as far as
+    /// the history allows); otherwise leave the viewport alone. Returns
+    /// `true` if the viewport moved.
+    pub fn reveal_line(&mut self, line: u64) -> bool {
+        let grid = self.grid();
+        let top = grid.viewport_top_line();
+        let rows = grid.rows() as u64;
+        if (top..top + rows).contains(&line) {
+            return false;
+        }
+        self.scroll_to_line(line.saturating_sub(rows / 2))
     }
 
     // ----- events -------------------------------------------------------------------

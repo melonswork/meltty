@@ -10,11 +10,22 @@
 //! OSC 133 ; D ; 0 ST   command finished with exit status 0
 //! ```
 //!
-//! The terminal marks the rows (see [`RowFlags`](crate::RowFlags)), which
-//! is enough to jump between prompts, and keeps a [`CommandInfo`] for the
-//! command in progress and the last finished one.
+//! The terminal marks the rows (see [`RowFlags`]), which
+//! is enough to jump between prompts ([`Terminal::prev_prompt`],
+//! [`Terminal::scroll_to_prompt`]), and keeps a [`CommandInfo`] for the
+//! command in progress and the last finished one
+//! ([`Terminal::last_command_output`]). OSC 1337 `SetMark` marks count as
+//! prompts for navigation.
 
+use crate::grid::Scroll;
 use crate::point::Point;
+use crate::row::RowFlags;
+use crate::search::Direction;
+use crate::selection::{SelectionRange, SelectionType};
+use crate::term::Terminal;
+
+/// Row flags that navigation stops at.
+const NAVIGATION_MARKS: RowFlags = RowFlags::PROMPT.union(RowFlags::MARK);
 
 /// What the terminal knows about one shell command. Points are where
 /// the cursor was when each mark arrived; they are `None` when the mark
@@ -47,5 +58,94 @@ impl CommandInfo {
             &mut self.output,
             &mut self.end,
         ]
+    }
+}
+
+impl Terminal {
+    /// The nearest line above `line` where a prompt (or an OSC 1337 mark)
+    /// starts, on the active screen.
+    pub fn prev_prompt(&self, line: u64) -> Option<u64> {
+        let grid = self.grid();
+        let end = line.min(grid.end_line());
+        (grid.first_line()..end).rev().find(|&l| {
+            grid.line(l)
+                .is_some_and(|r| r.flags().intersects(NAVIGATION_MARKS))
+        })
+    }
+
+    /// The nearest line below `line` where a prompt (or an OSC 1337 mark)
+    /// starts, on the active screen.
+    pub fn next_prompt(&self, line: u64) -> Option<u64> {
+        let grid = self.grid();
+        let start = line.saturating_add(1).max(grid.first_line());
+        (start..grid.end_line()).find(|&l| {
+            grid.line(l)
+                .is_some_and(|r| r.flags().intersects(NAVIGATION_MARKS))
+        })
+    }
+
+    /// Scroll to the previous ([`Backward`](Direction::Backward)) or next
+    /// prompt, counted from the top of the viewport, and put it at the
+    /// top. Going forward past the last prompt scrolls to the bottom.
+    /// Returns `true` if the viewport moved.
+    pub fn scroll_to_prompt(&mut self, direction: Direction) -> bool {
+        let top = self.grid().viewport_top_line();
+        match direction {
+            Direction::Backward => match self.prev_prompt(top) {
+                Some(line) => self.scroll_to_line(line),
+                None => false,
+            },
+            Direction::Forward => match self.next_prompt(top) {
+                Some(line) => self.scroll_to_line(line),
+                None => self.scroll_display(Scroll::Bottom),
+            },
+        }
+    }
+
+    /// The output of the last finished command: from its `C` mark (or
+    /// the line after its command line) to just before its `D` mark (or
+    /// the next prompt). `None` if the shell does not mark commands, the
+    /// output was empty or is gone.
+    pub fn last_command_output(&self) -> Option<SelectionRange> {
+        // Commands are marked on the primary screen only.
+        if self.is_alt_screen() {
+            return None;
+        }
+        let command = self.last_command()?;
+        let grid = self.grid();
+        let start = command.output.or_else(|| {
+            let line = command.input.or(command.prompt)?.line;
+            Some(Point::new(line + 1, 0))
+        })?;
+        let end = command
+            .end
+            .or_else(|| self.current_command().and_then(|c| c.prompt))?;
+        // The cell before `end`.
+        let end = if end.col > 0 {
+            Point::new(end.line, end.col - 1)
+        } else {
+            Point::new(end.line.checked_sub(1)?, grid.cols() - 1)
+        };
+        if end < start || end.line < grid.first_line() {
+            return None;
+        }
+        let start = if start.line < grid.first_line() {
+            Point::new(grid.first_line(), 0)
+        } else {
+            start
+        };
+        Some(SelectionRange::new(start, end, false))
+    }
+
+    /// Select the [`last_command_output`](Terminal::last_command_output).
+    /// Returns `false` (and leaves the selection alone) if there is none.
+    pub fn select_last_command_output(&mut self) -> bool {
+        match self.last_command_output() {
+            Some(range) => {
+                self.select(SelectionType::Simple, range.start, range.end);
+                true
+            }
+            None => false,
+        }
     }
 }
