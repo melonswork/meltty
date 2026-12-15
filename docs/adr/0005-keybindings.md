@@ -71,4 +71,6 @@ cmd+alt+arrows (iTerm2).
 
 `macos.option_as_alt` defaults to `"none"` so Option keeps producing
 characters (important for layouts such as Polish Pro that type letters with
-Option); the arrow/backspace bindings above work regardless.
+Option); the arrow/backspace bindings above work regardless, because
+keybindings are matched on the modifiers held (Option included) and only
+the key sent to the program loses Alt.

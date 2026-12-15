@@ -12,6 +12,8 @@
 //!   result arrives as committed text.
 //! - On macOS, the Alt bit is cleared when the Option key held does not
 //!   act as Alt (`macos.option_as_alt`), so the composed character is sent.
+//!   Keybindings still see Option ([`Keystroke`]): `alt+left` and
+//!   `cmd+alt+i` match whatever `option_as_alt` says.
 //! - For modifier keys, `mods` is the state after the event.
 
 use meltty_input::{Key, KeyEvent, KeyLocation, KeyState, Modifiers, NamedKey};
@@ -61,6 +63,41 @@ impl<'a> RawKey<'a> {
 /// The key without modifiers of a winit event.
 pub fn unmodified_key(event: &winit::event::KeyEvent) -> WinitKey {
     event.key_without_modifiers()
+}
+
+/// A key event converted for the two things the window does with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keystroke {
+    /// What the program and the overlays get: without Alt when the
+    /// Option key held types characters (macOS), so the composed
+    /// character is sent.
+    pub key: KeyEvent,
+    /// What keybindings are matched against: every modifier held, Option
+    /// included even when it types characters, so the default
+    /// `alt+left` (word back) and `cmd+alt+left` (pane focus) work with
+    /// `macos.option_as_alt = "none"` (ADR 0005).
+    pub bind: KeyEvent,
+}
+
+impl Keystroke {
+    /// Convert a key event; `alt_is_alt` as for [`convert`].
+    pub fn new(raw: &RawKey<'_>, modifiers: ModifiersState, alt_is_alt: bool) -> Option<Self> {
+        let bind = convert(raw, modifiers, true)?;
+        let key = if alt_is_alt {
+            bind.clone()
+        } else {
+            convert(raw, modifiers, false)?
+        };
+        Some(Keystroke { key, bind })
+    }
+
+    /// A key whose modifiers count the same for both (simulated keys).
+    pub fn same(key: KeyEvent) -> Self {
+        Keystroke {
+            bind: key.clone(),
+            key,
+        }
+    }
 }
 
 /// Convert a key event. `alt_is_alt` says whether a held Alt/Option acts
@@ -341,6 +378,7 @@ impl SwallowedKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meltty_config::{Action, Keybindings, Platform};
     use winit::keyboard::SmolStr;
 
     fn ch(s: &str) -> WinitKey {
@@ -394,6 +432,111 @@ mod tests {
         assert_eq!(ev.text.as_deref(), Some("π"));
         let ev = convert(&raw, ModifiersState::ALT, true).unwrap();
         assert_eq!(ev.mods, Modifiers::ALT);
+    }
+
+    fn named_press(named: WinitNamed, code: KeyCode) -> (WinitKey, KeyCode) {
+        (WinitKey::Named(named), code)
+    }
+
+    /// The default macOS binding a key with `mods` triggers when Option
+    /// does not act as Alt, and the modifiers the program gets.
+    fn macos_binding(
+        logical: &WinitKey,
+        code: KeyCode,
+        text: Option<&str>,
+        mods: ModifiersState,
+    ) -> (Option<Action>, Modifiers) {
+        let mut raw = press(logical, logical, code);
+        raw.text = text;
+        let stroke = Keystroke::new(&raw, mods, false).unwrap();
+        let table = Keybindings::defaults(Platform::MacOs);
+        let action = table.lookup(&stroke.bind).map(|b| b.action.clone());
+        (action, stroke.key.mods)
+    }
+
+    #[test]
+    fn option_text_navigation_matches_when_option_types_characters() {
+        let text = |s: &str| Some(Action::SendText(s.into()));
+        for (named, code, want) in [
+            (WinitNamed::ArrowLeft, KeyCode::ArrowLeft, text("\u{1b}b")),
+            (WinitNamed::ArrowRight, KeyCode::ArrowRight, text("\u{1b}f")),
+            (
+                WinitNamed::Backspace,
+                KeyCode::Backspace,
+                text("\u{1b}\u{7f}"),
+            ),
+            (WinitNamed::Delete, KeyCode::Delete, text("\u{1b}d")),
+        ] {
+            let (logical, code) = named_press(named, code);
+            let (action, sent) = macos_binding(&logical, code, None, ModifiersState::ALT);
+            assert_eq!(action, want, "alt+{named:?}");
+            assert_eq!(sent, Modifiers::empty(), "the program gets no Alt");
+        }
+    }
+
+    #[test]
+    fn cmd_option_bindings_match_when_option_types_characters() {
+        let cmd_alt = ModifiersState::SUPER | ModifiersState::ALT;
+        for (named, code, want) in [
+            (
+                WinitNamed::ArrowLeft,
+                KeyCode::ArrowLeft,
+                Action::FocusPaneLeft,
+            ),
+            (
+                WinitNamed::ArrowRight,
+                KeyCode::ArrowRight,
+                Action::FocusPaneRight,
+            ),
+            (WinitNamed::ArrowUp, KeyCode::ArrowUp, Action::FocusPaneUp),
+            (
+                WinitNamed::ArrowDown,
+                KeyCode::ArrowDown,
+                Action::FocusPaneDown,
+            ),
+        ] {
+            let (logical, code) = named_press(named, code);
+            let (action, _) = macos_binding(&logical, code, None, cmd_alt);
+            assert_eq!(action, Some(want), "cmd+alt+{named:?}");
+        }
+        // With Command held, winit reports the key without Option's
+        // character.
+        let i = ch("i");
+        let (action, _) = macos_binding(&i, KeyCode::KeyI, Some("i"), cmd_alt);
+        assert_eq!(action, Some(Action::ToggleBroadcastInput));
+    }
+
+    #[test]
+    fn option_still_types_its_character() {
+        let (logical, unmodified) = (ch("ƒ"), ch("f"));
+        let mut raw = press(&logical, &unmodified, KeyCode::KeyF);
+        raw.text = Some("ƒ");
+        let stroke = Keystroke::new(&raw, ModifiersState::ALT, false).unwrap();
+        assert_eq!(stroke.key.mods, Modifiers::empty());
+        assert_eq!(stroke.key.text.as_deref(), Some("ƒ"));
+        assert_eq!(stroke.bind.mods, Modifiers::ALT);
+        let table = Keybindings::defaults(Platform::MacOs);
+        assert_eq!(table.lookup(&stroke.bind), None);
+        // Option acting as Alt: one event for both.
+        let stroke = Keystroke::new(&raw, ModifiersState::ALT, true).unwrap();
+        assert_eq!(stroke.key, stroke.bind);
+        assert_eq!(stroke.key.mods, Modifiers::ALT);
+    }
+
+    /// The whole chain with the default configuration: `option_as_alt`
+    /// is `"none"`, yet Option+Left moves a word.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn default_config_option_left_moves_a_word() {
+        let config = meltty_config::Config::default();
+        let held = winit::event::Modifiers::from(ModifiersState::ALT);
+        let alt = crate::platform::alt_is_alt(&config, &held);
+        assert!(!alt, "Option types characters by default");
+        let left = WinitKey::Named(WinitNamed::ArrowLeft);
+        let raw = press(&left, &left, KeyCode::ArrowLeft);
+        let stroke = Keystroke::new(&raw, held.state(), alt).unwrap();
+        let action = config.keybindings.lookup(&stroke.bind).map(|b| &b.action);
+        assert_eq!(action, Some(&Action::SendText("\u{1b}b".into())));
     }
 
     #[test]

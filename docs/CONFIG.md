@@ -342,7 +342,7 @@ Options that only have an effect on macOS.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt (programs get Esc-prefixed keys, as with Alt on Linux) instead of typing special characters. Keep `"none"` for keyboard layouts that type letters with Option, such as Polish Pro. The default `alt+left`/`alt+right`/`alt+backspace`/`alt+delete` text navigation bindings work regardless. |
+| `option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt (programs get Esc-prefixed keys, as with Alt on Linux) instead of typing special characters. Keep `"none"` for keyboard layouts that type letters with Option, such as Polish Pro. Keybindings see Option either way: the default `alt+left`/`alt+right`/`alt+backspace`/`alt+delete` text navigation and `cmd+alt+arrows` pane focus work with any setting, and an `alt+…` binding of your own takes the key before Option types its character. |
 
 ## `[keybindings]`
 

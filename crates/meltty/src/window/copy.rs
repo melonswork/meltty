@@ -6,7 +6,6 @@
 use std::sync::Arc;
 
 use meltty_config::Action;
-use meltty_input::KeyEvent;
 use meltty_term::{Direction, Match, Point, RegexSearch, Scroll, SelectionType, Side, Terminal};
 
 use super::TermWindow;
@@ -15,6 +14,7 @@ use super::overlays::OverlayKey;
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::copy_mode::{CopyKey, CopyMode, Visual};
+use crate::input::keyboard::Keystroke;
 use crate::paint::overlay::CopyCursor;
 use crate::pane::PaneId;
 
@@ -83,7 +83,8 @@ impl TermWindow {
     }
 
     /// A key in copy mode.
-    pub(super) fn copy_key(&mut self, key: &KeyEvent, shared: &mut Shared) -> OverlayKey {
+    pub(super) fn copy_key(&mut self, stroke: &Keystroke, shared: &mut Shared) -> OverlayKey {
+        let key = &stroke.key;
         let raw = self.mouse_mods() | key.mods;
         let Some(copy) = &mut self.overlays.copy else {
             return OverlayKey::Pass;
@@ -104,7 +105,7 @@ impl TermWindow {
             CopyKey::SearchAgain { reverse } => self.search_again(reverse),
             CopyKey::Swallowed => {}
             CopyKey::NotMine => {
-                let binding = shared.settings.config.keybindings.lookup(key);
+                let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
                 if binding.is_some_and(|b| matches!(b.action, Action::SendText(_))) {
                     return OverlayKey::Handled(None);
                 }

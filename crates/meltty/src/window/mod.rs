@@ -31,7 +31,7 @@ use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::config;
 use crate::input::drop::shell_quoted;
-use crate::input::keyboard::{self, RawKey, SwallowedKeys};
+use crate::input::keyboard::{self, Keystroke, RawKey, SwallowedKeys};
 use crate::layout::{self, Mux};
 use crate::paint::cursor::Preedit;
 use crate::paint::decor::DecorParams;
@@ -667,11 +667,11 @@ impl TermWindow {
         let unmodified = keyboard::unmodified_key(event);
         let raw = RawKey::from_winit(event, &unmodified);
         let alt = platform::alt_is_alt(config, &self.modifiers);
-        let key = keyboard::convert(&raw, self.modifiers.state(), alt)?;
-        if key.state == KeyState::Release && self.swallowed.take(event.physical_key) {
+        let stroke = Keystroke::new(&raw, self.modifiers.state(), alt)?;
+        if stroke.key.state == KeyState::Release && self.swallowed.take(event.physical_key) {
             return None;
         }
-        self.dispatch_key(&key, Some(event.physical_key), shared)
+        self.dispatch_key(&stroke, Some(event.physical_key), shared)
     }
 
     /// A key after conversion: its keybinding's action, else the focused
@@ -679,18 +679,18 @@ impl TermWindow {
     /// a binding takes the press.
     fn dispatch_key(
         &mut self,
-        key: &KeyEvent,
+        stroke: &Keystroke,
         physical: Option<PhysicalKey>,
         shared: &mut Shared,
     ) -> Option<Request> {
-        match self.overlay_key(key, shared) {
+        match self.overlay_key(stroke, shared) {
             OverlayKey::Handled(request) => return request,
             OverlayKey::BindingsOnly => {
                 let action = shared
                     .settings
                     .config
                     .keybindings
-                    .lookup(key)
+                    .lookup(&stroke.bind)
                     .map(|b| b.action.clone())?;
                 if let Some(physical) = physical {
                     self.swallowed.swallow(physical);
@@ -700,7 +700,7 @@ impl TermWindow {
             OverlayKey::Pass => {}
         }
         let config = &shared.settings.config;
-        if let Some(binding) = config.keybindings.lookup(key) {
+        if let Some(binding) = config.keybindings.lookup(&stroke.bind) {
             let action = binding.action.clone();
             log::debug!("{:?} → {action}", binding.combo);
             if let Some(physical) = physical {
@@ -708,6 +708,7 @@ impl TermWindow {
             }
             return self.perform(&action, shared);
         }
+        let key = &stroke.key;
         if key.state != KeyState::Release && !keyboard::is_modifier(key) {
             self.hide_pointer_while_typing(shared);
         }
@@ -717,7 +718,7 @@ impl TermWindow {
 
     /// A simulated key press from `MELTTY_DEBUG_ACTIONS`.
     pub fn simulate_key(&mut self, key: &KeyEvent, shared: &mut Shared) -> Option<Request> {
-        self.dispatch_key(key, None, shared)
+        self.dispatch_key(&Keystroke::same(key.clone()), None, shared)
     }
 
     /// Simulated typing from `MELTTY_DEBUG_ACTIONS`, as an input method
