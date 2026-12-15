@@ -176,6 +176,8 @@ pub struct App {
     gpu_failures: u32,
     /// When to try replacing the lost GPU device again.
     gpu_retry: Option<Instant>,
+    /// Problems in the config file found at startup, for the first window.
+    config_notice: Option<String>,
 }
 
 /// Run the GUI until the last window closes. `started` is when the
@@ -200,7 +202,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             .inspect_err(|e| log::warn!("not watching the config file: {e}"))
             .ok()
     });
-    let settings = config::load_from(path);
+    let (settings, config_notice) = config::load_from(path);
     triggers::install(&settings.config);
     log::info!(
         "meltty {} (config {:?}, theme {}, font {} {} pt)",
@@ -244,6 +246,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         hotkeys_supported: false,
         gpu_failures: 0,
         gpu_retry: None,
+        config_notice,
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -407,21 +410,40 @@ impl App {
 
     /// Apply a reloaded configuration to every window. A file that cannot
     /// be read or parsed keeps the configuration in effect; invalid values
-    /// fall back to their defaults, as at startup.
+    /// fall back to their defaults, as at startup. Problems are shown in
+    /// the active window too.
     fn reload_config(&mut self, update: ConfigUpdate) {
         let loaded = match update {
             Ok(loaded) => loaded,
             Err(e) => {
                 log::error!("{e}; keeping the configuration in effect");
+                self.show_config_notice(Some(config::error_notice(&e, "not applied")));
                 return;
             }
         };
         self.apply_config(loaded);
     }
 
+    /// Show a problem with the config file in the active window, or take
+    /// down what an earlier load showed (`None`: no problems now).
+    fn show_config_notice(&mut self, notice: Option<String>) {
+        let active = self
+            .active_window
+            .filter(|id| self.windows.contains_key(id))
+            .or_else(|| self.windows.keys().next().copied());
+        for (id, window) in &mut self.windows {
+            match &notice {
+                Some(text) if Some(*id) == active => window.show_notice(text.clone()),
+                _ => window.hide_notice(),
+            }
+        }
+    }
+
     fn apply_config(&mut self, loaded: LoadedConfig) {
         if let Some(path) = &self.shared.settings.path {
             config::report(&loaded, path);
+            let notice = config::problems_notice(&loaded, path);
+            self.show_config_notice(notice);
         }
         let old = std::mem::replace(&mut self.shared.settings.config, loaded.config);
         if old.triggers != self.shared.settings.config.triggers {
@@ -605,6 +627,11 @@ impl ApplicationHandler<UserEvent> for App {
         if let Err(e) = self.open_window(event_loop, &launch) {
             self.error = Some(e);
             event_loop.exit();
+            return;
+        }
+        let notice = self.config_notice.take();
+        if notice.is_some() {
+            self.show_config_notice(notice);
         }
     }
 

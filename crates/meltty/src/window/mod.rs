@@ -23,7 +23,7 @@ use meltty_render::{
 };
 use meltty_term::{Attention, Scroll, TermEvent, TermModes, TermSize};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{Ime, Modifiers, WindowEvent};
+use winit::event::{ElementState, Ime, Modifiers, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
 use winit::window::{Fullscreen, UserAttentionType, Window, WindowId};
@@ -56,6 +56,7 @@ mod events;
 mod find;
 mod history;
 mod links;
+mod notice;
 mod notifications;
 mod osc52;
 mod overlays;
@@ -244,6 +245,8 @@ pub struct TermWindow {
     frames: u64,
     /// The inline question showing, if any (see `confirm.rs`).
     question: Option<confirm::Question>,
+    /// The notice showing, if any (see `notice.rs`).
+    notice: Option<notice::Notice>,
     /// A request the user just said yes to (closing the window, quitting).
     confirmed: Option<Request>,
     /// Whether the program in a pane may read the clipboard (OSC 52), as
@@ -369,6 +372,7 @@ impl TermWindow {
             events: Vec::new(),
             frames: 0,
             question: None,
+            notice: None,
             confirmed: None,
             clipboard_access: HashMap::new(),
             flashes: HashMap::new(),
@@ -725,6 +729,10 @@ impl TermWindow {
         if self.has_question() {
             return self.question_key(event, shared);
         }
+        if event.state == ElementState::Pressed {
+            // Seen: the key goes on to the program.
+            self.hide_notice();
+        }
         let config = &shared.settings.config;
         let unmodified = keyboard::unmodified_key(event);
         let raw = RawKey::from_winit(event, &unmodified);
@@ -987,6 +995,7 @@ impl TermWindow {
     pub fn next_deadline(&mut self, now: Instant) -> Option<Instant> {
         let mut next = earliest(self.sync_deadline, self.title_check.due);
         next = earliest(next, self.frame_retry.due);
+        next = earliest(next, self.notice_deadline());
         next = earliest(next, self.progress_deadline(now));
         next = earliest(next, self.autoscroll_deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
@@ -1025,6 +1034,7 @@ impl TermWindow {
         if self.frame_retry.take_due(now) {
             self.window.request_redraw();
         }
+        self.notice_timer(now);
         if let (Some(next), Some(interval)) = (self.blink.next, self.blink.interval)
             && next <= now
         {

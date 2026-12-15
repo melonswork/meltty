@@ -26,6 +26,11 @@ meltty never refuses to start because of its configuration.
 | Invalid value (wrong type, out of range, unknown name, bad colour, bad key combo) | An error with line and column. Only that value falls back to its default (the selected theme's colour for colours); everything else in the file still applies. An invalid element rejects its whole array (`font.features`); an invalid keybinding entry is skipped, so the default binding of that combo, if any, stays. |
 | Unknown key | A warning with line and column, often with a suggestion (`unknown key font.sise, ignored (did you mean size?)`). The key is ignored. |
 
+Every problem is logged (stderr). The first one (the first error, else
+the first warning) and how many there are also show in a bar at the bottom
+of the focused pane of the active window, until the next key press or for
+15 seconds; a reload without problems takes it down.
+
 Messages look like this:
 
 ```

@@ -192,6 +192,7 @@ impl TermWindow {
         if let Some(old) = self.clear_question() {
             self.dismiss(old);
         }
+        self.hide_notice();
         let Some(target) = self.panes.get_mut(&pane) else {
             return;
         };
