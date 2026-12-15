@@ -17,6 +17,8 @@ impl TermWindow {
     /// Apply the configuration in `shared` that replaced `old`.
     pub fn apply_config(&mut self, old: &Config, changes: Changes, shared: &mut Shared) {
         let config = &shared.settings.config;
+        // The cells or the chrome may change; the window keeps its size.
+        self.config_size = None;
         if changes.fonts {
             let mut spec = config::font_spec(config);
             // A zoomed window keeps its zoom unless font.size changed.
