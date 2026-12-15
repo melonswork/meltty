@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#MISE description="Install meltty, its desktop entry and icons (Linux; PREFIX defaults to ~/.local, DESTDIR for packages)"
+set -euo pipefail
+
+if [[ "$(uname -s)" != "Linux" ]]; then
+  echo "install: Linux only (on macOS, mise run bundle builds meltty.app)" >&2
+  exit 1
+fi
+
+prefix=${PREFIX:-$HOME/.local}
+root=${DESTDIR:-}$prefix
+
+cargo build --release -p meltty
+
+mkdir -p "$root/bin" "$root/share/applications" \
+  "$root/share/icons/hicolor/256x256/apps" "$root/share/icons/hicolor/scalable/apps"
+install -m 755 target/release/meltty "$root/bin/meltty"
+# The entry runs the installed binary, also where PREFIX/bin is not on the
+# PATH of the desktop session (~/.local/bin often is not).
+sed "s|^Exec=meltty$|Exec=$prefix/bin/meltty|" packaging/linux/meltty.desktop \
+  >| "$root/share/applications/meltty.desktop"
+chmod 644 "$root/share/applications/meltty.desktop"
+install -m 644 packaging/linux/meltty.png "$root/share/icons/hicolor/256x256/apps/meltty.png"
+install -m 644 packaging/icon/meltty.svg "$root/share/icons/hicolor/scalable/apps/meltty.svg"
+
+# Refresh the caches of the live system (packages do this on install).
+if [[ -z "${DESTDIR:-}" ]]; then
+  update-desktop-database -q "$root/share/applications" 2>/dev/null || true
+  gtk-update-icon-cache -q -t "$root/share/icons/hicolor" 2>/dev/null || true
+fi
+echo "installed meltty in $root"

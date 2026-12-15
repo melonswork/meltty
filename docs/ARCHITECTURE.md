@@ -275,6 +275,31 @@ integration tests can drive the painter and panes directly):
   simulated mouse, keyboard and file drop input in the window, which then
   opens without taking the keyboard focus.
 
+## Building and installing
+
+`mise run release` builds `target/release/meltty`. On macOS `mise run
+bundle` wraps it in `target/release/meltty.app`, which the notification
+centre needs. On Linux `mise run install` builds it and installs the
+binary, `meltty.desktop` and the icons (`packaging/linux`,
+`packaging/icon`) under `PREFIX` (default `~/.local`; `DESTDIR` for
+packages). The desktop entry gives meltty its name and icon in
+launchers, taskbars and notifications; on Wayland, where a window only
+carries the app id `meltty`, it is the only source of the icon.
+
+On Linux meltty loads these libraries when it starts (desktop installs
+have them): libxkbcommon; libX11, libXcursor, libXrandr, libXi and
+libxkbcommon-x11 on X11; libwayland-client and libwayland-egl on
+Wayland; a Vulkan loader and driver, or EGL and OpenGL (Mesa). It also
+needs a D-Bus notification service for notifications, and fonts, found
+through fontconfig's configuration. Optional: `xdg-open` (opening links
+and files) and `canberra-gtk-play` (the audible bell).
+
+| Distribution | Packages |
+| --- | --- |
+| Debian, Ubuntu | `libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libwayland-client0 libwayland-egl1 libvulkan1 mesa-vulkan-drivers libegl1 xdg-utils`, bell: `gnome-session-canberra` |
+| Fedora | `libxkbcommon-x11 libXcursor libXrandr libXi libwayland-client libwayland-egl vulkan-loader mesa-vulkan-drivers mesa-libEGL xdg-utils`, bell: `libcanberra-gtk3` |
+| Arch | `libxkbcommon-x11 libxcursor libxrandr libxi wayland vulkan-icd-loader mesa xdg-utils` and the Vulkan driver for the GPU (`vulkan-radeon`, `vulkan-intel`, `nvidia-utils`), bell: `libcanberra` |
+
 ## Protocol support matrix
 
 | Protocol | Spec |
