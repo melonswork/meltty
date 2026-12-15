@@ -59,6 +59,8 @@ pub struct Grid {
     display_offset: usize,
     /// Stamped on every row handed out for modification.
     generation: u64,
+    /// Stamped on rows text is written to ([`Row::time`]).
+    write_time: u32,
     /// A multicell character (kitty text sizing) was written at some
     /// point: see `multicell.rs`.
     multicell: bool,
@@ -79,6 +81,7 @@ impl Grid {
             dropped: 0,
             display_offset: 0,
             generation: 0,
+            write_time: 0,
             multicell: false,
         }
     }
@@ -194,6 +197,22 @@ impl Grid {
     /// Set the generation stamped on rows modified from now on.
     pub(crate) fn set_generation(&mut self, generation: u64) {
         self.generation = generation;
+    }
+
+    /// Set the time stamped on rows text is written to from now on
+    /// ([`Row::time`]).
+    pub(crate) fn set_write_time(&mut self, time: u32) {
+        self.write_time = time;
+    }
+
+    /// Screen row `y`, marked as modified and as written to now (text is
+    /// about to be put into it). `y` must be below `rows`.
+    #[inline]
+    pub(crate) fn row_written(&mut self, y: usize) -> &mut Row {
+        let time = self.write_time;
+        let row = self.row_mut(y);
+        row.time = time;
+        row
     }
 
     /// Screen row `y`, marked as modified. `y` must be below `rows`.

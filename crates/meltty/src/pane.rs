@@ -497,7 +497,8 @@ mod tests {
         )
         .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
-        while busy.busy_program().is_none() && Instant::now() < deadline {
+        // Between its fork and its exec the job is a copy of `sh`.
+        while busy.busy_program().as_deref() != Some("sleep") && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(busy.busy_program().as_deref(), Some("sleep"));

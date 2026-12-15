@@ -109,6 +109,9 @@ pub struct SnapRow {
     pub serial: u64,
     /// The row's flags (prompt marks, failed commands).
     pub flags: RowFlags,
+    /// When text was last written into the row (seconds since the Unix
+    /// epoch, 0 if never), for timestamps.
+    pub time: u32,
     /// The cells.
     pub cells: Vec<SnapCell>,
     /// The painter's instances built from this copy.
@@ -283,6 +286,7 @@ impl PaneSnapshot {
             snap.generation = row.generation();
             snap.serial = self.next_serial;
             snap.flags = row.flags();
+            snap.time = row.time();
             self.next_serial += 1;
             resolver.copy_row(row, &mut snap.cells);
             highlight::apply(&marks, &mut snap.cells, &mark_colors, background);

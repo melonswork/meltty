@@ -3,6 +3,8 @@
 //! the search bar, the paste history list, copy mode's cursor).
 //! Tests skip (pass with a note) on machines without a GPU.
 
+mod common;
+
 use std::sync::Arc;
 
 use meltty_app::config;
@@ -12,7 +14,7 @@ use meltty_app::paint::highlight::{LinkMarks, SearchMarks};
 use meltty_app::paint::overlay::{CopyCursor, FindView, ListView, Overlay};
 use meltty_app::snapshot_mode::{feed, render_terminal};
 use meltty_config::{Config, LoadedConfig, Platform};
-use meltty_render::{RenderError, Renderer, RendererOptions, RgbaImage};
+use meltty_render::RgbaImage;
 use meltty_term::{Direction, Point, RegexSearch, Rgb, SelectionType, TermSize, Terminal};
 use parking_lot::FairMutex;
 
@@ -35,14 +37,7 @@ impl Shot {
         rows: u16,
         prepare: impl FnOnce(&mut Terminal, &mut PaneRender),
     ) -> Option<Shot> {
-        let mut renderer = match Renderer::new_headless(RendererOptions::default()) {
-            Ok(r) => r,
-            Err(RenderError::NoAdapter(e)) => {
-                eprintln!("skipping: no GPU adapter ({e})");
-                return None;
-            }
-            Err(e) => panic!("creating the renderer failed: {e}"),
-        };
+        let mut renderer = common::gpu()?;
         let config = LoadedConfig::defaults(Platform::current()).config;
         let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
         let m = *fonts.metrics();
@@ -253,6 +248,48 @@ fn copy_mode_outlines_its_cursor_and_shows_its_mode() {
 }
 
 #[test]
+fn a_list_footer_is_drawn_two_rows_under_the_items() {
+    let shot = |footer: &str| {
+        let view = ListView {
+            title: "Passwords".into(),
+            items: vec!["alpha".into(), "beta".into()],
+            selected: 1,
+            empty: String::new(),
+            footer: footer.into(),
+        };
+        Shot::new(b"\x1b[?25l", 40, 12, |_, render| {
+            render.overlay = Some(Overlay::List(view));
+        })
+    };
+    let (Some(plain), Some(footed)) = (shot(""), shot("\u{2588}".repeat(8).as_str())) else {
+        return;
+    };
+    let accent = footed.rgb(footed.config.colors.search.current_background);
+    let (bg, fg) = (
+        footed.rgb(footed.config.colors.background),
+        footed.rgb(footed.config.colors.foreground),
+    );
+    // The footer is drawn in the dim text colour.
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * 0.55).round() as u8;
+    let dim = Rgb::new(mix(bg.r, fg.r), mix(bg.g, fg.g), mix(bg.b, fg.b));
+    let (w, h) = (footed.image.width, footed.image.height);
+    // The last item is the chosen one: the bottom of its band.
+    let band_bottom = (0..h)
+        .filter(|&y| (0..w).any(|x| distance(footed.px(x, y), accent) < 30))
+        .max()
+        .expect("the chosen item is lit");
+    // A gap row, then the footer row.
+    let y = band_bottom + footed.cell.1 * 3 / 2;
+    let dim_pixels = |s: &Shot| (0..w).filter(|&x| distance(s.px(x, y), dim) < 24).count() as u32;
+    assert!(
+        dim_pixels(&footed) >= 7 * footed.cell.0,
+        "{} dim pixels",
+        dim_pixels(&footed)
+    );
+    assert_eq!(dim_pixels(&plain), 0);
+}
+
+#[test]
 fn the_paste_history_is_listed_in_the_middle_with_the_choice_lit() {
     let view = ListView {
         title: "Paste history".into(),
@@ -263,6 +300,7 @@ fn the_paste_history_is_listed_in_the_middle_with_the_choice_lit() {
         ],
         selected: 1,
         empty: String::new(),
+        footer: String::new(),
     };
     let Some(shot) = Shot::new(b"\x1b[?25l", 40, 12, |_, render| {
         render.overlay = Some(Overlay::List(view));

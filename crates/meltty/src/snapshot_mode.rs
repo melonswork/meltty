@@ -37,6 +37,7 @@ use crate::layout::{self, ChromeLayout, Mux, Outcome, TopChrome};
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::tab_bar::{ChromePaint, PaneBar, TabBarPaint};
+use crate::paint::timestamps::Timestamps;
 use crate::paint::{
     FrameParams, FrameStats, Painter, PanePaint, PaneRender, images, update_snapshot,
 };
@@ -45,6 +46,7 @@ use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::progress;
 use crate::tabs::title::{tab_shortcuts, tab_title};
 use crate::tabs::{ChromeColors, TabView};
+use crate::timestamps::TimeFormat;
 
 /// Largest `--input` file read.
 const MAX_INPUT: u64 = 256 << 20;
@@ -101,7 +103,19 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
     }
     let term = make_term(size)?;
     let mut render = PaneRender::default();
-    let (image, stats) = render_terminal(&mut renderer, &mut fonts, &term, &mut render, config)?;
+    let format = args.timestamps.then(|| time_format(config));
+    let stamps = format.as_ref().map(|format| Timestamps {
+        format,
+        now: unix_now(),
+    });
+    let (image, stats) = render_terminal_with(
+        &mut renderer,
+        &mut fonts,
+        &term,
+        &mut render,
+        config,
+        stamps,
+    )?;
     log::info!(
         "frame: {} rows built in {:.2} ms",
         stats.rows_built,
@@ -110,7 +124,14 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
     // Steady state: rebuild every row with a warm atlas and shaping cache
     // (what a frame of scrolling output costs).
     render.snapshot.clear_caches();
-    let (_, warm) = render_terminal(&mut renderer, &mut fonts, &term, &mut render, config)?;
+    let (_, warm) = render_terminal_with(
+        &mut renderer,
+        &mut fonts,
+        &term,
+        &mut render,
+        config,
+        stamps,
+    )?;
     log::info!(
         "frame: {} rows rebuilt with a warm atlas in {:.2} ms",
         warm.rows_built,
@@ -146,6 +167,7 @@ fn run_layout(
         u32::from(args.rows) * m.cell_height + 2 * layout::px(config.window.padding.y, scale);
     let edges = ChromeLayout::new(config, (width, height), scale, TopChrome::None, 0);
     let params = layout::layout_params(config, &m, (width, height), scale, &edges);
+    let timestamps = args.timestamps.then(|| time_format(config));
     let mut mux = Mux::new(Tab::new(PaneId::next()));
     for &command in &args.layout {
         if let Outcome::Close(panes) = layout::apply(&mut mux, command, &params) {
@@ -307,6 +329,10 @@ fn run_layout(
             .then(|| config::term_rgb(config.colors.progress.paused)),
         chrome: Some(&chrome),
         decor: DecorParams::new(config),
+        timestamps: timestamps.as_ref().map(|format| Timestamps {
+            format,
+            now: unix_now(),
+        }),
     };
     let mut painter = Painter::new();
     painter.build(renderer, fonts, &mut paints, &frame);
@@ -331,6 +357,18 @@ pub fn feed(term: &mut Terminal, bytes: &[u8]) {
     }
 }
 
+/// How `--timestamps` writes times.
+fn time_format(config: &Config) -> TimeFormat {
+    TimeFormat::new(config.terminal.timestamps_format.as_deref())
+}
+
+/// The clock's time in seconds since the Unix epoch.
+pub fn unix_now() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX))
+}
+
 /// Paint a terminal (with `config`'s padding and colours) into an image
 /// exactly as big as its cell grid plus padding.
 pub fn render_terminal(
@@ -339,6 +377,19 @@ pub fn render_terminal(
     term: &FairMutex<Terminal>,
     render: &mut PaneRender,
     config: &Config,
+) -> anyhow::Result<(RgbaImage, FrameStats)> {
+    render_terminal_with(renderer, fonts, term, render, config, None)
+}
+
+/// [`render_terminal`], showing when each row was written as `timestamps`
+/// says (`toggle_timestamps`).
+pub fn render_terminal_with(
+    renderer: &mut Renderer,
+    fonts: &mut Fonts,
+    term: &FairMutex<Terminal>,
+    render: &mut PaneRender,
+    config: &Config,
+    timestamps: Option<Timestamps<'_>>,
 ) -> anyhow::Result<(RgbaImage, FrameStats)> {
     (render.snapshot).set_minimum_contrast(config.colors.minimum_contrast);
     update_snapshot(term, render);
@@ -381,6 +432,7 @@ pub fn render_terminal(
         broadcast: None,
         chrome: Some(&chrome),
         decor: DecorParams::new(config),
+        timestamps,
     };
     let mut panes = [PanePaint {
         render,

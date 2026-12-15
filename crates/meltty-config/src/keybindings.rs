@@ -269,6 +269,11 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+shift+m", SetMark),
         ("ctrl+shift+space", CopyMode),
         ("ctrl+shift+h", PasteHistory),
+        ("ctrl+shift+d", ToggleTimestamps),
+        // Not ctrl+alt+letter: programs get those as ESC ^letter
+        // (Emacs's C-M-f, C-M-z).
+        ("ctrl+alt+shift+z", UndoClose),
+        ("ctrl+alt+shift+f", PasswordManager),
         ("alt+1", GotoTab(1)),
         ("alt+2", GotoTab(2)),
         ("alt+3", GotoTab(3)),
@@ -342,6 +347,9 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+shift+m", SetMark),
         ("cmd+shift+c", CopyMode),
         ("cmd+shift+h", PasteHistory),
+        ("cmd+shift+e", ToggleTimestamps),
+        ("cmd+z", UndoClose),
+        ("cmd+alt+f", PasswordManager),
         ("cmd+alt+i", ToggleBroadcastInput),
         ("cmd+shift+i", RenameTab),
         ("cmd+ctrl+f", ToggleFullscreen),
@@ -456,13 +464,16 @@ mod tests {
             ("alt+shift+m", SetMark),
             ("ctrl+shift+space", CopyMode),
             ("ctrl+shift+h", PasteHistory),
+            ("ctrl+shift+d", ToggleTimestamps),
+            ("ctrl+alt+shift+z", UndoClose),
+            ("ctrl+alt+shift+f", PasswordManager),
             ("alt+1", GotoTab(1)),
             ("alt+9", GotoTab(9)),
             ("ctrl+shift+,", OpenConfigFile),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 59);
+        assert_eq!(t.len(), 62);
         // The only Super-key binding on Linux is Terminator's.
         let super_combos: Vec<_> = t
             .iter()
@@ -555,6 +566,9 @@ mod tests {
             ("cmd+shift+m", SetMark),
             ("cmd+shift+c", CopyMode),
             ("cmd+shift+h", PasteHistory),
+            ("cmd+shift+e", ToggleTimestamps),
+            ("cmd+z", UndoClose),
+            ("cmd+alt+f", PasswordManager),
             ("cmd+alt+i", ToggleBroadcastInput),
             ("cmd+shift+i", RenameTab),
             ("cmd+ctrl+f", ToggleFullscreen),
@@ -574,7 +588,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 63);
+        assert_eq!(t.len(), 32 + 66);
     }
 
     #[test]
@@ -668,14 +682,15 @@ mod tests {
     #[test]
     fn lookup_base_layout_only_for_keys_that_cannot_stand_for_themselves() {
         // AZERTY: A is at the US Q, Z at the US W. They match as
-        // themselves (cmd+a selects all), never as cmd+q or cmd+w.
+        // themselves (cmd+a selects all, cmd+z undoes a close), never as
+        // cmd+q or cmd+w.
         let mac = Keybindings::defaults(Platform::MacOs);
         let mut e = ch('a', CMD);
         e.base_layout = Some('q');
         assert_eq!(action(&mac, &e), Some(Action::SelectAll));
         let mut e = ch('z', CMD);
         e.base_layout = Some('w');
-        assert_eq!(action(&mac, &e), None);
+        assert_eq!(action(&mac, &e), Some(Action::UndoClose));
         let linux = Keybindings::defaults(Platform::Linux);
         let mut e = ch('a', CTRL | SHIFT);
         e.shifted = Some('A');

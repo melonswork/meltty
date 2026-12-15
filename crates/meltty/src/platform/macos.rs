@@ -236,6 +236,12 @@ pub fn cache_dir() -> Option<PathBuf> {
     Some(meltty_config::path::home_dir()?.join("Library/Caches/meltty"))
 }
 
+/// The directory for state kept between runs (the session):
+/// `~/Library/Application Support/meltty`.
+pub fn state_dir() -> Option<PathBuf> {
+    Some(meltty_config::path::home_dir()?.join("Library/Application Support/meltty"))
+}
+
 /// Shells too old for meltty's bash integration: Apple's bash 3.2 does
 /// not read `ENV` in POSIX mode.
 pub const OLD_BASH: &[&str] = &["/bin/bash"];

@@ -270,6 +270,12 @@ pub fn global_hotkeys(_event_loop: &winit::event_loop::ActiveEventLoop) -> bool 
     true
 }
 
+/// How long after losing the keyboard focus meltty still counts as in
+/// front for a hotkey press: not at all. Carbon hot keys leave the focus
+/// alone, so a focus loss before the press means meltty is in the
+/// background (another app came to the front, or the hotkey hid meltty).
+pub const HOTKEY_FOCUS_GRACE: std::time::Duration = std::time::Duration::ZERO;
+
 /// Files dropped on a window arrive.
 pub fn file_drops(_event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
     true

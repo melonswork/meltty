@@ -1820,6 +1820,30 @@ mod tests {
     }
 
     #[test]
+    fn timestamps_format_is_checked() {
+        let loaded = ok("[terminal]\ntimestamps_format = \"%H:%M\"\n");
+        assert_eq!(
+            loaded.config.terminal.timestamps_format.as_deref(),
+            Some("%H:%M")
+        );
+        assert!(!loaded.has_errors());
+        for bad in [
+            "\"\"",
+            "\"  \"",
+            "\"%H\\u0000\"",
+            "\"%H\\n\"",
+            &format!("\"{}\"", "%Y".repeat(17)),
+        ] {
+            let loaded = ok(&format!("[terminal]\ntimestamps_format = {bad}\n"));
+            assert_eq!(loaded.config.terminal.timestamps_format, None, "{bad}");
+            let [d] = loaded.diagnostics.as_slice() else {
+                panic!("{bad}: {:?}", loaded.diagnostics)
+            };
+            assert_eq!(d.key, "terminal.timestamps_format");
+        }
+    }
+
+    #[test]
     fn display_path_quotes_when_needed() {
         assert_eq!(
             display_path(&[key("window"), key("opacity")]),

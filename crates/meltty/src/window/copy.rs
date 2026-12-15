@@ -46,6 +46,7 @@ impl TermWindow {
             return;
         }
         self.exit_copy_mode(false);
+        self.close_passwords();
         let pane = self.mux.focused_pane();
         let Some(p) = self.panes.get(&pane) else {
             return;

@@ -4,13 +4,16 @@
 //! and the default configuration into an offscreen target and checks
 //! pixels. Tests skip (pass with a note) on machines without a GPU.
 
+mod common;
+
+use common::Gpu;
 use meltty_app::config;
 use meltty_app::paint::PaneRender;
 use meltty_app::paint::decor::RowSpan;
 use meltty_app::paint::fonts::Fonts;
 use meltty_app::snapshot_mode::{feed, render_terminal};
 use meltty_config::{Config, LoadedConfig, Platform};
-use meltty_render::{RenderError, Renderer, RendererOptions, RgbaImage};
+use meltty_render::{RendererOptions, RgbaImage};
 use meltty_term::{Rgb, TermSize, Terminal};
 use parking_lot::FairMutex;
 
@@ -32,14 +35,7 @@ impl Shot {
 
     /// [`Shot::new`] with `render`'s decorations.
     fn with(input: &[u8], cols: u16, rows: u16, mut render: PaneRender) -> Option<Shot> {
-        let mut renderer = match Renderer::new_headless(RendererOptions::default()) {
-            Ok(r) => r,
-            Err(RenderError::NoAdapter(e)) => {
-                eprintln!("skipping: no GPU adapter ({e})");
-                return None;
-            }
-            Err(e) => panic!("creating the renderer failed: {e}"),
-        };
+        let mut renderer = common::gpu()?;
         let config = LoadedConfig::defaults(Platform::current()).config;
         let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
         let m = *fonts.metrics();
@@ -381,21 +377,14 @@ fn colour_emoji_keep_their_colours() {
 }
 
 /// A renderer with a glyph atlas of at most `side × side` pixels.
-fn renderer_with_atlas(side: u32) -> Option<Renderer> {
+fn renderer_with_atlas(side: u32) -> Option<Gpu> {
     let mut options = RendererOptions::default();
     options.atlas = meltty_render::AtlasOptions {
         initial_size: side,
         max_mask_size: side,
         max_color_size: side,
     };
-    match Renderer::new_headless(options) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(e)) => {
-            eprintln!("skipping: no GPU adapter ({e})");
-            None
-        }
-        Err(e) => panic!("creating the renderer failed: {e}"),
-    }
+    common::gpu_with(options)
 }
 
 #[test]
@@ -436,7 +425,7 @@ fn atlas_reset_rebuilds_cached_rows() {
     }
 
     // The same terminal drawn from scratch with a roomy atlas.
-    let mut big = Renderer::new_headless(RendererOptions::default()).expect("renderer");
+    let mut big = common::gpu().expect("renderer");
     let mut fresh = PaneRender::default();
     let (expected, _) =
         render_terminal(&mut big, &mut fonts, &term, &mut fresh, &config).expect("render");
@@ -496,6 +485,7 @@ fn ime_preedit_is_drawn_at_the_cursor() {
         broadcast: None,
         chrome: None,
         decor: Default::default(),
+        timestamps: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -556,6 +546,7 @@ fn broadcast_input_outlines_the_panes() {
         broadcast: Some(outline),
         chrome: None,
         decor: Default::default(),
+        timestamps: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -646,6 +637,7 @@ fn render_tab_bar(
         broadcast: None,
         chrome: Some(&chrome),
         decor: Default::default(),
+        timestamps: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);
@@ -1012,6 +1004,7 @@ fn render_row(case: &RowCase<'_>, cols: u32) -> Option<RowShot> {
         broadcast: None,
         chrome: Some(&chrome),
         decor: Default::default(),
+        timestamps: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);

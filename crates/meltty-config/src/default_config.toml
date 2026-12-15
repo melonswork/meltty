@@ -116,6 +116,15 @@
 # program.
 # confirm_close = true
 
+# Seconds a closed pane or tab keeps running, hidden, so undo_close can
+# bring it back, 0 to 3600; 0 ends its programs at once.
+# undo_close_seconds = 5
+
+# Save the windows (where they are, their tabs and splits, each pane's
+# directory) and open them again, with fresh shells, at the next launch
+# without -e, -d or --no-restore. Scrollback and commands are never saved.
+# restore_session = true
+
 
 # The tab bar.
 # [tabs]
@@ -303,6 +312,11 @@
 # Memory for images (kitty graphics, iTerm2 images, sixel) per pane in MB,
 # 0 to 65536. Images not on screen are evicted first; 0 turns images off.
 # image_memory_limit_mb = 320
+
+# How toggle_timestamps writes the time each line was written, as for
+# strftime (at most 32 bytes). Unset: "%H:%M:%S", with the date
+# ("%b %d %H:%M:%S") for lines written on another day.
+# e.g. timestamps_format = "%H:%M"
 
 
 # Mouse, selection and links.

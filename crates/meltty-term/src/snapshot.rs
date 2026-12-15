@@ -40,6 +40,7 @@ pub struct RenderRow {
     line: u64,
     flags: RowFlags,
     generation: u64,
+    time: u32,
     cells: Vec<Cell>,
     selection: Option<Range<usize>>,
     damaged: bool,
@@ -66,6 +67,12 @@ impl RenderRow {
     /// ([`Row::generation`](crate::Row::generation)).
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// When text was last written into the row
+    /// ([`Row::time`](crate::Row::time)); 0 if never.
+    pub fn time(&self) -> u32 {
+        self.time
     }
 
     /// The cells, one per column.
@@ -196,6 +203,7 @@ impl RenderSnapshot {
                 out.line = line;
                 out.flags = row.flags();
                 out.generation = row.generation();
+                out.time = row.time();
                 copy_cells(&mut out.cells, row.cells());
             }
             let selected = selection.and_then(|s| s.columns(line, self.cols));

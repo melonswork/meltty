@@ -245,7 +245,7 @@ impl Terminal {
         for by in 0..height {
             let y = top + by;
             grid.nuke_multicell_in(y, x..x + width, |_| true);
-            let row = grid.row_mut(y);
+            let row = grid.row_written(y);
             row.split_wide_at(x);
             row.split_wide_at(x + width);
             row.multicell = true;

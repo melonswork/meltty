@@ -6,9 +6,10 @@
 //!    enough to copy the rows that changed (see [`snapshot`]).
 //! 2. [`Painter::build`] turns snapshots into the scene without any lock:
 //!    one layer per pane (background, cached row instances, images), one
-//!    layer on top of it for the cursor and IME preedit, layers for copy
-//!    mode's cursor and an [`overlay`] such as the search bar, and the
-//!    window's UI layer (dividers, dimming, the tab bar, progress bars).
+//!    layer on top of it for the cursor and IME preedit, layers for the
+//!    [`timestamps`] strip, copy mode's cursor and an [`overlay`] such as
+//!    the search bar, and the window's UI layer (dividers, dimming, the
+//!    tab bar, progress bars).
 //!
 //! When the glyph atlas fills up and is reset while building, every
 //! cached instance is stale; the frame is simply built again.
@@ -24,6 +25,7 @@ pub mod overlay;
 pub mod snapshot;
 pub mod tab_bar;
 pub mod text_size;
+pub mod timestamps;
 pub mod ui;
 
 use std::time::{Duration, Instant};
@@ -126,6 +128,8 @@ pub struct FrameParams<'a> {
     pub chrome: Option<&'a ChromePaint<'a>>,
     /// Decoration settings (prompt marks).
     pub decor: decor::DecorParams,
+    /// Show when each row was written (`toggle_timestamps`).
+    pub timestamps: Option<timestamps::Timestamps<'a>>,
 }
 
 /// What building the last frame cost.
@@ -149,6 +153,7 @@ pub struct Painter {
     scratch: Scratch,
     glyphs: Vec<GlyphInst>,
     chrome: tab_bar::Scratch,
+    timestamps: timestamps::Scratch,
     stats: FrameStats,
 }
 
@@ -269,6 +274,20 @@ impl Painter {
                 )?;
             }
             decor::paint_flash(&mut layer, snapshot, pane.tile, pane.render.decor.flash);
+            if let Some(stamps) = params.timestamps {
+                // Over the text and the cursor, under the boxes below.
+                let mut layer = self.scene.layer(clip);
+                timestamps::paint_timestamps(
+                    &mut layer,
+                    &mut painter,
+                    snapshot,
+                    pane.tile,
+                    (x, y),
+                    stamps,
+                    &mut self.timestamps,
+                    &mut self.glyphs,
+                )?;
+            }
             if let Some(cursor) = &pane.render.copy_cursor {
                 let mut layer = self.scene.layer(clip);
                 paint_copy_cursor(

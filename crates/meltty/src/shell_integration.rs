@@ -193,7 +193,13 @@ fn inject_unless(
         Shell::Bash => {
             let path = resolve(&shell, var("PATH").as_deref());
             let path = fs::canonicalize(&path).unwrap_or(path);
-            if old_bash.iter().any(|old| path == Path::new(old)) {
+            // Both sides resolved: `/bin` is a link to `/usr/bin` on most
+            // Linux systems.
+            let is_old = |old: &&str| {
+                let old = Path::new(old);
+                path == old || fs::canonicalize(old).is_ok_and(|old| path == old)
+            };
+            if old_bash.iter().any(is_old) {
                 log::info!(
                     "shell integration: {} is too old, not loaded",
                     path.display()
@@ -378,6 +384,29 @@ mod tests {
                 &["/bin/bash"]
             ));
         }
+    }
+
+    /// The listed path and the shell's may both go through links, as
+    /// `/bin/bash` does where `/bin` links to `/usr/bin`.
+    #[cfg(unix)]
+    #[test]
+    fn old_bash_is_found_through_links() {
+        let dir = std::env::temp_dir().join(format!("meltty-old-bash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("usr/bin")).unwrap();
+        std::os::unix::fs::symlink("usr/bin", dir.join("bin")).unwrap();
+        fs::write(dir.join("usr/bin/bash"), "").unwrap();
+        let listed = dir.join("bin/bash");
+        let listed = listed.to_str().unwrap();
+        for shell_path in [dir.join("bin/bash"), dir.join("usr/bin/bash")] {
+            let mut options = shell(shell_path.to_str().unwrap());
+            assert!(
+                !inject_unless(&mut options, Path::new("/si"), nothing, &[listed]),
+                "{}",
+                shell_path.display()
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

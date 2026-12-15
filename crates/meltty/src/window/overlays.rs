@@ -1,6 +1,6 @@
-//! Modes that take the keyboard from a pane's program: the paste history
-//! picker, the search bar and copy mode, in that order (copy mode
-//! searches with the search bar).
+//! Modes that take the keyboard from a pane's program: the password
+//! manager, the paste history picker, the search bar and copy mode, in
+//! that order (copy mode searches with the search bar).
 //!
 //! [`Overlays`] holds their state; keys, input method text and pastes
 //! reach them before the keybindings and the program, and every frame
@@ -10,6 +10,7 @@ use super::TermWindow;
 use super::copy::Copy;
 use super::find::Find;
 use super::history::History;
+use super::passwords::Passwords;
 use crate::app::Shared;
 use crate::input::keyboard::Keystroke;
 
@@ -24,6 +25,8 @@ pub(super) struct Overlays {
     pub copy: Option<Copy>,
     /// The paste history picker, on one pane.
     pub history: Option<History>,
+    /// The password manager, on one pane.
+    pub passwords: Option<Passwords>,
 }
 
 /// What an overlay made of a key.
@@ -41,6 +44,9 @@ pub(super) enum OverlayKey {
 impl TermWindow {
     /// Offer a key to the overlay of the focused pane.
     pub(super) fn overlay_key(&mut self, stroke: &Keystroke, shared: &mut Shared) -> OverlayKey {
+        if self.passwords_has_keyboard() {
+            return self.passwords_key(stroke, shared);
+        }
         if self.history_has_keyboard() {
             return self.history_key(&stroke.key, shared);
         }
@@ -56,6 +62,12 @@ impl TermWindow {
     /// Offer text an input method committed (`Some`) or is composing to
     /// the overlay of the focused pane. Returns whether it took it.
     pub(super) fn overlay_ime(&mut self, commit: Option<&str>, preedit: Option<&str>) -> bool {
+        if self.passwords_has_keyboard() {
+            if let Some(text) = commit {
+                self.passwords_text(text);
+            }
+            return true;
+        }
         if self.history_has_keyboard() {
             return true;
         }
@@ -71,6 +83,10 @@ impl TermWindow {
     /// whether it took it. A paste closes the paste history and leaves
     /// copy mode, and goes to the program.
     pub(super) fn overlay_paste(&mut self, text: &str) -> bool {
+        if self.passwords_has_keyboard() {
+            self.passwords_text(text);
+            return true;
+        }
         if self.history_has_keyboard() {
             self.close_history();
         }
@@ -90,5 +106,6 @@ impl TermWindow {
         self.update_find();
         self.update_copy();
         self.update_history();
+        self.update_passwords();
     }
 }

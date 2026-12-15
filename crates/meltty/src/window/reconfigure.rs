@@ -11,6 +11,7 @@ use super::{Blink, TermWindow};
 use crate::app::Shared;
 use crate::config::{self, Changes};
 use crate::platform;
+use crate::timestamps::TimeFormat;
 
 impl TermWindow {
     /// Apply the configuration in `shared` that replaced `old`.
@@ -40,6 +41,10 @@ impl TermWindow {
                     self.on_term_events(id, events, shared);
                 }
             }
+            for pane in self.closed.panes() {
+                events.clear();
+                pane.update(&mut events, |term| term.set_config(term_config.clone()));
+            }
         }
         let config = &shared.settings.config;
         if changes.blink {
@@ -62,6 +67,11 @@ impl TermWindow {
         self.tab_bar.set_shortcuts(config);
         if changes.layout {
             self.relayout();
+        }
+        if self.timestamps.is_some() {
+            self.timestamps = Some(TimeFormat::new(
+                config.terminal.timestamps_format.as_deref(),
+            ));
         }
         // The background decides the scheme programs are told.
         self.refresh_color_scheme(shared);

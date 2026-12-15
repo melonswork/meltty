@@ -31,13 +31,15 @@ use crate::actions::Request;
 use crate::cli::Cli;
 use crate::clipboard::Clipboard;
 use crate::config::{self, Changes, Settings};
-use crate::hotkey::Hotkey;
+use crate::hotkey::{self, Hotkey};
 use crate::io::Notify;
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
+use crate::passwords::{self, worker};
 use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
+use crate::session::{self, Session, SessionFile, WindowSetup};
 use crate::tabs::ChromeColors;
 use crate::tabs::progress;
 use crate::triggers;
@@ -78,6 +80,8 @@ pub enum UserEvent {
     /// The desktop's light or dark appearance (where winit does not
     /// report it).
     Appearance(Appearance),
+    /// The password store answered the password manager with this ticket.
+    Passwords(worker::Ticket, Box<worker::Reply>),
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -143,10 +147,27 @@ pub struct Shared {
     /// The system's light or dark appearance, which a theme with `mode =
     /// "system"` follows (dark until the system tells).
     pub appearance: Appearance,
+    /// The password manager's store on its thread, started when first
+    /// used.
+    passwords: Option<worker::StoreWorker>,
     proxy: EventLoopProxy<UserEvent>,
 }
 
 impl Shared {
+    /// The password manager's store (see [`passwords::open_store`]), on a
+    /// thread of its own that answers to the event loop.
+    pub fn password_store(&mut self) -> &worker::StoreWorker {
+        let background = self.background;
+        let proxy = Mutex::new(self.proxy.clone());
+        self.passwords.get_or_insert_with(|| {
+            let sink: worker::Sink = Arc::new(move |ticket, reply| {
+                let event = UserEvent::Passwords(ticket, Box::new(reply));
+                let _ = proxy.lock().send_event(event);
+            });
+            worker::StoreWorker::spawn(passwords::open_store(background), sink)
+        })
+    }
+
     /// A [`Notify`] sending `pane`'s events to the event loop.
     pub fn notify(&self, pane: PaneId) -> Arc<dyn Notify> {
         Arc::new(ProxyNotify {
@@ -160,12 +181,21 @@ impl Shared {
 pub struct App {
     shared: Shared,
     windows: HashMap<WindowId, TermWindow>,
+    /// The windows in the order they were opened.
+    order: Vec<WindowId>,
     /// The window that had focus last (or was opened last).
     active_window: Option<WindowId>,
     /// `MELTTY_DEBUG_ACTIONS`.
     script: Script,
     /// What the first window runs (`-e`, `--working-directory`).
     first_launch: Option<PaneLaunch>,
+    /// The saved session may be opened instead of the first window (no
+    /// `-e`, `-d` or `--no-restore`).
+    restore: bool,
+    /// Where the session is saved; `None` without a home directory, while
+    /// another meltty process has the session, and in scripted runs
+    /// unless `MELTTY_SESSION_FILE` names a file.
+    session: Option<SessionFile>,
     started: Instant,
     first_frame: bool,
     error: Option<anyhow::Error>,
@@ -173,8 +203,8 @@ pub struct App {
     _watcher: Option<ConfigWatcher>,
     /// The progress of all windows on the Dock tile.
     dock: platform::Dock,
-    /// A meltty window has the keyboard focus.
-    focused: bool,
+    /// Whether meltty is in front, for the hotkey.
+    focus: hotkey::Focus,
     /// The global hotkey (`hotkey`), once one is configured.
     hotkey: Option<Hotkey>,
     /// Global hotkeys work here (not on Wayland); known once running.
@@ -240,6 +270,9 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         cli.working_directory.clone(),
         &settings.config,
     );
+    let restore = cli.command.is_none() && cli.working_directory.is_none() && !cli.no_restore;
+    let session =
+        session_file(background).and_then(|path| SessionFile::claim(path, Instant::now()));
     let mut app = App {
         shared: Shared {
             settings,
@@ -251,18 +284,22 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             notifier: Notifier::new(notification_sink(event_loop.create_proxy())),
             secure_input: SecureInput::default(),
             appearance: Appearance::Dark,
+            passwords: None,
             proxy: event_loop.create_proxy(),
         },
         windows: HashMap::new(),
+        order: Vec::new(),
         active_window: None,
         script,
         first_launch: Some(launch),
+        restore,
+        session,
         started,
         first_frame: false,
         error: None,
         _watcher: watcher,
         dock: platform::Dock::new(),
-        focused: false,
+        focus: hotkey::Focus::new(platform::HOTKEY_FOCUS_GRACE),
         hotkey: None,
         hotkeys_supported: false,
         gpu_failures: 0,
@@ -281,23 +318,118 @@ impl App {
     fn open_window(
         &mut self,
         event_loop: &ActiveEventLoop,
-        launch: &PaneLaunch,
+        setup: WindowSetup,
     ) -> anyhow::Result<()> {
-        let window = TermWindow::open(event_loop, &mut self.shared, launch)?;
+        let window = TermWindow::open(event_loop, &mut self.shared, setup)?;
         self.active_window = Some(window.id());
+        self.order.push(window.id());
         self.windows.insert(window.id(), window);
         Ok(())
     }
 
+    /// Close window `id`; meltty quits with its last window. The session
+    /// keeps the last window when it was closed with its panes (as
+    /// quitting does), not when its last pane closed or exited.
     fn close_window(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
+        if self.windows.len() == 1 {
+            match self.windows.get(&id) {
+                Some(window) if window.has_panes() => self.save_session(),
+                Some(_) => self.save_session_of(&Session::new(Vec::new())),
+                None => {}
+            }
+        }
         if let Some(window) = self.windows.remove(&id) {
             log::debug!("window closed after {} frames", window.frames());
             // Dropping the panes hangs up their programs.
             drop(window);
         }
+        self.order.retain(|&other| other != id);
         if self.windows.is_empty() {
             event_loop.exit();
+        } else if let Some(session) = &mut self.session {
+            session.changed(Instant::now());
         }
+    }
+
+    /// Open the windows of the saved session, if restoring is on and
+    /// there is one. Returns whether a window opened.
+    fn restore_session(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        if !self.restore || !self.shared.settings.config.window.restore_session {
+            return false;
+        }
+        let Some(saved) = self.session.as_ref().and_then(|s| session::load(s.path())) else {
+            return false;
+        };
+        let mut opened = 0;
+        // The active window is saved first and opened last, on top.
+        for state in saved.windows.iter().rev() {
+            let Some(setup) = WindowSetup::restore(state) else {
+                continue;
+            };
+            match self.open_window(event_loop, setup) {
+                Ok(()) => opened += 1,
+                Err(e) => log::error!("session: cannot open a saved window: {e:#}"),
+            }
+        }
+        log::info!("session: restored {opened} windows");
+        opened > 0
+    }
+
+    /// The open windows as the session saves them, the active one first.
+    fn session_now(&self) -> Session {
+        let mut ids: Vec<WindowId> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|id| self.windows.contains_key(id))
+            .collect();
+        if let Some(i) = ids.iter().position(|&id| Some(id) == self.active_window) {
+            let active = ids.remove(i);
+            ids.insert(0, active);
+        }
+        let windows = ids
+            .iter()
+            .filter_map(|id| self.windows.get(id))
+            .map(TermWindow::session_state)
+            .collect();
+        Session::new(windows)
+    }
+
+    /// Save the open windows (`window.restore_session`).
+    fn save_session(&mut self) {
+        if self.session.is_some() {
+            let session = self.session_now();
+            self.save_session_of(&session);
+        }
+    }
+
+    fn save_session_of(&mut self, session: &Session) {
+        if !self.shared.settings.config.window.restore_session {
+            return;
+        }
+        if let Some(file) = &mut self.session {
+            file.save(session, Instant::now());
+        }
+    }
+
+    /// Save the session when it changed a moment ago or it is time anyway.
+    /// Returns when to look again.
+    fn session_timer(&mut self, now: Instant) -> Option<Instant> {
+        if !self.shared.settings.config.window.restore_session || self.windows.is_empty() {
+            return None;
+        }
+        let mut changed = false;
+        for window in self.windows.values_mut() {
+            changed |= window.take_layout_changed();
+        }
+        let file = self.session.as_mut()?;
+        if changed {
+            file.changed(now);
+        }
+        if file.is_due(now) {
+            self.save_session();
+        }
+        self.session.as_ref().map(SessionFile::deadline)
     }
 
     /// Show the progress of all windows on the Dock tile (`tabs.show_progress`).
@@ -352,7 +484,8 @@ impl App {
     /// The hotkey: hide meltty if it has the focus, else bring it to the
     /// front.
     fn hotkey_pressed(&mut self) {
-        if self.focused {
+        if self.focus.hides(Instant::now()) {
+            self.focus.hidden();
             if !platform::hide_application() {
                 for window in self.windows.values() {
                     window.set_visible(false);
@@ -402,6 +535,7 @@ impl App {
             }
             Request::Quit => {
                 if !self.ask_before(window, request, true) {
+                    self.save_session();
                     self.windows.clear();
                     event_loop.exit();
                 }
@@ -412,7 +546,7 @@ impl App {
                     .get(&window)
                     .map(|w| w.new_pane_launch(&self.shared.settings.config))
                     .unwrap_or_default();
-                if let Err(e) = self.open_window(event_loop, &launch) {
+                if let Err(e) = self.open_window(event_loop, WindowSetup::new(launch)) {
                     log::error!("cannot open a window: {e:#}");
                 }
             }
@@ -643,6 +777,20 @@ impl App {
     }
 }
 
+/// Where to save the session: in scripted runs (`background`) only a
+/// file named by `MELTTY_SESSION_FILE`, so they never touch the user's.
+fn session_file(background: bool) -> Option<PathBuf> {
+    let named = std::env::var_os(session::SESSION_FILE_ENV).is_some_and(|v| !v.is_empty());
+    if background && !named {
+        log::info!(
+            "session: not saved or restored in scripted runs without {}",
+            session::SESSION_FILE_ENV
+        );
+        return None;
+    }
+    session::session_path()
+}
+
 /// The script in `MELTTY_DEBUG_ACTIONS`, if any.
 fn debug_script() -> Script {
     let Some(text) = std::env::var_os(script::DEBUG_ACTIONS_ENV) else {
@@ -708,7 +856,9 @@ impl ApplicationHandler<UserEvent> for App {
             .settings
             .config
             .set_system_appearance(appearance);
-        if let Err(e) = self.open_window(event_loop, &launch) {
+        if !self.restore_session(event_loop)
+            && let Err(e) = self.open_window(event_loop, WindowSetup::new(launch))
+        {
             self.error = Some(e);
             event_loop.exit();
             return;
@@ -750,6 +900,17 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Notification(feedback) => self.notification_feedback(feedback),
             UserEvent::Hotkey => self.hotkey_pressed(),
             UserEvent::Appearance(appearance) => self.set_system_appearance(appearance),
+            UserEvent::Passwords(ticket, reply) => {
+                // No window waits for it if its picker closed: dropping the
+                // reply wipes a password in it.
+                if let Some(window) = self
+                    .windows
+                    .values_mut()
+                    .find(|w| w.waits_for_passwords(ticket))
+                {
+                    window.password_reply(ticket, *reply, &mut self.shared);
+                }
+            }
             UserEvent::Request(request) => {
                 let window = self
                     .active_window
@@ -772,11 +933,14 @@ impl ApplicationHandler<UserEvent> for App {
         if let WindowEvent::ThemeChanged(theme) = event {
             self.set_system_appearance(appearance::of_theme(theme));
         }
+        if let (WindowEvent::Moved(_), Some(session)) = (&event, &mut self.session) {
+            session.changed(Instant::now());
+        }
         if let WindowEvent::Focused(focused) = event {
             if focused {
                 self.active_window = Some(id);
             }
-            self.focused = focused;
+            self.focus.set(focused, Instant::now());
             self.shared.secure_input.set_focused(focused);
         }
         let Some(window) = self.windows.get_mut(&id) else {
@@ -789,13 +953,17 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.update_dock();
+        let held = self.windows.values().any(TermWindow::wants_secure_input);
+        self.shared.secure_input.set_held(held);
         let now = Instant::now();
+        let session = self.session_timer(now);
         let next = self
             .windows
             .values_mut()
             .filter_map(|w| w.next_deadline(now))
             .chain(self.script.deadline())
             .chain(self.gpu_retry)
+            .chain(session)
             .min();
         event_loop.set_control_flow(match next {
             Some(deadline) => ControlFlow::WaitUntil(deadline),
@@ -804,6 +972,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        if !self.windows.is_empty() {
+            self.save_session();
+        }
         self.windows.clear();
         self.dock.show(None);
     }

@@ -280,6 +280,13 @@ pub struct WindowConfig {
     /// Ask before closing a window, tab or pane whose shell is running
     /// another program.
     pub confirm_close: bool,
+    /// Seconds a closed pane or tab stays alive, hidden, for
+    /// `undo_close`; 0 hangs up its programs at once.
+    #[serde(deserialize_with = "undo_close_seconds")]
+    pub undo_close_seconds: u32,
+    /// Save the windows, tabs, splits and directories, and open them
+    /// again at the next launch.
+    pub restore_session: bool,
 }
 
 impl WindowConfig {
@@ -299,6 +306,8 @@ impl WindowConfig {
             lines: 30,
             startup_mode: StartupMode::Windowed,
             confirm_close: true,
+            undo_close_seconds: 5,
+            restore_session: true,
         }
     }
 }
@@ -907,6 +916,15 @@ pub struct TerminalConfig {
     /// evicted first. 0 disables images.
     #[serde(deserialize_with = "image_memory")]
     pub image_memory_limit_mb: u32,
+    /// How `toggle_timestamps` writes the time of each line, as for
+    /// `strftime`; `None` is `%H:%M:%S`, with the date for lines written
+    /// on another day.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "timestamps_format"
+    )]
+    pub timestamps_format: Option<String>,
 }
 
 impl Default for TerminalConfig {
@@ -927,6 +945,7 @@ impl Default for TerminalConfig {
             notifications: true,
             notify_command_after_ms: 0,
             image_memory_limit_mb: 320,
+            timestamps_format: None,
         }
     }
 }
@@ -1108,6 +1127,7 @@ ranged! {
     scrollback_lines: usize = int_in(0, 1_000_000);
     image_memory: u32 = int_in(0, 65_536);
     command_notify_ms: u64 = int_in(0, 86_400_000);
+    undo_close_seconds: u32 = int_in(0, 3600);
 }
 
 fn nonempty_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
@@ -1116,6 +1136,21 @@ fn nonempty_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> 
         Err(de::Error::custom("must not be empty"))
     } else {
         Ok(s)
+    }
+}
+
+/// Longest `terminal.timestamps_format`, in bytes.
+pub const MAX_TIMESTAMPS_FORMAT: usize = 32;
+
+fn timestamps_format<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let s = String::deserialize(d)?;
+    if s.trim().is_empty() || s.len() > MAX_TIMESTAMPS_FORMAT || s.chars().any(char::is_control) {
+        Err(de::Error::custom(format_args!(
+            "invalid timestamps format {s:?}, expected a strftime format of at most \
+             {MAX_TIMESTAMPS_FORMAT} bytes such as \"%H:%M:%S\""
+        )))
+    } else {
+        Ok(Some(s))
     }
 }
 

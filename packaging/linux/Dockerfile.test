@@ -1,0 +1,41 @@
+# A Linux system to build, test and run meltty in, without a display or a
+# GPU: the toolchain pinned in mise.toml, the libraries meltty loads at run
+# time, Mesa's software Vulkan driver (lavapipe), an X11 server (Xvfb) and
+# a Wayland compositor (weston, headless backend), a D-Bus session with a
+# notification daemon (dunst), the fonts of a common desktop and the
+# shells the shell integration supports.
+#
+# `mise run test:linux` builds it and runs the workspace tests in it; see
+# that task for running other commands.
+
+FROM rust:1.100.1-trixie
+
+RUN rustup component add clippy rustfmt
+
+# The image already has ImageMagick (`import -window root` screenshots of
+# Xvfb) and Python.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    libxkbcommon0 libxkbcommon-x11-0 libx11-6 libx11-xcb1 libxcursor1 \
+    libxrandr2 libxi6 libwayland-client0 libwayland-cursor0 libwayland-egl1 \
+    libvulkan1 mesa-vulkan-drivers libegl1 libegl-mesa0 libgl1-mesa-dri \
+    vulkan-tools \
+    fontconfig fonts-dejavu fonts-noto-color-emoji fonts-noto-cjk \
+    xvfb xauth xdotool x11-utils xclip \
+    weston xwayland wl-clipboard \
+    dbus dbus-x11 dunst libnotify-bin \
+    bash zsh fish procps psmisc xdg-utils locales gdb \
+ && rm -rf /var/lib/apt/lists/* \
+ && sed -i 's/^# *\(en_US.UTF-8\)/\1/' /etc/locale.gen && locale-gen
+
+# An unprivileged user, as on a desktop: tests about file permissions
+# would pass for root. The target directory and the crate registry are
+# volumes (`mise run test:linux` names them) that start out owned by it.
+RUN useradd --create-home --uid 1000 --shell /bin/bash tester \
+ && mkdir -p /target /usr/local/cargo/registry /usr/local/cargo/git \
+ && chown tester:tester /target /usr/local/cargo/registry /usr/local/cargo/git \
+ && install -d -m 700 -o tester -g tester /tmp/runtime-tester
+USER tester
+ENV CARGO_TARGET_DIR=/target \
+    LANG=en_US.UTF-8 \
+    XDG_RUNTIME_DIR=/tmp/runtime-tester
