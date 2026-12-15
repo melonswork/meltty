@@ -947,3 +947,32 @@ fn the_window_takes_the_theme_colours() {
     };
     assert_eq!(light.pixel(WIDTH - 40, HEIGHT / 2), [0xfa, 0xfa, 0xfa]);
 }
+
+#[test]
+fn the_window_follows_the_system_appearance() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    let dark = meltty_config::builtin_theme("meltty Dark")
+        .unwrap()
+        .background;
+    let light = meltty_config::builtin_theme("meltty Light")
+        .unwrap()
+        .background;
+    assert_eq!(h.pixel(WIDTH - 40, HEIGHT / 2), [dark.r, dark.g, dark.b]);
+    let config = h.view.model().config().clone();
+    h.view.set_appearance(Appearance::Light);
+    h.view.refresh(&config);
+    h.frame();
+    assert_eq!(h.pixel(WIDTH - 40, HEIGHT / 2), [light.r, light.g, light.b]);
+    // A theme that does not follow the system stays.
+    let Some(mut nord) = Harness::new(Some("theme = \"Nord\"\n"), Page::Appearance) else {
+        return;
+    };
+    let config = nord.view.model().config().clone();
+    let bg = config.colors.background;
+    nord.view.set_appearance(Appearance::Light);
+    nord.view.refresh(&config);
+    nord.frame();
+    assert_eq!(nord.pixel(WIDTH - 40, HEIGHT / 2), [bg.r, bg.g, bg.b]);
+}

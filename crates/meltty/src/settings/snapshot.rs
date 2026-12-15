@@ -4,8 +4,9 @@
 //! Opens the view on `--settings-page`, plays `--steps` (the
 //! `MELTTY_DEBUG_ACTIONS` syntax: `move=XxY` in physical pixels,
 //! `press=left`, `release=left`, `wheel=N`, `pixels=N`, `key=COMBO`,
-//! `type=TEXT`, `sleep=MS`) against it as a window would, and writes the
-//! frame as a PNG. Changes are written to the `--config` file like in the
+//! `type=TEXT`, `sleep=MS`, `appearance=light|dark` for the system's
+//! appearance, dark at first) against it as a window would, and writes
+//! the frame as a PNG. Changes are written to the `--config` file like in the
 //! window; the clipboard is a private one and "Edit in meltty.toml" only
 //! logs.
 
@@ -113,7 +114,10 @@ pub fn run(args: &SettingsSnapshotArgs, settings: &Settings) -> anyhow::Result<(
             }
             Step::Drop(_) => Vec::new(),
             Step::Appearance(appearance) => {
-                log::info!("settings snapshot: appearance={appearance:?} is not run headless");
+                // As the application does when the system switches.
+                let config = view.model().config().clone();
+                view.set_appearance(*appearance);
+                view.refresh(&config);
                 Vec::new()
             }
         };
