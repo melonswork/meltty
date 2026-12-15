@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::options::CommandLine;
 
 /// Login shells need no wrapper here: the shell runs with argv[0] `-<name>`.
-pub(crate) fn login_shell_command(_shell: &Path) -> Option<CommandLine> {
+pub(crate) fn login_shell_command(_shell: &Path, _shell_args: &[OsString]) -> Option<CommandLine> {
     None
 }
 

@@ -8,14 +8,16 @@
 //! lock. Each row also carries the painter's cached instances
 //! ([`RowCache`]), which move with the row when it scrolls.
 
+use std::cell::Cell as Memo;
 use std::sync::Arc;
 
 use meltty_term::{
-    Cell, CellExtra, CellFlags, Color, CursorShape, Multicell, Rgb, Row, TermModes, Terminal,
-    UnderlineStyle,
+    Cell, CellExtra, CellFlags, Color, CursorShape, Multicell, Rgb, Row, RowFlags, TermModes,
+    Terminal, UnderlineStyle,
 };
 
 use super::cells::RowCache;
+use super::contrast;
 
 /// How much dim (faint, SGR 2) text is mixed towards the background.
 const DIM_AMOUNT: f32 = 0.4;
@@ -103,10 +105,24 @@ pub struct SnapRow {
     generation: u64,
     /// Unique id of this copy: changes every time the row is copied.
     pub serial: u64,
+    /// The row's flags (prompt marks, failed commands).
+    pub flags: RowFlags,
     /// The cells.
     pub cells: Vec<SnapCell>,
     /// The painter's instances built from this copy.
     pub cache: RowCache,
+}
+
+impl SnapRow {
+    /// Absolute line of the copied row.
+    pub fn line(&self) -> u64 {
+        self.line
+    }
+
+    /// The terminal row's generation when it was copied.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
 }
 
 /// The cursor, as visible in the viewport.
@@ -142,6 +158,10 @@ pub struct SnapColors {
     pub cursor: Option<Rgb>,
     /// Text under a block cursor; `None` uses the cell's background.
     pub cursor_text: Option<Rgb>,
+    /// Palette red (marks of failed commands).
+    pub red: Rgb,
+    /// Palette yellow (trigger highlights).
+    pub yellow: Rgb,
 }
 
 /// What a pane looks like, copied out of its terminal.
@@ -161,6 +181,8 @@ pub struct PaneSnapshot {
     top_line: u64,
     /// Everything is copied again when this changes.
     epoch: (u64, u64, usize),
+    /// `colors.minimum_contrast` (off at 1.0 or less).
+    minimum_contrast: f32,
     /// Source of [`SnapRow::serial`].
     next_serial: u64,
 }
@@ -190,6 +212,8 @@ impl PaneSnapshot {
             background,
             cursor: palette.cursor,
             cursor_text: palette.cursor_text,
+            red: palette.color(1),
+            yellow: palette.color(3),
         };
         let full = epoch != self.epoch || rows != self.rows.len() || colors != self.colors;
         if full {
@@ -222,6 +246,8 @@ impl PaneSnapshot {
             palette,
             foreground,
             background,
+            minimum_contrast: (self.minimum_contrast > 1.0).then_some(self.minimum_contrast),
+            last_contrast: Memo::new(None),
         };
         for ((line, row), snap) in grid.viewport().zip(&mut self.rows) {
             if snap.line == line && snap.generation == row.generation() {
@@ -230,6 +256,7 @@ impl PaneSnapshot {
             snap.line = line;
             snap.generation = row.generation();
             snap.serial = self.next_serial;
+            snap.flags = row.flags();
             self.next_serial += 1;
             resolver.copy_row(row, &mut snap.cells);
             changed = true;
@@ -243,6 +270,16 @@ impl PaneSnapshot {
             changed = true;
         }
         changed
+    }
+
+    /// Raise text colours to at least this contrast ratio against their
+    /// background (`colors.minimum_contrast`; 1.0 or less is off). A
+    /// change copies every row again.
+    pub fn set_minimum_contrast(&mut self, ratio: f32) {
+        if ratio != self.minimum_contrast {
+            self.minimum_contrast = ratio;
+            self.epoch = (u64::MAX, u64::MAX, usize::MAX);
+        }
     }
 
     /// Forget every row's cached instances (the glyph atlas was reset or
@@ -321,6 +358,11 @@ struct Resolver<'a> {
     palette: &'a meltty_term::Palette,
     foreground: Rgb,
     background: Rgb,
+    /// `colors.minimum_contrast`, when on.
+    minimum_contrast: Option<f32>,
+    /// The last `(fg, bg) → fg` contrast adjustment: neighbouring cells
+    /// mostly share their colours.
+    last_contrast: Memo<Option<(Rgb, Rgb, Rgb)>>,
 }
 
 impl Resolver<'_> {
@@ -347,6 +389,8 @@ impl Resolver<'_> {
         }
         if flags.contains(CellFlags::HIDDEN) {
             fg = effective_bg;
+        } else if let Some(min) = self.minimum_contrast {
+            fg = self.readable(fg, effective_bg, min);
         }
         let decoration = cell
             .underline_color()
@@ -365,6 +409,18 @@ impl Resolver<'_> {
             underline: cell.underline,
             tail,
         }
+    }
+
+    /// `fg` with at least the contrast `min` against `bg`.
+    fn readable(&self, fg: Rgb, bg: Rgb, min: f32) -> Rgb {
+        if let Some((f, b, out)) = self.last_contrast.get()
+            && (f, b) == (fg, bg)
+        {
+            return out;
+        }
+        let out = contrast::ensure(fg, bg, min);
+        self.last_contrast.set(Some((fg, bg, out)));
+        out
     }
 }
 
@@ -398,6 +454,43 @@ mod tests {
             s.cursor.map(|c| (c.col, c.row)),
             Some((9, 0)),
             "pending wrap in the last column"
+        );
+    }
+
+    #[test]
+    fn minimum_contrast_raises_faint_text() {
+        let mut t = term(10, 2);
+        // Palette black on the default background, and hidden text.
+        t.advance(b"\x1b[30mab\x1b[8mc");
+        let mut s = PaneSnapshot::default();
+        s.update(&t, 0);
+        let p = Palette::default();
+        assert_eq!(s.rows[0].cells[0].fg, p.color(0), "off by default");
+        s.set_minimum_contrast(4.5);
+        assert!(s.update(&t, 0), "a change copies everything");
+        let cells = &s.rows[0].cells;
+        let raised = cells[0].fg;
+        assert_ne!(raised, p.color(0));
+        assert_eq!(cells[1].fg, raised);
+        assert!(contrast::luminance(raised) > contrast::luminance(p.color(0)));
+        assert_eq!(cells[2].fg, p.background, "hidden text stays hidden");
+    }
+
+    #[test]
+    fn rows_carry_their_prompt_flags() {
+        let mut t = term(10, 3);
+        t.advance(b"\x1b]133;A\x07$ \x1b]133;B\x07false\r\n\x1b]133;C\x07");
+        let mut s = PaneSnapshot::default();
+        s.update(&t, 0);
+        assert!(s.rows[0].flags.contains(RowFlags::PROMPT));
+        assert!(!s.rows[0].flags.contains(RowFlags::FAILED));
+        assert!(!s.rows[1].flags.contains(RowFlags::PROMPT));
+        t.advance(b"\x1b]133;D;1\x07");
+        assert!(s.update(&t, 0), "the failure is a change");
+        assert!(
+            s.rows[0]
+                .flags
+                .contains(RowFlags::PROMPT | RowFlags::FAILED)
         );
     }
 

@@ -71,6 +71,8 @@ impl TermWindow {
         if changes.layout {
             self.relayout();
         }
+        // Without a desktop appearance, the background decides.
+        self.refresh_color_scheme(shared);
         // Colours, dimming, dividers: drawn from the config every frame.
         self.window.request_redraw();
     }

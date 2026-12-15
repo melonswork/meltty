@@ -1,10 +1,16 @@
-//! Jumping between shell prompts in the scrollback.
+//! Jumping between shell prompts in the scrollback, and the output of the
+//! last command.
 //!
 //! Shells with OSC 133 integration mark the row each prompt starts on
 //! ([`RowFlags::PROMPT`]); the jump actions scroll the view so the
-//! previous or next marked prompt is at its top.
+//! previous or next marked prompt is at its top. The output of a command
+//! runs from its `C` mark to its `D` mark ([`CommandInfo`]).
 
-use meltty_term::{Grid, RowFlags, Scroll};
+use meltty_term::{CommandInfo, Grid, RowFlags, Scroll};
+
+/// The most text [`output_text`] returns: a command can print far more
+/// than anyone wants on the clipboard.
+pub const MAX_OUTPUT_TEXT: usize = 8 << 20;
 
 /// Which prompt to jump to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +47,50 @@ pub fn prompt_scroll(grid: &Grid, jump: Jump) -> Option<Scroll> {
     }
     let delta = i64::try_from(offset).ok()? - i64::try_from(current).ok()?;
     Some(Scroll::Delta(isize::try_from(delta).ok()?))
+}
+
+/// The text `command` printed, from its output mark to where it
+/// finished (or the end of the text, if it is still running), as lines
+/// joined with `\n` (none where a line wrapped), trailing blanks trimmed.
+/// Output that scrolled out of the scrollback is skipped; at most `max`
+/// bytes. `None` when the command has no output mark or none of its
+/// output is left.
+pub fn output_text(grid: &Grid, command: &CommandInfo, max: usize) -> Option<String> {
+    let start = command.output?;
+    let end = command.end.map_or(grid.end_line(), |end| end.line + 1);
+    let first = start.line.max(grid.first_line());
+    let end = end.min(grid.end_line());
+    if first >= end {
+        return None;
+    }
+    let mut text = String::new();
+    let mut line_text = String::new();
+    for line in first..end {
+        let Some(row) = grid.line(line) else { break };
+        let cells = row.cells();
+        let from = if line == start.line { start.col } else { 0 };
+        let to = match command.end {
+            Some(end_point) if end_point.line == line => end_point.col,
+            _ => cells.len(),
+        };
+        let to = to.min(row.content_len());
+        line_text.clear();
+        for cell in cells.get(from..to).unwrap_or_default() {
+            cell.push_text(&mut line_text);
+        }
+        if text.len() + line_text.len() + 1 > max {
+            log::info!("output longer than {max} bytes, copying the start");
+            break;
+        }
+        text.push_str(line_text.trim_end());
+        if !row.is_wrapped() {
+            text.push('\n');
+        }
+    }
+    // The line `D` arrived on holds the next prompt, not output.
+    let trimmed = text.trim_end_matches(['\n', ' ']).len();
+    text.truncate(trimmed);
+    (!text.is_empty()).then_some(text)
 }
 
 #[cfg(test)]
@@ -94,6 +144,60 @@ mod tests {
         assert!(jump(&mut term, Jump::Next), "the live prompt");
         assert_eq!(term.display_offset(), 0, "back at the bottom");
         assert!(!jump(&mut term, Jump::Next));
+    }
+
+    fn output_of_last(term: &Terminal, max: usize) -> Option<String> {
+        output_text(term.grid(), term.last_command()?, max)
+    }
+
+    #[test]
+    fn last_output_runs_from_c_to_d() {
+        let mut term = Terminal::new(TermSize::new(10, 5), TermConfig::default());
+        term.advance(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07");
+        term.advance(b"a  b\r\n0123456789wrapped\r\n\r\nlast\r\n");
+        term.advance(b"\x1b]133;D;0\x07\x1b]133;A\x07$ ");
+        assert_eq!(
+            output_of_last(&term, MAX_OUTPUT_TEXT).as_deref(),
+            Some("a  b\n0123456789wrapped\n\nlast")
+        );
+        assert_eq!(output_of_last(&term, 8).as_deref(), Some("a  b"), "capped");
+    }
+
+    #[test]
+    fn output_on_the_command_line_row_starts_at_the_mark() {
+        let mut term = Terminal::new(TermSize::new(20, 5), TermConfig::default());
+        // No newline before C (the shell printed the output right away).
+        term.advance(b"\x1b]133;A\x07$ cmd\x1b]133;C\x07out\x1b]133;D;1\x07");
+        assert_eq!(
+            output_of_last(&term, MAX_OUTPUT_TEXT).as_deref(),
+            Some("out")
+        );
+    }
+
+    #[test]
+    fn commands_without_output_have_none() {
+        let mut term = Terminal::new(TermSize::new(20, 5), TermConfig::default());
+        term.advance(b"\x1b]133;A\x07$ true\r\n\x1b]133;C\x07\x1b]133;D;0\x07");
+        assert_eq!(output_of_last(&term, MAX_OUTPUT_TEXT), None);
+        let term = Terminal::new(TermSize::new(20, 5), TermConfig::default());
+        assert_eq!(output_of_last(&term, MAX_OUTPUT_TEXT), None, "no command");
+    }
+
+    #[test]
+    fn output_that_scrolled_away_is_skipped() {
+        let config = TermConfig {
+            scrollback_lines: 3,
+            ..TermConfig::default()
+        };
+        let mut term = Terminal::new(TermSize::new(20, 3), config);
+        term.advance(b"\x1b]133;A\x07$ seq\r\n\x1b]133;C\x07");
+        for n in 0..10 {
+            term.advance(format!("{n}\r\n").as_bytes());
+        }
+        term.advance(b"\x1b]133;D;0\x07");
+        let text = output_of_last(&term, MAX_OUTPUT_TEXT).unwrap();
+        assert!(text.ends_with("8\n9"), "{text:?}");
+        assert!(!text.contains('0'), "{text:?}");
     }
 
     #[test]

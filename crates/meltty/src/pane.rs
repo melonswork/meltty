@@ -13,14 +13,16 @@ use meltty_config::Config;
 use meltty_input::MouseModes;
 use meltty_pty::{ExitStatus, Program, Pty, PtySize, SpawnError, SpawnOptions};
 use meltty_term::{PointerShape, TermEvent, TermSize, Terminal};
-use parking_lot::FairMutex;
+use parking_lot::{FairMutex, Mutex};
 
 use crate::config;
 use crate::io::{self, IoShared, Notify, OutputHandler};
 use crate::paint::cursor::Preedit;
-use crate::paint::{self, PaneRender};
+use crate::paint::{self, PaneRender, decor};
 use crate::platform;
+use crate::shell_integration;
 use crate::tabs::PaneChrome;
+use crate::triggers::{Highlights, Scanner};
 
 /// Identifies a pane. Unique in the process (panes can move between
 /// windows), allocated by [`PaneId::next`].
@@ -101,6 +103,8 @@ pub struct Pane {
     pub preedit: Option<Preedit>,
     /// What the pane shows in the tab bar.
     pub chrome: PaneChrome,
+    /// Text the triggers highlighted.
+    highlights: Arc<Mutex<Highlights>>,
 }
 
 impl fmt::Debug for Pane {
@@ -140,6 +144,7 @@ impl Pane {
         );
         let io = Arc::new(IoShared::default());
         let writer = pty.writer();
+        let highlights = Arc::new(Mutex::new(Highlights::default()));
         let handler = OutputHandler::new(
             term.clone(),
             io.clone(),
@@ -147,7 +152,8 @@ impl Pane {
             Box::new(move |reply| {
                 writer.write(reply);
             }),
-        );
+        )
+        .with_scanner(Scanner::new(highlights.clone()));
         let reader = io::spawn_reader(reader, handler).map_err(SpawnError::Thread)?;
         Ok(Pane {
             id,
@@ -165,6 +171,7 @@ impl Pane {
             render: PaneRender::default(),
             preedit: None,
             chrome: PaneChrome::default(),
+            highlights,
         })
     }
 
@@ -221,6 +228,14 @@ impl Pane {
         self.pty.foreground_job()
     }
 
+    /// The program in the foreground when it is not the shell: closing the
+    /// pane would end it. `None` at the prompt.
+    pub fn busy_program(&self) -> Option<String> {
+        let pid = self.pty.foreground_job()?;
+        let name = meltty_pty::process_name(pid).unwrap_or_else(|| "a program".to_owned());
+        (!platform::is_session_helper(&name)).then_some(name)
+    }
+
     /// The title to show for this pane: the one the program set, else the
     /// foreground program's name.
     pub fn display_title(&self) -> Option<&str> {
@@ -242,7 +257,10 @@ impl Pane {
     /// visible changed.
     pub fn update_snapshot(&mut self) -> bool {
         self.io.take_wake();
-        paint::update_snapshot(&self.term, &mut self.render)
+        let changed = paint::update_snapshot(&self.term, &mut self.render);
+        let highlights = self.highlights.lock();
+        let render = &mut self.render;
+        decor::find_highlights(&render.snapshot, &highlights, &mut render.decor) || changed
     }
 
     /// Change the terminal at the main thread's request. Replies the
@@ -306,7 +324,7 @@ fn spawn_options(
     size: TermSize,
 ) -> SpawnOptions {
     let terminal = &config.terminal;
-    SpawnOptions {
+    let mut options = SpawnOptions {
         program,
         login_shell,
         cwd: launch
@@ -321,7 +339,13 @@ fn spawn_options(
             .collect(),
         size: pty_size(size),
         ..SpawnOptions::default()
+    };
+    if terminal.shell_integration
+        && let Some(dir) = shell_integration::installed()
+    {
+        shell_integration::inject(&mut options, dir, |name| std::env::var_os(name));
     }
+    options
 }
 
 /// Whether `host` from an OSC 7 URL is this machine (`local`): no host,
@@ -452,6 +476,35 @@ mod tests {
         assert_eq!(explicit.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
         config.terminal.working_directory = Some("/var".into());
         assert_eq!(PaneLaunch::from_cli(None, None, &config).cwd, None);
+    }
+
+    #[test]
+    fn busy_program_names_the_foreground_job() {
+        let exit = Arc::new(Exit::default());
+        let shell = |script: &str| PaneLaunch {
+            command: Some(["/bin/sh", "-c", script].map(OsString::from).into()),
+            cwd: None,
+        };
+        let config = Config::default();
+        let size = TermSize::new(20, 5);
+        // Job control on: `sleep` runs as the foreground job.
+        let busy = Pane::spawn(
+            PaneId::next(),
+            &shell("set -m; sleep 30"),
+            &config,
+            size,
+            exit.clone(),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while busy.busy_program().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(busy.busy_program().as_deref(), Some("sleep"));
+        // The program itself in the foreground is not "busy".
+        let idle = Pane::spawn(PaneId::next(), &shell("read _"), &config, size, exit).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(idle.busy_program(), None);
     }
 
     #[test]

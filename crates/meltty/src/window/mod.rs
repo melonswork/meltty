@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use meltty_config::schema::{Bell, Decorations, StartupMode, TabBarPosition};
+use meltty_config::schema::{Decorations, StartupMode, TabBarPosition};
 use meltty_config::{Action, Config};
 use meltty_input::{KeyEvent, KeyState, encode_key, encode_paste, encode_text};
 use meltty_mux::{LayoutParams, Tab};
@@ -32,20 +32,29 @@ use crate::config;
 use crate::input::keyboard::{self, RawKey, SwallowedKeys};
 use crate::layout::{self, Mux};
 use crate::paint::cursor::Preedit;
+use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::tab_bar::{ChromePaint, TabBarPaint};
 use crate::paint::{FrameParams, Painter, PanePaint};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::platform;
 use crate::prompts::{self, Jump};
+use crate::secure_input;
 use crate::snapshot_mode::write_scene_png;
 use crate::tabs::ChromeColors;
 use crate::tabs::progress::animates;
 
+mod appearance;
+mod bell;
+mod confirm;
+mod events;
+mod notifications;
+mod osc52;
 mod panes;
 mod pointer;
 mod progress;
 mod reconfigure;
+mod shell;
 mod tab_bar;
 
 use pointer::Pointer;
@@ -162,13 +171,27 @@ pub struct TermWindow {
     /// When the font size last changed, until the frame showing it (for
     /// the zoom latency log line).
     zoomed: Option<Instant>,
+    /// The title as set (with the secure keyboard entry mark).
     title: String,
+    /// Secure keyboard entry is on: the title is marked.
+    secure_mark: bool,
     ime_area: Option<(i32, i32)>,
     /// Scratch buffer for encoded input.
     input: Vec<u8>,
     /// Scratch buffer for terminal events produced on the main thread.
     events: Vec<TermEvent>,
     frames: u64,
+    /// The inline question showing, if any (see `confirm.rs`).
+    question: Option<confirm::Question>,
+    /// A request the user just said yes to (closing the window, quitting).
+    confirmed: Option<Request>,
+    /// Whether the program in a pane may read the clipboard (OSC 52), as
+    /// answered the first time it asked.
+    clipboard_access: HashMap<PaneId, bool>,
+    /// Panes flashing for a visual bell, since when (see `bell.rs`).
+    flashes: HashMap<PaneId, Instant>,
+    /// When the bell rang last.
+    last_bell: Option<Instant>,
 }
 
 impl std::fmt::Debug for TermWindow {
@@ -276,10 +299,16 @@ impl TermWindow {
             fullscreen: false,
             zoomed: None,
             title: DEFAULT_TITLE.to_owned(),
+            secure_mark: shared.secure_input.is_on(),
             ime_area: None,
             input: Vec::new(),
             events: Vec::new(),
             frames: 0,
+            question: None,
+            confirmed: None,
+            clipboard_access: HashMap::new(),
+            flashes: HashMap::new(),
+            last_bell: None,
         };
         this.spawn_pane(pane, launch, shared)?;
         this.window.request_redraw();
@@ -430,7 +459,7 @@ impl TermWindow {
                         self.update_title();
                     }
                 }
-                TermEvent::Bell => self.bell(id, &shared.settings.config),
+                TermEvent::Bell => self.ring(id, shared),
                 TermEvent::RequestAttention(attention) => self.request_attention(attention),
                 TermEvent::CursorStyleChanged(_) => {
                     self.blink.reset(Instant::now());
@@ -470,7 +499,7 @@ impl TermWindow {
                         self.window.request_redraw();
                     }
                 }
-                _ => {}
+                other => self.on_other_event(id, other, shared),
             }
         }
     }
@@ -501,26 +530,15 @@ impl TermWindow {
         let Some(title) = self.focused_pane().and_then(Pane::display_title) else {
             return;
         };
+        let title = if self.secure_mark {
+            format!("{} {title}", secure_input::TITLE_MARK)
+        } else {
+            title.to_owned()
+        };
         if title != self.title {
             log::debug!("title: {title}");
-            self.window.set_title(title);
-            self.title = title.to_owned();
-        }
-    }
-
-    /// The bell rang in `pane`: unless `terminal.bell` is `none`, mark its
-    /// tab when it is in the background and ask for the user's attention
-    /// when the window is not focused.
-    fn bell(&mut self, pane: PaneId, config: &Config) {
-        // TODO(app): stage 2 flashes the pane (visual bell) or plays a
-        // sound.
-        if config.terminal.bell == Bell::None {
-            return;
-        }
-        self.mark_bell(pane);
-        if !self.focused {
-            self.window
-                .request_user_attention(Some(UserAttentionType::Informational));
+            self.window.set_title(&title);
+            self.title = title;
         }
     }
 
@@ -538,12 +556,29 @@ impl TermWindow {
         }
     }
 
+    /// Show or hide the window (the hotkey, where the app cannot hide).
+    pub fn set_visible(&self, visible: bool) {
+        self.window.set_visible(visible);
+    }
+
+    /// Bring the window to the front with the keyboard focus.
+    pub fn focus(&self) {
+        self.window.focus_window();
+    }
+
+    /// Mark the title while secure keyboard entry is on.
+    pub fn set_secure_mark(&mut self, on: bool) {
+        self.secure_mark = on;
+        self.update_title();
+    }
+
     // --- window events ---
 
     /// Handle a window event other than redraws.
     pub fn handle_event(&mut self, event: WindowEvent, shared: &mut Shared) -> Option<Request> {
         let request = self.dispatch(event, shared);
         self.sync_focus();
+        self.drop_stale_question();
         request
     }
 
@@ -563,6 +598,7 @@ impl TermWindow {
                 }
             }
             WindowEvent::Focused(focused) => self.set_focus(focused),
+            WindowEvent::ThemeChanged(_) => self.refresh_color_scheme(shared),
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
                 if !occluded {
@@ -609,6 +645,9 @@ impl TermWindow {
         event: &winit::event::KeyEvent,
         shared: &mut Shared,
     ) -> Option<Request> {
+        if self.has_question() {
+            return self.question_key(event, shared);
+        }
         let config = &shared.settings.config;
         let unmodified = keyboard::unmodified_key(event);
         let raw = RawKey::from_winit(event, &unmodified);
@@ -852,6 +891,9 @@ impl TermWindow {
         if self.layout_dirty {
             self.resize_panes(shared);
         }
+        if self.animate_bell(Instant::now()) {
+            self.window.request_redraw();
+        }
         let config = &shared.settings.config;
         let Some(renderer) = shared.renderer.as_mut() else {
             return Ok(FrameStatus::Skipped);
@@ -883,6 +925,7 @@ impl TermWindow {
             let Some(place) = layout.pane(pane.id()) else {
                 continue;
             };
+            (pane.render.snapshot).set_minimum_contrast(config.colors.minimum_contrast);
             pane.update_snapshot();
             let is_focused = pane.id() == focused;
             paints.push(PanePaint {
@@ -927,6 +970,7 @@ impl TermWindow {
             broadcast: (tab.is_broadcasting() && !single)
                 .then(|| config::term_rgb(config.colors.progress.paused)),
             chrome: Some(&chrome),
+            decor: DecorParams::new(config),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);

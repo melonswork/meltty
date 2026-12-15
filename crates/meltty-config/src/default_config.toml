@@ -24,6 +24,19 @@
 # them entirely (false). Keep it above the first [section].
 # keybindings_inherit_defaults = true
 
+# A global hotkey that shows and hides meltty from any app (opening a
+# window if none is open). Empty: none. Linux: X11 only.
+# hotkey = ""
+# e.g. hotkey = "ctrl+grave"
+
+# Triggers: regular expressions run on each line of output once it is
+# complete, with an action: "highlight" (tints the matched text, in `color`
+# or the palette's yellow), "notify" (a desktop notification with the line)
+# or "bell". At most 32. Write them as [[triggers]] tables at the end of
+# the file, or inline here.
+# triggers = []
+# e.g. triggers = [{ regex = '\b(error|FAILED)\b', color = "#ec6a72" }]
+
 
 # Fonts.
 # [font]
@@ -146,6 +159,12 @@
 # The line between split panes.
 # divider = "#353a45"
 
+# Raise text colours to at least this contrast ratio against their
+# background (WCAG; 4.5 is the AA level for body text), 1.0 to 21.0.
+# 1.0 turns it off.
+# minimum_contrast = 1.0
+# e.g. minimum_contrast = 4.5
+
 # Overrides for the 256-colour palette entries 16 to 255. Entries 0 to 15
 # are the [colors.normal] and [colors.bright] tables.
 # indexed = {}
@@ -228,6 +247,15 @@
 # env = {}
 # e.g. env = { EDITOR = "nvim", LANG = "en_US.UTF-8" }
 
+# Load meltty's shell integration into zsh, bash and fish when one of
+# them is the shell: prompt marks, exit status and working directory.
+# Your own startup files are still read.
+# shell_integration = true
+
+# Mark prompts (OSC 133, see shell_integration) with a short bar in the
+# left padding, red when the command run from it failed.
+# prompt_marks = true
+
 # Directory the first shell starts in. Unset: the home directory. A
 # leading ~ is expanded.
 # e.g. working_directory = "~/src"
@@ -240,15 +268,21 @@
 # grapheme_clustering = true
 
 # Clipboard access for programs (OSC 52): "copy" (they may set the
-# clipboard but not read it), "copy-paste" (also read) or "none".
+# clipboard but not read it), "copy-paste" (also read, once you allow it
+# in the pane) or "none".
 # osc52 = "copy"
 
-# The bell: "visual" (flash the pane, mark its tab), "audible" (system
-# alert sound) or "none".
+# The bell: "visual" (flash the pane), "audible" (system alert sound) or
+# "none".
 # bell = "visual"
 
 # Show desktop notifications that programs request (OSC 9, 99, 777).
 # notifications = true
+
+# Notify when a command that ran at least this many milliseconds finishes
+# in a pane without focus (needs shell_integration). 0 turns it off.
+# notify_command_after_ms = 0
+# e.g. notify_command_after_ms = 10000
 
 # Memory for images (kitty graphics, iTerm2 images, sixel) per pane in MB,
 # 0 to 65536. Images not on screen are evicted first; 0 turns images off.

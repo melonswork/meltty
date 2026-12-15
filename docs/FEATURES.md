@@ -46,24 +46,24 @@ not done (with the reason).
 | Copy on select, paste history | [ ] |
 | cmd+click URLs and file paths | [ ] |
 | OSC 8 hyperlinks | [ ] |
-| Shell integration: prompt marks, jump between prompts, select last output, command exit status | [ ] |
-| Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [ ] |
+| Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] |
+| Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [ ] |
 | Tab progress bars (OSC 9;4) | [x] |
 | Tab colors (OSC 6 tab color escape) | [x] |
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [ ] |
 | New tab/pane in the same directory | [x] |
-| Clipboard escape (OSC 52) with a read/write policy | [ ] |
+| Clipboard escape (OSC 52) with a read/write policy | [x] |
 | Option as Meta (left/right/both/none) | [x] |
 | 24-bit color, colored/styled underlines, ligatures, emoji | [x] |
 | Transparency and blur | [x] |
 | Fullscreen | [x] |
 | Drag and drop files → quoted path | [ ] |
-| Secure keyboard entry (macOS) | [ ] |
-| Hotkey window (global show/hide) | [ ] |
-| Triggers (regex on output → highlight / notify) | [ ] |
-| Minimum contrast | [ ] |
-| Confirm before closing a pane with a running process | [ ] |
+| Secure keyboard entry (macOS) | [x] |
+| Hotkey window (global show/hide) | [x] |
+| Triggers (regex on output → highlight / notify) | [x] |
+| Minimum contrast | [x] |
+| Confirm before closing a pane with a running process | [x] |
 | Profiles | [-] one config file; opinionated |
 | tmux integration, instant replay, Python API, AI, badges, annotations, status bar | [-] out of scope (minimal chrome, not needed) |
 

@@ -13,7 +13,9 @@
 //! cached instance is stale; the frame is simply built again.
 
 pub mod cells;
+mod contrast;
 pub mod cursor;
+pub mod decor;
 pub mod fonts;
 pub mod images;
 pub mod snapshot;
@@ -43,6 +45,8 @@ pub struct PaneRender {
     /// Identifies the terminal object; bump it when the terminal is
     /// replaced so nothing cached from the old one is reused.
     pub instance: u64,
+    /// Decorations drawn over the cells (inline questions).
+    pub decor: decor::PaneDecor,
 }
 
 /// Copy what changed in `term` into `render`'s snapshot. While an
@@ -101,6 +105,8 @@ pub struct FrameParams<'a> {
     pub broadcast: Option<Rgb>,
     /// The tab bar and progress bars.
     pub chrome: Option<&'a ChromePaint<'a>>,
+    /// Decoration settings (prompt marks).
+    pub decor: decor::DecorParams,
 }
 
 /// What building the last frame cost.
@@ -205,6 +211,16 @@ impl Painter {
                     }
                     emit_row(&mut layer, &row.cache, x, y + i as f32 * ch, &metrics);
                 }
+                let cw = metrics.cell_width as f32;
+                decor::paint_highlights(
+                    &mut layer,
+                    &pane.render.decor.highlights,
+                    (x, y),
+                    (cw, ch),
+                );
+                if params.decor.prompt_marks {
+                    decor::paint_prompt_marks(&mut layer, snapshot, pane.tile, (x, y), ch);
+                }
                 self.stats.rows += snapshot.rows.len();
                 images::paint_images(&mut layer, painter.renderer, snapshot, (x, y));
             }
@@ -229,6 +245,20 @@ impl Painter {
                     snapshot,
                     (x, y),
                     preedit,
+                    &mut self.glyphs,
+                )?;
+            }
+            decor::paint_flash(&mut layer, snapshot, pane.tile, pane.render.decor.flash);
+            if let Some(text) = &pane.render.decor.banner {
+                // Its own layer: the bar covers the cursor.
+                let mut layer = self.scene.layer(clip);
+                decor::paint_banner(
+                    &mut layer,
+                    &mut painter,
+                    snapshot,
+                    pane.tile,
+                    (x, y),
+                    text,
                     &mut self.glyphs,
                 )?;
             }

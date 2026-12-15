@@ -17,6 +17,8 @@
 //! ([`Terminal::last_command_output`]). OSC 1337 `SetMark` marks count as
 //! prompts for navigation.
 
+use std::time::{Duration, Instant};
+
 use crate::grid::Scroll;
 use crate::point::Point;
 use crate::row::RowFlags;
@@ -47,9 +49,18 @@ pub struct CommandInfo {
     pub command_line: Option<String>,
     /// The application id (`aid=`) of the prompt, if any.
     pub aid: Option<String>,
+    /// When the output started (`C`): the command started running.
+    pub started: Option<Instant>,
+    /// When the command finished (`D`).
+    pub finished: Option<Instant>,
 }
 
 impl CommandInfo {
+    /// How long the command ran, from `C` to `D`, if both arrived.
+    pub fn duration(&self) -> Option<Duration> {
+        Some(self.finished?.saturating_duration_since(self.started?))
+    }
+
     /// The points, for remapping.
     pub(crate) fn points_mut(&mut self) -> [&mut Option<Point>; 4] {
         [

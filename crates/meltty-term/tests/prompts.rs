@@ -458,3 +458,59 @@ fn continuation_and_right_prompts_keep_the_progress() {
         assert!(t.progress().is_some(), "{mark:?}");
     }
 }
+
+#[test]
+fn failed_commands_mark_their_prompt_row() {
+    let input = [cycle("true", "", 0), cycle("false", "x\r\n", 1)].concat();
+    let t = term(20, 8, input.as_bytes());
+    let flags = row_flags(&t);
+    assert_eq!(flags[0], RowFlags::PROMPT | RowFlags::INPUT, "succeeded");
+    // The empty output of `true` started on the row of the next prompt.
+    assert!(
+        flags[1].contains(RowFlags::PROMPT | RowFlags::FAILED),
+        "failed"
+    );
+    assert!(!flags[2].contains(RowFlags::FAILED), "output row");
+}
+
+#[test]
+fn failed_mark_after_the_prompt_scrolled_away_is_dropped() {
+    let mut t = new_term_with(
+        20,
+        3,
+        meltty_term::TermConfig {
+            scrollback_lines: 0,
+            ..Default::default()
+        },
+    );
+    t.advance(b"\x1b]133;A\x07$ \x1b]133;C\x07");
+    t.advance(b"1\r\n2\r\n3\r\n4\r\n\x1b]133;D;2\x07");
+    assert_eq!(t.last_command().unwrap().exit_code, Some(2));
+    assert!(row_flags(&t).iter().all(|f| !f.contains(RowFlags::FAILED)));
+}
+
+#[test]
+fn commands_record_how_long_they_ran() {
+    let mut t = new_term(20, 6);
+    t.advance(b"\x1b]133;A\x07$ \x1b]133;B\x07sleep\r\n\x1b]133;C\x07");
+    assert!(t.current_command().unwrap().started.is_some());
+    assert_eq!(t.current_command().unwrap().duration(), None, "running");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    t.advance(b"\x1b]133;D;0\x07");
+    let last = t.last_command().unwrap();
+    assert!(last.duration().unwrap() >= std::time::Duration::from_millis(5));
+    // No C: no start time.
+    t.advance(b"\x1b]133;A\x07$ \x1b]133;D;1\x07");
+    assert_eq!(t.last_command().unwrap().duration(), None);
+}
+
+#[test]
+fn a_second_d_does_not_replace_the_last_command() {
+    let input = [cycle("ls", "a\r\n", 0).as_bytes(), b"\x1b]133;D;0\x07"].concat();
+    let (t, events) = feed(20, 6, &input);
+    assert_eq!(events, [TermEvent::CommandFinished { exit_code: Some(0) }]);
+    assert!(t.last_command().unwrap().output.is_some(), "still ls");
+    let (t, events) = feed(20, 6, b"\x1b]133;D;1\x07");
+    assert!(events.is_empty(), "no command in progress");
+    assert!(t.last_command().is_none());
+}

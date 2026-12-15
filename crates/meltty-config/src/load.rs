@@ -960,6 +960,51 @@ mod tests {
     }
 
     #[test]
+    fn hotkeys_need_a_modifier() {
+        assert_eq!(ok("hotkey = \"ctrl+grave\"\n").config.hotkey, "ctrl+grave");
+        assert_eq!(ok("hotkey = \"f12\"\n").config.hotkey, "f12");
+        assert_eq!(ok("hotkey = \"\"\n").config.hotkey, "");
+        for bad in ["a", "ctrl+nope", "ctrl+"] {
+            let loaded = ok(&format!("hotkey = \"{bad}\"\n"));
+            assert_eq!(loaded.config.hotkey, "", "{bad}");
+            assert!(loaded.has_errors(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn triggers_are_tables_with_defaults() {
+        use crate::schema::TriggerAction;
+        let loaded = ok(concat!(
+            "[[triggers]]\nregex = 'error'\n",
+            "[[triggers]]\nregex = 'done'\naction = \"notify\"\ncolor = \"#102030\"\n",
+        ));
+        assert_eq!(loaded.diagnostics, []);
+        let [a, b] = loaded.config.triggers.as_slice() else {
+            panic!("{:?}", loaded.config.triggers)
+        };
+        assert_eq!(
+            (a.regex.as_str(), a.action, a.color),
+            ("error", TriggerAction::Highlight, None)
+        );
+        assert_eq!(b.action, TriggerAction::Notify);
+        assert_eq!(b.color, Some(crate::Rgb::new(0x10, 0x20, 0x30)));
+    }
+
+    #[test]
+    fn an_invalid_trigger_regex_drops_the_triggers() {
+        let loaded = ok("[[triggers]]\nregex = 'ok'\n[[triggers]]\nregex = '(open'\n");
+        assert!(loaded.config.triggers.is_empty());
+        let [d] = loaded.diagnostics.as_slice() else {
+            panic!("{:?}", loaded.diagnostics)
+        };
+        assert!(d.to_string().contains("invalid regex \"(open\""), "{d}");
+        let many = "[[triggers]]\nregex = 'x'\n".repeat(crate::schema::MAX_TRIGGERS + 1);
+        assert!(ok(&many).config.triggers.is_empty());
+        let long = format!("triggers = [{{ regex = '{}' }}]\n", "a".repeat(2000));
+        assert!(ok(&long).has_errors());
+    }
+
+    #[test]
     fn invalid_value_falls_back_alone_and_is_located() {
         let loaded = ok("[window]\ncolumns = 120\nopacity = 1.5\ndecorations = \"none\"\n");
         assert_eq!(loaded.config.window.opacity, 1.0);

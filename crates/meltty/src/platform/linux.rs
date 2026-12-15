@@ -1,7 +1,7 @@
 //! Linux (X11 and Wayland): application id, the primary selection,
 //! `xdg-open`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use arboard::{GetExtLinux, LinuxClipboardKind, SetExtLinux};
@@ -43,6 +43,49 @@ pub fn is_session_helper(_name: &str) -> bool {
     false
 }
 
+/// The directory for files meltty can recreate: `$XDG_CACHE_HOME/meltty`,
+/// else `~/.cache/meltty`.
+pub fn cache_dir() -> Option<PathBuf> {
+    let xdg = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute());
+    let base = match xdg {
+        Some(dir) => dir,
+        None => meltty_config::path::home_dir()?.join(".cache"),
+    };
+    Some(base.join("meltty"))
+}
+
+/// Shells too old for meltty's bash integration: none known by path.
+pub const OLD_BASH: &[&str] = &[];
+
+/// The application menu's Quit item: there is no application menu.
+pub fn intercept_quit(_on_quit: Box<dyn Fn() + Send + Sync>) {}
+
+/// Play the desktop's bell sound with `canberra-gtk-play` if it is
+/// installed (most GTK desktops); otherwise there is no sound.
+pub fn beep() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static MISSING: AtomicBool = AtomicBool::new(false);
+    if MISSING.load(Ordering::Relaxed) {
+        return;
+    }
+    let child = Command::new("canberra-gtk-play")
+        .args(["--id=bell", "--description=meltty bell"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    match child {
+        // Reaped on a thread so it does not linger as a zombie.
+        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+        Err(e) => {
+            MISSING.store(true, Ordering::Relaxed);
+            log::info!("no audible bell: canberra-gtk-play: {e}");
+        }
+    }
+}
+
 /// Open `path` with the desktop's handler.
 pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
     Command::new("xdg-open").arg(path).spawn().map(drop)
@@ -81,3 +124,25 @@ impl Dock {
     /// Nothing to show.
     pub fn show(&mut self, _bar: Option<crate::tabs::progress::BarShape>) {}
 }
+
+/// The system has no secure keyboard entry.
+pub const HAS_SECURE_INPUT: bool = false;
+
+/// No secure keyboard entry on Linux (X11 and Wayland compositors decide
+/// who sees keystrokes).
+pub fn set_secure_input(_on: bool) {}
+
+/// Global hotkeys can be registered: on X11, not on Wayland (the
+/// compositor owns the keyboard).
+pub fn global_hotkeys(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
+    use winit::platform::wayland::ActiveEventLoopExtWayland;
+    !event_loop.is_wayland()
+}
+
+/// There is no app-wide hide: the caller hides the windows.
+pub fn hide_application() -> bool {
+    false
+}
+
+/// Nothing app-wide to unhide.
+pub fn show_application() {}

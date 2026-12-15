@@ -16,6 +16,8 @@
 //! A new prompt (`A`, `N`, `P` without `k=c|s|r`) removes the progress a
 //! command reported with OSC 9;4.
 
+use std::time::Instant;
+
 use super::cwd::percent_decode;
 use super::{parse_decimal, sanitize_text};
 use crate::command::CommandInfo;
@@ -82,6 +84,7 @@ impl Terminal {
                     });
                 let command = self.command_mut();
                 command.output = Some(point);
+                command.started = Some(Instant::now());
                 if command_line.is_some() {
                     command.command_line = command_line;
                 }
@@ -155,14 +158,26 @@ impl Terminal {
 
     /// `D`: the command finished. It becomes the last command if it
     /// produced output or has an exit status; otherwise (an empty command
-    /// line) it is dropped.
+    /// line) it is dropped. A failure marks its prompt row
+    /// ([`RowFlags::FAILED`]). A `D` without a command in progress (a
+    /// second one, when two integrations are loaded) is ignored, so it
+    /// cannot replace the real last command.
     fn command_end(&mut self, exit_code: Option<i32>) {
-        let mut command = self.command.take().unwrap_or_default();
+        let Some(mut command) = self.command.take() else {
+            return;
+        };
         if command.output.is_none() && exit_code.is_none() {
             return;
         }
         command.end = Some(self.cursor_point());
         command.exit_code = exit_code;
+        command.finished = Some(Instant::now());
+        if exit_code.is_some_and(|code| code != 0)
+            && let Some(prompt) = command.prompt
+            && let Some(row) = self.primary.line_mut(prompt.line)
+        {
+            row.flags.insert(RowFlags::FAILED);
+        }
         self.last_command = Some(command);
         self.push_event(TermEvent::CommandFinished { exit_code });
     }

@@ -37,6 +37,10 @@ pub struct SpawnOptions {
     /// Start [`Program::DefaultShell`] / [`Program::Shell`] as a login shell
     /// (default `true`), see [`SpawnOptions::command_line`].
     pub login_shell: bool,
+    /// Arguments for [`Program::DefaultShell`] / [`Program::Shell`], login
+    /// shell or not (shell integration starts bash with `--posix`).
+    /// Ignored for [`Program::Command`].
+    pub shell_args: Vec<OsString>,
     /// Working directory. `None`, or a path that is not a directory (a
     /// deleted directory from a stale OSC 7 report), means `$HOME`.
     pub cwd: Option<PathBuf>,
@@ -60,6 +64,7 @@ impl Default for SpawnOptions {
         Self {
             program: Program::DefaultShell,
             login_shell: true,
+            shell_args: Vec::new(),
             cwd: None,
             term: "xterm-256color".to_owned(),
             term_program_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -115,6 +120,7 @@ impl SpawnOptions {
     ///   is missing.
     /// - **Linux**: the shell itself with argv\[0\] `-<shell>`.
     ///
+    /// [`SpawnOptions::shell_args`] follow the shell in both cases.
     /// [`Program::Command`] is executed as given.
     pub fn command_line(&self) -> CommandLine {
         let shell = match &self.program {
@@ -131,17 +137,17 @@ impl SpawnOptions {
         if !self.login_shell {
             return CommandLine {
                 program: shell.into_os_string(),
-                args: Vec::new(),
+                args: self.shell_args.clone(),
                 arg0: None,
             };
         }
-        if let Some(command) = sys::login_shell_command(&shell) {
+        if let Some(command) = sys::login_shell_command(&shell, &self.shell_args) {
             return command;
         }
         CommandLine {
             arg0: Some(login_arg0(&shell)),
             program: shell.into_os_string(),
-            args: Vec::new(),
+            args: self.shell_args.clone(),
         }
     }
 
@@ -250,6 +256,25 @@ mod tests {
     }
 
     #[test]
+    fn shell_arguments_follow_the_shell() {
+        let options = SpawnOptions {
+            program: Program::Shell("/bin/bash".into()),
+            login_shell: false,
+            shell_args: vec!["--posix".into()],
+            ..SpawnOptions::default()
+        };
+        assert_eq!(options.command_line().args, ["--posix"]);
+        let command = SpawnOptions {
+            program: Program::Command {
+                program: "ls".into(),
+                args: Vec::new(),
+            },
+            ..options
+        };
+        assert!(command.command_line().args.is_empty(), "not for commands");
+    }
+
+    #[test]
     fn non_login_shell_runs_plainly() {
         let options = SpawnOptions {
             program: Program::Shell("/bin/sh".into()),
@@ -285,13 +310,32 @@ mod tests {
                 &user,
                 OsStr::new("/bin/zsh"),
                 OsStr::new("-fc"),
-                OsStr::new(r#"exec -a "$1" "$2""#),
+                OsStr::new(r#"exec -a "$1" "$2" "${@:3}""#),
                 OsStr::new("meltty"),
                 OsStr::new("-fish"),
                 OsStr::new("/opt/homebrew/bin/fish"),
             ]
         );
         assert_eq!(cmd.arg0, None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_login_shell_gets_its_arguments() {
+        let options = SpawnOptions {
+            program: Program::Shell("/bin/sh".into()),
+            shell_args: vec!["-c".into(), "echo \"$0\" $1".into(), "a b".into()],
+            ..SpawnOptions::default()
+        };
+        let cmd = options.command_line();
+        assert_eq!(cmd.args[cmd.args.len() - 3..], options.shell_args);
+        // `login` itself needs no terminal: run what it would run.
+        let zsh = cmd.args.iter().position(|a| a == "/bin/zsh").unwrap();
+        let out = std::process::Command::new(&cmd.args[zsh])
+            .args(&cmd.args[zsh + 1..])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "a b\n");
     }
 
     #[cfg(target_os = "linux")]

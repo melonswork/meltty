@@ -50,6 +50,13 @@ pub struct Config {
     pub mouse: MouseConfig,
     /// macOS-only options.
     pub macos: MacosConfig,
+    /// A global key combo that shows and hides meltty from any app
+    /// (`"ctrl+grave"`); empty is none.
+    #[serde(deserialize_with = "hotkey")]
+    pub hotkey: String,
+    /// Regular expressions run on every line of output (`[[triggers]]`).
+    #[serde(deserialize_with = "triggers")]
+    pub triggers: Vec<Trigger>,
     /// The effective keybinding table: defaults (if inherited) plus the
     /// user's `[keybindings]`. Filled in by the loader.
     #[serde(skip)]
@@ -71,6 +78,8 @@ impl Config {
             terminal: TerminalConfig::default(),
             mouse: MouseConfig::default_for(platform),
             macos: MacosConfig::default(),
+            hotkey: String::new(),
+            triggers: Vec::new(),
             keybindings: Keybindings::defaults(platform),
         }
     }
@@ -345,6 +354,99 @@ impl<'de> Deserialize<'de> for Padding {
     }
 }
 
+// ----------------------------------------------------------------- hotkey
+
+/// An empty string, or a key combo with a modifier (or a function key
+/// alone): a global hotkey must not take a key away from every app.
+fn hotkey<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    use meltty_input::{Key, KeyCombo, NamedKey};
+    let s = String::deserialize(d)?;
+    if s.trim().is_empty() {
+        return Ok(String::new());
+    }
+    let combo: KeyCombo = s.parse().map_err(de::Error::custom)?;
+    if combo.mods.is_empty() && !matches!(combo.key, Key::Named(NamedKey::F(_))) {
+        return Err(de::Error::custom(format_args!(
+            "`{s}` has no modifier; a global hotkey needs one (or a function key)"
+        )));
+    }
+    Ok(s)
+}
+
+// --------------------------------------------------------------- triggers
+
+/// Most `[[triggers]]` entries.
+pub const MAX_TRIGGERS: usize = 32;
+
+/// Longest trigger regular expression, in bytes.
+pub const MAX_TRIGGER_REGEX: usize = 1024;
+
+/// Memory a compiled trigger regular expression may take, in bytes.
+pub const TRIGGER_REGEX_SIZE_LIMIT: usize = 1 << 20;
+
+/// `[[triggers]]`: a regular expression run on each line of output, and
+/// what a match does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trigger {
+    /// The regular expression (Rust `regex` syntax), matched against each
+    /// line once it is complete.
+    pub regex: String,
+    /// What a match does.
+    #[serde(default)]
+    pub action: TriggerAction,
+    /// The highlight colour; unset: the palette's yellow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Rgb>,
+}
+
+impl Trigger {
+    /// Compile [`regex`](Trigger::regex) with the limits meltty uses.
+    pub fn compile(&self) -> Result<regex::Regex, regex::Error> {
+        if self.regex.len() > MAX_TRIGGER_REGEX {
+            return Err(regex::Error::Syntax(format!(
+                "longer than {MAX_TRIGGER_REGEX} bytes"
+            )));
+        }
+        regex::RegexBuilder::new(&self.regex)
+            .size_limit(TRIGGER_REGEX_SIZE_LIMIT)
+            .build()
+    }
+}
+
+/// What a trigger's match does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TriggerAction {
+    /// Tint the background of the matched text.
+    #[default]
+    Highlight,
+    /// Send a desktop notification with the line (`terminal.notifications`).
+    Notify,
+    /// Ring the bell (`terminal.bell`).
+    Bell,
+}
+
+fn triggers<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Trigger>, D::Error> {
+    let triggers = Vec::<Trigger>::deserialize(d)?;
+    if triggers.len() > MAX_TRIGGERS {
+        return Err(de::Error::custom(format_args!(
+            "{} triggers, at most {MAX_TRIGGERS} are allowed",
+            triggers.len()
+        )));
+    }
+    for trigger in &triggers {
+        if let Err(e) = trigger.compile() {
+            let first = e.to_string();
+            let first = first.lines().last().unwrap_or_default().trim().to_owned();
+            return Err(de::Error::custom(format_args!(
+                "invalid regex {:?}: {first}",
+                trigger.regex
+            )));
+        }
+    }
+    Ok(triggers)
+}
+
 /// Window title bar and border.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -510,6 +612,10 @@ pub struct Colors {
     pub search: SearchColors,
     /// Tab progress bars.
     pub progress: ProgressColors,
+    /// Text colours are raised to at least this WCAG contrast ratio
+    /// against their background, 1.0 (off) to 21.0.
+    #[serde(deserialize_with = "contrast_ratio")]
+    pub minimum_contrast: f32,
 }
 
 impl Colors {
@@ -702,6 +808,12 @@ pub struct TerminalConfig {
     /// Extra environment variables for the shell.
     #[serde(deserialize_with = "deserialize_env")]
     pub env: BTreeMap<String, String>,
+    /// Load meltty's shell integration into zsh, bash and fish started as
+    /// the shell (prompt marks, exit status, working directory).
+    pub shell_integration: bool,
+    /// Mark prompts (OSC 133) in the left padding, red after a failed
+    /// command.
+    pub prompt_marks: bool,
     /// Directory the first shell starts in; `None` is the home directory.
     /// A leading `~/` is expanded.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -718,6 +830,11 @@ pub struct TerminalConfig {
     pub bell: Bell,
     /// Show desktop notifications requested by programs (OSC 9, 99, 777).
     pub notifications: bool,
+    /// Notify when a command that ran at least this long (milliseconds, up
+    /// to a day) finishes in a pane without focus (OSC 133 marks); 0 is
+    /// off.
+    #[serde(deserialize_with = "command_notify_ms")]
+    pub notify_command_after_ms: u64,
     /// Memory for images (kitty graphics, iTerm2 images, sixel) per pane,
     /// in MB, 0 to 65 536. Least recently used images not on screen are
     /// evicted first. 0 disables images.
@@ -732,12 +849,15 @@ impl Default for TerminalConfig {
             shell_args: Vec::new(),
             term: "xterm-256color".to_owned(),
             env: BTreeMap::new(),
+            shell_integration: true,
+            prompt_marks: true,
             working_directory: None,
             scrollback_lines: 10_000,
             grapheme_clustering: true,
             osc52: Osc52::Copy,
             bell: Bell::Visual,
             notifications: true,
+            notify_command_after_ms: 0,
             image_memory_limit_mb: 320,
         }
     }
@@ -912,12 +1032,14 @@ ranged! {
     cell_factor: f32 = float_in(0.5, 3.0);
     unit_interval: f32 = float_in(0.0, 1.0);
     divider_width: f32 = float_in(0.0, 50.0);
+    contrast_ratio: f32 = float_in(1.0, 21.0);
     scroll_multiplier: f32 = float_in(0.01, 100.0);
     window_columns: u16 = int_in(10, 1000);
     window_lines: u16 = int_in(2, 1000);
     blink_interval: u32 = int_in(100, 5000);
     scrollback_lines: usize = int_in(0, 1_000_000);
     image_memory: u32 = int_in(0, 65_536);
+    command_notify_ms: u64 = int_in(0, 86_400_000);
 }
 
 fn nonempty_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {

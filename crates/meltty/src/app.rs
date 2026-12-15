@@ -21,6 +21,7 @@ use meltty_font::FontIndex;
 use meltty_pty::ExitStatus;
 use meltty_render::{FrameStatus, RenderError, Renderer};
 use meltty_term::TermEvent;
+use parking_lot::Mutex;
 use winit::application::ApplicationHandler;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
@@ -30,12 +31,16 @@ use crate::actions::Request;
 use crate::cli::Cli;
 use crate::clipboard::Clipboard;
 use crate::config::{self, Changes, Settings};
+use crate::hotkey::Hotkey;
 use crate::io::Notify;
+use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
 use crate::platform;
 use crate::script::{self, Script, Step};
+use crate::secure_input::SecureInput;
 use crate::tabs::ChromeColors;
 use crate::tabs::progress;
+use crate::triggers;
 use crate::window::TermWindow;
 
 /// Environment variable naming a PNG file that receives every frame
@@ -55,6 +60,22 @@ pub enum UserEvent {
     Exited(PaneId, ExitStatus),
     /// The config file changed (the config watcher).
     Config(Box<ConfigUpdate>),
+    /// A request from outside the windows (the macOS application menu),
+    /// handled in the active window.
+    Request(Request),
+    /// A desktop notification was clicked or closed.
+    Notification(Feedback),
+    /// The global hotkey was pressed.
+    Hotkey,
+}
+
+/// Sends notification clicks and closes (from any thread) to the event
+/// loop.
+fn notification_sink(proxy: EventLoopProxy<UserEvent>) -> FeedbackSink {
+    let proxy = Mutex::new(proxy);
+    Arc::new(move |feedback| {
+        let _ = proxy.lock().send_event(UserEvent::Notification(feedback));
+    })
 }
 
 /// Sends a pane's IO events to the event loop.
@@ -104,6 +125,10 @@ pub struct Shared {
     /// Windows open without taking the keyboard focus (scripted runs, so
     /// typing in other apps does not land in them).
     pub background: bool,
+    /// Desktop notifications.
+    pub notifier: Notifier,
+    /// Secure keyboard entry.
+    pub secure_input: SecureInput,
     proxy: EventLoopProxy<UserEvent>,
 }
 
@@ -134,6 +159,12 @@ pub struct App {
     _watcher: Option<ConfigWatcher>,
     /// The progress of all windows on the Dock tile.
     dock: platform::Dock,
+    /// A meltty window has the keyboard focus.
+    focused: bool,
+    /// The global hotkey (`hotkey`), once one is configured.
+    hotkey: Option<Hotkey>,
+    /// Global hotkeys work here (not on Wayland); known once running.
+    hotkeys_supported: bool,
 }
 
 /// Run the GUI until the last window closes. `started` is when the
@@ -159,6 +190,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             .ok()
     });
     let settings = config::load_from(path);
+    triggers::install(&settings.config);
     log::info!(
         "meltty {} (config {:?}, theme {}, font {} {} pt)",
         env!("CARGO_PKG_VERSION"),
@@ -183,6 +215,8 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             clipboard: Clipboard::new(),
             debug_frame,
             background,
+            notifier: Notifier::new(notification_sink(event_loop.create_proxy())),
+            secure_input: SecureInput::default(),
             proxy: event_loop.create_proxy(),
         },
         windows: HashMap::new(),
@@ -194,6 +228,9 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         error: None,
         _watcher: watcher,
         dock: platform::Dock::new(),
+        focused: false,
+        hotkey: None,
+        hotkeys_supported: false,
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -235,6 +272,82 @@ impl App {
         self.dock.show(bar);
     }
 
+    /// Ask in `window` before `request` ends programs running in it (or,
+    /// for `all`, in any window). Returns whether it asked.
+    fn ask_before(&mut self, window: WindowId, request: Request, all: bool) -> bool {
+        let busy: Vec<String> = if all {
+            self.windows
+                .values()
+                .flat_map(TermWindow::busy_programs_in_window)
+                .collect()
+        } else {
+            self.windows
+                .get(&window)
+                .map(TermWindow::busy_programs_in_window)
+                .unwrap_or_default()
+        };
+        match self.windows.get_mut(&window) {
+            Some(target) => target.ask_before_request(request, &busy, &self.shared),
+            None => false,
+        }
+    }
+
+    /// Register the configured hotkey (the first time one is configured,
+    /// set up the hotkey machinery).
+    fn sync_hotkey(&mut self) {
+        let combo = &self.shared.settings.config.hotkey;
+        if !combo.is_empty() && !self.hotkeys_supported {
+            log::warn!("hotkey {combo}: Wayland has no global hotkeys for apps; not registered");
+            return;
+        }
+        if self.hotkey.is_none() && !combo.is_empty() {
+            let proxy = Mutex::new(self.shared.proxy.clone());
+            self.hotkey = Hotkey::new(move || {
+                let _ = proxy.lock().send_event(UserEvent::Hotkey);
+            });
+        }
+        if let Some(hotkey) = &mut self.hotkey {
+            hotkey.set(combo);
+        }
+    }
+
+    /// The hotkey: hide meltty if it has the focus, else bring it to the
+    /// front.
+    fn hotkey_pressed(&mut self) {
+        if self.focused {
+            if !platform::hide_application() {
+                for window in self.windows.values() {
+                    window.set_visible(false);
+                }
+            }
+            return;
+        }
+        platform::show_application();
+        for window in self.windows.values() {
+            window.set_visible(true);
+        }
+        let active = self.active_window.and_then(|id| self.windows.get(&id));
+        if let Some(window) = active.or_else(|| self.windows.values().next()) {
+            window.focus();
+        }
+    }
+
+    /// A notification was clicked or closed: tell the pane's window.
+    fn notification_feedback(&mut self, feedback: Feedback) {
+        let Some(Resolved { pane, notification }) = self.shared.notifier.feedback(feedback) else {
+            return;
+        };
+        let Some(window) = self.window_of(pane) else {
+            return;
+        };
+        match feedback {
+            Feedback::Activated { button, .. } => {
+                window.notification_clicked(pane, &notification, button);
+            }
+            Feedback::Closed { .. } => window.notification_closed(pane, &notification),
+        }
+    }
+
     /// The window showing `pane`. There are few windows, and pane events
     /// are coalesced, so a search is cheaper than keeping a registry in
     /// sync with every split and close.
@@ -244,10 +357,16 @@ impl App {
 
     fn request(&mut self, event_loop: &ActiveEventLoop, window: WindowId, request: Request) {
         match request {
-            Request::CloseWindow => self.close_window(event_loop, window),
+            Request::CloseWindow => {
+                if !self.ask_before(window, request, false) {
+                    self.close_window(event_loop, window);
+                }
+            }
             Request::Quit => {
-                self.windows.clear();
-                event_loop.exit();
+                if !self.ask_before(window, request, true) {
+                    self.windows.clear();
+                    event_loop.exit();
+                }
             }
             Request::NewWindow => {
                 let launch = self
@@ -260,6 +379,12 @@ impl App {
                 }
             }
             Request::OpenConfigFile => self.open_config_file(),
+            Request::ToggleSecureInput => {
+                let on = self.shared.secure_input.toggle();
+                for window in self.windows.values_mut() {
+                    window.set_secure_mark(on);
+                }
+            }
             Request::ReloadConfig => match self.shared.settings.path.clone() {
                 Some(path) => self.reload_config(meltty_config::load(&path)),
                 None => log::warn!("no config file location (no home directory)"),
@@ -286,6 +411,12 @@ impl App {
             config::report(&loaded, path);
         }
         let old = std::mem::replace(&mut self.shared.settings.config, loaded.config);
+        if old.triggers != self.shared.settings.config.triggers {
+            triggers::install(&self.shared.settings.config);
+        }
+        if old.hotkey != self.shared.settings.config.hotkey {
+            self.sync_hotkey();
+        }
         let changes = Changes::between(&old, &self.shared.settings.config);
         log::info!("configuration reloaded: {changes:?}");
         for window in self.windows.values_mut() {
@@ -378,6 +509,14 @@ fn debug_script() -> Script {
 
 impl ApplicationHandler<UserEvent> for App {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        if let StartCause::Init = cause {
+            let proxy = Mutex::new(self.shared.proxy.clone());
+            platform::intercept_quit(Box::new(move || {
+                let _ = proxy.lock().send_event(UserEvent::Request(Request::Quit));
+            }));
+            self.hotkeys_supported = platform::global_hotkeys(event_loop);
+            self.sync_hotkey();
+        }
         if let StartCause::ResumeTimeReached { .. } = cause {
             let now = Instant::now();
             for window in self.windows.values_mut() {
@@ -425,6 +564,19 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Config(update) => self.reload_config(*update),
+            UserEvent::Notification(feedback) => self.notification_feedback(feedback),
+            UserEvent::Hotkey => self.hotkey_pressed(),
+            UserEvent::Request(request) => {
+                let window = self
+                    .active_window
+                    .filter(|id| self.windows.contains_key(id))
+                    .or_else(|| self.windows.keys().next().copied());
+                match window {
+                    Some(window) => self.request(event_loop, window, request),
+                    None if request == Request::Quit => event_loop.exit(),
+                    None => {}
+                }
+            }
         }
     }
 
@@ -433,8 +585,12 @@ impl ApplicationHandler<UserEvent> for App {
             self.redraw(event_loop, id);
             return;
         }
-        if let WindowEvent::Focused(true) = event {
-            self.active_window = Some(id);
+        if let WindowEvent::Focused(focused) = event {
+            if focused {
+                self.active_window = Some(id);
+            }
+            self.focused = focused;
+            self.shared.secure_input.set_focused(focused);
         }
         let Some(window) = self.windows.get_mut(&id) else {
             return;

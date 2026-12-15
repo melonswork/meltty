@@ -56,6 +56,40 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 | --- | --- | --- | --- |
 | `theme` | string | `"meltty-dark"` | Built-in colour theme (see [Themes](#themes)). Entries in `[colors]` override single colours of it. |
 | `keybindings_inherit_defaults` | bool | `true` | `true`: `[keybindings]` adds to and overrides the platform's default keybindings. `false`: only the bindings in the file exist. Also accepted inside `[keybindings]`. |
+| `hotkey` | key combo | `""` | A global hotkey (keybinding syntax, e.g. `"ctrl+grave"`) that shows and hides meltty from any app: it brings meltty to the front (opening a window if none is open), or hides it when it already has the focus. It needs a modifier, or a function key alone. Empty: none. macOS: any app; Linux: X11 only (Wayland has no global hotkeys for apps; meltty logs that). |
+| `triggers` | array of tables | `[]` | Regular expressions run on the output, with an action; see [Triggers](#triggers). |
+
+### Triggers
+
+Each `[[triggers]]` table (write them at the end of the file, after the
+other sections) matches a regular expression against every line of
+output once the line is complete (the cursor moved past it):
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `regex` | string | required | A regular expression in [Rust `regex` syntax](https://docs.rs/regex/latest/regex/#syntax), at most 1024 bytes; matching always takes linear time. |
+| `action` | `"highlight"`, `"notify"`, `"bell"` | `"highlight"` | `highlight` tints the background of the matched text; `notify` sends a desktop notification with the line (needs `terminal.notifications`); `bell` rings the bell as `terminal.bell` says. |
+| `color` | colour | the palette's yellow | The highlight's tint. |
+
+```toml
+[[triggers]]
+regex = '\b(error|FAILED)\b'
+color = "#ec6a72"
+
+[[triggers]]
+regex = 'Build (succeeded|failed)'
+action = "notify"
+```
+
+Triggers only run on the normal screen, not on full-screen programs (the
+alternate screen). To keep their cost bounded, at most 32 triggers are
+allowed, each line is matched up to its first 1024 characters, a line
+that wraps is matched row by row, and when a burst of output completes
+more than 256 lines at once only the last 256 are matched. A `notify` or
+`bell` trigger fires at most once every 2 seconds. Highlights stay on
+their text until it is rewritten (a resize that reflows lines drops
+them). An invalid regular expression is reported and the whole
+`triggers` list is ignored.
 
 ## `[font]`
 
@@ -85,7 +119,7 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 | `columns` | integer, 10–1000 | `100` | Width of a new window in cells. |
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
-| `confirm_close` | bool | `true` | Ask before closing a window, tab or pane whose shell is running another program. |
+| `confirm_close` | bool | `true` | Ask before closing a window, tab or pane (or quitting) while a shell in it runs another program: a bar over the bottom of the focused pane names the programs; Enter or `y` closes, Escape or `n` keeps them. |
 
 ## `[tabs]`
 
@@ -149,6 +183,7 @@ that one colour. The defaults below are the `meltty-dark` theme.
 | `selection_foreground` | unset | Selected text colour. Unset: the text keeps its own colour. |
 | `selection_background` | `"#334059"` | Selection background. |
 | `divider` | `"#353a45"` | The line between split panes. |
+| `minimum_contrast` | `1.0` | Raise text colours to at least this [WCAG contrast ratio](https://www.w3.org/TR/WCAG21/#dfn-contrast-ratio) against their background, 1.0 to 21.0: a colour too close to its background is moved towards white or black (whichever reads better) just far enough. Applies to all text except hidden (SGR 8) text, dim text included. `4.5` is the AA level for body text, `7.0` AAA. `1.0` turns it off. |
 | `indexed` | `{}` | Overrides for 256-colour palette entries 16–255, keyed by index: `indexed = { 16 = "#101010" }` or a `[colors.indexed]` table. Entries 0–15 are `[colors.normal]` and `[colors.bright]`. Without overrides, 16–231 are the xterm 6×6×6 colour cube and 232–255 the grey ramp. |
 
 ### `[colors.normal]` and `[colors.bright]`
@@ -234,13 +269,41 @@ the values a reset returns to.
 | `shell_args` | array of strings | `[]` | Arguments for `shell` (ignored when `shell` is unset). |
 | `term` | string | `"xterm-256color"` | Value of `TERM`. `COLORTERM=truecolor`, `TERM_PROGRAM=meltty` and `TERM_PROGRAM_VERSION` are always set. No spaces or control characters. |
 | `env` | table of strings | `{}` | Extra environment variables for the shell: `env = { EDITOR = "nvim" }`. Names must be non-empty without `=`; neither may contain NUL. |
+| `shell_integration` | bool | `true` | Load meltty's shell integration when the shell (not `-e` or a `shell` with `shell_args`) is zsh, bash or fish: it marks prompts, commands and their output with the exit status (OSC 133) and reports the working directory (OSC 7). Your own startup files are still read. See [Shell integration](#shell-integration). |
+| `prompt_marks` | bool | `true` | Mark prompts (OSC 133, see `shell_integration`) with a short bar in the left padding of panes at the window's left edge; red when the command run from that prompt failed. |
 | `working_directory` | string | unset | Directory the first shell of a window starts in. Unset: the home directory. A leading `~` is expanded. |
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
-| `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard but not read it, `copy-paste` also lets them read it, `none` ignores OSC 52. |
-| `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound, or nothing. Unless `none`, a bell in a window without focus also asks for attention (the Dock icon bounces once, or the taskbar entry flashes). |
-| `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777). |
+| `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard (up to 8 MiB) but not read it, `copy-paste` also lets them read it after you allow it (a question in the pane, the first time each pane asks; the answer holds for that pane), `none` ignores OSC 52. Reads that are not allowed get an empty clipboard. |
+| `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound (on Linux with `canberra-gtk-play` when it is installed), or nothing. Unless `none`, a bell in a window without focus also asks for attention (the Dock icon bounces once, or the taskbar entry flashes). |
+| `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux. At most 5 per pane in 10 seconds. |
+| `notify_command_after_ms` | integer, 0–86400000 | `0` | Send a desktop notification when a command that ran at least this many milliseconds finishes in a pane without focus (a background tab, another window, or meltty in the background), with its exit status and how long it took. Needs the shell's OSC 133 marks (see `shell_integration`) and `notifications`. `0` turns it off. |
 | `image_memory_limit_mb` | integer, 0–65536 | `320` | Memory for images per pane (kitty graphics protocol, iTerm2 inline images, sixel), in MB. Least recently used images that are not on screen are evicted first. `0` turns images off. |
+
+### Shell integration
+
+meltty ships scripts for zsh, bash and fish in `shell-integration/` and,
+with `shell_integration = true`, loads them without any change to your
+startup files. They are written to
+`~/Library/Caches/meltty/shell-integration/` (macOS) or
+`$XDG_CACHE_HOME/meltty/shell-integration/` (Linux).
+
+- **zsh**: `ZDOTDIR` points at meltty's `.zshenv`, which restores your
+  `ZDOTDIR`, runs your `.zshenv` and loads the integration; zsh then reads
+  your `.zprofile`, `.zshrc` and `.zlogin` as usual.
+- **bash**: bash starts with `--posix` and `ENV` pointing at meltty's
+  script, which turns POSIX mode off again and reads the files bash would
+  have read (`/etc/profile` and the first of `~/.bash_profile`,
+  `~/.bash_login`, `~/.profile` for login shells, `~/.bashrc` otherwise).
+  Needs bash 4.4 or later for command output marks; macOS's `/bin/bash`
+  (3.2) is left alone.
+- **fish**: meltty adds its directory to `XDG_DATA_DIRS`, so fish loads
+  `vendor_conf.d/meltty-shell-integration.fish`. fish 4 marks prompts and
+  reports the directory itself, so the script only acts on fish 3.
+
+To use the integration elsewhere (over ssh, or with `-e`), source
+`zsh/meltty-integration.zsh`, `bash/meltty.bash` or
+`fish/vendor_conf.d/meltty-shell-integration.fish` from your startup file.
 
 ## `[mouse]`
 
@@ -449,6 +512,7 @@ send what shells and readline-style line editors understand.
 | `cmd+0` | `reset_font_size` | |
 | `cmd+shift+up` | `jump_to_previous_prompt` | |
 | `cmd+shift+down` | `jump_to_next_prompt` | |
+| `cmd+shift+a` | `select_last_command_output` | Copies it (iTerm2) |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+,` | `open_config_file` | |
@@ -500,12 +564,13 @@ send what shells and readline-style line editors understand.
 | `scroll_to_bottom` | Scroll to the bottom (live output) |
 | `jump_to_previous_prompt` | Scroll to the previous shell prompt (OSC 133 marks) |
 | `jump_to_next_prompt` | Scroll to the next shell prompt (OSC 133 marks) |
-| `select_last_command_output` | Select the output of the last command (OSC 133 marks) |
+| `select_last_command_output` | Copy the output of the last command to the clipboard (OSC 133 marks) |
 | `increase_font_size` | Make the font bigger in this window |
 | `decrease_font_size` | Make the font smaller in this window |
 | `reset_font_size` | Restore the configured font size in this window |
 | `toggle_fullscreen` | Enter or leave fullscreen |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
+| `toggle_secure_input` | Turn secure keyboard entry on or off (macOS) |
 | `reload_config` | Re-read the config file now |
 | `open_config_file` | Open the config file in the default editor (created if missing) |
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |

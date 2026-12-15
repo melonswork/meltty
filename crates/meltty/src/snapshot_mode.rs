@@ -34,6 +34,7 @@ use crate::cli::{Cli, SnapshotArgs};
 use crate::config::{self, Settings};
 use crate::io::{MAX_PARSE_CHUNK, Notify};
 use crate::layout::{self, Mux, Outcome};
+use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::tab_bar::{ChromePaint, PaneBar, TabBarPaint};
 use crate::paint::{FrameParams, FrameStats, Painter, PanePaint, PaneRender, update_snapshot};
@@ -257,6 +258,7 @@ fn run_layout(
             continue;
         };
         let mut render = PaneRender::default();
+        (render.snapshot).set_minimum_contrast(config.colors.minimum_contrast);
         update_snapshot(term, &mut render);
         panes.push((place, render));
     }
@@ -288,6 +290,7 @@ fn run_layout(
         broadcast: (tab.is_broadcasting() && !single)
             .then(|| config::term_rgb(config.colors.progress.paused)),
         chrome: Some(&chrome),
+        decor: DecorParams::new(config),
     };
     let mut painter = Painter::new();
     painter.build(renderer, fonts, &mut paints, &frame);
@@ -321,6 +324,7 @@ pub fn render_terminal(
     render: &mut PaneRender,
     config: &Config,
 ) -> anyhow::Result<(RgbaImage, FrameStats)> {
+    (render.snapshot).set_minimum_contrast(config.colors.minimum_contrast);
     update_snapshot(term, render);
     let m = *fonts.metrics();
     let scale = fonts.system().scale_factor();
@@ -359,6 +363,7 @@ pub fn render_terminal(
         ligatures: config.font.ligatures,
         broadcast: None,
         chrome: Some(&chrome),
+        decor: DecorParams::new(config),
     };
     let mut panes = [PanePaint {
         render,

@@ -192,6 +192,16 @@ impl Grid {
         row
     }
 
+    /// The line with absolute index `line`, marked as modified, if it is
+    /// still stored.
+    pub(crate) fn line_mut(&mut self, line: u64) -> Option<&mut Row> {
+        let index = usize::try_from(line.checked_sub(self.dropped)?).ok()?;
+        let generation = self.generation;
+        let row = self.lines.get_mut(index)?;
+        row.generation = generation;
+        Some(row)
+    }
+
     /// Screen row `y` without marking it modified.
     pub(crate) fn row(&self, y: usize) -> &Row {
         &self.lines[self.history_len() + y.min(self.rows - 1)]

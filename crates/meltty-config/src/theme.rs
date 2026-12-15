@@ -86,6 +86,7 @@ fn meltty_dark() -> Colors {
             error: normal.red,
             paused: normal.yellow,
         },
+        minimum_contrast: 1.0,
     }
 }
 
@@ -127,6 +128,7 @@ fn meltty_light() -> Colors {
             error: normal.red,
             paused: normal.yellow,
         },
+        minimum_contrast: 1.0,
     }
 }
 
@@ -203,6 +205,7 @@ fn derive(p: Palette) -> Colors {
             error: normal.red,
             paused: normal.yellow,
         },
+        minimum_contrast: 1.0,
     }
 }
 

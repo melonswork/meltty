@@ -6,6 +6,7 @@
 
 use meltty_app::config;
 use meltty_app::paint::PaneRender;
+use meltty_app::paint::decor::RowSpan;
 use meltty_app::paint::fonts::Fonts;
 use meltty_app::snapshot_mode::{feed, render_terminal};
 use meltty_config::{Config, LoadedConfig, Platform};
@@ -26,6 +27,11 @@ struct Shot {
 impl Shot {
     /// Render `input` in a `cols × rows` terminal, or `None` without GPU.
     fn new(input: &[u8], cols: u16, rows: u16) -> Option<Shot> {
+        Shot::with(input, cols, rows, PaneRender::default())
+    }
+
+    /// [`Shot::new`] with `render`'s decorations.
+    fn with(input: &[u8], cols: u16, rows: u16, mut render: PaneRender) -> Option<Shot> {
         let mut renderer = match Renderer::new_headless(RendererOptions::default()) {
             Ok(r) => r,
             Err(RenderError::NoAdapter(e)) => {
@@ -46,7 +52,6 @@ impl Shot {
         let mut term = Terminal::new(size, config::term_config(&config));
         feed(&mut term, input);
         let term = FairMutex::new(term);
-        let mut render = PaneRender::default();
         let (image, _) = render_terminal(&mut renderer, &mut fonts, &term, &mut render, &config)
             .expect("render");
         let origin = (
@@ -104,6 +109,111 @@ impl Shot {
 
 fn distance(a: Rgb, b: Rgb) -> u32 {
     a.r.abs_diff(b.r) as u32 + a.g.abs_diff(b.g) as u32 + a.b.abs_diff(b.b) as u32
+}
+
+#[test]
+fn prompts_are_marked_in_the_left_padding() {
+    let input = b"\x1b]133;A\x07$ \x1b]133;B\x07false\r\n\x1b]133;C\x07\x1b]133;D;1\x07\
+        \x1b]133;A\x07$ \x1b]133;B\x07true\r\n\x1b]133;C\x07\x1b]133;D;0\x07\
+        \x1b]133;A\x07$ ";
+    let Some(shot) = Shot::new(input, 8, 4) else {
+        return;
+    };
+    let (_, ch) = shot.cell;
+    // The middle of the padding, halfway down a row.
+    let mark = |row: u32| shot.px(shot.origin.0 / 2, shot.origin.1 + row * ch + ch / 2);
+    let red = shot.config.colors.normal.red;
+    assert_eq!(mark(0), Rgb::new(red.r, red.g, red.b), "failed command");
+    let ok = mark(1);
+    assert!(distance(ok, shot.background()) > 60, "{ok:?}");
+    assert!(distance(ok, mark(0)) > 60, "not red");
+    assert_eq!(mark(2), ok, "the current prompt");
+    assert_eq!(mark(3), shot.background(), "no prompt");
+}
+
+#[test]
+fn questions_cover_the_last_row() {
+    let mut render = PaneRender::default();
+    render.decor.banner = Some("Close this pane? vim is still running.".into());
+    let Some(shot) = Shot::with(b"$ vim\r\nline 2\r\nline 3", 30, 3, render) else {
+        return;
+    };
+    if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+        let path = std::path::Path::new(&dir).join("question.png");
+        meltty_app::snapshot_mode::write_png(&path, &shot.image).unwrap();
+    }
+    let (cw, ch) = shot.cell;
+    let bar = shot.px(shot.origin.0 + 29 * cw + cw / 2, shot.origin.1 + 2 * ch + 1);
+    assert!(
+        distance(bar, shot.background()) > 300,
+        "a light bar: {bar:?}"
+    );
+    assert_eq!(shot.px(1, shot.image.height - 1), bar, "to the bottom edge");
+    let text = shot.cell_pixels(1, 2, 1);
+    assert!(
+        text.iter().any(|&(_, _, p)| distance(p, bar) > 200),
+        "the text is drawn on the bar"
+    );
+    assert!(shot.has_ink(0, 1), "line 2 is still there");
+}
+
+#[test]
+fn trigger_highlights_tint_the_background_under_the_text() {
+    let mut render = PaneRender::default();
+    let red = Rgb::new(0xec, 0x40, 0x40);
+    render.decor.highlights = vec![RowSpan {
+        row: 0,
+        start: 3,
+        end: 8,
+        color: red,
+    }];
+    let Some(shot) = Shot::with(b"an error here\r\nnext", 16, 2, render) else {
+        return;
+    };
+    if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+        let path = std::path::Path::new(&dir).join("highlight.png");
+        meltty_app::snapshot_mode::write_png(&path, &shot.image).unwrap();
+    }
+    let (cw, ch) = shot.cell;
+    let corner =
+        |col: u32, row: u32| shot.px(shot.origin.0 + col * cw + 1, shot.origin.1 + row * ch + 1);
+    let bg = shot.background();
+    assert_eq!(corner(2, 0), bg, "before the match");
+    assert_eq!(corner(8, 0), bg, "after the match");
+    assert_eq!(corner(3, 1), bg, "another row");
+    let tint = corner(3, 0);
+    assert_eq!(corner(7, 0), tint, "the whole match");
+    assert!(
+        tint.r > bg.r + 50 && tint.r > tint.g,
+        "tinted red: {tint:?}"
+    );
+    assert!(shot.has_ink(4, 0), "the text stays on top");
+}
+
+#[test]
+fn the_visual_bell_flashes_the_whole_pane() {
+    let mut render = PaneRender::default();
+    render.decor.flash = 1.0;
+    let Some(shot) = Shot::with(b"ding", 10, 2, render) else {
+        return;
+    };
+    let mut quiet = PaneRender::default();
+    quiet.decor.flash = 0.0;
+    let Some(plain) = Shot::with(b"ding", 10, 2, quiet) else {
+        return;
+    };
+    let fg = shot.config.colors.foreground;
+    let fg = Rgb::new(fg.r, fg.g, fg.b);
+    let bg = shot.background();
+    for (x, y) in [(0, 0), (shot.image.width / 2, shot.image.height - 1)] {
+        let flashed = shot.px(x, y);
+        assert_eq!(plain.px(x, y), bg);
+        assert!(
+            distance(flashed, fg) < distance(bg, fg),
+            "{flashed:?} at {x},{y}"
+        );
+        assert!(distance(flashed, bg) > 30, "{flashed:?} visible");
+    }
 }
 
 #[test]
@@ -385,6 +495,7 @@ fn ime_preedit_is_drawn_at_the_cursor() {
         ligatures: false,
         broadcast: None,
         chrome: None,
+        decor: Default::default(),
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -444,6 +555,7 @@ fn broadcast_input_outlines_the_panes() {
         ligatures: false,
         broadcast: Some(outline),
         chrome: None,
+        decor: Default::default(),
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -532,6 +644,7 @@ fn render_tab_bar(
         ligatures: false,
         broadcast: None,
         chrome: Some(&chrome),
+        decor: Default::default(),
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);

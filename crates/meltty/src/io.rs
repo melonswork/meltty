@@ -14,6 +14,9 @@
 //!   update ends or [`SYNC_TIMEOUT`] passes; the main thread gets the
 //!   deadline so it can draw whatever is there by then.
 //! - The child waiter (in `meltty-pty`) reports the exit status.
+//! - Triggers (`[[triggers]]`) run on the lines each slice completed: the
+//!   text is copied under the lock and matched after it (see
+//!   [`crate::triggers`]).
 
 use std::io;
 use std::sync::Arc;
@@ -24,6 +27,8 @@ use std::time::{Duration, Instant};
 use meltty_pty::{ExitStatus, PtyReader, ReadEnd};
 use meltty_term::{TermEvent, Terminal};
 use parking_lot::FairMutex;
+
+use crate::triggers::Scanner;
 
 /// Most bytes parsed per terminal lock hold.
 pub const MAX_PARSE_CHUNK: usize = 64 * 1024;
@@ -77,6 +82,8 @@ pub struct OutputHandler {
     events: Vec<TermEvent>,
     /// The start of the synchronized update already announced.
     announced_sync: Option<Instant>,
+    /// Runs the triggers.
+    scanner: Option<Scanner>,
 }
 
 impl OutputHandler {
@@ -94,22 +101,37 @@ impl OutputHandler {
             reply,
             events: Vec::new(),
             announced_sync: None,
+            scanner: None,
         }
+    }
+
+    /// Run the triggers on the output with `scanner`.
+    pub fn with_scanner(mut self, scanner: Scanner) -> OutputHandler {
+        self.scanner = Some(scanner);
+        self
     }
 
     /// Parse one chunk of child output.
     pub fn handle(&mut self, bytes: &[u8]) {
         let mut sync_since = None;
         for slice in bytes.chunks(MAX_PARSE_CHUNK) {
-            let mut term = self.term.lock();
-            term.advance(slice);
-            for event in term.drain_events() {
-                match event {
-                    TermEvent::PtyWrite(reply) => (self.reply)(reply),
-                    other => self.events.push(other),
+            {
+                let mut term = self.term.lock();
+                term.advance(slice);
+                for event in term.drain_events() {
+                    match event {
+                        TermEvent::PtyWrite(reply) => (self.reply)(reply),
+                        other => self.events.push(other),
+                    }
+                }
+                sync_since = term.synchronized_update_since();
+                if let Some(scanner) = &mut self.scanner {
+                    scanner.collect(&term);
                 }
             }
-            sync_since = term.synchronized_update_since();
+            if let Some(scanner) = &mut self.scanner {
+                scanner.scan(&mut self.events);
+            }
         }
         if !self.events.is_empty() {
             self.notify.term_events(std::mem::take(&mut self.events));
