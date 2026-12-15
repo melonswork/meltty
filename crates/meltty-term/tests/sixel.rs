@@ -278,6 +278,52 @@ fn sixel_modes_are_reported() {
     assert_eq!(drain(&mut t), "\x1b[?80;2$y\x1b[?1070;1$y\x1b[?8452;2$y");
 }
 
+#[test]
+fn xtsmgraphics_colour_registers() {
+    let mut t = new_term(10, 5);
+    t.advance(b"\x1b[?1;1;0S\x1b[?1;4;0S");
+    assert_eq!(drain(&mut t), "\x1b[?1;0;1024S\x1b[?1;0;1024S");
+    t.advance(b"\x1b[?1;3;256S\x1b[?1;1S");
+    assert_eq!(drain(&mut t), "\x1b[?1;0;256S\x1b[?1;0;256S");
+    // Fewer registers: numbers wrap around.
+    t.advance(&sixel(0, "#257;2;100;0;0#1~"));
+    assert_eq!(pixel(&mut t, 0, 0), RED);
+    // Out of range, then reset.
+    t.advance(b"\x1b[?1;3;5000S\x1b[?1;3;0S\x1b[?1;2;0S");
+    assert_eq!(drain(&mut t), "\x1b[?1;3S\x1b[?1;3S\x1b[?1;0;1024S");
+}
+
+#[test]
+fn xtsmgraphics_geometry() {
+    let mut t = new_term(80, 24);
+    t.advance(b"\x1b[?2;1;0S\x1b[?2;4;0S\x1b[?2;3;10;10S");
+    assert_eq!(
+        drain(&mut t),
+        format!(
+            "\x1b[?2;0;{};{}S\x1b[?2;0;10000;10000S\x1b[?2;3S",
+            80 * CELL_W,
+            24 * CELL_H
+        )
+    );
+    // Unknown items and actions.
+    t.advance(b"\x1b[?3;1;0S\x1b[?1;9;0S\x1b[?1S");
+    assert_eq!(drain(&mut t), "\x1b[?3;1S\x1b[?1;2S");
+}
+
+#[test]
+fn da1_advertises_sixel_while_images_are_on() {
+    let mut t = new_term(10, 5);
+    t.advance(b"\x1b[c");
+    assert_eq!(drain(&mut t), "\x1b[?62;4;22c");
+    let config = TermConfig {
+        image_memory_limit: 0,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(10, 5, config);
+    t.advance(b"\x1b[c");
+    assert_eq!(drain(&mut t), "\x1b[?62;22c");
+}
+
 // ----- hostile data ---------------------------------------------------------------------
 
 #[test]

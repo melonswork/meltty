@@ -17,7 +17,7 @@ not done (with the reason).
 4. **Graphics protocol** — ADR 0003
    - [x] kitty graphics protocol (incl. unicode placeholders) — primary
    - [ ] iTerm2 inline images (OSC 1337 File=), so `imgcat` works
-   - [ ] sixel
+   - [x] sixel
 5. **kitty text sizing protocol** (OSC 66, as used by presenterm)
    - [ ] scaled text (s=1–7), width (w=), fractional scale (n/d), alignment (v/h)
 6. **Pane splits with Terminator shortcuts**

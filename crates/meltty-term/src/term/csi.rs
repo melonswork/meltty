@@ -50,6 +50,7 @@ impl Terminal {
             ([], b'M') => self.delete_lines(count(params, 0)),
             ([], b'P') => self.delete_chars(count(params, 0)),
             ([], b'S') => self.scroll_region_up(count(params, 0)),
+            ([b'?'], b'S') => self.graphics_attributes(params),
             // With more parameters this is xterm's mouse highlight tracking.
             ([], b'T') if params.len() <= 1 => self.scroll_region_down(count(params, 0)),
             ([], b'X') => self.erase_chars(count(params, 0)),

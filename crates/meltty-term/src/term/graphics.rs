@@ -10,6 +10,9 @@
 //!   starts with the default palette; reset, images share one palette.
 //! - Mode 8452: the cursor ends right of the image instead of at its
 //!   left edge.
+//!
+//! XTSMGRAPHICS (`CSI ? Pi ; Pa ; Pv S`) reads and sets the number of
+//! colour registers and reads the sixel geometry.
 
 use meltty_vt::Params;
 
@@ -60,6 +63,55 @@ impl Terminal {
             8452 => settings.cursor_right,
             _ => false,
         }
+    }
+
+    /// XTSMGRAPHICS (`CSI ? Pi ; Pa ; Pv S`), like xterm: item `Pi` 1 is
+    /// the number of colour registers, 2 the sixel geometry in pixels (3,
+    /// ReGIS, is not supported); action `Pa` 1 reads, 2 resets, 3 sets to
+    /// `Pv` and 4 reads the maximum. The geometry cannot be changed. The
+    /// reply is `CSI ? Pi ; Ps ; value S` with status `Ps` 0 on success,
+    /// 1 for a bad item, 2 for a bad action and 3 for a failure.
+    pub(crate) fn graphics_attributes(&mut self, params: &Params) {
+        if params.len() < 2 {
+            return;
+        }
+        let item = params.value_or(0, 0);
+        let action = params.value_or(1, 0);
+        let cell = self.cell_size();
+        let settings = self.graphics.sixel_settings_mut();
+        let result: Result<(u32, Option<u32>), u8> = match (item, action) {
+            (1, 1) => Ok((settings.registers as u32, None)),
+            (1, 2) => {
+                settings.registers = sixel::MAX_REGISTERS;
+                Ok((settings.registers as u32, None))
+            }
+            (1, 3) => match params.value(2).map(usize::from) {
+                Some(n @ 2..=sixel::MAX_REGISTERS) => {
+                    settings.registers = n;
+                    Ok((n as u32, None))
+                }
+                _ => Err(3),
+            },
+            (1, 4) => Ok((sixel::MAX_REGISTERS as u32, None)),
+            (2, 1) => {
+                let width = (self.cols() as u32).saturating_mul(cell.w);
+                let height = (self.rows() as u32).saturating_mul(cell.h);
+                Ok((
+                    width.min(sixel::MAX_SIZE),
+                    Some(height.min(sixel::MAX_SIZE)),
+                ))
+            }
+            (2, 2 | 3) => Err(3),
+            (2, 4) => Ok((sixel::MAX_SIZE, Some(sixel::MAX_SIZE))),
+            (1 | 2, _) => Err(2),
+            _ => Err(1),
+        };
+        let reply = match result {
+            Ok((value, None)) => format!("\x1b[?{item};0;{value}S"),
+            Ok((width, Some(height))) => format!("\x1b[?{item};0;{width};{height}S"),
+            Err(status) => format!("\x1b[?{item};{status}S"),
+        };
+        self.reply(reply);
     }
 
     fn place_sixel(&mut self, mut image: sixel::Image) {
