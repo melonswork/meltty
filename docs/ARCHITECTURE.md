@@ -199,7 +199,9 @@ main thread ── winit event loop (App)
   next/previous, resize by keyboard or mouse drag on dividers, zoom (maximize
   one pane, Terminator's "toggle zoom"), equalize, broadcast input, and
   reopening a closed pane where it was (`Tab::place_of` before the close,
-  `Tab::reopen` after: next to what is left of its sibling subtree).
+  `Tab::reopen` after: next to what is left of its sibling subtree), and
+  saving a layout as plain data and rebuilding it (`SplitTree`, for
+  session restoration).
 - New panes/tabs start in the focused pane's working directory (OSC 7 when
   it names this host, else the foreground process's cwd).
 - Pane ids are always allocated by the caller (the binary). Closing the

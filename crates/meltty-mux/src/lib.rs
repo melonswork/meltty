@@ -14,7 +14,8 @@
 //!   tree order; panes resize by keyboard ([`Tab::resize_pane`]) or by
 //!   dragging a divider ([`Tab::begin_drag`]).
 //! - A closed pane can be put back where it was ([`Tab::place_of`],
-//!   [`Tab::reopen`]).
+//!   [`Tab::reopen`]); a layout can be saved and rebuilt
+//!   ([`Tab::split_tree`], [`Tab::from_split_tree`]).
 //!
 //! Pane ids are the caller's (any `Copy + Eq` type, unique in the
 //! window); the mux never invents them. Operations that take pixel
@@ -49,6 +50,6 @@ mod window;
 pub use error::MuxError;
 pub use geometry::{Axis, Direction, Point, Rect};
 pub use layout::{Divider, Layout, LayoutParams, PaneLayout, Size};
-pub use tab::{Closed, DividerDrag, Place, Tab, TabId};
+pub use tab::{Closed, DividerDrag, Place, SplitTree, Tab, TabId};
 pub use tree::SplitId;
 pub use window::{PaneClosed, TabClosed, Window};

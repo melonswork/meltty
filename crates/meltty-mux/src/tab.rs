@@ -3,9 +3,11 @@
 mod navigate;
 mod reopen;
 mod resize;
+mod shape;
 
 pub use reopen::Place;
 pub use resize::DividerDrag;
+pub use shape::SplitTree;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
