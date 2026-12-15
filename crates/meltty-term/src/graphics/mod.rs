@@ -16,6 +16,7 @@
 //!
 //! See <https://sw.kovidgoyal.net/kitty/graphics-protocol/>.
 
+mod animation;
 mod base64;
 mod command;
 mod decode;
@@ -29,6 +30,7 @@ mod shm;
 mod store;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::row::Row;
 use placeholder::Run;
@@ -356,12 +358,16 @@ impl Graphics {
     /// The placements visible in `view`, in drawing order (by z-index,
     /// then image, then placement age), including the images Unicode
     /// placeholders in `rows` (the visible rows) show.
+    ///
+    /// Animations of the images drawn advance to the frame due at `now`;
+    /// returns when the next frame is due.
     pub fn draws<'a>(
         &mut self,
         view: View,
         rows: impl Iterator<Item = &'a Row>,
+        now: Instant,
         out: &mut Vec<ImageDraw>,
-    ) {
+    ) -> Option<Instant> {
         out.clear();
         self.last_view = Some(view);
         let Graphics {
@@ -372,7 +378,7 @@ impl Graphics {
         } = self;
         let set = &screens[view.screen as usize];
         if set.images.is_empty() {
-            return;
+            return None;
         }
         let cell = view.cell;
         let mut order: Vec<(i32, u64, u64, ImageDraw)> = Vec::new();
@@ -453,6 +459,10 @@ impl Graphics {
         }
         order.sort_by_key(|&(z, key, serial, _)| (z, key, serial));
         out.extend(order.into_iter().map(|(.., d)| d));
+        let mut drawn: Vec<u64> = out.iter().map(|d| d.image).collect();
+        drawn.sort_unstable();
+        drawn.dedup();
+        self.animate(view.screen, &drawn, now)
     }
 
     /// The pixels of image `key` (on either screen), converting indexed

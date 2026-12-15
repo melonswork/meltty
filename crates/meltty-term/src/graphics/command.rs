@@ -242,7 +242,7 @@ fn set_int(cmd: &mut Command, key: u8, v: i32) {
 }
 
 /// The actions a feature query reports as supported.
-const SUPPORTED_ACTIONS: &[u8] = b"tTqpd";
+const SUPPORTED_ACTIONS: &[u8] = b"tTqpdfac";
 
 /// The keys a feature query (`a=q,e=<action>`) echoes back: those with a
 /// non-default value that the action supports, in kitty's order. Starts
@@ -436,9 +436,15 @@ mod tests {
         );
         assert_eq!(q("e=d,d=F,p=2,s=1"), ",e=d,d=F,p=2");
         assert_eq!(q("e=t,f=42,s=100000"), ",e=t");
-        assert_eq!(q("e=a,s=1"), "");
-        assert_eq!(q("e=f,f=24"), "");
+        assert_eq!(q("e=a,s=4"), ",e=a");
+        assert_eq!(q("e=a,s=3,v=1,r=2,c=1,z=-1"), ",e=a,s=3,v=1,r=2,c=1,z=-1");
+        assert_eq!(q("e=f,f=8,X=1,Y=255"), ",e=f,X=1,Y=255");
+        assert_eq!(
+            q("e=f,c=2,r=3,z=40,X=1,f=24,s=1"),
+            ",e=f,f=24,s=1,c=2,r=3,z=40,X=1"
+        );
         assert_eq!(q("e=Z,f=24"), "");
-        assert_eq!(q("e=c,w=3"), "");
+        assert_eq!(q("e=c,C=2,w=3"), ",e=c,w=3");
+        assert_eq!(q("e=c,r=1,c=2,w=3,X=1,C=1,U=1"), ",e=c,r=1,c=2,w=3,X=1,C=1");
     }
 }

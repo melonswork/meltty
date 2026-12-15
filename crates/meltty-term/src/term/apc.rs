@@ -164,7 +164,6 @@ impl Terminal {
     /// Returns when the next animation frame is due, if any image is
     /// animating (call again then).
     pub fn image_draws(&mut self, now: Instant, out: &mut Vec<ImageDraw>) -> Option<Instant> {
-        let _ = now;
         let view = View {
             screen: self.graphics_screen(),
             top: self.grid().viewport_top_line() as i64,
@@ -177,8 +176,7 @@ impl Terminal {
             &self.primary
         };
         let rows = grid.viewport().map(|(_, row)| row);
-        self.graphics.draws(view, rows, out);
-        None
+        self.graphics.draws(view, rows, now, out)
     }
 
     /// The current pixels of image `key` (from an [`ImageDraw`]). Indexed

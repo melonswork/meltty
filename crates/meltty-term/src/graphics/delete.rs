@@ -135,23 +135,6 @@ impl Graphics {
         set.images.retain(|img| !img.placements.is_empty());
         self.remove_orphans(screen);
     }
-
-    /// Delete animation frames (`d=f`, `d=F`). Without extra frames,
-    /// `d=F` deletes the image.
-    fn delete_frames(&mut self, cmd: &Command, screen: Screen) {
-        if cmd.id == 0 && cmd.number == 0 {
-            log::debug!("graphics: delete frames without image id or number");
-            return;
-        }
-        let set = self.set_mut(screen);
-        let Some(i) = set.find(cmd.id, cmd.number) else {
-            return;
-        };
-        if cmd.delete == b'F' {
-            set.images.remove(i);
-            self.remove_orphans(screen);
-        }
-    }
 }
 
 /// Whether the image's id is in the range `x..=y` of a range delete.

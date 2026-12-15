@@ -5,7 +5,6 @@
 //! the error codes and messages.
 
 use std::fmt::Write as _;
-use std::sync::Arc;
 
 use super::command::{self, Command};
 use super::decode::{self, Pixels};
@@ -57,13 +56,30 @@ pub(crate) struct Loading {
     expected: usize,
     /// The client id a query (`a=q`) answers with.
     query: Option<u32>,
+    /// For animation frame data (`a=f`): the image and the 1-based number
+    /// of the frame (one past the last for a new frame).
+    frame: Option<(u64, u32)>,
+}
+
+impl Loading {
+    fn new(cmd: &Command, screen: Screen) -> Loading {
+        Loading {
+            cmd: *cmd,
+            screen,
+            data: Vec::new(),
+            cap: 0,
+            expected: 0,
+            query: None,
+            frame: None,
+        }
+    }
 }
 
 /// What a finished transmission produced.
-struct Decoded {
-    width: u32,
-    height: u32,
-    pixels: Pixels,
+pub(crate) struct Decoded {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Pixels,
 }
 
 /// Build the answer `ESC _ G <keys> ; <message> ESC \` to a command with
@@ -161,6 +177,36 @@ impl Graphics {
                 self.delete(cmd, ctx);
                 None
             }
+            b'f' => {
+                if cmd.id == 0 && cmd.number == 0 && self.loading.is_none() {
+                    log::debug!("graphics: frame data without image id or number");
+                    return None;
+                }
+                self.transmit(cmd, payload, ctx)
+            }
+            b'a' | b'c' => {
+                if cmd.id == 0 && cmd.number == 0 {
+                    log::debug!("graphics: animation command without image id or number");
+                    return None;
+                }
+                let screen = ctx.screen;
+                let set = self.set(screen);
+                let Some(i) = set.find(cmd.id, cmd.number) else {
+                    let msg = format!(
+                        "Animation command refers to non-existent image with id: {} and number: {}",
+                        cmd.id, cmd.number
+                    );
+                    return answer(cmd, &Err(GraphicsError::new("ENOENT", msg)), "");
+                };
+                let key = set.images[i].key;
+                if cmd.action == b'a' {
+                    self.control_animation(cmd, screen, key);
+                    None
+                } else {
+                    let result = self.compose(cmd, screen, key);
+                    answer(cmd, &result, "")
+                }
+            }
             other => {
                 log::debug!("graphics: unsupported action {:?}", char::from(other));
                 None
@@ -203,7 +249,12 @@ impl Graphics {
             (load, done)
         } else {
             self.loading = None;
-            match self.start(cmd, payload, medium, ctx) {
+            let started = if cmd.action == b'f' {
+                self.start_frame(cmd, payload, medium, ctx)
+            } else {
+                self.start(cmd, payload, medium, ctx)
+            };
+            match started {
                 Ok(started) => started,
                 Err((start, e)) => return self.finish(&start, Err(e), cmd, ctx),
             }
@@ -228,15 +279,9 @@ impl Graphics {
         ctx: &Context,
     ) -> Result<(Loading, bool), (Loading, GraphicsError)> {
         let is_query = cmd.action == b'q';
-        let mut load = Loading {
-            cmd: *cmd,
-            screen: ctx.screen,
-            data: Vec::new(),
-            cap: 0,
-            expected: 0,
-            query: is_query.then_some(cmd.id),
-        };
+        let mut load = Loading::new(cmd, ctx.screen);
         if is_query {
+            load.query = Some(cmd.id);
             load.cmd.id = 0;
         }
         if cmd.data_width > MAX_DIMENSION || cmd.data_height > MAX_DIMENSION {
@@ -257,6 +302,57 @@ impl Graphics {
             }
             self.remove_orphans(ctx.screen);
         }
+        self.read_data(cmd, payload, medium, load)
+    }
+
+    /// Start loading animation frame data (`a=f`) for an existing image.
+    #[allow(clippy::result_large_err)]
+    fn start_frame(
+        &mut self,
+        cmd: &Command,
+        payload: &[u8],
+        medium: u8,
+        ctx: &Context,
+    ) -> Result<(Loading, bool), (Loading, GraphicsError)> {
+        let mut load = Loading::new(cmd, ctx.screen);
+        let set = self.set(ctx.screen);
+        let Some(i) = set.find(cmd.id, cmd.number) else {
+            let msg = format!(
+                "Animation command refers to non-existent image with id: {} and number: {}",
+                cmd.id, cmd.number
+            );
+            return Err((load, GraphicsError::new("ENOENT", msg)));
+        };
+        let img = &set.images[i];
+        let frames = img.frames().len() as u32;
+        let number = if cmd.rows == 0 || cmd.rows > frames.saturating_add(1) {
+            frames.saturating_add(1)
+        } else {
+            cmd.rows
+        };
+        load.cmd.rows = number;
+        load.frame = Some((img.key, number));
+        if frames == 0 || matches!(cmd.format, INDEXED | INDEXED_ALPHA) {
+            let msg = "Animation is not supported for indexed color images";
+            return Err((load, GraphicsError::new("EINVAL", msg)));
+        }
+        if cmd.data_width > MAX_DIMENSION || cmd.data_height > MAX_DIMENSION {
+            let msg = format!("Image too large, width or height greater than {MAX_DIMENSION}");
+            return Err((load, GraphicsError::new("EINVAL", msg)));
+        }
+        self.read_data(cmd, payload, medium, load)
+    }
+
+    /// Check the format and size keys and read the data: all of it for
+    /// files and shared memory, the first chunk otherwise.
+    #[allow(clippy::result_large_err)]
+    fn read_data(
+        &self,
+        cmd: &Command,
+        payload: &[u8],
+        medium: u8,
+        mut load: Loading,
+    ) -> Result<(Loading, bool), (Loading, GraphicsError)> {
         let format = if cmd.format == 0 { RGBA } else { cmd.format };
         let bpp = match format {
             PNG => {
@@ -347,6 +443,13 @@ impl Graphics {
         if last.quiet != 0 {
             cmd.quiet = last.quiet;
         }
+        if cmd.action == b'f' {
+            let result = result.and_then(|decoded| match load.frame {
+                Some((key, number)) => self.add_frame(&cmd, load.screen, key, number, decoded),
+                None => Err(GraphicsError::new("ENOENT", "Image is gone")),
+            });
+            return answer(&cmd, &result, "");
+        }
         if let Some(id) = load.query {
             // Queries only check the data; the image is not kept.
             let q = Command {
@@ -361,9 +464,7 @@ impl Graphics {
             Err(e) => return answer(&cmd, &Err(e), ""),
         };
         let data = match decoded.pixels {
-            Pixels::Rgba(px) => ImageData::Rgba(vec![Frame {
-                pixels: Arc::new(px),
-            }]),
+            Pixels::Rgba(px) => ImageData::Rgba(vec![Frame::new(px)]),
             Pixels::Indexed { data, alpha } => ImageData::Indexed {
                 data,
                 alpha,

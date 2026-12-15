@@ -362,7 +362,10 @@ fn feature_queries() {
         send(&mut t, "a=q,i=31,e=t,f=42,s=100000", &[]),
         ans("i=31,e=t;OK")
     );
-    assert_eq!(send(&mut t, "a=q,i=31,e=a,s=1", &[]), ans("i=31;OK"));
+    assert_eq!(
+        send(&mut t, "a=q,i=31,e=a,s=1", &[]),
+        ans("i=31,e=a,s=1;OK")
+    );
     assert_eq!(send(&mut t, "a=q,i=31,e=Z", &[]), ans("i=31;OK"));
     assert_eq!(send(&mut t, "a=q,i=31,e=T,q=1", &[]), "");
 }
@@ -1529,4 +1532,355 @@ fn placeholder_cells_keep_their_diacritics() {
         assert_eq!(c.grapheme_tail(), "\u{30D}\u{305}\u{30E}");
         assert_eq!(cursor(&t), (1, 0));
     }
+}
+
+// ----- animation ---------------------------------------------------------------------------
+
+use std::time::Duration;
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+/// `n` pixels of one colour.
+fn fill(n: usize, px: [u8; 4]) -> Vec<u8> {
+    px.repeat(n)
+}
+
+/// A 2×1 red image with id `id`, placed at the cursor.
+fn animated(t: &mut Terminal, id: u32) {
+    send(t, &format!("a=T,i={id},s=2,v=1,q=2"), &fill(2, RED));
+}
+
+/// The pixels the first placement shows at `now`.
+fn shown_at(t: &mut Terminal, now: Instant) -> Vec<u8> {
+    let mut out = Vec::new();
+    t.image_draws(now, &mut out);
+    t.image_pixels(out[0].image).unwrap().rgba.to_vec()
+}
+
+fn shown(t: &mut Terminal) -> Vec<u8> {
+    shown_at(t, Instant::now())
+}
+
+#[test]
+fn frames_are_added_and_shown_on_request() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    assert_eq!(
+        send(&mut t, "a=f,i=1,s=2,v=1", &fill(2, GREEN)),
+        ans("i=1,r=2;OK")
+    );
+    assert_eq!(
+        send(&mut t, "a=f,i=1,s=1,v=1", &fill(1, BLUE)),
+        ans("i=1,r=3;OK")
+    );
+    assert_eq!(shown(&mut t), fill(2, RED));
+    // Client driven: make frame 2 current (no answer).
+    assert_eq!(send(&mut t, "a=a,i=1,c=2", &[]), "");
+    assert_eq!(shown(&mut t), fill(2, GREEN));
+    // Frame 3 is blue over a transparent black background.
+    send(&mut t, "a=a,i=1,c=3", &[]);
+    assert_eq!(shown(&mut t), [BLUE, [0; 4]].concat());
+    // Frame numbers past the end are ignored.
+    send(&mut t, "a=a,i=1,c=9", &[]);
+    assert_eq!(shown(&mut t), [BLUE, [0; 4]].concat());
+}
+
+#[test]
+fn frame_versions_change_with_the_pixels_shown() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    let key = draws(&mut t)[0].image;
+    let v0 = t.image_pixels(key).unwrap().version;
+    send(&mut t, "a=f,i=1,s=2,v=1,q=2", &fill(2, GREEN));
+    assert_eq!(t.image_pixels(key).unwrap().version, v0);
+    send(&mut t, "a=a,i=1,c=2", &[]);
+    let v1 = t.image_pixels(key).unwrap().version;
+    assert_ne!(v1, v0);
+    // Editing the current frame changes it again.
+    send(&mut t, "a=f,i=1,r=2,s=1,v=1,X=1,q=2", &fill(1, BLUE));
+    assert_ne!(t.image_pixels(key).unwrap().version, v1);
+    assert_eq!(shown(&mut t), [BLUE, GREEN].concat());
+}
+
+#[test]
+fn frame_rectangles_backgrounds_and_base_frames() {
+    let mut t = new_term(20, 5);
+    // 3×1 image.
+    send(&mut t, "a=T,i=1,s=3,v=1,q=2", &fill(3, RED));
+    // One pixel at x=1 over an opaque blue background.
+    let bg = u32::from_be_bytes(BLUE);
+    send(
+        &mut t,
+        &format!("a=f,i=1,x=1,s=1,v=1,Y={bg},q=2"),
+        &fill(1, GREEN),
+    );
+    // One pixel at x=2 over frame 1, half transparent: blended.
+    send(&mut t, "a=f,i=1,x=2,s=1,v=1,c=1,q=2", &[0, 0, 255, 128]);
+    // The same, replacing instead of blending.
+    send(&mut t, "a=f,i=1,x=2,s=1,v=1,c=1,X=1,q=2", &[0, 0, 255, 128]);
+    send(&mut t, "a=a,i=1,c=2", &[]);
+    assert_eq!(shown(&mut t), [BLUE, GREEN, BLUE].concat());
+    send(&mut t, "a=a,i=1,c=3", &[]);
+    assert_eq!(shown(&mut t), [RED, RED, [127, 0, 128, 255]].concat());
+    send(&mut t, "a=a,i=1,c=4", &[]);
+    assert_eq!(shown(&mut t), [RED, RED, [0, 0, 255, 128]].concat());
+}
+
+#[test]
+fn editing_a_frame_composes_onto_it() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    assert_eq!(
+        send(&mut t, "a=f,i=1,r=1,x=1,s=1,v=1", &fill(1, GREEN)),
+        ans("i=1,r=1;OK")
+    );
+    assert_eq!(shown(&mut t), [RED, GREEN].concat());
+}
+
+#[test]
+fn frame_errors() {
+    let mut t = new_term(20, 5);
+    assert_eq!(
+        send(&mut t, "a=f,i=5,s=1,v=1", &fill(1, RED)),
+        ans("i=5;ENOENT:Animation command refers to non-existent image with id: 5 and number: 0")
+    );
+    // No id or number: no answer.
+    assert_eq!(send(&mut t, "a=f,s=1,v=1", &fill(1, RED)), "");
+    animated(&mut t, 1);
+    assert_eq!(
+        send(&mut t, "a=f,i=1,s=3,v=1", &fill(3, RED)),
+        ans("i=1,r=2;EINVAL:Frame width 3 larger than image width: 2")
+    );
+    assert_eq!(
+        send(&mut t, "a=f,i=1,s=2,v=1,c=7", &fill(2, RED)),
+        ans("i=1,r=2;EINVAL:No frame with number: 7 found")
+    );
+    assert_eq!(
+        send(&mut t, "a=f,i=1,s=2,v=1", &fill(1, RED)),
+        ans("i=1,r=2;ENODATA:Insufficient image data: 4 < 8")
+    );
+    assert_eq!(
+        send(&mut t, "a=f,i=1,f=8,s=2,v=1", &[1, 2]),
+        ans("i=1,r=2;EINVAL:Animation is not supported for indexed color images")
+    );
+    send(&mut t, "a=t,i=2,f=8,s=1,v=1,q=2", &[1]);
+    assert_eq!(
+        send(&mut t, "a=f,i=2,s=1,v=1", &fill(1, RED)),
+        ans("i=2,r=1;EINVAL:Animation is not supported for indexed color images")
+    );
+    assert_eq!(
+        send(&mut t, "a=a,i=9,s=3", &[]),
+        ans("i=9;ENOENT:Animation command refers to non-existent image with id: 9 and number: 0")
+    );
+}
+
+#[test]
+fn chunked_frames() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    let px = fill(2, GREEN);
+    assert_eq!(send(&mut t, "a=f,i=1,s=2,v=1,m=1", &px[..3]), "");
+    // Continuations need not repeat the action.
+    assert_eq!(send(&mut t, "m=1", &px[3..6]), "");
+    assert_eq!(send(&mut t, "a=f,m=0", &px[6..]), ans("i=1,r=2;OK"));
+    send(&mut t, "a=a,i=1,c=2", &[]);
+    assert_eq!(shown(&mut t), px);
+}
+
+#[test]
+fn png_and_compressed_frames() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    send(&mut t, "a=f,i=1,f=100,q=2", &png(2, 1, &fill(2, GREEN)));
+    send(&mut t, "a=f,i=1,o=z,s=2,v=1,q=2", &zlib(&fill(2, BLUE)));
+    send(&mut t, "a=a,i=1,c=2", &[]);
+    assert_eq!(shown(&mut t), fill(2, GREEN));
+    send(&mut t, "a=a,i=1,c=3", &[]);
+    assert_eq!(shown(&mut t), fill(2, BLUE));
+}
+
+#[test]
+fn running_animations_advance_with_time() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    send(&mut t, "a=f,i=1,s=2,v=1,z=100,q=2", &fill(2, GREEN));
+    send(&mut t, "a=f,i=1,s=2,v=1,z=100,q=2", &fill(2, BLUE));
+    // The root frame has no gap until given one.
+    send(&mut t, "a=a,i=1,r=1,z=100", &[]);
+    let start = Instant::now();
+    send(&mut t, "a=a,i=1,s=3", &[]);
+    let mut out = Vec::new();
+    let due = t.image_draws(start, &mut out).unwrap();
+    assert!(due >= start + Duration::from_millis(100));
+    assert_eq!(shown_at(&mut t, start), fill(2, RED));
+    let later = start + Duration::from_millis(150);
+    assert_eq!(shown_at(&mut t, later), fill(2, GREEN));
+    let later = later + Duration::from_millis(150);
+    assert_eq!(shown_at(&mut t, later), fill(2, BLUE));
+    // Loops back to the root frame.
+    let later = later + Duration::from_millis(150);
+    assert_eq!(shown_at(&mut t, later), fill(2, RED));
+    // Stopped: stays.
+    send(&mut t, "a=a,i=1,s=1", &[]);
+    let later = later + Duration::from_millis(500);
+    assert_eq!(shown_at(&mut t, later), fill(2, RED));
+    assert_eq!(t.image_draws(later, &mut out), None);
+}
+
+#[test]
+fn gapless_frames_are_skipped() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    send(&mut t, "a=f,i=1,s=2,v=1,z=-1,q=2", &fill(2, GREEN));
+    send(&mut t, "a=f,i=1,s=2,v=1,z=50,q=2", &fill(2, BLUE));
+    send(&mut t, "a=a,i=1,r=1,z=50,s=3", &[]);
+    let later = Instant::now() + Duration::from_millis(60);
+    assert_eq!(shown_at(&mut t, later), fill(2, BLUE));
+}
+
+#[test]
+fn loop_counts_and_loading_mode() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    send(&mut t, "a=f,i=1,s=2,v=1,z=10,q=2", &fill(2, GREEN));
+    // v=3: play two loops, then stop at the last frame.
+    send(&mut t, "a=a,i=1,r=1,z=10,v=3,s=3", &[]);
+    let mut now = Instant::now();
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        now += Duration::from_millis(20);
+        seen.push(shown_at(&mut t, now) == fill(2, GREEN));
+    }
+    assert_eq!(seen, [true, false, true, true, true, true]);
+
+    // Loading mode waits at the last frame for more frames.
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    send(&mut t, "a=f,i=1,s=2,v=1,z=10,q=2", &fill(2, GREEN));
+    send(&mut t, "a=a,i=1,r=1,z=10,s=2", &[]);
+    let mut now = Instant::now();
+    for _ in 0..3 {
+        now += Duration::from_millis(20);
+        shown_at(&mut t, now);
+    }
+    assert_eq!(shown_at(&mut t, now), fill(2, GREEN));
+    send(&mut t, "a=f,i=1,s=2,v=1,z=10,q=2", &fill(2, BLUE));
+    now += Duration::from_millis(20);
+    assert_eq!(shown_at(&mut t, now), fill(2, BLUE));
+}
+
+#[test]
+fn animations_advance_only_while_drawn() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    send(&mut t, "a=f,i=1,s=2,v=1,z=10,q=2", &fill(2, GREEN));
+    send(&mut t, "a=a,i=1,r=1,z=10,s=3", &[]);
+    // Scrolled out of view: nothing is drawn, nothing is due.
+    t.advance(b"\x1b[5;1H\n\n\n\n\n");
+    let mut out = Vec::new();
+    let later = Instant::now() + Duration::from_millis(100);
+    assert_eq!(t.image_draws(later, &mut out), None);
+    assert!(out.is_empty());
+}
+
+#[test]
+fn composing_frames() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    send(&mut t, "a=f,i=1,s=2,v=1,q=2", &[GREEN, BLUE].concat());
+    // The blue pixel of frame 2 onto the left pixel of frame 1.
+    assert_eq!(
+        send(&mut t, "a=c,i=1,r=2,c=1,w=1,h=1,X=1,x=0", &[]),
+        ans("i=1;OK")
+    );
+    assert_eq!(shown(&mut t), [BLUE, RED].concat());
+    let err = |t: &mut Terminal, ctrl: &str| send(t, &format!("a=c,i=1,{ctrl}"), &[]);
+    assert_eq!(
+        err(&mut t, "r=3,c=1"),
+        ans("i=1;ENOENT:No source frame number 3 exists in image id: 1")
+    );
+    assert_eq!(
+        err(&mut t, "r=1,c=0"),
+        ans("i=1;ENOENT:No destination frame number 0 exists in image id: 1")
+    );
+    assert_eq!(
+        err(&mut t, "r=1,c=2,w=2,x=1"),
+        ans("i=1;EINVAL:The destination rectangle is out of bounds")
+    );
+    assert_eq!(
+        err(&mut t, "r=1,c=2,w=2,X=1"),
+        ans("i=1;EINVAL:The source rectangle is out of bounds")
+    );
+    assert_eq!(
+        err(&mut t, "r=2,c=2,w=2"),
+        ans(
+            "i=1;EINVAL:The source and destination rectangles overlap and the src and \
+             destination frames are the same"
+        )
+    );
+    // Same frame, rectangles apart: fine.
+    assert_eq!(err(&mut t, "r=2,c=2,w=1,X=1,q=1"), "");
+}
+
+#[test]
+fn deleting_frames() {
+    let mut t = new_term(20, 5);
+    animated(&mut t, 1);
+    send(&mut t, "a=f,i=1,s=2,v=1,q=2", &fill(2, GREEN));
+    send(&mut t, "a=f,i=1,s=2,v=1,q=2", &fill(2, BLUE));
+    send(&mut t, "a=a,i=1,c=3", &[]);
+    // Delete frame 2: the current frame (blue) is now number 2.
+    send(&mut t, "a=d,d=f,i=1,r=2", &[]);
+    assert_eq!(shown(&mut t), fill(2, BLUE));
+    send(&mut t, "a=a,i=1,c=1", &[]);
+    assert_eq!(shown(&mut t), fill(2, RED));
+    // Without r the root frame goes.
+    send(&mut t, "a=d,d=f,i=1", &[]);
+    assert_eq!(shown(&mut t), fill(2, BLUE));
+    // The last frame stays with d=f, d=F deletes the image.
+    send(&mut t, "a=d,d=f,i=1", &[]);
+    assert_eq!(count(&t), (1, 1));
+    send(&mut t, "a=d,d=F,i=1", &[]);
+    assert_eq!(count(&t), (0, 0));
+}
+
+#[test]
+fn frames_count_against_the_quota() {
+    let config = TermConfig {
+        image_memory_limit: 3 * 8 + 1024 + 4,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(20, 5, config);
+    animated(&mut t, 1);
+    assert_eq!(
+        send(&mut t, "a=f,i=1,s=2,v=1", &fill(2, GREEN)),
+        ans("i=1,r=2;OK")
+    );
+    assert_eq!(
+        send(&mut t, "a=f,i=1,s=2,v=1", &fill(2, GREEN)),
+        ans("i=1,r=3;OK")
+    );
+    assert_eq!(
+        send(&mut t, "a=f,i=1,s=2,v=1", &fill(2, GREEN)),
+        ans("i=1,r=4;ENOSPC:Cache size exceeded cannot add new frames")
+    );
+}
+
+#[test]
+fn animation_feature_queries() {
+    let mut t = new_term(80, 24);
+    assert_eq!(
+        send(&mut t, "a=q,i=31,e=f,r=1,X=1", &[]),
+        ans("i=31,e=f,r=1,X=1;OK")
+    );
+    assert_eq!(
+        send(&mut t, "a=q,i=31,e=c,C=1", &[]),
+        ans("i=31,e=c,C=1;OK")
+    );
+    assert_eq!(
+        send(&mut t, "a=q,i=31,e=a,s=3", &[]),
+        ans("i=31,e=a,s=3;OK")
+    );
 }

@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use super::decode::{IndexedPalette, indexed_to_rgba};
 use super::placement::Placement;
@@ -36,6 +37,44 @@ pub(crate) fn next_key() -> u64 {
 pub(crate) struct Frame {
     /// Straight RGBA, `width × height × 4` bytes.
     pub pixels: Arc<Vec<u8>>,
+    /// How long the frame is shown in an animation, in milliseconds; 0
+    /// for a gapless frame, which is skipped.
+    pub gap: u32,
+}
+
+impl Frame {
+    /// A frame with no gap (the root frame of a new image).
+    pub fn new(pixels: Vec<u8>) -> Frame {
+        Frame {
+            pixels: Arc::new(pixels),
+            gap: 0,
+        }
+    }
+}
+
+/// Whether and how an image animates (`a=a,s=…`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum AnimationState {
+    #[default]
+    Stopped,
+    /// Running, but waiting for more frames at the last one.
+    Loading,
+    /// Running, looping.
+    Running,
+}
+
+/// The animation of an image with several frames.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Animation {
+    pub state: AnimationState,
+    /// The frame shown (0 is the root frame).
+    pub current: usize,
+    /// When the current frame was shown, while running.
+    pub shown_at: Option<Instant>,
+    /// Loops to play; 0 loops forever.
+    pub max_loops: u32,
+    /// Loops played.
+    pub loops: u32,
 }
 
 /// An image's pixels.
@@ -73,6 +112,7 @@ pub(crate) struct Image {
     /// Changes whenever the pixels shown change.
     pub version: u64,
     pub placements: Vec<Placement>,
+    pub animation: Animation,
 }
 
 impl Image {
@@ -89,6 +129,15 @@ impl Image {
             transient: false,
             version: 0,
             placements: Vec::new(),
+            animation: Animation::default(),
+        }
+    }
+
+    /// The frames (none for indexed colour images).
+    pub fn frames(&self) -> &[Frame] {
+        match &self.data {
+            ImageData::Rgba(frames) => frames,
+            ImageData::Indexed { .. } => &[],
         }
     }
 
@@ -109,7 +158,10 @@ impl Image {
     /// fingerprint).
     pub fn rgba(&mut self, palette: impl FnOnce() -> (u64, IndexedPalette)) -> Arc<Vec<u8>> {
         match &mut self.data {
-            ImageData::Rgba(frames) => frames[0].pixels.clone(),
+            ImageData::Rgba(frames) => {
+                let current = self.animation.current.min(frames.len() - 1);
+                frames[current].pixels.clone()
+            }
             ImageData::Indexed { data, alpha, rgba } => {
                 let (fingerprint, colors) = palette();
                 if let Some((f, px)) = rgba
@@ -210,13 +262,7 @@ mod tests {
     use super::*;
 
     fn image(id: u32, number: u32) -> Image {
-        let mut img = Image::new(
-            1,
-            1,
-            ImageData::Rgba(vec![Frame {
-                pixels: Arc::new(vec![0; 4]),
-            }]),
-        );
+        let mut img = Image::new(1, 1, ImageData::Rgba(vec![Frame::new(vec![0; 4])]));
         img.id = id;
         img.number = number;
         img
