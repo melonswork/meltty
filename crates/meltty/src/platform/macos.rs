@@ -47,6 +47,12 @@ pub fn window_attributes(attributes: WindowAttributes, config: &Config) -> Windo
     }
 }
 
+/// Window attributes of the settings window: a standard window, Option
+/// composing characters in its text fields as everywhere on macOS.
+pub fn settings_window_attributes(attributes: WindowAttributes) -> WindowAttributes {
+    attributes
+}
+
 /// Nothing to add for the first window: macOS has no startup tokens.
 pub fn startup_token(
     attributes: WindowAttributes,

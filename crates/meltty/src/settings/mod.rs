@@ -8,8 +8,8 @@
 //! widget layer (ADR 0006): [`view`] lays out and handles input,
 //! [`widgets`] and [`draw`] paint, [`model`] holds the values and writes
 //! the file, [`rows`] and [`keymap`] turn the schema and the keybindings
-//! into rows, [`text_field`] edits text and [`snapshot`] renders the
-//! window headlessly (`meltty --settings-snapshot`).
+//! into rows, [`text_field`] edits text, [`window`] is the OS window and
+//! [`snapshot`] renders the view headlessly (`meltty --settings-snapshot`).
 
 pub mod draw;
 pub mod keymap;
@@ -19,6 +19,7 @@ pub mod snapshot;
 pub mod text_field;
 pub mod view;
 pub mod widgets;
+pub mod window;
 
 use std::time::Instant;
 

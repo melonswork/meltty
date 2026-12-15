@@ -328,6 +328,11 @@ impl SettingsView {
         self.focus
     }
 
+    /// Whether the pointer is over a text field (an I-beam pointer).
+    pub fn hovering_text(&self) -> bool {
+        self.hover.is_some_and(Target::is_text)
+    }
+
     /// The text in the sidebar's search field.
     pub fn query(&self) -> &str {
         self.search.text()

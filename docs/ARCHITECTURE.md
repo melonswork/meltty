@@ -231,7 +231,10 @@ integration tests can drive the painter and panes directly):
   every window; a broken file keeps the config in effect. Problems in
   the file are shown in the active window (`window/notice.rs`). When
   the GPU device is lost it moves every window to a new device
-  (`Renderer::recover`), keeping the panes.
+  (`Renderer::recover`), keeping the panes. `app/settings_window.rs`
+  opens the settings window (one per app), routes its events and
+  scripted steps, and carries out what it asks for: a change it wrote
+  is applied like a reload, and every reload refreshes it.
 - `window/`: one OS window (`TermWindow`): surface, `meltty_mux::Window`,
   the panes it owns (in every tab), its own `FontSystem` (scale and font
   zoom are per window), keyboard/IME state, cursor blink and redraw
@@ -311,8 +314,9 @@ integration tests can drive the painter and panes directly):
   system's window buttons in a unified row: where they are, the taller
   title bar a big font gets, and a content view that does not let tab
   drags move the window), `macos_app.rs` (the application menu with its
-  Quit, Hide and Secure Keyboard Entry items and their key equivalents,
-  the alert sound, hiding the app) and `secure_input_macos.rs`;
+  Settings…, Quit, Hide and Secure Keyboard Entry items and their key
+  equivalents, the alert sound, hiding the app) and
+  `secure_input_macos.rs`;
   `notify_{macos,linux}.rs` are below.
 - `hotkey.rs`: the global `hotkey` (the `global-hotkey` crate: Carbon on
   macOS, a key grab on the X11 root window; nothing on Wayland).
@@ -366,7 +370,9 @@ integration tests can drive the painter and panes directly):
   `meltty_config::options`), checks a change by loading the edited text
   and writes it (`meltty_config::edit`); `rows.rs` turns options into
   rows, values into text and typed text into values; `text_field.rs`
-  and `keymap.rs` are the text field and the keybinding editor's model.
+  and `keymap.rs` are the text field and the keybinding editor's model;
+  `window.rs` is the OS window (surface, input method, pointer shape,
+  the clipboard; scripted runs get a private one).
   `snapshot.rs`: `meltty --settings-snapshot OUT.png [--size WxH]
   [--settings-page NAME] [--steps STEPS]` draws it headlessly after
   playing scripted input (writing to the `--config` file).

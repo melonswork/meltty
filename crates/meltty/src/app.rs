@@ -40,10 +40,13 @@ use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
 use crate::session::{self, Session, SessionFile, WindowSetup};
+use crate::settings::window::SettingsWindow;
 use crate::tabs::ChromeColors;
 use crate::tabs::progress;
 use crate::triggers;
 use crate::window::TermWindow;
+
+mod settings_window;
 
 /// Environment variable naming a PNG file that receives every frame
 /// drawn (rendered again offscreen), for debugging and agents.
@@ -78,6 +81,8 @@ pub enum UserEvent {
     Hotkey,
     /// The password store answered the password manager with this ticket.
     Passwords(worker::Ticket, Box<worker::Reply>),
+    /// The installed monospace font families, for the settings window.
+    FontFamilies(Vec<String>),
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -208,6 +213,11 @@ pub struct App {
     gpu_retry: Option<Instant>,
     /// Problems in the config file found at startup, for the first window.
     config_notice: Option<String>,
+    /// The settings window, while open.
+    settings: Option<SettingsWindow>,
+    /// `MELTTY_DEBUG_ACTIONS` steps go to the settings window (opened or
+    /// focused last).
+    script_settings: bool,
 }
 
 /// Run the GUI until the last window closes. `started` is when the
@@ -284,6 +294,8 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         gpu_failures: 0,
         gpu_retry: None,
         config_notice,
+        settings: None,
+        script_settings: false,
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -533,6 +545,7 @@ impl App {
             }
             Request::HideOthers => platform::hide_other_applications(),
             Request::OpenConfigFile => self.open_config_file(),
+            Request::OpenSettings => self.open_settings(event_loop),
             Request::ToggleSecureInput => {
                 let on = self.shared.secure_input.toggle();
                 platform::check_secure_input_item(on);
@@ -557,6 +570,10 @@ impl App {
             Err(e) => {
                 log::error!("{e}; keeping the configuration in effect");
                 self.show_config_notice(Some(config::error_notice(&e, "not applied")));
+                // The settings window shows the error and stops writing.
+                if let Some(settings) = &mut self.settings {
+                    settings.refresh(&self.shared.settings.config);
+                }
                 return;
             }
         };
@@ -599,6 +616,9 @@ impl App {
         for window in self.windows.values_mut() {
             window.apply_config(&old, changes, &mut self.shared);
         }
+        if let Some(settings) = &mut self.settings {
+            settings.refresh(&self.shared.settings.config);
+        }
     }
 
     fn open_config_file(&self) {
@@ -623,6 +643,11 @@ impl App {
     /// window.
     fn run_script(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
         while let Some(step) = self.script.due(now) {
+            if self.script_settings && self.settings.is_some() {
+                log::info!("{} (settings): {step:?}", script::DEBUG_ACTIONS_ENV);
+                self.settings_step(event_loop, step);
+                continue;
+            }
             let id = self
                 .active_window
                 .filter(|id| self.windows.contains_key(id))
@@ -696,6 +721,7 @@ impl App {
             .windows
             .values_mut()
             .map(TermWindow::surface_mut)
+            .chain(self.settings.as_mut().map(SettingsWindow::surface_mut))
             .collect();
         match renderer.recover(options, &mut surfaces) {
             Ok(()) => {
@@ -708,6 +734,9 @@ impl App {
                 );
                 for window in self.windows.values() {
                     window.request_redraw();
+                }
+                if let Some(settings) = &self.settings {
+                    settings.request_redraw();
                 }
             }
             Err(e) => {
@@ -766,6 +795,11 @@ impl ApplicationHandler<UserEvent> for App {
                 let request = Request::ToggleSecureInput;
                 let _ = proxy.lock().send_event(UserEvent::Request(request));
             }));
+            let proxy = Mutex::new(self.shared.proxy.clone());
+            platform::add_settings_item(Box::new(move || {
+                let request = Request::OpenSettings;
+                let _ = proxy.lock().send_event(UserEvent::Request(request));
+            }));
             platform::sync_menu_keys(&self.shared.settings.config.keybindings);
             self.hotkeys_supported = platform::global_hotkeys(event_loop);
             self.sync_hotkey();
@@ -784,6 +818,7 @@ impl ApplicationHandler<UserEvent> for App {
             for window in self.windows.values_mut() {
                 window.on_timer(now);
             }
+            self.settings_timer(event_loop, now);
             self.run_script(event_loop, now);
         }
     }
@@ -846,6 +881,7 @@ impl ApplicationHandler<UserEvent> for App {
                     window.password_reply(ticket, *reply, &mut self.shared);
                 }
             }
+            UserEvent::FontFamilies(families) => self.font_families(families),
             UserEvent::Request(request) => {
                 let window = self
                     .active_window
@@ -861,6 +897,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.is_settings(id) {
+            self.settings_event(event_loop, event);
+            return;
+        }
         if let WindowEvent::RedrawRequested = event {
             self.redraw(event_loop, id);
             return;
@@ -871,6 +911,7 @@ impl ApplicationHandler<UserEvent> for App {
         if let WindowEvent::Focused(focused) = event {
             if focused {
                 self.active_window = Some(id);
+                self.script_settings = false;
             }
             self.focus.set(focused, Instant::now());
             self.shared.secure_input.set_focused(focused);
@@ -896,6 +937,11 @@ impl ApplicationHandler<UserEvent> for App {
             .chain(self.script.deadline())
             .chain(self.gpu_retry)
             .chain(session)
+            .chain(
+                self.settings
+                    .as_ref()
+                    .and_then(SettingsWindow::next_deadline),
+            )
             .min();
         event_loop.set_control_flow(match next {
             Some(deadline) => ControlFlow::WaitUntil(deadline),
@@ -904,6 +950,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(mut settings) = self.settings.take() {
+            // Typing not written yet is written; nothing is applied now.
+            drop(settings.flush());
+        }
         if !self.windows.is_empty() {
             self.save_session();
         }
