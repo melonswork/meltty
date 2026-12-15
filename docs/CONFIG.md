@@ -445,6 +445,7 @@ Terminator's shortcuts.
 | `ctrl+shift+i` | `new_window` | |
 | `ctrl+shift+q` | `close_window` | |
 | `ctrl+shift+x` | `toggle_zoom` | Maximize the pane in its tab |
+| `ctrl+shift+z` | `toggle_zoom` | Terminator's scaled zoom, without scaling the font |
 | `ctrl+shift+c` | `copy` | |
 | `ctrl+shift+v` | `paste` | |
 | `ctrl+shift+f` | `find` | |
@@ -465,6 +466,7 @@ Terminator's shortcuts.
 | `ctrl+0` | `reset_font_size` | |
 | `shift+pageup` | `scroll_page_up` | |
 | `shift+pagedown` | `scroll_page_down` | |
+| `ctrl+shift+r` | `reset_terminal` | |
 | `ctrl+shift+g` | `reset_and_clear` | |
 | `f11` | `toggle_fullscreen` | |
 

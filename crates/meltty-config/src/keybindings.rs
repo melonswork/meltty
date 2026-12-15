@@ -218,6 +218,7 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
         ("ctrl+shift+i", NewWindow),
         ("ctrl+shift+q", CloseWindow),
         ("ctrl+shift+x", ToggleZoom),
+        ("ctrl+shift+z", ToggleZoom),
         ("ctrl+shift+c", Copy),
         ("ctrl+shift+v", Paste),
         ("ctrl+shift+f", Find),
@@ -238,6 +239,7 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
         ("ctrl+0", ResetFontSize),
         ("shift+pageup", ScrollPageUp),
         ("shift+pagedown", ScrollPageDown),
+        ("ctrl+shift+r", ResetTerminal),
         ("ctrl+shift+g", ResetAndClear),
         ("f11", ToggleFullscreen),
     ])
@@ -378,6 +380,7 @@ mod tests {
             ("ctrl+shift+i", NewWindow),
             ("ctrl+shift+q", CloseWindow),
             ("ctrl+shift+x", ToggleZoom),
+            ("ctrl+shift+z", ToggleZoom),
             ("ctrl+shift+c", Copy),
             ("ctrl+shift+v", Paste),
             ("ctrl+shift+f", Find),
@@ -398,6 +401,7 @@ mod tests {
             ("ctrl+0", ResetFontSize),
             ("shift+pageup", ScrollPageUp),
             ("shift+pagedown", ScrollPageDown),
+            ("ctrl+shift+r", ResetTerminal),
             ("ctrl+shift+g", ResetAndClear),
             ("f11", ToggleFullscreen),
             ("alt+left", FocusPaneLeft),
@@ -409,7 +413,7 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 35);
+        assert_eq!(t.len(), 37);
         // No Command-key bindings on Linux.
         assert!(t.iter().all(|b| !b.combo.mods.contains(Modifiers::SUPER)));
     }
@@ -477,7 +481,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 29 + 54);
+        assert_eq!(t.len(), 31 + 54);
     }
 
     #[test]

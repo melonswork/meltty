@@ -16,6 +16,7 @@ rebound or removed (`"none"`). Defaults:
 | ctrl+shift+i | new window |
 | ctrl+shift+q | close window |
 | ctrl+shift+x | toggle zoom (maximize pane) |
+| ctrl+shift+z | toggle zoom (Terminator's scaled zoom, the font keeps its size) |
 | ctrl+shift+c / ctrl+shift+v | copy / paste |
 | ctrl+shift+f | find |
 | ctrl+shift+arrows | resize pane |
@@ -24,6 +25,7 @@ rebound or removed (`"none"`). Defaults:
 | ctrl+shift+pagedown / ctrl+shift+pageup | move tab right / left |
 | ctrl+plus / ctrl+minus / ctrl+0 | font size up / down / reset |
 | shift+pageup / shift+pagedown | scroll a page |
+| ctrl+shift+r | reset |
 | ctrl+shift+g | reset and clear |
 | f11 | fullscreen |
 
