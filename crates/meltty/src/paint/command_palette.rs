@@ -90,8 +90,12 @@ impl Shades {
     }
 }
 
-/// Layers of the shadow under the box.
-const SHADOW_STEPS: usize = 5;
+/// Layers of the shadow under the box, a point apart: many faint ones,
+/// so that light themes show a soft edge rather than steps.
+const SHADOW_STEPS: usize = 9;
+
+/// Opacity each shadow layer adds, out of 255.
+const SHADOW_ALPHA: u8 = 4;
 
 /// Draw the palette.
 pub fn paint_palette(
@@ -164,11 +168,11 @@ pub fn paint_palette(
 /// A soft shadow: rounded boxes growing outwards, each a little more
 /// transparent, a bit lower than the box.
 fn paint_shadow(layer: &mut Layer<'_>, l: &PaletteLayout) {
-    let step = l.px(2.0).max(1.0);
-    let drop = l.px(4.0);
+    let step = l.px(1.0).max(1.0);
+    let drop = l.px(3.0);
+    let alpha = SHADOW_ALPHA;
     for i in (1..=SHADOW_STEPS).rev() {
         let grow = i as f32 * step;
-        let alpha = (36 / SHADOW_STEPS) as u8;
         let rect = Rect::new(
             l.panel.x - grow,
             l.panel.y - grow + drop,
