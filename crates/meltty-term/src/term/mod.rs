@@ -612,7 +612,7 @@ impl Terminal {
     }
 
     /// The progress an application reports (OSC 9;4), if any. A reset
-    /// removes it.
+    /// and a new shell prompt (OSC 133 `A`) remove it.
     pub fn progress(&self) -> Option<Progress> {
         self.progress
     }

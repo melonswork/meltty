@@ -283,3 +283,28 @@ fn command_points_are_cleared_when_their_text_is_gone() {
     t.resize(size(12, 3));
     assert_eq!(t.last_command().unwrap().prompt, None);
 }
+
+#[test]
+fn a_new_prompt_removes_the_progress_of_the_last_command() {
+    // A command reports progress and is killed before removing it.
+    let input = b"\x1b]133;A\x07$ \x1b]133;B\x07make\r\n\x1b]133;C\x07\x1b]9;4;1;40\x07";
+    let mut t = term(20, 6, input);
+    assert!(t.progress().is_some());
+    t.drain_events().for_each(drop);
+    t.advance(b"^C\r\n\x1b]133;D;130\x07");
+    assert!(t.progress().is_some(), "D alone keeps it");
+    t.drain_events().for_each(drop);
+    t.advance(b"\x1b]133;A\x07$ ");
+    assert_eq!(t.progress(), None);
+    let events: Vec<_> = t.drain_events().collect();
+    assert_eq!(events, [TermEvent::ProgressChanged(None)]);
+}
+
+#[test]
+fn continuation_and_right_prompts_keep_the_progress() {
+    for mark in [&b"\x1b]133;A;k=s\x07"[..], b"\x1b]133;P;k=r\x07"] {
+        let mut t = term(20, 6, b"\x1b]9;4;3\x07");
+        t.advance(mark);
+        assert!(t.progress().is_some(), "{mark:?}");
+    }
+}
