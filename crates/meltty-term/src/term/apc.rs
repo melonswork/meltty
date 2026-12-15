@@ -6,8 +6,8 @@ use std::time::Instant;
 use super::Terminal;
 use crate::color::Palette;
 use crate::graphics::{
-    CellSize, Context, ImageDraw, ImagePixels, ImageStats, IndexedPalette, Screen, ScrollEvent,
-    View,
+    CellSize, Context, Finished, ImageDraw, ImageJob, ImagePixels, ImageStats, IndexedPalette,
+    Screen, ScrollEvent, View,
 };
 use crate::point::Point;
 
@@ -39,21 +39,47 @@ impl Terminal {
         CellSize::new(self.size.cell_width, self.size.cell_height)
     }
 
-    /// A kitty graphics command.
-    fn graphics_command(&mut self, data: &[u8]) {
-        let mut ctx = Context {
+    /// What a kitty graphics command needs to know about the terminal.
+    fn graphics_context(&self) -> Context {
+        Context {
             screen: self.graphics_screen(),
             cursor_x: self.cursor.x,
             cursor_y: self.cursor.y,
             screen_top: self.grid().screen_top_line() as i64,
             cell: self.cell_size(),
             cursor_move: None,
-        };
-        if let Some(answer) = self.graphics.command(data, &mut ctx) {
+        }
+    }
+
+    /// A kitty graphics command.
+    fn graphics_command(&mut self, data: &[u8]) {
+        let mut ctx = self.graphics_context();
+        let answer = self.graphics.command(data, &mut ctx);
+        self.graphics_answer(answer, &ctx);
+    }
+
+    /// Send a kitty graphics command's answer, and move the cursor past
+    /// the image it placed.
+    fn graphics_answer(&mut self, answer: Option<Vec<u8>>, ctx: &Context) {
+        if let Some(answer) = answer {
             self.reply(answer);
         }
         if let Some((cols, rows)) = ctx.cursor_move {
             self.move_past_image(cols, rows);
+        }
+    }
+
+    /// Store, place and answer for a decoded image.
+    pub(crate) fn finish_image_job(&mut self, job: ImageJob) {
+        if !self.graphics.enabled() {
+            // Turned off while the image was decoded.
+            return;
+        }
+        let mut ctx = self.graphics_context();
+        match job.finish(&mut self.graphics, &mut ctx) {
+            Finished::Answer(answer) => self.graphics_answer(answer, &ctx),
+            Finished::Inline(args, image) => self.place_iterm(&args, image),
+            Finished::Nothing => {}
         }
     }
 

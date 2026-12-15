@@ -3,7 +3,8 @@
 //! iTerm2's OSC 1337 files place at the cursor.
 //!
 //! Images are decoded to RGBA (or kept as palette indices) when they
-//! arrive and charged to a per-terminal memory quota
+//! arrive (by an [`ImageJob`], which can run while the terminal is not
+//! locked) and charged to a per-terminal memory quota
 //! ([`TermConfig::image_memory_limit`](crate::TermConfig::image_memory_limit));
 //! when the quota is exceeded, images without visible placements go
 //! first, least recently used first. Like kitty, the primary and
@@ -25,6 +26,7 @@ mod delete;
 mod file;
 mod inline;
 pub(crate) mod iterm;
+mod job;
 mod kitty;
 mod placeholder;
 mod placement;
@@ -40,10 +42,12 @@ use crate::row::Row;
 use placeholder::Run;
 use store::{ImageSet, MAX_IMAGES};
 
+pub use job::ImageJob;
 pub use placeholder::PLACEHOLDER;
 
 pub(crate) use decode::IndexedPalette;
 pub(crate) use inline::{InlineImage, InlinePlace};
+pub(crate) use job::Finished;
 pub(crate) use kitty::Context;
 pub(crate) use placement::{CellSize, ScrollEvent};
 pub(crate) use store::Frame;
@@ -173,6 +177,8 @@ pub(crate) struct Graphics {
     sixel_settings: sixel::Settings,
     /// The iTerm2 multipart file being received.
     upload: Option<Box<iterm::Upload>>,
+    /// The image the last command left to decode (see `job.rs`).
+    job: Option<Box<ImageJob>>,
 }
 
 impl Graphics {
@@ -190,6 +196,7 @@ impl Graphics {
             sixel: None,
             sixel_settings: sixel::Settings::default(),
             upload: None,
+            job: None,
         }
     }
 

@@ -5,7 +5,7 @@ mod common;
 
 use std::time::Instant;
 
-use common::{CELL_H, CELL_W, cursor, new_term, new_term_with, replies};
+use common::{CELL_H, CELL_W, cursor, new_term, new_term_with, replies, size};
 use meltty_term::graphics::{ImageDraw, ImageRect};
 use meltty_term::{Scroll, TermConfig, TermEvent, Terminal};
 
@@ -1900,4 +1900,73 @@ fn animation_feature_queries() {
         send(&mut t, "a=q,i=31,e=a,s=3", &[]),
         ans("i=31,e=a,s=3;OK")
     );
+}
+
+// ----- decoding outside the parse ----------------------------------------------------
+
+#[test]
+fn advance_until_image_stops_after_the_transmission() {
+    let data = png(30, 40, &rgba(30, 40));
+    let mut input = b"ab".to_vec();
+    input.extend(gr("a=T,f=100,o=z,i=7", &zlib(&data)));
+    input.extend(b"cd\x1b[6n");
+
+    let mut t = new_term(80, 24);
+    let (parsed, job) = t.advance_until_image(&input);
+    let mut job = job.expect("stopped for the image");
+    // Right after the command, which is not answered or stored yet.
+    assert_eq!(&input[parsed..], b"cd\x1b[6n");
+    assert_eq!(drain(&mut t), "");
+    assert_eq!(count(&t), (0, 0));
+    assert_eq!(cursor(&t), (2, 0));
+
+    job.decode();
+    t.finish_image(job);
+    assert_eq!(drain(&mut t), ans("i=7;OK"));
+    assert_eq!(count(&t), (1, 1));
+    assert_eq!(draws(&mut t)[0].dst, rect(20.0, 0.0, 30.0, 40.0));
+    // The cursor moved past the image (3 columns, 2 rows) before the
+    // rest is parsed.
+    let (parsed, job) = t.advance_until_image(&input[parsed..]);
+    assert_eq!(parsed, 6);
+    assert!(job.is_none());
+    assert_eq!(drain(&mut t), "\x1b[2;8R");
+
+    // All of it at once does the same.
+    let mut whole = new_term(80, 24);
+    whole.advance(&input);
+    assert_eq!(drain(&mut whole), format!("{}\x1b[2;8R", ans("i=7;OK")));
+    assert_eq!(draws(&mut whole)[0].dst, draws(&mut t)[0].dst);
+    assert_eq!(cursor(&whole), cursor(&t));
+}
+
+#[test]
+fn an_image_decoded_after_a_resize_goes_to_the_cursor_then() {
+    let mut t = new_term(80, 24);
+    t.advance(b"\r\n\r\nabc");
+    let png = png(10, 20, &rgba(10, 20));
+    let (_, job) = t.advance_until_image(&gr("a=T,f=100,i=1,q=2", &png));
+    let job = job.expect("stopped for the image");
+    // The window shrinks while the image is decoded: the cursor line
+    // moves up. (Not decoded yet: finishing does it.)
+    t.resize(size(80, 2));
+    assert_eq!(cursor(&t), (3, 1));
+    t.finish_image(job);
+    assert_eq!(draws(&mut t)[0].dst, rect(30.0, 20.0, 10.0, 20.0));
+}
+
+#[test]
+fn an_image_decoded_after_images_were_turned_off_is_dropped() {
+    let mut t = new_term(80, 24);
+    let (_, job) = t.advance_until_image(&gr("a=T,f=100,i=1", &png(10, 20, &rgba(10, 20))));
+    let mut job = job.expect("stopped for the image");
+    job.decode();
+    t.set_config(TermConfig {
+        image_memory_limit: 0,
+        ..TermConfig::default()
+    });
+    t.finish_image(job);
+    assert_eq!(drain(&mut t), "");
+    assert_eq!(count(&t), (0, 0));
+    assert_eq!(cursor(&t), (0, 0));
 }

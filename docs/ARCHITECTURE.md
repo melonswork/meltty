@@ -92,7 +92,9 @@ main thread ── winit event loop (App)
   `advance` returns how many bytes it parsed.
 - `meltty-term::Terminal` owns the parser and implements its `Perform` trait.
   Public surface (shape, not exact signatures):
-  `advance(&[u8])`, `resize(cols, rows, cell_px)`, `drain_events()`,
+  `advance(&[u8])` (or `advance_until_image` and `finish_image`, which stop
+  at an image so the caller can decode it unlocked), `resize(cols, rows,
+  cell_px)`, `drain_events()`,
   viewport/scrollback access, `modes()`, `cursor()`, selection API, regex
   search, hyperlink lookup, prompt marks, graphics state, dynamic colors.
 - Grid: rows of cells, scrollback as a ring buffer with a configurable line

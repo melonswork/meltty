@@ -160,7 +160,7 @@ impl Args {
     }
 
     /// The name for log lines.
-    fn display_name(&self) -> &str {
+    pub(crate) fn display_name(&self) -> &str {
         self.name.as_deref().unwrap_or("unnamed file")
     }
 }
@@ -359,25 +359,29 @@ impl Upload {
 }
 
 impl Graphics {
-    /// `File=args:base64`: the image to show, if any.
-    pub(crate) fn iterm_file(&mut self, args_and_data: &[u8]) -> Option<(Args, InlineImage)> {
+    /// `File=args:base64`: a whole file, left to decode and show (see
+    /// `job.rs`).
+    pub(crate) fn iterm_file(&mut self, args_and_data: &[u8]) {
         if !self.enabled() {
-            return None;
+            return;
         }
         let Some(colon) = args_and_data.iter().position(|&b| b == b':') else {
             log::debug!("iTerm2 file without data ignored");
-            return None;
+            return;
         };
         let args = Args::parse(&args_and_data[..colon]);
         if !wanted(&args) {
-            return None;
+            return;
         }
-        let mut upload = Upload::new(args, self.max_data())?;
+        let Some(mut upload) = Upload::new(args, self.max_data()) else {
+            return;
+        };
         if !upload.push(&args_and_data[colon + 1..]) {
-            return None;
+            return;
         }
-        let (args, data) = upload.finish()?;
-        self.decode_iterm(args, &data)
+        if let Some((args, data)) = upload.finish() {
+            self.defer_decode(args, data);
+        }
     }
 
     /// `MultipartFile=args`: a transfer in parts starts (replacing any
@@ -403,23 +407,19 @@ impl Graphics {
         }
     }
 
-    /// `FileEnd`: the transfer is complete; the image to show, if any.
-    pub(crate) fn iterm_upload_end(&mut self) -> Option<(Args, InlineImage)> {
-        let (args, data) = self.upload.take()?.finish()?;
-        self.decode_iterm(args, &data)
+    /// `FileEnd`: the transfer is complete; the file is left to decode
+    /// and show.
+    pub(crate) fn iterm_upload_end(&mut self) {
+        if let Some((args, data)) = self.upload.take().and_then(|upload| upload.finish()) {
+            self.defer_decode(args, data);
+        }
     }
 
-    fn decode_iterm(&mut self, args: Args, data: &[u8]) -> Option<(Args, InlineImage)> {
+    fn defer_decode(&mut self, args: Args, data: Vec<u8>) {
         let max_bytes = self
             .limit
             .min(MAX_DIMENSION as usize * MAX_DIMENSION as usize * 4);
-        match decode(data, max_bytes) {
-            Ok(image) => Some((args, image)),
-            Err(e) => {
-                log::debug!("iTerm2 image {} ignored: {}", args.display_name(), e.msg);
-                None
-            }
-        }
+        self.defer_iterm(args, data, max_bytes);
     }
 }
 

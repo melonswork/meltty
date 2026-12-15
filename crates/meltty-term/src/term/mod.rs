@@ -46,7 +46,7 @@ use crate::command::CommandInfo;
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
 use crate::event::{Progress, TermEvent, WorkingDirectory};
-use crate::graphics::{Graphics, Screen};
+use crate::graphics::{Graphics, ImageJob, Screen};
 use crate::grid::{Grid, GridCursor, Scroll};
 use crate::hyperlink::HyperlinkTable;
 use crate::modes::{ColorScheme, TermModes};
@@ -400,12 +400,47 @@ impl Terminal {
         self.set_generation();
     }
 
-    /// Process bytes read from the PTY.
+    /// Process bytes read from the PTY. Images in them are decoded on
+    /// the way; [`advance_until_image`](Terminal::advance_until_image)
+    /// leaves that to the caller.
     pub fn advance(&mut self, bytes: &[u8]) {
+        let mut rest = bytes;
+        loop {
+            let (parsed, job) = self.advance_until_image(rest);
+            rest = &rest[parsed..];
+            let Some(mut job) = job else {
+                break;
+            };
+            job.decode();
+            self.finish_image(job);
+        }
+    }
+
+    /// Process bytes read from the PTY up to the first image to decode
+    /// (the end of a kitty graphics transmission or an iTerm2 file).
+    /// Returns how many bytes were processed, and the image if it stopped
+    /// at one: [`decode`](ImageJob::decode) it (slow: the terminal does
+    /// not need to be locked meanwhile), hand it to
+    /// [`finish_image`](Terminal::finish_image), then pass the rest of
+    /// the bytes again. The terminal state of the image (the cursor it
+    /// is placed at) is whatever it is when it is finished.
+    pub fn advance_until_image(&mut self, bytes: &[u8]) -> (usize, Option<ImageJob>) {
         self.begin_update();
         let mut parser = std::mem::take(&mut self.parser);
-        parser.advance(self, bytes);
+        let parsed = parser.advance(self, bytes);
         self.parser = parser;
+        self.check_selection();
+        (parsed, self.graphics.take_job())
+    }
+
+    /// Show a decoded image from
+    /// [`advance_until_image`](Terminal::advance_until_image) (decoding
+    /// it first if that was not done): store it, place it at the cursor,
+    /// and answer the command that sent it. Nothing happens if images
+    /// were turned off meanwhile.
+    pub fn finish_image(&mut self, job: ImageJob) {
+        self.begin_update();
+        self.finish_image_job(job);
         self.check_selection();
     }
 
@@ -943,4 +978,13 @@ impl Perform for Terminal {
     fn apc_dispatch(&mut self, payload: &[u8]) {
         self.apc(payload);
     }
+
+    /// Stop parsing for an image to decode (see
+    /// [`advance_until_image`](Terminal::advance_until_image)).
+    #[inline]
+    fn paused(&self) -> bool {
+        self.graphics.has_job()
+    }
+
+    const PAUSES: bool = true;
 }

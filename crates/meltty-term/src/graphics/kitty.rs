@@ -76,6 +76,7 @@ impl Loading {
 }
 
 /// What a finished transmission produced.
+#[derive(Debug, Clone)]
 pub(crate) struct Decoded {
     pub width: u32,
     pub height: u32,
@@ -263,9 +264,10 @@ impl Graphics {
             self.loading = Some(load);
             return None;
         }
-        let mut load = load;
-        let result = decode(&mut load, medium != b'd', self.max_data());
-        self.finish(&load, result, cmd, ctx)
+        // Decoding can be slow: the terminal finishes the command after
+        // it (see `job.rs`).
+        self.defer_transmission(load, medium != b'd', cmd);
+        None
     }
 
     /// Start a transmission: validate the keys, assign the image id, and
@@ -432,7 +434,7 @@ impl Graphics {
 
     /// Store a finished transmission's image, place it for `a=T`, and
     /// answer.
-    fn finish(
+    pub(super) fn finish(
         &mut self,
         load: &Loading,
         result: Result<Decoded, GraphicsError>,
@@ -508,7 +510,11 @@ fn append(data: &mut Vec<u8>, chunk: &[u8], cap: usize) -> Result<(), GraphicsEr
 
 /// Turn the received bytes into pixels (taking them out of `load`).
 /// `max`: most bytes a decoded PNG may take.
-fn decode(load: &mut Loading, from_file: bool, max: usize) -> Result<Decoded, GraphicsError> {
+pub(super) fn decode(
+    load: &mut Loading,
+    from_file: bool,
+    max: usize,
+) -> Result<Decoded, GraphicsError> {
     let cmd = load.cmd;
     let received = std::mem::take(&mut load.data);
     let format = if cmd.format == 0 { RGBA } else { cmd.format };
