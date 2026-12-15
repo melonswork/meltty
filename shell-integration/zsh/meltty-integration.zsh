@@ -4,7 +4,8 @@
 # with the exit status) and reports the working directory (OSC 7), so
 # meltty can jump between prompts, select a command's output, mark failed
 # commands, notify when a long command finishes and open new panes in the
-# same directory.
+# same directory. Ctrl-U (what Cmd+Backspace sends) deletes to the start of
+# the line, as in bash and fish, unless .zshrc binds it.
 #
 # meltty loads it automatically (terminal.shell_integration). To use it
 # elsewhere, for example on a remote host, source it from ~/.zshrc:
@@ -61,10 +62,19 @@ _meltty_preexec() {
     builtin printf '\e]133;C;cmdline_url=%s\a' "$REPLY"
 }
 
-# Run once at the first prompt, when .zshrc has added its own hooks: move
-# _meltty_precmd behind them.
+# Cmd+Backspace sends Ctrl-U, which zsh's emacs keymap binds to
+# kill-whole-line: make it delete to the start of the line like macOS
+# text fields (and bash and fish), unless .zshrc bound it to something.
+_meltty_bind_keys() {
+    [[ "$(bindkey -M emacs '^U' 2>/dev/null)" == '"^U" kill-whole-line' ]] &&
+        bindkey -M emacs '^U' backward-kill-line
+}
+
+# Run once at the first prompt, when .zshrc has added its own hooks and
+# key bindings: move _meltty_precmd behind them.
 _meltty_first_prompt() {
     precmd_functions=(${precmd_functions:#(_meltty_precmd|_meltty_first_prompt)} _meltty_precmd)
+    _meltty_bind_keys
     _meltty_precmd
 }
 

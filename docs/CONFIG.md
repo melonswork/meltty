@@ -291,7 +291,11 @@ startup files. They are written to
 
 - **zsh**: `ZDOTDIR` points at meltty's `.zshenv`, which restores your
   `ZDOTDIR`, runs your `.zshenv` and loads the integration; zsh then reads
-  your `.zprofile`, `.zshrc` and `.zlogin` as usual.
+  your `.zprofile`, `.zshrc` and `.zlogin` as usual. At the first prompt
+  the integration binds Ctrl-U (what `cmd+backspace` sends) to
+  `backward-kill-line` in the emacs keymap, so it deletes to the start of
+  the line as in bash and fish rather than the whole line, unless your
+  `.zshrc` bound Ctrl-U itself.
 - **bash**: bash starts with `--posix` and `ENV` pointing at meltty's
   script, which turns POSIX mode off again and reads the files bash would
   have read (`/etc/profile` and the first of `~/.bash_profile`,
