@@ -13,6 +13,12 @@
 //! The file is `session.json` in the state directory
 //! (`~/Library/Application Support/meltty` on macOS,
 //! `$XDG_STATE_HOME/meltty` on Linux), or [`SESSION_FILE_ENV`].
+//!
+//! One meltty process has the session at a time: the first to lock
+//! `session.json.lock` next to it (see [`SessionFile::claim`]). Others
+//! started while it runs (a launcher on Linux, `open -n` on macOS) neither
+//! restore it, which would open that process's windows a second time, nor
+//! save over it.
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -506,6 +512,29 @@ fn write_file(path: &Path, text: &str) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
+/// Open the lock file at `path` (made readable by the user only) and
+/// lock it, without waiting for another process that has it.
+fn lock(path: &Path) -> Result<fs::File, fs::TryLockError> {
+    use fs::TryLockError::Error;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        create_private_dir(dir).map_err(Error)?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Never wait on a FIFO put there.
+        options.mode(0o600).custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(Error)?;
+    if !file.metadata().map_err(Error)?.is_file() {
+        return Err(Error(io::Error::other("not a regular file")));
+    }
+    file.try_lock()?;
+    Ok(file)
+}
+
 fn create_private_dir(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -522,6 +551,10 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
 #[derive(Debug)]
 pub struct SessionFile {
     path: PathBuf,
+    /// Locked while this process has the session (see
+    /// [`SessionFile::claim`]); unlocked when it is closed, as the process
+    /// ends.
+    _lock: fs::File,
     last: Option<String>,
     /// A change to save, by then.
     due: Option<Instant>,
@@ -530,14 +563,39 @@ pub struct SessionFile {
 }
 
 impl SessionFile {
-    /// The session file at `path`.
-    pub fn new(path: PathBuf, now: Instant) -> SessionFile {
-        SessionFile {
+    /// The session file at `path`, for this process to restore and save,
+    /// unless another process has it: `None` while another meltty process
+    /// holds the lock on `path` with `.lock` added, or when it cannot be
+    /// locked (logged).
+    pub fn claim(path: PathBuf, now: Instant) -> Option<SessionFile> {
+        let mut lock_path = path.as_os_str().to_owned();
+        lock_path.push(".lock");
+        let lock_path = PathBuf::from(lock_path);
+        let lock = match lock(&lock_path) {
+            Ok(lock) => lock,
+            Err(fs::TryLockError::WouldBlock) => {
+                log::info!(
+                    "session: another meltty process restores and saves {}; \
+                     this one leaves it alone",
+                    path.display()
+                );
+                return None;
+            }
+            Err(fs::TryLockError::Error(e)) => {
+                log::warn!(
+                    "session: cannot lock {}, so it is neither restored nor saved: {e}",
+                    lock_path.display()
+                );
+                return None;
+            }
+        };
+        Some(SessionFile {
             path,
+            _lock: lock,
             last: None,
             due: None,
             next_periodic: now + SAVE_PERIOD,
-        }
+        })
     }
 
     /// Where it is.
@@ -647,7 +705,7 @@ mod tests {
         let path = dir.join("state/meltty/session.json");
         let session = sample(&dir);
         let now = Instant::now();
-        let mut file = SessionFile::new(path.clone(), now);
+        let mut file = SessionFile::claim(path.clone(), now).unwrap();
         file.save(&session, now);
         assert_eq!(load(&path), Some(session.clone()));
         #[cfg(unix)]
@@ -738,7 +796,9 @@ mod tests {
         mkfifo(&dir.join("session.json.tmp"));
         let session = sample(&dir);
         let now = Instant::now();
-        SessionFile::new(path.clone(), now).save(&session, now);
+        SessionFile::claim(path.clone(), now)
+            .unwrap()
+            .save(&session, now);
         assert_eq!(load(&path), Some(session));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -955,7 +1015,7 @@ mod tests {
         let dir = temp_dir("timing");
         let path = dir.join("session.json");
         let now = Instant::now();
-        let mut file = SessionFile::new(path.clone(), now);
+        let mut file = SessionFile::claim(path.clone(), now).unwrap();
         assert_eq!(file.deadline(), now + SAVE_PERIOD);
         file.changed(now);
         file.changed(now + Duration::from_millis(500));
@@ -972,6 +1032,35 @@ mod tests {
         assert!(!path.exists());
         file.save(&Session::new(Vec::new()), now + SAVE_DELAY * 3);
         assert_eq!(load(&path), Some(Session::new(Vec::new())));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_process_at_a_time_has_the_session() {
+        let dir = temp_dir("lock");
+        let path = dir.join("state/session.json");
+        let now = Instant::now();
+        let first = SessionFile::claim(path.clone(), now);
+        assert!(first.is_some());
+        assert!(dir.join("state/session.json.lock").is_file());
+        // A lock is per open file, so this stands for a second process.
+        assert!(SessionFile::claim(path.clone(), now).is_none());
+        drop(first);
+        // Free once it is closed: in every process, so a program another
+        // test thread starts may hold it until it runs (the lock file is
+        // closed on exec).
+        let again = (0..200).find_map(|_| {
+            let claimed = SessionFile::claim(path.clone(), now);
+            if claimed.is_none() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            claimed
+        });
+        assert!(again.is_some());
+        // Something that cannot be locked: no session rather than a hang.
+        let fifo = dir.join("fifo.json");
+        mkfifo(&dir.join("fifo.json.lock"));
+        assert!(SessionFile::claim(fifo, now).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

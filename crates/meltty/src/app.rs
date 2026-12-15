@@ -176,8 +176,9 @@ pub struct App {
     /// The saved session may be opened instead of the first window (no
     /// `-e`, `-d` or `--no-restore`).
     restore: bool,
-    /// Where the session is saved; `None` without a home directory, and
-    /// in scripted runs unless `MELTTY_SESSION_FILE` names a file.
+    /// Where the session is saved; `None` without a home directory, while
+    /// another meltty process has the session, and in scripted runs
+    /// unless `MELTTY_SESSION_FILE` names a file.
     session: Option<SessionFile>,
     started: Instant,
     first_frame: bool,
@@ -241,7 +242,8 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         &settings.config,
     );
     let restore = cli.command.is_none() && cli.working_directory.is_none() && !cli.no_restore;
-    let session = session_file(background).map(|path| SessionFile::new(path, Instant::now()));
+    let session =
+        session_file(background).and_then(|path| SessionFile::claim(path, Instant::now()));
     let mut app = App {
         shared: Shared {
             settings,
