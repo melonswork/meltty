@@ -31,6 +31,8 @@ pub enum Request {
     OpenConfigFile,
     /// Read the config file again.
     ReloadConfig,
+    /// Turn secure keyboard entry on or off.
+    ToggleSecureInput,
 }
 
 /// Font zoom steps.
@@ -129,6 +131,7 @@ pub fn command(action: &Action) -> Command {
         Action::ToggleFullscreen => C::ToggleFullscreen,
         Action::ReloadConfig => C::App(Request::ReloadConfig),
         Action::OpenConfigFile => C::App(Request::OpenConfigFile),
+        Action::ToggleSecureInput => C::App(Request::ToggleSecureInput),
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),

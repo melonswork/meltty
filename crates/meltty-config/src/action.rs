@@ -111,6 +111,7 @@ actions! {
     ResetFontSize = "reset_font_size": "Restore the configured font size in this window",
     ToggleFullscreen = "toggle_fullscreen": "Enter or leave fullscreen",
     ToggleBroadcastInput = "toggle_broadcast_input": "Send typed input to every pane in the tab, or stop",
+    ToggleSecureInput = "toggle_secure_input": "Turn secure keyboard entry on or off (macOS)",
     ReloadConfig = "reload_config": "Re-read the config file now",
     OpenConfigFile = "open_config_file": "Open the config file in the default editor (created if missing)",
 }

@@ -36,6 +36,7 @@ use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
 use crate::platform;
 use crate::script::{self, Script, Step};
+use crate::secure_input::SecureInput;
 use crate::window::TermWindow;
 
 /// Environment variable naming a PNG file that receives every frame
@@ -120,6 +121,8 @@ pub struct Shared {
     pub background: bool,
     /// Desktop notifications.
     pub notifier: Notifier,
+    /// Secure keyboard entry.
+    pub secure_input: SecureInput,
     proxy: EventLoopProxy<UserEvent>,
 }
 
@@ -198,6 +201,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             debug_frame,
             background,
             notifier: Notifier::new(notification_sink(event_loop.create_proxy())),
+            secure_input: SecureInput::default(),
             proxy: event_loop.create_proxy(),
         },
         windows: HashMap::new(),
@@ -306,6 +310,12 @@ impl App {
                 }
             }
             Request::OpenConfigFile => self.open_config_file(),
+            Request::ToggleSecureInput => {
+                let on = self.shared.secure_input.toggle();
+                for window in self.windows.values_mut() {
+                    window.set_secure_mark(on);
+                }
+            }
             Request::ReloadConfig => match self.shared.settings.path.clone() {
                 Some(path) => self.reload_config(meltty_config::load(&path)),
                 None => log::warn!("no config file location (no home directory)"),
@@ -500,8 +510,11 @@ impl ApplicationHandler<UserEvent> for App {
             self.redraw(event_loop, id);
             return;
         }
-        if let WindowEvent::Focused(true) = event {
-            self.active_window = Some(id);
+        if let WindowEvent::Focused(focused) = event {
+            if focused {
+                self.active_window = Some(id);
+            }
+            self.shared.secure_input.set_focused(focused);
         }
         let Some(window) = self.windows.get_mut(&id) else {
             return;

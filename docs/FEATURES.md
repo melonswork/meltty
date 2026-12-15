@@ -59,7 +59,7 @@ not done (with the reason).
 | Transparency and blur | [x] |
 | Fullscreen | [x] |
 | Drag and drop files → quoted path | [ ] |
-| Secure keyboard entry (macOS) | [ ] |
+| Secure keyboard entry (macOS) | [x] |
 | Hotkey window (global show/hide) | [ ] |
 | Triggers (regex on output → highlight / notify) | [ ] |
 | Minimum contrast | [x] |

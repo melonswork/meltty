@@ -38,6 +38,7 @@ use crate::paint::{FrameParams, Painter, PanePaint};
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::platform;
 use crate::prompts::{self, Jump};
+use crate::secure_input;
 use crate::snapshot_mode::write_scene_png;
 
 mod appearance;
@@ -162,7 +163,10 @@ pub struct TermWindow {
     /// When the font size last changed, until the frame showing it (for
     /// the zoom latency log line).
     zoomed: Option<Instant>,
+    /// The title as set (with the secure keyboard entry mark).
     title: String,
+    /// Secure keyboard entry is on: the title is marked.
+    secure_mark: bool,
     ime_area: Option<(i32, i32)>,
     /// Scratch buffer for encoded input.
     input: Vec<u8>,
@@ -286,6 +290,7 @@ impl TermWindow {
             fullscreen: false,
             zoomed: None,
             title: DEFAULT_TITLE.to_owned(),
+            secure_mark: shared.secure_input.is_on(),
             ime_area: None,
             input: Vec::new(),
             events: Vec::new(),
@@ -490,11 +495,22 @@ impl TermWindow {
         let Some(title) = self.focused_pane().and_then(Pane::display_title) else {
             return;
         };
+        let title = if self.secure_mark {
+            format!("{} {title}", secure_input::TITLE_MARK)
+        } else {
+            title.to_owned()
+        };
         if title != self.title {
             log::debug!("title: {title}");
-            self.window.set_title(title);
-            self.title = title.to_owned();
+            self.window.set_title(&title);
+            self.title = title;
         }
+    }
+
+    /// Mark the title while secure keyboard entry is on.
+    pub fn set_secure_mark(&mut self, on: bool) {
+        self.secure_mark = on;
+        self.update_title();
     }
 
     // --- window events ---

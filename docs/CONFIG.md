@@ -504,6 +504,7 @@ send what shells and readline-style line editors understand.
 | `reset_font_size` | Restore the configured font size in this window |
 | `toggle_fullscreen` | Enter or leave fullscreen |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
+| `toggle_secure_input` | Turn secure keyboard entry on or off (macOS) |
 | `reload_config` | Re-read the config file now |
 | `open_config_file` | Open the config file in the default editor (created if missing) |
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |

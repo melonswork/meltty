@@ -110,3 +110,10 @@ pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
         .text()
         .ok()
 }
+
+/// The system has no secure keyboard entry.
+pub const HAS_SECURE_INPUT: bool = false;
+
+/// No secure keyboard entry on Linux (X11 and Wayland compositors decide
+/// who sees keystrokes).
+pub fn set_secure_input(_on: bool) {}

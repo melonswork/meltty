@@ -11,6 +11,8 @@ mod macos_app;
 mod notify_linux;
 #[cfg(target_os = "macos")]
 mod notify_macos;
+#[cfg(target_os = "macos")]
+mod secure_input_macos;
 
 #[cfg(target_os = "linux")]
 pub use linux::*;
@@ -22,3 +24,5 @@ pub use macos_app::*;
 pub use notify_linux::notification_backend;
 #[cfg(target_os = "macos")]
 pub use notify_macos::notification_backend;
+#[cfg(target_os = "macos")]
+pub use secure_input_macos::*;
