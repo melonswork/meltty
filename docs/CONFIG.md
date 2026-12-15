@@ -60,7 +60,7 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `theme` | string | `"meltty-dark"` | Built-in colour theme (see [Themes](#themes)). Entries in `[colors]` override single colours of it. |
+| `theme` | string | `"meltty Dark"` | Built-in colour theme, by name (see [Themes](#themes)). Entries in `[colors]` override single colours of it. |
 | `keybindings_inherit_defaults` | bool | `true` | `true`: `[keybindings]` adds to and overrides the platform's default keybindings. `false`: only the bindings in the file exist. Also accepted inside `[keybindings]`. |
 | `hotkey` | key combo | `""` | A global hotkey (keybinding syntax, e.g. `"ctrl+grave"`) that shows and hides meltty from any app: it brings meltty to the front (opening a window if none is open), or hides it when it already has the focus. It needs a modifier, or a function key alone. Empty: none. macOS: any app; Linux: X11 only (Wayland has no global hotkeys for apps; meltty logs that). |
 | `triggers` | array of tables | `[]` | Regular expressions run on the output, with an action; see [Triggers](#triggers). |
@@ -226,7 +226,7 @@ the progress of all windows the same way, combined into one bar
 ## `[colors]`
 
 All colours start from the selected `theme`; each entry here overrides
-that one colour. The defaults below are the `meltty-dark` theme.
+that one colour. The defaults below are the `meltty Dark` theme.
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -286,22 +286,26 @@ program reports with OSC 9;4.
 
 ### Themes
 
-`theme = "…"` selects one of:
+`theme = "…"` selects a built-in theme by name. Names are matched
+without regard to case, and `-` or `_` can stand for a space, so
+`"catppuccin-mocha"` selects `Catppuccin Mocha`. The built-in themes, by
+family:
 
-| Theme | |
-| --- | --- |
-| `meltty-dark` | The default: neutral blue-grey dark. Every text colour has at least WCAG AA contrast (4.5:1) on the background. |
-| `meltty-light` | Dark ink on warm white, same contrast guarantees. |
-| `solarized-dark` | Solarized (Ethan Schoonover), canonical 16-colour mapping. |
-| `solarized-light` | Solarized light. |
-| `dracula` | Dracula. |
-| `gruvbox-dark` | Gruvbox dark, medium contrast. |
-| `nord` | Nord. |
-| `catppuccin-mocha` | Catppuccin Mocha. |
-| `tokyo-night` | Tokyo Night (night). |
+| Family | Light | Dark |
+| --- | --- | --- |
+| meltty | `meltty Light` | `meltty Dark` |
+| Catppuccin | | `Catppuccin Mocha` |
+| Dracula | | `Dracula` |
+| Gruvbox | | `Gruvbox Dark Medium` |
+| Nord | | `Nord` |
+| Solarized | `Solarized Light` | `Solarized Dark` |
+| Tokyo Night | | `Tokyo Night` |
 
-The third-party themes keep their published palettes; tab bar, search and
-progress colours are derived from them.
+meltty's own themes are designed for it: every text colour has at least
+WCAG AA contrast (4.5:1) on the background. The others keep their
+published palettes; tab bar, search and progress colours are derived
+from them. The names of earlier versions (`meltty-dark`, `gruvbox-dark`,
+`tokyo-night` …) still work.
 
 ## `[cursor]`
 

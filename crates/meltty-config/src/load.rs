@@ -37,7 +37,7 @@ use crate::path::{expand_tilde, home_dir};
 use crate::platform::Platform;
 use crate::schema::Config;
 use crate::theme;
-use crate::util::{did_you_mean, toml_string};
+use crate::util::{did_you_mean, did_you_mean_ignoring_case, toml_string};
 
 /// Config files larger than this are rejected (a real one is a few KiB).
 pub const MAX_CONFIG_FILE_SIZE: u64 = 4 << 20;
@@ -611,25 +611,25 @@ impl Loader<'_> {
                 format_args!(
                     "expected a theme name, found {}; using `{}`",
                     value.type_str(),
-                    theme::DEFAULT_THEME
+                    base.theme
                 ),
             );
             return;
         };
-        match theme::builtin_theme(&name) {
-            Some(colors) => {
-                base.theme = name;
+        match theme::lookup(&name) {
+            Some((info, colors)) => {
+                base.theme = info.name.to_owned();
                 base.colors = colors;
             }
             None => {
-                let names: Vec<_> = theme::builtin_theme_names().collect();
+                let names = theme::builtin_themes().iter().map(|t| t.name);
                 self.invalid(
                     &path,
                     format_args!(
-                        "unknown theme `{name}`{}; using `{}` (built-in themes: {})",
-                        did_you_mean(&name, names.iter().copied()),
-                        theme::DEFAULT_THEME,
-                        names.join(", ")
+                        "unknown theme `{name}`{}; using `{}` (the built-in themes are listed \
+                         in docs/CONFIG.md)",
+                        did_you_mean_ignoring_case(&name, names),
+                        base.theme
                     ),
                 );
             }
@@ -1196,8 +1196,8 @@ mod tests {
     #[test]
     fn theme_selects_colours_and_colors_override_it() {
         let loaded = ok("theme = \"dracula\"\n[colors]\nbackground = \"#000\"\n");
-        let dracula = theme::builtin_theme("dracula").unwrap();
-        assert_eq!(loaded.config.theme, "dracula");
+        let dracula = theme::builtin_theme("Dracula").unwrap();
+        assert_eq!(loaded.config.theme, "Dracula");
         assert_eq!(loaded.config.colors.background, Rgb::new(0, 0, 0));
         assert_eq!(loaded.config.colors.normal, dracula.normal);
         assert_eq!(loaded.config.colors.foreground, dracula.foreground);
@@ -1206,7 +1206,7 @@ mod tests {
     #[test]
     fn unknown_theme_uses_the_default_one() {
         let loaded = ok("theme = \"drakula\"\n");
-        assert_eq!(loaded.config.theme, theme::DEFAULT_THEME);
+        assert_eq!(loaded.config.theme, theme::DEFAULT_DARK_THEME);
         assert_eq!(
             loaded.config.colors,
             Config::default_for(Platform::Linux).colors
@@ -1214,7 +1214,8 @@ mod tests {
         let m = &messages(&loaded)[0];
         assert!(
             m.starts_with(
-                "line 1, column 9: theme: unknown theme `drakula` (did you mean `dracula`?)"
+                "line 1, column 9: theme: unknown theme `drakula` (did you mean `Dracula`?); \
+                 using `meltty Dark`"
             ),
             "{m}"
         );

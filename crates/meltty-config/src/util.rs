@@ -55,6 +55,24 @@ pub(crate) fn did_you_mean<'a>(
     }
 }
 
+/// [`did_you_mean`] for names that are matched without regard to case:
+/// the suggestion is the candidate as written.
+pub(crate) fn did_you_mean_ignoring_case<'a>(
+    input: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let candidates: Vec<(String, &str)> = candidates
+        .into_iter()
+        .map(|c| (c.to_lowercase(), c))
+        .collect();
+    let input = input.to_lowercase();
+    let found = suggest(&input, candidates.iter().map(|(lower, _)| lower.as_str()));
+    match found.and_then(|lower| candidates.iter().find(|(l, _)| l == lower)) {
+        Some((_, c)) => format!(" (did you mean `{c}`?)"),
+        None => String::new(),
+    }
+}
+
 /// Quote a string as a TOML basic string, escaping quotes, backslashes and
 /// control characters (`"\u001bb"` for ESC b).
 pub(crate) fn toml_string(s: &str) -> String {

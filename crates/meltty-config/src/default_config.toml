@@ -16,9 +16,10 @@
 #
 # Full reference: docs/CONFIG.md in the meltty repository.
 
-# Built-in colour theme. Entries in [colors] override single colours of it.
+# Colour theme: a built-in theme, by name. Entries in [colors] override
+# single colours of it. The built-in themes, light | dark:
 @THEMES@
-# theme = "meltty-dark"
+# theme = "meltty Dark"
 
 # Whether [keybindings] adds to the default keybindings (true) or replaces
 # them entirely (false). Keep it above the first [section].
@@ -146,7 +147,7 @@
 # cwd = "inherit"
 
 
-# Colours. The values below are the default theme (meltty-dark); every
+# Colours. The values below are the default theme (meltty Dark); every
 # entry here overrides the selected theme.
 # [colors]
 

@@ -33,5 +33,8 @@ pub use schema::{
     ProgressColors, SearchColors, StartupMode, TabBarColors, TabBarPosition, TabBarVisibility,
     TabsConfig, TerminalConfig, UnfocusedCursor, WindowConfig,
 };
-pub use theme::{DEFAULT_THEME, builtin_theme, builtin_theme_names};
+pub use theme::{
+    Appearance, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, ThemeInfo, builtin_theme,
+    builtin_theme_info, builtin_themes,
+};
 pub use watch::{ConfigUpdate, ConfigWatcher, WatchError};

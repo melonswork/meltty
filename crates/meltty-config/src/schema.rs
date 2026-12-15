@@ -26,8 +26,8 @@ use crate::theme;
 /// The whole configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
-    /// Built-in theme the `[colors]` section starts from (see
-    /// [`theme::builtin_theme_names`]).
+    /// Display name of the built-in theme the `[colors]` section starts
+    /// from (see [`theme::builtin_themes`]).
     pub theme: String,
     /// Whether `[keybindings]` extends the platform defaults (`true`) or
     /// replaces them entirely (`false`).
@@ -67,7 +67,7 @@ impl Config {
     /// The defaults for `platform`.
     pub fn default_for(platform: Platform) -> Config {
         Config {
-            theme: theme::DEFAULT_THEME.to_owned(),
+            theme: theme::DEFAULT_DARK_THEME.to_owned(),
             keybindings_inherit_defaults: true,
             font: FontConfig::default_for(platform),
             window: WindowConfig::default_for(platform),
@@ -693,7 +693,7 @@ impl Default for Colors {
     /// The default theme's colours.
     fn default() -> Colors {
         // Invariant: the default theme is built in (tested in `theme`).
-        theme::builtin_theme(theme::DEFAULT_THEME).expect("default theme exists")
+        theme::builtin_theme(theme::DEFAULT_DARK_THEME).expect("default theme exists")
     }
 }
 
@@ -1299,7 +1299,7 @@ mod tests {
     #[test]
     fn defaults_match_the_spec() {
         let c = Config::default_for(Platform::Linux);
-        assert_eq!(c.theme, "meltty-dark");
+        assert_eq!(c.theme, "meltty Dark");
         assert!(c.keybindings_inherit_defaults);
         assert!(c.font.ligatures);
         assert!(c.font.builtin_box_drawing);

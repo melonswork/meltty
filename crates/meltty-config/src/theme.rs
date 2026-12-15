@@ -1,43 +1,185 @@
 //! Built-in colour themes, selected with `theme = "…"`.
 //!
-//! `meltty-dark` (the default) and `meltty-light` are designed for this
+//! Every theme has a display name (`"Catppuccin Mocha"`), the family and
+//! variant it belongs to and whether it is light or dark
+//! ([`builtin_themes`]). Names are matched without regard to case, with
+//! `-` and `_` read as spaces and `é` as `e`, so the kebab-case names of
+//! earlier versions (`"catppuccin-mocha"`, `"meltty-dark"`) keep working;
+//! the few that changed more are aliases.
+//!
+//! `meltty Dark` (the default) and `meltty Light` are designed for this
 //! terminal: every ANSI colour that is used for text has at least WCAG AA
 //! contrast (4.5:1) on the background, and the UI colours (tab bar, search,
-//! progress) are hand-picked. The others are faithful ports of well-known
-//! palettes, with UI colours derived from the palette.
+//! progress) are hand-picked. The others are faithful ports of the themes'
+//! own terminal palettes (sources in `theme/data.rs` and `docs/THEMES.md`),
+//! with UI colours derived from the palette.
+//!
+//! Only the selected theme's colours are ever built: the table holds
+//! palettes, not [`Colors`].
+
+mod data;
 
 use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 
 use crate::color::Rgb;
 use crate::schema::{AnsiColors, Colors, ProgressColors, SearchColors, TabBarColors};
 
-/// Name of the default theme.
-pub const DEFAULT_THEME: &str = "meltty-dark";
+/// Name of the default dark theme.
+pub const DEFAULT_DARK_THEME: &str = "meltty Dark";
 
-/// Builds a theme's colours.
-type ThemeFn = fn() -> Colors;
+/// Name of the default light theme.
+pub const DEFAULT_LIGHT_THEME: &str = "meltty Light";
 
-/// `(name, constructor)` of every built-in theme, default first.
-const THEMES: &[(&str, ThemeFn)] = &[
-    ("meltty-dark", meltty_dark),
-    ("meltty-light", meltty_light),
-    ("solarized-dark", solarized_dark),
-    ("solarized-light", solarized_light),
-    ("dracula", dracula),
-    ("gruvbox-dark", gruvbox_dark),
-    ("nord", nord),
-    ("catppuccin-mocha", catppuccin_mocha),
-    ("tokyo-night", tokyo_night),
-];
-
-/// The colours of the built-in theme `name`, if there is one.
-pub fn builtin_theme(name: &str) -> Option<Colors> {
-    THEMES.iter().find(|(n, _)| *n == name).map(|(_, f)| f())
+/// Whether a theme is light (dark text on a light background) or dark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    /// A light background.
+    Light,
+    /// A dark background.
+    Dark,
 }
 
-/// Names of all built-in themes, the default first.
-pub fn builtin_theme_names() -> impl Iterator<Item = &'static str> {
-    THEMES.iter().map(|(n, _)| *n)
+impl Appearance {
+    /// The appearance of a background colour: light when black text on it
+    /// has more contrast than white text.
+    pub fn of_background(background: Rgb) -> Appearance {
+        let (white, black) = (Rgb::new(255, 255, 255), Rgb::new(0, 0, 0));
+        if background.contrast_ratio(black) > background.contrast_ratio(white) {
+            Appearance::Light
+        } else {
+            Appearance::Dark
+        }
+    }
+
+    /// `"light"` or `"dark"`, as in the config.
+    pub fn name(self) -> &'static str {
+        match self {
+            Appearance::Light => "light",
+            Appearance::Dark => "dark",
+        }
+    }
+}
+
+/// What the theme list says about a built-in theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ThemeInfo {
+    /// Full display name, e.g. `"Catppuccin Mocha"`, `"GitHub Dark
+    /// Dimmed"`, `"Rosé Pine Moon"`, `"meltty Dark"`. This is what
+    /// `theme = "…"` selects.
+    pub name: &'static str,
+    /// The family, e.g. `"Catppuccin"`.
+    pub family: &'static str,
+    /// The variant within the family, e.g. `"Mocha"`.
+    pub variant: &'static str,
+    /// Light or dark.
+    pub appearance: Appearance,
+}
+
+/// Every built-in theme in display order: families alphabetically
+/// (meltty's own first), within a family light variants then dark.
+pub fn builtin_themes() -> &'static [ThemeInfo] {
+    &INFOS
+}
+
+/// The colours of a built-in theme by name (case-insensitive; old names
+/// such as `"catppuccin-mocha"` or `"meltty-dark"` keep working as
+/// aliases).
+pub fn builtin_theme(name: &str) -> Option<Colors> {
+    find(name).map(|b| b.colors.build())
+}
+
+/// The built-in theme `name` selects (as [`builtin_theme`] matches
+/// names), for its display name and appearance.
+pub fn builtin_theme_info(name: &str) -> Option<&'static ThemeInfo> {
+    find(name).map(|b| &b.info)
+}
+
+/// The built-in theme `name` selects and its colours.
+pub(crate) fn lookup(name: &str) -> Option<(&'static ThemeInfo, Colors)> {
+    find(name).map(|b| (&b.info, b.colors.build()))
+}
+
+fn find(name: &str) -> Option<&'static Builtin> {
+    data::BUILTINS.iter().find(|b| {
+        same_name(b.info.name, name) || b.aliases.iter().any(|alias| same_name(alias, name))
+    })
+}
+
+/// Whether two theme names are the same: case-insensitive, `-` and `_`
+/// read as spaces, runs of spaces as one, `é` as `e`, ends trimmed.
+fn same_name(a: &str, b: &str) -> bool {
+    fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
+        let mut space = true; // Drops leading spaces.
+        s.chars()
+            .map(|c| match c {
+                '-' | '_' => ' ',
+                'é' | 'É' => 'e',
+                c => c,
+            })
+            .filter(move |&c| {
+                let keep = !(c.is_whitespace() && space);
+                space = c.is_whitespace();
+                keep
+            })
+            .flat_map(char::to_lowercase)
+    }
+    let (a, b) = (a.trim_end(), b.trim_end());
+    folded(a).eq(folded(b))
+}
+
+/// [`ThemeInfo`] of every [`data::BUILTINS`] entry, built at compile time.
+static INFOS: [ThemeInfo; data::BUILTINS.len()] = infos();
+
+const fn infos() -> [ThemeInfo; data::BUILTINS.len()] {
+    let mut out = [data::BUILTINS[0].info; data::BUILTINS.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = data::BUILTINS[i].info;
+        i += 1;
+    }
+    out
+}
+
+/// One entry of the theme table.
+struct Builtin {
+    info: ThemeInfo,
+    /// Other names that select it (matched like the name).
+    aliases: &'static [&'static str],
+    colors: Source,
+}
+
+/// Where a built-in theme's colours come from.
+enum Source {
+    /// A palette; the UI colours are derived from it.
+    Derived(Palette),
+    /// Hand-picked colours, UI included (meltty's own themes).
+    Designed(fn() -> Colors),
+}
+
+impl Source {
+    fn build(&self) -> Colors {
+        match self {
+            Source::Derived(palette) => palette.colors(),
+            Source::Designed(colors) => colors(),
+        }
+    }
+}
+
+const fn info(
+    name: &'static str,
+    family: &'static str,
+    variant: &'static str,
+    appearance: Appearance,
+) -> ThemeInfo {
+    ThemeInfo {
+        name,
+        family,
+        variant,
+        appearance,
+    }
 }
 
 const fn c(hex: u32) -> Rgb {
@@ -46,6 +188,113 @@ const fn c(hex: u32) -> Rgb {
 
 fn ansi(hex: [u32; 8]) -> AnsiColors {
     AnsiColors::from_array(hex.map(c))
+}
+
+/// The colours a theme's own terminal palette defines; the rest is
+/// derived ([`Palette::colors`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Palette {
+    pub(crate) foreground: u32,
+    pub(crate) background: u32,
+    /// `None`: the foreground.
+    pub(crate) cursor: Option<u32>,
+    /// `None`: the background.
+    pub(crate) cursor_text: Option<u32>,
+    /// `None`: the background a quarter of the way to the foreground.
+    pub(crate) selection_background: Option<u32>,
+    /// `None`: selected text keeps its colour.
+    pub(crate) selection_foreground: Option<u32>,
+    /// ANSI colours 0–15.
+    pub(crate) ansi: [u32; 16],
+}
+
+impl Palette {
+    /// The full colours: the palette, and tab bar, divider, search and
+    /// progress colours derived from it.
+    pub(crate) fn colors(&self) -> Colors {
+        let foreground = c(self.foreground);
+        let background = c(self.background);
+        let [
+            n0,
+            n1,
+            n2,
+            n3,
+            n4,
+            n5,
+            n6,
+            n7,
+            b0,
+            b1,
+            b2,
+            b3,
+            b4,
+            b5,
+            b6,
+            b7,
+        ] = self.ansi;
+        let normal = ansi([n0, n1, n2, n3, n4, n5, n6, n7]);
+        let bright = ansi([b0, b1, b2, b3, b4, b5, b6, b7]);
+        let dark = Appearance::of_background(background) == Appearance::Dark;
+        let tab_background = if dark {
+            background.mix(c(0x000000), 0.3)
+        } else {
+            background.mix(foreground, 0.08)
+        };
+        let dimmed = foreground.mix(tab_background, 0.3);
+        let tab_foreground = if dimmed.contrast_ratio(tab_background) >= 4.5 {
+            dimmed
+        } else {
+            foreground
+        };
+        let match_background = normal.yellow;
+        let current_background = normal.red.mix(normal.yellow, 0.5);
+        Colors {
+            foreground,
+            background,
+            cursor: self.cursor.map_or(foreground, c),
+            cursor_text: self.cursor_text.map_or(background, c),
+            selection_foreground: self.selection_foreground.map(c),
+            selection_background: self
+                .selection_background
+                .map_or_else(|| background.mix(foreground, 0.25), c),
+            normal,
+            bright,
+            indexed: BTreeMap::new(),
+            divider: background.mix(foreground, 0.2),
+            tab_bar: TabBarColors {
+                background: tab_background,
+                foreground: tab_foreground,
+                active_background: background,
+                active_foreground: foreground,
+            },
+            search: SearchColors {
+                match_foreground: readable_on(match_background, &[background, foreground]),
+                match_background,
+                current_foreground: readable_on(current_background, &[background, foreground]),
+                current_background,
+            },
+            progress: ProgressColors {
+                normal: normal.blue,
+                error: normal.red,
+                paused: normal.yellow,
+            },
+            minimum_contrast: 1.0,
+        }
+    }
+}
+
+/// The first of `preferred` that is readable (4.5:1) on `bg`, else black or
+/// white, whichever contrasts more.
+fn readable_on(bg: Rgb, preferred: &[Rgb]) -> Rgb {
+    if let Some(&fg) = preferred.iter().find(|fg| fg.contrast_ratio(bg) >= 4.5) {
+        return fg;
+    }
+    let (black, white) = (c(0x000000), c(0xffffff));
+    if black.contrast_ratio(bg) >= white.contrast_ratio(bg) {
+        black
+    } else {
+        white
+    }
 }
 
 /// meltty's default: a neutral blue-grey dark theme.
@@ -132,242 +381,128 @@ fn meltty_light() -> Colors {
     }
 }
 
-/// The colours a third-party palette defines; the rest is derived.
-struct Palette {
-    foreground: u32,
-    background: u32,
-    cursor: u32,
-    cursor_text: u32,
-    selection_foreground: Option<u32>,
-    selection_background: u32,
-    normal: [u32; 8],
-    bright: [u32; 8],
-}
-
-/// The first of `preferred` that is readable (4.5:1) on `bg`, else black or
-/// white, whichever contrasts more.
-fn readable_on(bg: Rgb, preferred: &[Rgb]) -> Rgb {
-    if let Some(&fg) = preferred.iter().find(|fg| fg.contrast_ratio(bg) >= 4.5) {
-        return fg;
-    }
-    let (black, white) = (c(0x000000), c(0xffffff));
-    if black.contrast_ratio(bg) >= white.contrast_ratio(bg) {
-        black
-    } else {
-        white
-    }
-}
-
-fn derive(p: Palette) -> Colors {
-    let foreground = c(p.foreground);
-    let background = c(p.background);
-    let normal = ansi(p.normal);
-    let bright = ansi(p.bright);
-    let dark = background.relative_luminance() < 0.2;
-    let tab_background = if dark {
-        background.mix(c(0x000000), 0.3)
-    } else {
-        background.mix(foreground, 0.08)
-    };
-    let dimmed = foreground.mix(tab_background, 0.3);
-    let tab_foreground = if dimmed.contrast_ratio(tab_background) >= 4.5 {
-        dimmed
-    } else {
-        foreground
-    };
-    let match_background = normal.yellow;
-    let current_background = normal.red.mix(normal.yellow, 0.5);
-    Colors {
-        foreground,
-        background,
-        cursor: c(p.cursor),
-        cursor_text: c(p.cursor_text),
-        selection_foreground: p.selection_foreground.map(c),
-        selection_background: c(p.selection_background),
-        normal,
-        bright,
-        indexed: BTreeMap::new(),
-        divider: background.mix(foreground, 0.2),
-        tab_bar: TabBarColors {
-            background: tab_background,
-            foreground: tab_foreground,
-            active_background: background,
-            active_foreground: foreground,
-        },
-        search: SearchColors {
-            match_foreground: readable_on(match_background, &[background, foreground]),
-            match_background,
-            current_foreground: readable_on(current_background, &[background, foreground]),
-            current_background,
-        },
-        progress: ProgressColors {
-            normal: normal.blue,
-            error: normal.red,
-            paused: normal.yellow,
-        },
-        minimum_contrast: 1.0,
-    }
-}
-
-/// Solarized (Ethan Schoonover), dark, canonical 16-colour mapping.
-fn solarized_dark() -> Colors {
-    derive(Palette {
-        foreground: 0x839496,
-        background: 0x002b36,
-        cursor: 0x839496,
-        cursor_text: 0x002b36,
-        selection_foreground: Some(0x93a1a1),
-        selection_background: 0x073642,
-        normal: [
-            0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
-        ],
-        bright: [
-            0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3,
-        ],
-    })
-}
-
-/// Solarized (Ethan Schoonover), light, canonical 16-colour mapping.
-fn solarized_light() -> Colors {
-    derive(Palette {
-        foreground: 0x657b83,
-        background: 0xfdf6e3,
-        cursor: 0x657b83,
-        cursor_text: 0xfdf6e3,
-        selection_foreground: Some(0x586e75),
-        selection_background: 0xeee8d5,
-        normal: [
-            0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
-        ],
-        bright: [
-            0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3,
-        ],
-    })
-}
-
-/// Dracula.
-fn dracula() -> Colors {
-    derive(Palette {
-        foreground: 0xf8f8f2,
-        background: 0x282a36,
-        cursor: 0xf8f8f2,
-        cursor_text: 0x282a36,
-        selection_foreground: None,
-        selection_background: 0x44475a,
-        normal: [
-            0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2,
-        ],
-        bright: [
-            0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff,
-        ],
-    })
-}
-
-/// Gruvbox (Pavel Pertsev), dark, medium contrast.
-fn gruvbox_dark() -> Colors {
-    derive(Palette {
-        foreground: 0xebdbb2,
-        background: 0x282828,
-        cursor: 0xebdbb2,
-        cursor_text: 0x282828,
-        selection_foreground: None,
-        selection_background: 0x504945,
-        normal: [
-            0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
-        ],
-        bright: [
-            0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
-        ],
-    })
-}
-
-/// Nord (Arctic Ice Studio).
-fn nord() -> Colors {
-    derive(Palette {
-        foreground: 0xd8dee9,
-        background: 0x2e3440,
-        cursor: 0xd8dee9,
-        cursor_text: 0x2e3440,
-        selection_foreground: None,
-        selection_background: 0x434c5e,
-        normal: [
-            0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
-        ],
-        bright: [
-            0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
-        ],
-    })
-}
-
-/// Catppuccin Mocha.
-fn catppuccin_mocha() -> Colors {
-    derive(Palette {
-        foreground: 0xcdd6f4,
-        background: 0x1e1e2e,
-        cursor: 0xf5e0dc,
-        cursor_text: 0x1e1e2e,
-        selection_foreground: Some(0xcdd6f4),
-        selection_background: 0x585b70,
-        normal: [
-            0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de,
-        ],
-        bright: [
-            0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8,
-        ],
-    })
-}
-
-/// Tokyo Night (night variant).
-fn tokyo_night() -> Colors {
-    derive(Palette {
-        foreground: 0xc0caf5,
-        background: 0x1a1b26,
-        cursor: 0xc0caf5,
-        cursor_text: 0x1a1b26,
-        selection_foreground: None,
-        selection_background: 0x283457,
-        normal: [
-            0x15161e, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xa9b1d6,
-        ],
-        bright: [
-            0x414868, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0caf5,
-        ],
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn all() -> impl Iterator<Item = (&'static str, Colors)> {
-        builtin_theme_names().map(|n| (n, builtin_theme(n).unwrap()))
+    fn all() -> impl Iterator<Item = (&'static ThemeInfo, Colors)> {
+        builtin_themes()
+            .iter()
+            .map(|t| (t, builtin_theme(t.name).unwrap()))
     }
 
     #[test]
-    fn default_theme_is_first_and_exists() {
-        assert_eq!(builtin_theme_names().next(), Some(DEFAULT_THEME));
-        assert!(builtin_theme(DEFAULT_THEME).is_some());
+    fn default_themes_exist() {
+        assert_eq!(builtin_themes()[0].name, DEFAULT_LIGHT_THEME);
+        assert_eq!(builtin_themes()[1].name, DEFAULT_DARK_THEME);
+        let dark = builtin_theme_info(DEFAULT_DARK_THEME).unwrap();
+        assert_eq!(dark.appearance, Appearance::Dark);
+        let light = builtin_theme_info(DEFAULT_LIGHT_THEME).unwrap();
+        assert_eq!(light.appearance, Appearance::Light);
         assert!(builtin_theme("no-such-theme").is_none());
     }
 
     #[test]
-    fn theme_names_are_unique_kebab_case() {
-        let mut names: Vec<_> = builtin_theme_names().collect();
-        assert!(
-            names
-                .iter()
-                .all(|n| n.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'))
+    fn names_are_unique_and_tidy() {
+        let mut names: Vec<&str> = Vec::new();
+        for t in builtin_themes() {
+            names.push(t.name);
+            names.extend(find(t.name).unwrap().aliases);
+            assert_eq!(t.name.trim(), t.name);
+            assert!(!t.name.contains("  "), "{}", t.name);
+            assert!(
+                t.name.contains(t.variant) || t.name.contains(t.family),
+                "{t:?}"
+            );
+        }
+        // No two names (or aliases) select the same theme by accident.
+        for (i, a) in names.iter().enumerate() {
+            for b in &names[i + 1..] {
+                assert!(!same_name(a, b), "`{a}` and `{b}`");
+            }
+        }
+    }
+
+    #[test]
+    fn themes_are_in_display_order() {
+        let themes = builtin_themes();
+        assert_eq!(themes[0].family, "meltty");
+        let mut families: Vec<&str> = themes.iter().map(|t| t.family).collect();
+        families.dedup();
+        assert_eq!(families[0], "meltty", "meltty's own themes first");
+        let mut sorted = families.clone();
+        sorted[1..].sort_by_key(|f| f.to_lowercase());
+        assert_eq!(families, sorted, "families in order, each in one run");
+        for pair in themes.windows(2) {
+            if pair[0].family == pair[1].family {
+                assert!(
+                    !(pair[0].appearance == Appearance::Dark
+                        && pair[1].appearance == Appearance::Light),
+                    "{}: light variants first",
+                    pair[0].family
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn appearance_matches_the_background() {
+        for (t, colors) in all() {
+            assert_eq!(
+                Appearance::of_background(colors.background),
+                t.appearance,
+                "{}: background {}",
+                t.name,
+                colors.background
+            );
+        }
+    }
+
+    #[test]
+    fn names_match_loosely() {
+        let mocha = builtin_theme("Catppuccin Mocha").unwrap();
+        for name in [
+            "catppuccin mocha",
+            "catppuccin-mocha",
+            "CATPPUCCIN_MOCHA",
+            "  Catppuccin   Mocha ",
+        ] {
+            assert_eq!(builtin_theme(name).as_ref(), Some(&mocha), "{name}");
+        }
+        assert_eq!(
+            builtin_theme_info("meltty-dark").unwrap().name,
+            "meltty Dark"
         );
-        let len = names.len();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), len);
+        assert_eq!(
+            builtin_theme_info("meltty-light").unwrap().name,
+            "meltty Light"
+        );
+        assert!(builtin_theme("catppuccinmocha").is_none());
+        assert!(builtin_theme("").is_none());
+    }
+
+    /// The kebab-case names of earlier versions select the same themes.
+    #[test]
+    fn old_names_keep_working() {
+        for (old, new) in [
+            ("meltty-dark", "meltty Dark"),
+            ("meltty-light", "meltty Light"),
+            ("solarized-dark", "Solarized Dark"),
+            ("solarized-light", "Solarized Light"),
+            ("dracula", "Dracula"),
+            ("gruvbox-dark", "Gruvbox Dark Medium"),
+            ("nord", "Nord"),
+            ("catppuccin-mocha", "Catppuccin Mocha"),
+            ("tokyo-night", "Tokyo Night"),
+        ] {
+            assert_eq!(builtin_theme_info(old).map(|t| t.name), Some(new), "{old}");
+        }
     }
 
     /// meltty's own themes: AA contrast for text colours and UI text.
     #[test]
     fn meltty_themes_have_good_contrast() {
-        for name in ["meltty-dark", "meltty-light"] {
+        for name in [DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME] {
             let t = builtin_theme(name).unwrap();
             let bg = t.background;
             let check = |what: &str, fg: Rgb, bg: Rgb, min: f64| {
@@ -409,7 +544,7 @@ mod tests {
             );
         }
         // The dark theme's text colours stay readable on its selection too.
-        let t = builtin_theme("meltty-dark").unwrap();
+        let t = builtin_theme(DEFAULT_DARK_THEME).unwrap();
         for i in 1..=7 {
             let fg = t.normal.to_array()[i];
             assert!(fg.contrast_ratio(t.selection_background) >= 3.0, "{fg}");
@@ -420,43 +555,77 @@ mod tests {
 
     #[test]
     fn every_theme_has_readable_ui_text() {
-        for (name, t) in all() {
+        for (t, colors) in all() {
+            let name = t.name;
             assert!(
-                t.foreground.contrast_ratio(t.background) >= 4.0,
+                colors.foreground.contrast_ratio(colors.background) >= 4.0,
                 "{name}: foreground"
             );
             assert!(
-                t.search
+                colors
+                    .search
                     .match_foreground
-                    .contrast_ratio(t.search.match_background)
+                    .contrast_ratio(colors.search.match_background)
                     >= 4.5,
                 "{name}: search match"
             );
             assert!(
-                t.search
+                colors
+                    .search
                     .current_foreground
-                    .contrast_ratio(t.search.current_background)
+                    .contrast_ratio(colors.search.current_background)
                     >= 4.5,
                 "{name}: current match"
             );
             assert!(
-                t.tab_bar.foreground.contrast_ratio(t.tab_bar.background) >= 3.0,
+                colors
+                    .tab_bar
+                    .foreground
+                    .contrast_ratio(colors.tab_bar.background)
+                    >= 3.0,
                 "{name}: tab text"
             );
-            assert!(t.indexed.is_empty());
+            assert!(colors.indexed.is_empty());
         }
     }
 
     #[test]
+    fn missing_palette_colours_are_derived() {
+        let p = Palette {
+            foreground: 0xffffff,
+            background: 0x000000,
+            cursor: None,
+            cursor_text: None,
+            selection_background: None,
+            selection_foreground: None,
+            ansi: [0x111111; 16],
+        };
+        let colors = p.colors();
+        assert_eq!(colors.cursor, c(0xffffff));
+        assert_eq!(colors.cursor_text, c(0x000000));
+        assert_eq!(colors.selection_background, c(0x404040));
+        assert_eq!(colors.selection_foreground, None);
+    }
+
+    #[test]
+    fn appearance_of_a_background() {
+        assert_eq!(Appearance::of_background(c(0x16181d)), Appearance::Dark);
+        assert_eq!(Appearance::of_background(c(0xfbfbfa)), Appearance::Light);
+        assert_eq!(Appearance::of_background(c(0x404040)), Appearance::Dark);
+        assert_eq!(Appearance::of_background(c(0x909090)), Appearance::Light);
+        assert_eq!(Appearance::Dark.name(), "dark");
+    }
+
+    #[test]
     fn ports_keep_their_published_palettes() {
-        let s = builtin_theme("solarized-dark").unwrap();
+        let s = builtin_theme("Solarized Dark").unwrap();
         assert_eq!(s.background, c(0x002b36));
         assert_eq!(s.normal.blue, c(0x268bd2));
         assert_eq!(s.bright.red, c(0xcb4b16));
-        let d = builtin_theme("dracula").unwrap();
+        let d = builtin_theme("Dracula").unwrap();
         assert_eq!(d.background, c(0x282a36));
         assert_eq!(d.normal.magenta, c(0xff79c6));
-        let g = builtin_theme("gruvbox-dark").unwrap();
+        let g = builtin_theme("Gruvbox Dark Medium").unwrap();
         assert_eq!(g.bright.yellow, c(0xfabd2f));
     }
 }

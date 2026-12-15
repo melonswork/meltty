@@ -128,7 +128,7 @@ with every option and its default commented out; `meltty
 --print-default-config` prints the same.
 
 ```toml
-theme = "tokyo-night"            # top-level keys before the first [section]
+theme = "Tokyo Night"            # top-level keys before the first [section]
 
 [font]
 family = "JetBrains Mono"
