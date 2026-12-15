@@ -111,6 +111,8 @@ pub struct Scratch {
     /// Grapheme clusters of a multicell character's text: byte range,
     /// width in cells.
     pub(super) graphemes: Vec<(u32, u32, u8)>,
+    /// Glyphs of a multicell character drawn outside a row cache.
+    pub(super) clipped: Vec<ClippedGlyph>,
 }
 
 /// Builds row instances with a window's fonts into the shared atlas.
@@ -150,6 +152,8 @@ impl CellPainter<'_> {
     }
 
     /// The glyphs of one cell drawn in `color` (for the block cursor).
+    /// Multicell characters are drawn by
+    /// [`emit_multicell_text`](CellPainter::emit_multicell_text).
     pub fn cell_glyphs(
         &mut self,
         cell: &SnapCell,

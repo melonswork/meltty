@@ -21,8 +21,8 @@
 //! at the scaled size, under the text rather than in every row.
 
 use meltty_font::{CellMetrics, Decoration, ShapedGlyph};
-use meltty_render::{AtlasReset, Color, Rect};
-use meltty_term::{CellFlags, Multicell};
+use meltty_render::{AtlasReset, Color, Layer, Rect};
+use meltty_term::{CellFlags, Multicell, Rgb};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -239,6 +239,28 @@ impl CellPainter<'_> {
                 left -= n;
             }
         }
+        Ok(())
+    }
+
+    /// Draw multicell character `m`'s text for the row in which `cell` is
+    /// in column `col` straight into `layer`, in `color`, with the row's
+    /// top-left corner at `origin` (the block cursor redraws it).
+    pub fn emit_multicell_text(
+        &mut self,
+        layer: &mut Layer<'_>,
+        cell: &SnapCell,
+        m: Multicell,
+        col: usize,
+        color: Rgb,
+        origin: (f32, f32),
+    ) -> Result<(), AtlasReset> {
+        let mut glyphs = std::mem::take(&mut self.scratch.clipped);
+        glyphs.clear();
+        self.multicell_text(cell, m, col, rgb(color), &mut glyphs)?;
+        for g in &glyphs {
+            g.emit(layer, origin.0, origin.1);
+        }
+        self.scratch.clipped = glyphs;
         Ok(())
     }
 

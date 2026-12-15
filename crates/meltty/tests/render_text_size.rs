@@ -264,6 +264,38 @@ fn osc66_detection_space_draws_nothing() {
 }
 
 #[test]
+fn osc66_block_cursor_covers_the_whole_character() {
+    // The cursor on the bottom-right cell of a 2×2 character.
+    let input = "\x1b]66;s=2;\u{2580}\x07\x1b[2;2H\x1b[2 q";
+    let Some(shot) = Shot::new(input, 4, 3) else {
+        return;
+    };
+    let cursor = config::term_rgb(shot.config.colors.cursor);
+    let text = config::term_rgb(shot.config.colors.cursor_text);
+    // The upper half block, redrawn in the cursor text colour, is the
+    // first row; the cursor colour shows in the second.
+    for (x, y) in [(0.5, 0.5), (1.5, 0.5)] {
+        assert_eq!(shot.at(x, y), text, "({x}, {y})");
+    }
+    for (x, y) in [(0.5, 1.5), (1.5, 1.5)] {
+        assert_eq!(shot.at(x, y), cursor, "({x}, {y})");
+    }
+    assert_eq!(shot.ink(2, 0) + shot.ink(2, 1), 0);
+}
+
+#[test]
+fn osc66_bar_cursor_spans_the_character_height() {
+    let input = "\x1b]66;s=2;a\x07\x1b[2;2H\x1b[6 q";
+    let Some(shot) = Shot::new(input, 4, 3) else {
+        return;
+    };
+    let cursor = config::term_rgb(shot.config.colors.cursor);
+    assert_eq!(shot.at(0.0, 0.1), cursor);
+    assert_eq!(shot.at(0.0, 1.9), cursor);
+    assert_ne!(shot.at(1.0, 1.9), cursor, "in the first column only");
+}
+
+#[test]
 fn osc66_text_too_wide_for_its_block_is_cut_off() {
     // Three full blocks in a block one cell wide: only the first shows.
     let input = format!("{SETUP}\x1b]66;w=1;\u{2588}\u{2588}\u{2588}\x07");
