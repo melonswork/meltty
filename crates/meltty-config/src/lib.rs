@@ -11,6 +11,7 @@ mod docs_tests;
 pub mod keybindings;
 mod keys;
 pub mod load;
+pub mod options;
 pub mod path;
 pub mod platform;
 pub mod schema;
