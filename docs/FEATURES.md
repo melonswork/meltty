@@ -16,7 +16,7 @@ not done (with the reason).
    - [ ] alt+backspace, cmd+backspace, alt+delete word/line deletion
 4. **Graphics protocol** — ADR 0003
    - [x] kitty graphics protocol (incl. unicode placeholders) — primary
-   - [ ] iTerm2 inline images (OSC 1337 File=), so `imgcat` works
+   - [x] iTerm2 inline images (OSC 1337 File=), so `imgcat` works
    - [x] sixel
 5. **kitty text sizing protocol** (OSC 66, as used by presenterm)
    - [ ] scaled text (s=1–7), width (w=), fractional scale (n/d), alignment (v/h)
@@ -48,7 +48,7 @@ not done (with the reason).
 | OSC 8 hyperlinks | [ ] |
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [ ] |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [ ] |
-| Inline images (OSC 1337), sixel, plus kitty graphics | [ ] |
+| Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [ ] |
 | Tab colors (OSC 6 tab color escape) | [ ] |
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [ ] |

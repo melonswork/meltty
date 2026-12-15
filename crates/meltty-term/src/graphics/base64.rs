@@ -59,6 +59,65 @@ pub(crate) fn decode(input: &[u8], out: &mut Vec<u8>) -> bool {
     true
 }
 
+/// Base64 decoding of data that arrives in parts (iTerm2's multipart
+/// files): characters are taken four at a time across parts, whitespace
+/// is skipped, and padding ends a group early, so parts that were encoded
+/// separately decode too.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Stream {
+    /// Bits of the group being read.
+    bits: u32,
+    /// Characters in the group.
+    len: u8,
+}
+
+impl Stream {
+    /// Decode `input`, appending to `out`. `false` on a character
+    /// outside the alphabet.
+    pub fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> bool {
+        for &b in input {
+            let v = TABLE[usize::from(b)];
+            if v == INVALID {
+                match b {
+                    b'=' => self.flush(out),
+                    b if b.is_ascii_whitespace() => {}
+                    _ => return false,
+                }
+                continue;
+            }
+            self.bits = self.bits << 6 | u32::from(v);
+            self.len += 1;
+            if self.len == 4 {
+                let n = self.bits;
+                out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8, n as u8]);
+                self.bits = 0;
+                self.len = 0;
+            }
+        }
+        true
+    }
+
+    /// The data ended: decode an unpadded last group. `false` if a single
+    /// character dangles.
+    pub fn finish(&mut self, out: &mut Vec<u8>) -> bool {
+        let ok = self.len != 1;
+        self.flush(out);
+        ok
+    }
+
+    /// Decode a partial group (2 or 3 characters).
+    fn flush(&mut self, out: &mut Vec<u8>) {
+        let n = self.bits << (6 * (4 - u32::from(self.len)));
+        match self.len {
+            2 => out.push((n >> 16) as u8),
+            3 => out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8]),
+            _ => {}
+        }
+        self.bits = 0;
+        self.len = 0;
+    }
+}
+
 /// `input` without its trailing padding (at most two `=`, and only where
 /// padding can be).
 fn trim_padding(input: &[u8]) -> &[u8] {
@@ -89,6 +148,42 @@ mod tests {
         assert_eq!(dec("YWI").unwrap(), b"ab");
         assert_eq!(dec("YWJj").unwrap(), b"abc");
         assert_eq!(dec("/+/+").unwrap(), [0xff, 0xef, 0xfe]);
+    }
+
+    fn stream(parts: &[&str]) -> Option<Vec<u8>> {
+        let mut s = Stream::default();
+        let mut out = Vec::new();
+        for part in parts {
+            if !s.feed(part.as_bytes(), &mut out) {
+                return None;
+            }
+        }
+        s.finish(&mut out).then_some(out)
+    }
+
+    #[test]
+    fn stream_decodes_across_parts() {
+        assert_eq!(stream(&["aGVsbG8gd29y", "bGQ="]).unwrap(), b"hello world");
+        assert_eq!(
+            stream(&["aGVs", "bG8g", "d29y", "bGQ"]).unwrap(),
+            b"hello world"
+        );
+        assert_eq!(
+            stream(&["a", "GVsbG", "8gd29ybG", "Q="]).unwrap(),
+            b"hello world"
+        );
+        // Parts encoded separately, each padded.
+        assert_eq!(stream(&["YQ==", "YWI=", "YWJj"]).unwrap(), b"aababc");
+        // Whitespace is skipped.
+        assert_eq!(stream(&["aGVs\r\nbG8=\n"]).unwrap(), b"hello");
+        assert_eq!(stream(&[""]).unwrap(), b"");
+    }
+
+    #[test]
+    fn stream_rejects_garbage() {
+        assert!(stream(&["aGVs", "b"]).is_none(), "dangling character");
+        assert!(stream(&["aG-s"]).is_none());
+        assert!(stream(&["aGVs\x1b"]).is_none());
     }
 
     #[test]

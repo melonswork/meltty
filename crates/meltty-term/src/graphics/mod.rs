@@ -1,6 +1,6 @@
 //! Terminal graphics: an image store shared by the image protocols, the
-//! kitty graphics protocol on top of it, and the inline images sixel
-//! places at the cursor.
+//! kitty graphics protocol on top of it, and the inline images sixel and
+//! iTerm2's OSC 1337 files place at the cursor.
 //!
 //! Images are decoded to RGBA (or kept as palette indices) when they
 //! arrive and charged to a per-terminal memory quota
@@ -24,6 +24,7 @@ mod decode;
 mod delete;
 mod file;
 mod inline;
+pub(crate) mod iterm;
 mod kitty;
 mod placeholder;
 mod placement;
@@ -170,6 +171,8 @@ pub(crate) struct Graphics {
     sixel: Option<Box<sixel::Decoder>>,
     /// Sixel modes and the shared colour registers.
     sixel_settings: sixel::Settings,
+    /// The iTerm2 multipart file being received.
+    upload: Option<Box<iterm::Upload>>,
 }
 
 impl Graphics {
@@ -186,6 +189,7 @@ impl Graphics {
             shown_virtual: Vec::new(),
             sixel: None,
             sixel_settings: sixel::Settings::default(),
+            upload: None,
         }
     }
 
@@ -212,6 +216,7 @@ impl Graphics {
         self.last_view = None;
         self.sixel = None;
         self.sixel_settings = sixel::Settings::default();
+        self.upload = None;
         for set in &mut self.screens {
             for img in &mut set.images {
                 img.placements.retain(|p| p.is_virtual);

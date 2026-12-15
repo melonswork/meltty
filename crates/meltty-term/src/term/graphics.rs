@@ -1,8 +1,14 @@
-//! Inline images: sixel (`DCS P1 ; P2 ; P3 q … ST`) placed at the cursor.
+//! Inline images placed at the cursor: sixel (`DCS P1 ; P2 ; P3 q … ST`)
+//! and iTerm2's files (`OSC 1337 ; File = args : base64 ST`, or in parts
+//! with `MultipartFile`, `FilePart` and `FileEnd`).
 //!
-//! The decoder lives in [`crate::graphics`]; this module hands it the DCS
+//! The decoders live in [`crate::graphics`]; this module hands them the
 //! data, places the finished image at the cursor and moves the cursor
-//! past it like xterm. Sixel modes:
+//! past it: like xterm for sixel, like iTerm2 for its files (the image
+//! takes over the cells it covers, and the cursor ends right of its last
+//! row).
+//!
+//! Sixel modes:
 //!
 //! - DECSDM (mode 80, sixel display mode): images go to the top-left
 //!   corner of the screen, cropped to it, and the cursor stays put.
@@ -16,7 +22,8 @@
 
 use meltty_vt::Params;
 
-use super::Terminal;
+use super::{TermModes, Terminal, grid_mut};
+use crate::graphics::iterm::{self, Args};
 use crate::graphics::sixel;
 use crate::graphics::{Frame, InlineImage, InlinePlace};
 
@@ -164,6 +171,92 @@ impl Terminal {
         self.cursor.x = x.min(self.cols() - 1);
         self.cursor.y = y;
         self.cursor.pending_wrap = false;
+    }
+
+    // ----- iTerm2 files -----------------------------------------------------------------
+
+    /// `File=args:base64`: a whole file in one sequence.
+    pub(crate) fn iterm_file(&mut self, args_and_data: &[u8]) {
+        if let Some((args, image)) = self.graphics.iterm_file(args_and_data) {
+            self.place_iterm(&args, image);
+        }
+    }
+
+    /// `MultipartFile=args`: a multipart transfer starts.
+    pub(crate) fn iterm_multipart_start(&mut self, args: &[u8]) {
+        self.graphics.iterm_upload_start(args);
+    }
+
+    /// `FilePart=base64`: one part of a multipart transfer.
+    pub(crate) fn iterm_file_part(&mut self, data: &[u8]) {
+        self.graphics.iterm_upload_part(data);
+    }
+
+    /// `FileEnd`: the multipart transfer is complete.
+    pub(crate) fn iterm_file_end(&mut self) {
+        if let Some((args, image)) = self.graphics.iterm_upload_end() {
+            self.place_iterm(&args, image);
+        }
+    }
+
+    /// Show an iTerm2 image at the cursor, sized by `args`. Like iTerm2,
+    /// the image takes over (blanks) the cells it covers, a line feed
+    /// moves between its rows (scrolling at the bottom margin), and the
+    /// cursor ends on its last row, right of it: at the right edge, with
+    /// a pending wrap. WezTerm's `doNotMoveCursor` leaves the cursor (and
+    /// the screen) where it was.
+    fn place_iterm(&mut self, args: &Args, image: InlineImage) {
+        let cell = self.cell_size();
+        let screen = self.graphics_screen();
+        let (x0, y0) = (self.cursor.x, self.cursor.y);
+        let layout = iterm::layout(
+            args,
+            image.width,
+            image.height,
+            cell,
+            self.cols() as u32,
+            self.rows() as u32,
+            x0 as u32,
+        );
+        let place = InlinePlace {
+            line: self.grid().screen_top_line() as i64 + y0 as i64,
+            col: x0 as i64,
+            cols: layout.cols,
+            rows: layout.rows,
+            extent: Some(layout.extent),
+            owns_cells: true,
+        };
+        if self
+            .graphics
+            .add_inline(screen, image, place, cell)
+            .is_none()
+        {
+            return;
+        }
+        let blank = self.cursor.pen.blank();
+        let (cols, rows) = (layout.cols as usize, layout.rows as usize);
+        let x_end = x0.saturating_add(cols).min(self.cols());
+        if !args.move_cursor {
+            for y in y0..y0.saturating_add(rows).min(self.rows()) {
+                grid_mut!(self).row_mut(y).erase(x0..x_end, &blank);
+            }
+            return;
+        }
+        for row in 0..rows {
+            if row > 0 {
+                self.index();
+            }
+            let y = self.cursor.y;
+            grid_mut!(self).row_mut(y).erase(x0..x_end, &blank);
+        }
+        let x = x0.saturating_add(cols);
+        if x >= self.cols() {
+            self.cursor.x = self.cols() - 1;
+            self.cursor.pending_wrap = self.modes.contains(TermModes::AUTOWRAP);
+        } else {
+            self.cursor.x = x;
+            self.cursor.pending_wrap = false;
+        }
     }
 
     /// Store a sixel image at `line`, `col` (at its own pixel size).
