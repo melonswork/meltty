@@ -221,7 +221,8 @@ impl TermWindow {
 impl TermWindow {
     /// A mouse button on the tab bar: a left press activates the tab
     /// under the pointer and may start dragging it, a middle press closes
-    /// it with its panes.
+    /// it with its panes (asking first while programs run in it, see
+    /// `window.confirm_close`).
     pub(super) fn tab_bar_button(
         &mut self,
         state: ElementState,
@@ -257,7 +258,12 @@ impl TermWindow {
                 });
                 BarInput::Handled(None)
             }
-            MouseButton::Middle => BarInput::Handled(self.close_tab(index)),
+            MouseButton::Middle => {
+                if self.ask_before_closing_tab(index, shared) {
+                    return BarInput::Handled(None);
+                }
+                BarInput::Handled(self.close_tab(index))
+            }
             _ => BarInput::Handled(None),
         }
     }

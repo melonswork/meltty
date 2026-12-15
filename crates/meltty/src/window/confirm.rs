@@ -119,6 +119,29 @@ impl TermWindow {
         true
     }
 
+    /// Before a middle click on the tab bar closes tab `index` with a
+    /// program running in it (and `window.confirm_close` is on), show the
+    /// tab and ask in it, as the `close_tab` action does. Returns whether
+    /// it asked: the tab must not be closed now.
+    pub(super) fn ask_before_closing_tab(&mut self, index: usize, shared: &Shared) -> bool {
+        if !shared.settings.config.window.confirm_close {
+            return false;
+        }
+        let Some(tab) = self.mux.tab(index) else {
+            return false;
+        };
+        if self.busy_programs(tab.panes()).is_empty() {
+            return false;
+        }
+        if index != self.mux.active() {
+            if self.mux.select(index).is_err() {
+                return false;
+            }
+            self.relayout();
+        }
+        self.ask_before(&Command::Layout(LayoutCommand::CloseTab), shared)
+    }
+
     /// Before handling `request` (closing the window or quitting), ask if
     /// it would end `busy` programs and `window.confirm_close` is on.
     /// Returns whether it asked. A request the user just said yes to goes

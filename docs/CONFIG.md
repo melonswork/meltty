@@ -137,10 +137,11 @@ else the last part of the directory the shell reported (OSC 7). Long
 titles end with `…`. Tabs share the width equally; when they would get
 narrower than 10 cells, the bar shows as many as fit around the active
 tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
-middle-click it to close it with its panes, drag it to move it. A dot
-before the title of a background tab says something happened there since
-it was last active: new output (in the title colour) or the bell (in
-`colors.progress.paused`).
+middle-click it to close it with its panes (while programs run in it,
+the tab is shown and asks first, see `window.confirm_close`), drag it to
+move it. A dot before the title of a background tab says something
+happened there since it was last active: new output (in the title
+colour) or the bell (in `colors.progress.paused`).
 
 Programs can colour their tab like in iTerm2, with `OSC 6 ; 1 ; bg ;
 red|green|blue ; brightness ; N ST` (one component at a time, `* ;
