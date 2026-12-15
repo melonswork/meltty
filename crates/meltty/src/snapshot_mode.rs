@@ -27,7 +27,7 @@ use meltty_pty::ExitStatus;
 use meltty_render::{
     FrameStatus, OffscreenTarget, Rect, Renderer, RendererOptions, RgbaImage, Scene,
 };
-use meltty_term::{Progress, TermEvent, TermSize, Terminal};
+use meltty_term::{Progress, Rgb, TermEvent, TermSize, Terminal};
 use parking_lot::{Condvar, FairMutex, Mutex};
 
 use crate::cli::{Cli, SnapshotArgs};
@@ -189,7 +189,7 @@ fn run_layout(
         .and_then(|c| c.first())
         .and_then(|p| Path::new(p).file_name())
         .map(|p| p.to_string_lossy().into_owned());
-    let tabs: Vec<(String, Option<Progress>)> = mux
+    let tabs: Vec<(String, Option<Progress>, Option<Rgb>)> = mux
         .tabs()
         .iter()
         .map(|t| {
@@ -200,23 +200,29 @@ fn run_layout(
                     .as_ref()
                     .and_then(|t| t.working_directory())
                     .map(|wd| wd.path.as_path());
-                tab_title(title, program.as_deref(), cwd, None).into_owned()
+                let color = term.as_ref().and_then(|t| t.tab_color());
+                (
+                    tab_title(title, program.as_deref(), cwd, None).into_owned(),
+                    color,
+                )
             };
             let progress = progress::aggregate(
                 t.panes()
                     .iter()
                     .filter_map(|p| terms.get(p)?.lock().progress()),
             );
-            (title, progress.filter(|_| config.tabs.show_progress))
+            let (title, color) = title;
+            (title, progress.filter(|_| config.tabs.show_progress), color)
         })
         .collect();
     let views: Vec<TabView<'_>> = tabs
         .iter()
         .enumerate()
-        .map(|(index, (title, progress))| TabView {
+        .map(|(index, (title, progress, color))| TabView {
             title,
             active: index == mux.active(),
             progress: *progress,
+            color: *color,
         })
         .collect();
     // Without a tab bar, progress goes on the panes.

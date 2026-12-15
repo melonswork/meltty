@@ -551,16 +551,19 @@ fn the_tab_bar_shows_titles_and_each_tabs_progress() {
             title: "build",
             active: false,
             progress: progress(ProgressState::Normal, Some(40)),
+            color: None,
         },
         TabView {
             title: "test",
             active: true,
             progress: progress(ProgressState::Error, None),
+            color: None,
         },
         TabView {
             title: "fetch",
             active: false,
             progress: progress(ProgressState::Indeterminate, None),
+            color: None,
         },
     ];
     let Some((image, layout, m, config)) = render_tab_bar(&tabs, 60) else {
@@ -608,4 +611,39 @@ fn the_tab_bar_shows_titles_and_each_tabs_progress() {
         .filter(|&(x, y)| distance(px(x, y), bar_bg) > 100)
         .count();
     assert!(ink > 50, "title ink: {ink}");
+}
+
+#[test]
+fn a_coloured_tab_is_filled_with_its_colour() {
+    use meltty_app::tabs::{ChromeColors, TabView};
+
+    let red = Rgb::new(200, 40, 40);
+    let green = Rgb::new(40, 160, 60);
+    let tab = |title, active, color| TabView {
+        title,
+        active,
+        progress: None,
+        color,
+    };
+    let tabs = [
+        tab("plain", false, None),
+        tab("red", true, Some(red)),
+        tab("green", false, Some(green)),
+    ];
+    let Some((image, layout, _, config)) = render_tab_bar(&tabs, 60) else {
+        return;
+    };
+    let px = |x: u32, y: u32| {
+        let [r, g, b, _] = image.pixel(x, y).expect("pixel");
+        Rgb::new(r, g, b)
+    };
+    let colors = ChromeColors::new(&config);
+    let corner = |i: usize| {
+        let tab = layout.tab(i).expect("tab");
+        px(tab.x as u32 + 3, 3)
+    };
+    assert_eq!(corner(0), colors.background);
+    assert_eq!(corner(1), red, "the active tab in its colour");
+    assert_eq!(corner(2), colors.tab(false, Some(green)).0, "faded");
+    assert_ne!(corner(2), colors.background);
 }

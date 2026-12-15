@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use meltty_config::Config;
-use meltty_term::Progress;
+use meltty_term::{Progress, Rgb};
 use winit::event::{ElementState, MouseButton};
 
 use super::TermWindow;
@@ -31,6 +31,8 @@ pub(super) struct TabBarState {
     titles: Vec<String>,
     /// The progress of every tab, by index, as last drawn.
     progress: Vec<Option<Progress>>,
+    /// The colour of every tab, by index, as last drawn.
+    colors: Vec<Option<Rgb>>,
     /// The left button went down on a tab (the active one now).
     drag: Option<TabDrag>,
     /// When indeterminate progress animations start.
@@ -68,6 +70,7 @@ impl Default for TabBarState {
                 .map(PathBuf::from),
             titles: Vec::new(),
             progress: Vec::new(),
+            colors: Vec::new(),
             drag: None,
             epoch: Instant::now(),
             animating: false,
@@ -77,13 +80,19 @@ impl Default for TabBarState {
 }
 
 impl TabBarState {
-    /// Bring the titles up to date with the panes.
+    /// Bring the titles and colours up to date with the panes.
     pub(super) fn update_titles(
         &mut self,
         mux: &layout::Mux,
         panes: &std::collections::HashMap<PaneId, Pane>,
     ) {
         self.titles.resize_with(mux.len(), String::new);
+        self.colors.clear();
+        self.colors.extend(
+            mux.tabs()
+                .iter()
+                .map(|tab| panes.get(&tab.focused()).and_then(|p| p.chrome.tab_color)),
+        );
         for (tab, slot) in mux.tabs().iter().zip(&mut self.titles) {
             slot.clear();
             let title = panes.get(&tab.focused()).map_or(
@@ -112,6 +121,7 @@ impl TabBarState {
                 title,
                 active: index == active,
                 progress: self.progress.get(index).copied().flatten(),
+                color: self.colors.get(index).copied().flatten(),
             })
             .collect()
     }

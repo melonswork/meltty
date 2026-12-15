@@ -449,6 +449,14 @@ impl TermWindow {
                     self.refresh_pointer(shared);
                 }
                 TermEvent::ProgressChanged(progress) => self.on_progress(id, progress),
+                TermEvent::TabColorChanged(color) => {
+                    if let Some(pane) = self.panes.get_mut(&id) {
+                        pane.chrome.tab_color = color;
+                    }
+                    if self.names_a_tab(id) {
+                        self.window.request_redraw();
+                    }
+                }
                 TermEvent::CwdChanged(cwd) => {
                     if let Some(pane) = self.panes.get_mut(&id) {
                         pane.chrome.cwd = Some(cwd.path);

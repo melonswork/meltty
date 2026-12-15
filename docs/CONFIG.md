@@ -105,6 +105,13 @@ narrower than 10 cells, the bar shows as many as fit around the active
 tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
 middle-click it to close it with its panes, drag it to move it.
 
+Programs can colour their tab like in iTerm2, with `OSC 6 ; 1 ; bg ;
+red|green|blue ; brightness ; N ST` (one component at a time, `* ;
+default` to remove it) or `OSC 1337 ; SetColors=tab=RRGGBB ST`. The
+active tab is filled with the colour, other tabs with a faded version;
+the title is drawn in whichever of `active_foreground` and the bar's
+`background` reads better on it.
+
 Progress (OSC 9;4) is a thin bar under the tab's title, in
 `[colors.progress]`: filled to the percentage, a whole bar for an error
 or pause without one, a sliding segment while indeterminate. A tab with
