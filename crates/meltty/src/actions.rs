@@ -63,6 +63,8 @@ pub enum Command {
     Find,
     /// Go to the next match up (`Backward`) or down (`Forward`).
     FindNext(SearchDirection),
+    /// Enter or leave copy mode.
+    CopyMode,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
@@ -140,6 +142,7 @@ pub fn command(action: &Action) -> Command {
         Action::Find => C::Find,
         Action::FindNext => C::FindNext(SearchDirection::Backward),
         Action::FindPrevious => C::FindNext(SearchDirection::Forward),
+        Action::CopyMode => C::CopyMode,
     }
 }
 
@@ -156,6 +159,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::SelectLastCommandOutput => window.select_last_command_output(shared),
         Command::Find => window.find(),
         Command::FindNext(direction) => window.find_next(direction),
+        Command::CopyMode => window.copy_mode(),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
         Command::ClearScrollback => window.update_focused(shared, |term| term.clear_above_cursor()),
@@ -247,6 +251,7 @@ mod tests {
             (Action::Copy, Command::Copy),
             (Action::SelectAll, Command::SelectAll),
             (Action::Find, Command::Find),
+            (Action::CopyMode, Command::CopyMode),
             (
                 Action::FindNext,
                 Command::FindNext(SearchDirection::Backward),

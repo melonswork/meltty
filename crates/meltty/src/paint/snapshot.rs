@@ -157,6 +157,11 @@ pub struct PaneSnapshot {
 }
 
 impl PaneSnapshot {
+    /// The absolute line of the first row.
+    pub fn top_line(&self) -> u64 {
+        self.top_line
+    }
+
     /// Copy what changed since the last update from `term`. `instance`
     /// identifies the terminal object: a new one (after a resize that
     /// replaced it) invalidates everything. Returns whether anything

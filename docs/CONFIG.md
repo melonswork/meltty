@@ -376,6 +376,7 @@ Terminator's shortcuts.
 | `alt+right` | `focus_pane_right` | |
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
+| `ctrl+shift+space` | `copy_mode` | |
 
 #### macOS only
 
@@ -430,6 +431,7 @@ send what shells and readline-style line editors understand.
 | `cmd+0` | `reset_font_size` | |
 | `cmd+shift+up` | `jump_to_previous_prompt` | |
 | `cmd+shift+down` | `jump_to_next_prompt` | |
+| `cmd+shift+c` | `copy_mode` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+,` | `open_config_file` | |
@@ -482,6 +484,7 @@ send what shells and readline-style line editors understand.
 | `jump_to_previous_prompt` | Scroll to the previous shell prompt (OSC 133 marks) |
 | `jump_to_next_prompt` | Scroll to the next shell prompt (OSC 133 marks) |
 | `select_last_command_output` | Select the output of the last command (OSC 133 marks) |
+| `copy_mode` | Select text with the keyboard, vi style (y copies, Escape leaves) |
 | `increase_font_size` | Make the font bigger in this window |
 | `decrease_font_size` | Make the font smaller in this window |
 | `reset_font_size` | Restore the configured font size in this window |
@@ -513,6 +516,31 @@ Searches wrap around at both ends. The counter shows which match is
 current, counting from the newest, and how many there are ("3/17").
 Other key combos work as usual; text they would send to the program is
 dropped while the bar is open.
+
+### Copy mode
+
+`copy_mode` selects text with the keyboard, vi style, like iTerm2's Copy
+Mode. A cursor of its own (an outlined block) starts at the terminal's
+cursor, or at the bottom of the view when it is scrolled back; the mode
+shows at the bottom right of the pane. The view follows the cursor.
+
+| Key | Does |
+| --- | --- |
+| `h` `j` `k` `l`, arrows | move a cell, a line |
+| `w` `b` `e` | next word, back a word, end of the word |
+| `0` `^` `$`, `home` `end` | start of the line, first non-blank, end of the line |
+| `gg` `G` | top of the scrollback, last line with text |
+| `ctrl+u` `ctrl+d`, `page_up` `page_down` | half a screen up, down |
+| `H` `M` `L` | top, middle, bottom of the view |
+| a count (`3w`, `10j`) | repeat a move |
+| `v` `V` `ctrl+v` | select characters, lines, a block from the cursor (again to stop) |
+| `y` | copy the selection (or the cursor's line) and leave |
+| `/` `?` | search down, up with the search bar; `escape` there moves the cursor to the match |
+| `n` `N` | the next match of that search, the one the other way |
+| `escape`, `q`, `ctrl+c` | leave |
+
+Other key combos work as usual (text they would send to the program is
+dropped); pasting leaves copy mode.
 
 ## Platform differences
 

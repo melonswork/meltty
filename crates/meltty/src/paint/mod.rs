@@ -6,9 +6,9 @@
 //!    enough to copy the rows that changed (see [`snapshot`]).
 //! 2. [`Painter::build`] turns snapshots into the scene without any lock:
 //!    one layer per pane (background, cached row instances, images), one
-//!    layer on top of it for the cursor and IME preedit, one for an
-//!    [`overlay`] such as the search bar, and the window's UI layer
-//!    (dividers, dimming, tab bar hooks).
+//!    layer on top of it for the cursor and IME preedit, layers for copy
+//!    mode's cursor and an [`overlay`] such as the search bar, and the
+//!    window's UI layer (dividers, dimming, tab bar hooks).
 //!
 //! When the glyph atlas fills up and is reset while building, every
 //! cached instance is stale; the frame is simply built again.
@@ -34,7 +34,7 @@ use cells::{CellPainter, GlyphInst, Scratch, emit_row, rgb};
 use cursor::{CursorLook, Preedit, paint_cursor, paint_preedit};
 use fonts::Fonts;
 use highlight::Highlights;
-use overlay::{Overlay, paint_overlay};
+use overlay::{CopyCursor, Overlay, paint_copy_cursor, paint_overlay};
 use snapshot::PaneSnapshot;
 
 /// A pane's painting state, kept between frames.
@@ -49,6 +49,8 @@ pub struct PaneRender {
     pub highlights: Highlights,
     /// A box drawn over the pane, such as the search bar.
     pub overlay: Option<Overlay>,
+    /// Copy mode's cursor.
+    pub copy_cursor: Option<CopyCursor>,
 }
 
 /// Copy what changed in `term` into `render`'s snapshot. While an
@@ -236,6 +238,19 @@ impl Painter {
                     snapshot,
                     (x, y),
                     preedit,
+                    &mut self.glyphs,
+                )?;
+            }
+            if let Some(cursor) = &pane.render.copy_cursor {
+                let mut layer = self.scene.layer(clip);
+                paint_copy_cursor(
+                    &mut layer,
+                    &mut painter,
+                    cursor,
+                    &pane.render.snapshot,
+                    (x, y),
+                    pane.tile,
+                    &pane.render.highlights.colors,
                     &mut self.glyphs,
                 )?;
             }

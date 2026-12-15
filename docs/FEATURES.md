@@ -41,7 +41,7 @@ not done (with the reason).
 | Maximize pane (zoom), resize with keys and mouse | [x] |
 | Broadcast input to all panes in a tab | [x] |
 | Find with regex, highlights, next/previous | [x] |
-| Copy mode (keyboard selection) | [ ] |
+| Copy mode (keyboard selection) | [x] |
 | Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
 | Copy on select, paste history | [ ] |
 | cmd+click URLs and file paths | [x] |

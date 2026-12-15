@@ -106,6 +106,7 @@ actions! {
     JumpToPreviousPrompt = "jump_to_previous_prompt": "Scroll to the previous shell prompt (OSC 133 marks)",
     JumpToNextPrompt = "jump_to_next_prompt": "Scroll to the next shell prompt (OSC 133 marks)",
     SelectLastCommandOutput = "select_last_command_output": "Select the output of the last command (OSC 133 marks)",
+    CopyMode = "copy_mode": "Select text with the keyboard, vi style (y copies, Escape leaves)",
     IncreaseFontSize = "increase_font_size": "Make the font bigger in this window",
     DecreaseFontSize = "decrease_font_size": "Make the font smaller in this window",
     ResetFontSize = "reset_font_size": "Restore the configured font size in this window",

@@ -40,6 +40,7 @@ use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
 
+mod copy;
 mod find;
 mod links;
 mod overlays;
@@ -145,7 +146,7 @@ pub struct TermWindow {
     title_check: TitleCheck,
     /// The mouse.
     pointer: Pointer,
-    /// The search bar and other modes that take the keyboard.
+    /// The search bar, copy mode and other modes that take the keyboard.
     overlays: Overlays,
     /// The window focus and focused pane last brought up to date by
     /// [`TermWindow::sync_focus`].

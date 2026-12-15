@@ -9,6 +9,7 @@ pub mod app;
 pub mod cli;
 pub mod clipboard;
 pub mod config;
+pub mod copy_mode;
 pub mod find;
 pub mod input;
 pub mod io;

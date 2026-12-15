@@ -1,5 +1,6 @@
 //! Pixel tests of what the painter draws over the text: the selection,
-//! search matches and hovered links (and the overlays drawn with them).
+//! search matches and hovered links (and the overlays drawn with them:
+//! the search bar, copy mode's cursor).
 //! Tests skip (pass with a note) on machines without a GPU.
 
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use meltty_app::config;
 use meltty_app::paint::PaneRender;
 use meltty_app::paint::fonts::Fonts;
 use meltty_app::paint::highlight::{LinkMarks, SearchMarks};
-use meltty_app::paint::overlay::{FindView, Overlay};
+use meltty_app::paint::overlay::{CopyCursor, FindView, Overlay};
 use meltty_app::snapshot_mode::{feed, render_terminal};
 use meltty_config::{Config, LoadedConfig, Platform};
 use meltty_render::{RenderError, Renderer, RendererOptions, RgbaImage};
@@ -220,4 +221,33 @@ fn the_search_bar_is_drawn_at_the_top_right() {
         return;
     };
     assert_eq!(accent_pixels(&plain), (0, 0));
+}
+
+#[test]
+fn copy_mode_outlines_its_cursor_and_shows_its_mode() {
+    let Some(shot) = Shot::new(b"one two\r\nthree\x1b[?25l", 30, 6, |term, render| {
+        let line = term.grid().screen_top_line();
+        render.copy_cursor = Some(CopyCursor {
+            point: Point::new(line + 1, 2),
+            label: "VISUAL",
+        });
+    }) else {
+        return;
+    };
+    let accent = shot.rgb(shot.config.colors.search.current_background);
+    // The outline: the corner of the cursor's cell, not of its neighbour.
+    assert!(
+        distance(shot.corner(2, 1), accent) < 30,
+        "{:?}",
+        shot.corner(2, 1)
+    );
+    let bg = shot.rgb(shot.config.colors.background);
+    assert!(distance(shot.corner(4, 1), bg) < 10);
+    // The label: an accent box at the bottom right.
+    let (w, h) = (shot.image.width, shot.image.height);
+    let label = (w / 2..w)
+        .flat_map(|x| (h / 2..h).map(move |y| (x, y)))
+        .filter(|&(x, y)| distance(shot.px(x, y), accent) < 30)
+        .count();
+    assert!(label > 100, "{label}");
 }

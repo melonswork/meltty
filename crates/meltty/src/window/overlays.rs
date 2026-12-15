@@ -1,4 +1,5 @@
-//! Modes that take the keyboard from a pane's program: the search bar.
+//! Modes that take the keyboard from a pane's program: the search bar
+//! and copy mode (the search bar first: copy mode searches with it).
 //!
 //! [`Overlays`] holds their state; keys, input method text and pastes
 //! reach them before the keybindings and the program, and every frame
@@ -7,6 +8,7 @@
 use meltty_input::KeyEvent;
 
 use super::TermWindow;
+use super::copy::Copy;
 use super::find::Find;
 use crate::app::Shared;
 
@@ -17,6 +19,8 @@ pub(super) struct Overlays {
     pub find: Option<Find>,
     /// The query of the last search bar, offered when one opens again.
     pub last_query: String,
+    /// Copy mode, on one pane.
+    pub copy: Option<Copy>,
 }
 
 /// What an overlay made of a key.
@@ -37,6 +41,9 @@ impl TermWindow {
         if self.find_has_keyboard() {
             return self.find_key(key, shared);
         }
+        if self.copy_has_keyboard() {
+            return self.copy_key(key, shared);
+        }
         OverlayKey::Pass
     }
 
@@ -47,15 +54,20 @@ impl TermWindow {
             self.find_ime(commit, preedit);
             return true;
         }
-        false
+        // Copy mode has no text to type into.
+        self.copy_has_keyboard()
     }
 
     /// Offer pasted text to the overlay of the focused pane. Returns
-    /// whether it took it.
+    /// whether it took it. A paste leaves copy mode and goes to the
+    /// program.
     pub(super) fn overlay_paste(&mut self, text: &str) -> bool {
         if self.find_has_keyboard() {
             self.find_paste(text);
             return true;
+        }
+        if self.copy_has_keyboard() {
+            self.exit_copy_mode(false);
         }
         false
     }
@@ -64,5 +76,6 @@ impl TermWindow {
     /// tell the panes what to draw.
     pub(super) fn update_overlays(&mut self) {
         self.update_find();
+        self.update_copy();
     }
 }

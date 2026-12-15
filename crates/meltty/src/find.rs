@@ -174,6 +174,8 @@ pub struct FindBar {
     serial: u64,
     /// Where searches start when there is no current match.
     origin: Point,
+    /// Which way the first search and "next" go.
+    direction: Direction,
     /// The match the bar is at.
     current: Option<Match>,
     /// A search for the current match, still running.
@@ -187,13 +189,25 @@ impl FindBar {
     /// A bar searching from `origin` upwards (the cell after the bottom
     /// of the view), with `query` selected.
     pub fn new(query: &str, origin: Point) -> FindBar {
+        FindBar::with_direction(query, origin, Direction::Backward)
+    }
+
+    /// A bar whose searches go `direction` first: `Forward` (down) for
+    /// copy mode's `/`.
+    pub fn with_direction(query: &str, origin: Point, direction: Direction) -> FindBar {
         let mut bar = FindBar {
             origin,
+            direction,
             ..FindBar::default()
         };
         bar.insert(query);
         bar.selected = !bar.query.is_empty();
         bar
+    }
+
+    /// Which way "next" goes.
+    pub fn direction(&self) -> Direction {
+        self.direction
     }
 
     /// The query.
@@ -397,7 +411,7 @@ impl FindBar {
         match compiled {
             Ok(search) => {
                 self.search = Some(Arc::new(search));
-                self.job = Some(SearchJob::new(self.origin, Direction::Backward));
+                self.job = Some(SearchJob::new(self.origin, self.direction));
             }
             Err(_) => self.invalid = true,
         }
@@ -749,6 +763,17 @@ mod tests {
         settle(&mut bar, &mut t);
         assert_eq!(bar.counter(), "0/0");
         assert_eq!(bar.current(), None);
+    }
+
+    #[test]
+    fn searching_down_first() {
+        let mut t = term(10, "foo 1\r\nfoo 2\r\nfoo 3");
+        let top = t.grid().screen_top_line();
+        let mut bar = FindBar::with_direction("foo", Point::new(top + 1, 0), Direction::Forward);
+        assert_eq!(bar.direction(), Direction::Forward);
+        settle(&mut bar, &mut t);
+        assert_eq!(current_line(&bar, &t), Some(2), "the next one down");
+        assert_eq!(bar.counter(), "1/3");
     }
 
     #[test]

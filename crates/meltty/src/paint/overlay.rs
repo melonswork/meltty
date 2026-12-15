@@ -1,4 +1,5 @@
-//! Boxes drawn over a pane: the search bar.
+//! Boxes drawn over a pane: the search bar, and copy mode's cursor and
+//! mode label.
 //!
 //! The window describes what to show in the pane's
 //! [`PaneRender::overlay`](super::PaneRender::overlay); the painter draws
@@ -7,13 +8,13 @@
 
 use meltty_font::Decoration;
 use meltty_render::{AtlasReset, Layer, Quad, Rect};
-use meltty_term::Rgb;
+use meltty_term::{CellFlags, Point, Rgb};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::cells::{CellPainter, GlyphInst, rgb};
 use super::highlight::MarkColors;
-use super::snapshot::SnapColors;
+use super::snapshot::{PaneSnapshot, SnapColors};
 use crate::find::CaseMode;
 
 /// What to draw over a pane.
@@ -42,6 +43,15 @@ pub struct FindView {
     pub counter: String,
     /// The bar takes the keys (draw the caret).
     pub focused: bool,
+}
+
+/// Copy mode's cursor and the label of its mode ("COPY", "VISUAL" …).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CopyCursor {
+    /// The cell, an absolute line.
+    pub point: Point,
+    /// Shown at the bottom right of the pane.
+    pub label: &'static str,
 }
 
 /// Widest search bar, in cells (padding excluded).
@@ -248,6 +258,63 @@ fn paint_find(
             Rect::new(tx + end as f32 * cw, ty, bar, ch),
             rgb(palette.text),
         );
+    }
+    Ok(())
+}
+
+/// Copy mode: an outlined block on its cursor's cell (when in view), in
+/// the accent colour, and its mode in a label at the bottom right.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_copy_cursor(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    cursor: &CopyCursor,
+    snap: &PaneSnapshot,
+    origin: (f32, f32),
+    tile: Rect,
+    marks: &MarkColors,
+    glyphs: &mut Vec<GlyphInst>,
+) -> Result<(), AtlasReset> {
+    let palette = Palette::new(&snap.colors, marks);
+    let m = painter.metrics();
+    let (cw, ch) = (m.cell_width.max(1) as f32, m.cell_height.max(1) as f32);
+    let thickness = (m.box_thickness.max(1) * 2) as f32;
+    let row = cursor.point.line.checked_sub(snap.top_line());
+    if let Some(row) = row.filter(|&r| r < snap.rows.len() as u64) {
+        let col = cursor.point.col.min(snap.cols.saturating_sub(1));
+        let wide = snap.rows[row as usize]
+            .cells
+            .get(col)
+            .is_some_and(|c| c.flags.contains(CellFlags::WIDE));
+        let width = if wide { 2.0 } else { 1.0 } * cw;
+        let rect = Rect::new(
+            origin.0 + col as f32 * cw,
+            origin.1 + row as f32 * ch,
+            width,
+            ch,
+        );
+        let fill = rgb(palette.accent).with_opacity(0.35);
+        layer.overlay_quad(Quad::new(rect, fill).with_border(thickness, rgb(palette.accent)));
+    }
+    // The label.
+    let pad = (ch / 4.0).round();
+    let margin = (ch / 3.0).round();
+    let cols = cells(cursor.label);
+    let width = cols as f32 * cw + 2.0 * pad;
+    let height = ch + 2.0 * pad;
+    let x = tile.x + tile.width - margin - width;
+    let y = tile.y + tile.height - margin - height;
+    if x < tile.x || y < tile.y {
+        return Ok(());
+    }
+    layer.background_quad(
+        Quad::new(Rect::new(x, y, width, height), rgb(palette.accent)).with_corner_radius(pad),
+    );
+    glyphs.clear();
+    let mut line = TextLine { painter, glyphs };
+    line.text(cursor.label, 0, palette.accent_text)?;
+    for g in line.glyphs.iter() {
+        layer.glyph(x + pad + g.x, y + pad + g.y, g.glyph, g.color);
     }
     Ok(())
 }
