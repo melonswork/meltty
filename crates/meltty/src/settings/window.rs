@@ -150,8 +150,8 @@ impl SettingsWindow {
 
     /// Show `page`.
     pub fn show_page(&mut self, page: Page) -> Vec<Effect> {
-        let effects = self.view.show_page(page, Instant::now());
-        self.after_input();
+        let mut effects = self.view.show_page(page, Instant::now());
+        self.after_input(&mut effects);
         effects
     }
 
@@ -196,7 +196,7 @@ impl SettingsWindow {
     /// Handle a window event.
     pub fn handle_event(&mut self, event: WindowEvent, shared: &mut Shared) -> Vec<Effect> {
         let now = Instant::now();
-        let effects = match event {
+        let mut effects = match event {
             WindowEvent::CloseRequested => {
                 let mut effects = self.view.flush();
                 effects.push(Effect::Close);
@@ -275,7 +275,7 @@ impl SettingsWindow {
             }
             _ => Vec::new(),
         };
-        self.after_input();
+        self.after_input(&mut effects);
         effects
     }
 
@@ -299,7 +299,7 @@ impl SettingsWindow {
     pub fn simulate(&mut self, step: &Step, shared: &mut Shared) -> Vec<Effect> {
         let now = Instant::now();
         let scale = self.window.scale_factor() as f32;
-        let effects = match step {
+        let mut effects = match step {
             Step::Mouse(MouseStep::Move(x, y)) => {
                 self.view.pointer_moved(*x as f32, *y as f32);
                 Vec::new()
@@ -330,13 +330,15 @@ impl SettingsWindow {
             }
             Step::Mouse(_) | Step::Action(_) | Step::Drop(_) | Step::Sleep(_) => Vec::new(),
         };
-        self.after_input();
+        self.after_input(&mut effects);
         effects
     }
 
-    /// After input: draw again when something changed, and keep the input
-    /// method, its candidate window and the pointer shape in step.
-    fn after_input(&mut self) {
+    /// After input: draw again when something changed, keep the input
+    /// method, its candidate window and the pointer shape in step, and
+    /// add the theme to preview if that changed.
+    fn after_input(&mut self, effects: &mut Vec<Effect>) {
+        effects.extend(self.view.take_preview());
         if self.view.dirty || self.view.animating() {
             self.window.request_redraw();
         }
@@ -364,8 +366,8 @@ impl SettingsWindow {
 
     /// Timers: write a field the user stopped typing in.
     pub fn on_timer(&mut self, now: Instant) -> Vec<Effect> {
-        let effects = self.view.tick(now);
-        self.after_input();
+        let mut effects = self.view.tick(now);
+        self.after_input(&mut effects);
         effects
     }
 

@@ -162,6 +162,27 @@ impl Model {
         self.commit_all(vec![change])
     }
 
+    /// The configuration `change` would give, without writing it (a theme
+    /// previewed in the terminal windows). `None` while the file cannot be
+    /// read or parsed.
+    pub fn preview(&self, change: &Change) -> Option<Config> {
+        if self.file_problem.is_some() {
+            return None;
+        }
+        let current = match &self.path {
+            Some(path) => read_config_text(path).ok()?,
+            None => None,
+        };
+        let mut editor = match &current {
+            Some(text) => ConfigEditor::parse(text).ok()?,
+            None => ConfigEditor::new_file(),
+        };
+        self.apply(&mut editor, change);
+        parse_for(&editor.text(), self.platform)
+            .ok()
+            .map(|loaded| loaded.config)
+    }
+
     /// [`commit`](Self::commit) several changes as one write.
     pub fn commit_all(&mut self, changes: Vec<Change>) -> Result<Option<LoadedConfig>, String> {
         let Some(path) = self.path.clone() else {
@@ -366,6 +387,29 @@ mod tests {
         assert_eq!(loaded.config.window.opacity, 1.0);
         let text = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
         assert_eq!(text, "# mine\n");
+    }
+
+    #[test]
+    fn a_preview_loads_the_change_without_writing_it() {
+        let src = "# mine\n[font]\nsize = 15.0\n";
+        let (dir, model) = model(Some(src));
+        let theme = toml::Value::String("meltty-light".into());
+        let shown = model.preview(&set("theme", theme)).expect("a preview");
+        let light = meltty_config::builtin_theme("meltty-light").unwrap();
+        assert_eq!(shown.colors.background, light.background);
+        assert_eq!(shown.font.size, 15.0, "the rest of the file holds");
+        let file = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
+        assert_eq!(file, src, "nothing is written");
+        // A broken file has no previews.
+        let (_dir, model) = model_broken();
+        let theme = toml::Value::String("meltty-light".into());
+        assert!(model.preview(&set("theme", theme)).is_none());
+    }
+
+    fn model_broken() -> (tempfile::TempDir, Model) {
+        let (dir, mut model) = model(Some("[font\n"));
+        model.refresh(&Config::default_for(Platform::Linux));
+        (dir, model)
     }
 
     #[test]

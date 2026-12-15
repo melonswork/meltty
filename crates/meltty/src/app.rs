@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use meltty_config::watch::ConfigWatcher;
-use meltty_config::{ConfigUpdate, LoadedConfig, Platform};
+use meltty_config::{Config, ConfigUpdate, LoadedConfig, Platform};
 use meltty_font::FontIndex;
 use meltty_pty::ExitStatus;
 use meltty_render::{FrameStatus, RenderError, Renderer, RendererOptions, WindowSurface};
@@ -218,6 +218,9 @@ pub struct App {
     /// `MELTTY_DEBUG_ACTIONS` steps go to the settings window (opened or
     /// focused last).
     script_settings: bool,
+    /// The configuration in effect while the terminal windows preview a
+    /// theme from the settings window.
+    preview_base: Option<Config>,
 }
 
 /// Run the GUI until the last window closes. `started` is when the
@@ -296,6 +299,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         config_notice,
         settings: None,
         script_settings: false,
+        preview_base: None,
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -596,6 +600,8 @@ impl App {
     }
 
     fn apply_config(&mut self, loaded: LoadedConfig) {
+        // What is loaded replaces a preview.
+        self.preview_base = None;
         if let Some(path) = &self.shared.settings.path {
             config::report(&loaded, path);
             let notice = config::problems_notice(&loaded, path);

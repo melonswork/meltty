@@ -67,7 +67,9 @@ the right the page's options under section headers, each with its title,
 a one-line description and a control (switch, dropdown, number field
 with a stepper, text field, colour field with a swatch, font list, key
 recorder). The search matches titles, descriptions and keys
-(`window.opacity`) on every page. A dot marks an option that differs
+(`window.opacity`) on every page. In the theme list the terminal windows
+show the theme under the pointer or the highlight before it is chosen;
+Escape (or closing the list) goes back. A dot marks an option that differs
 from its default, and its ↺ button gives the default back. The
 Keybindings page lists every action with its keys on this platform: click
 a key or + and press the new combo (Enter saves, Escape cancels; a combo

@@ -102,7 +102,35 @@ impl Harness {
 
     fn take(&mut self, effects: Vec<Effect>) {
         self.effects.extend(effects);
+        // As the window does after input.
+        self.effects.extend(self.view.take_preview());
         self.frame();
+    }
+
+    /// Move the pointer over `target`.
+    fn hover(&mut self, target: Target) {
+        let rect = self
+            .view
+            .target_rect(target)
+            .unwrap_or_else(|| panic!("{target:?} is not on screen"));
+        self.view
+            .pointer_moved(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        self.take(Vec::new());
+    }
+
+    /// The previews asked for since the last call, in order: `Some` a
+    /// configuration for the terminal windows to show, `None` back to the
+    /// one in effect.
+    fn take_previews(&mut self) -> Vec<Option<Config>> {
+        let mut previews = Vec::new();
+        self.effects.retain(|e| match e {
+            Effect::Preview(config) => {
+                previews.push(config.as_deref().cloned());
+                false
+            }
+            _ => true,
+        });
+        previews
     }
 
     /// Scroll the page down until `target` is on screen.
@@ -296,6 +324,47 @@ fn dropdowns_open_and_take_a_choice_from_the_keyboard() {
     h.click(Target::Control(style));
     h.click_at(5.0, (HEIGHT - 5) as f32);
     assert!(!h.shown(Target::PopupItem(0)));
+}
+
+#[test]
+fn themes_preview_in_the_terminal_windows_until_one_is_chosen() {
+    let Some(mut h) = Harness::new(Some("# mine\n"), Page::Appearance) else {
+        return;
+    };
+    let theme = row("theme");
+    let in_effect = h.view.model().config().colors.background;
+    h.click(Target::Control(theme));
+    assert!(
+        h.take_previews().is_empty(),
+        "the theme in effect is not previewed"
+    );
+    // The highlighted theme shows; the file stays as it was.
+    h.key("down");
+    let previews = h.take_previews();
+    let [Some(shown)] = previews.as_slice() else {
+        panic!("one preview: {previews:?}");
+    };
+    assert_ne!(shown.colors.background, in_effect);
+    assert_eq!(h.file(), "# mine\n");
+    // Escape goes back.
+    h.key("escape");
+    assert_eq!(h.take_previews(), vec![None]);
+    assert_eq!(h.file(), "# mine\n");
+    // So does the pointer: over a theme it shows, over the one in effect
+    // it goes back.
+    h.click(Target::Control(theme));
+    h.hover(Target::PopupItem(1));
+    assert!(matches!(h.take_previews().as_slice(), [Some(_)]));
+    h.hover(Target::PopupItem(0));
+    assert_eq!(h.take_previews(), vec![None]);
+    // Choosing writes the theme, which the windows apply in place of the
+    // preview.
+    h.hover(Target::PopupItem(1));
+    assert!(matches!(h.take_previews().as_slice(), [Some(_)]));
+    h.click(Target::PopupItem(1));
+    assert!(h.file().starts_with("# mine\ntheme = "), "{}", h.file());
+    assert_eq!(h.applied(), 1);
+    assert!(h.take_previews().is_empty());
 }
 
 #[test]

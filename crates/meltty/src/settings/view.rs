@@ -64,6 +64,10 @@ pub enum Effect {
     Close,
     /// Run an application action (new window, quit …).
     Perform(Action),
+    /// Show this configuration in the terminal windows without writing
+    /// it (a theme under the pointer or the highlight); `None`: back to
+    /// the one in effect.
+    Preview(Option<Box<Config>>),
 }
 
 /// Something on screen input can reach.
@@ -246,6 +250,8 @@ pub struct SettingsView {
     modifiers: Modifiers,
     editing: Option<Editing>,
     popup: Option<Popup>,
+    /// The theme option and value the terminal windows preview.
+    previewing: Option<(usize, Option<toml::Value>)>,
     recording: Option<Recording>,
     /// Typed values the field cannot take, by option.
     errors: HashMap<usize, String>,
@@ -296,6 +302,7 @@ impl SettingsView {
             modifiers: Modifiers::empty(),
             editing: None,
             popup: None,
+            previewing: None,
             recording: None,
             errors: HashMap::new(),
             keymap_error: None,
@@ -357,6 +364,8 @@ impl SettingsView {
     /// edit of the file elsewhere).
     pub fn refresh(&mut self, config: &Config) {
         self.model.refresh(config);
+        // A reload ends a preview; the next input shows it again.
+        self.previewing = None;
         self.keymap_rows = keymap::rows(config, self.model.platform());
         self.dirty = true;
     }
@@ -1129,6 +1138,37 @@ impl SettingsView {
     }
 
     // ------------------------------------------------------------ popups
+
+    /// What the terminal windows should preview now: the theme under the
+    /// pointer in an open theme list, else the highlighted one. An
+    /// [`Effect::Preview`] when that changed since the last call (call
+    /// after input); closing the list without choosing goes back.
+    pub fn take_preview(&mut self) -> Option<Effect> {
+        let wanted = self.popup.as_ref().and_then(|popup| {
+            let option = &options()[popup.option];
+            if option.kind != OptionKind::Theme {
+                return None;
+            }
+            let at = match self.hover {
+                Some(Target::PopupItem(n)) => n,
+                _ => popup.highlight,
+            };
+            let value = self.entries(popup).into_iter().nth(at)?.value;
+            (value.as_ref() != self.model.value(option.path)).then_some((popup.option, value))
+        });
+        if wanted == self.previewing {
+            return None;
+        }
+        self.previewing = wanted.clone();
+        let config = wanted.and_then(|(option, value)| {
+            let change = Change::Option {
+                path: options()[option].write_path(),
+                value,
+            };
+            self.model.preview(&change)
+        });
+        Some(Effect::Preview(config.map(Box::new)))
+    }
 
     fn popup_option(&self) -> Option<usize> {
         self.popup.as_ref().map(|p| p.option)

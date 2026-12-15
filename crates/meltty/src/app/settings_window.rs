@@ -4,8 +4,8 @@
 
 use std::time::Instant;
 
-use meltty_config::Action;
 use meltty_config::options::Page;
+use meltty_config::{Action, Config};
 use meltty_render::RenderError;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
@@ -13,6 +13,7 @@ use winit::window::WindowId;
 
 use super::{App, UserEvent};
 use crate::actions::{self, Command, Request};
+use crate::config::Changes;
 use crate::script::Step;
 use crate::settings::view::Effect;
 use crate::settings::window::SettingsWindow;
@@ -49,6 +50,7 @@ impl App {
         drop(settings);
         self.script_settings = false;
         self.settings_effects(event_loop, effects);
+        self.preview_config(None);
         log::info!("settings window closed");
     }
 
@@ -119,10 +121,35 @@ impl App {
                 // Applied like an edit made in an editor (the watcher
                 // sees the write too, and finds nothing new).
                 Effect::Apply(loaded) => self.apply_config(*loaded),
+                Effect::Preview(config) => self.preview_config(config.map(|c| *c)),
                 Effect::OpenConfigFile => self.open_config_file(),
                 Effect::Close => self.close_settings(event_loop),
                 Effect::Perform(action) => self.settings_action(event_loop, &action),
             }
+        }
+    }
+
+    /// Show `config` (a theme being picked) in the terminal windows
+    /// without making it the configuration; `None`: back to the
+    /// configuration in effect.
+    fn preview_config(&mut self, config: Option<Config>) {
+        let shown = match config {
+            Some(config) => {
+                if self.preview_base.is_none() {
+                    self.preview_base = Some(self.shared.settings.config.clone());
+                }
+                config
+            }
+            None => match self.preview_base.take() {
+                Some(base) => base,
+                None => return,
+            },
+        };
+        let old = std::mem::replace(&mut self.shared.settings.config, shown);
+        let changes = Changes::between(&old, &self.shared.settings.config);
+        log::debug!("settings: previewing {changes:?}");
+        for window in self.windows.values_mut() {
+            window.apply_config(&old, changes, &mut self.shared);
         }
     }
 

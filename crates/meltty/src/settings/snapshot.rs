@@ -139,6 +139,7 @@ fn report(effects: Vec<Effect>) {
                 }
                 log::info!("settings snapshot: the config file was written");
             }
+            Effect::Preview(_) => log::info!("settings snapshot: a theme preview (not shown)"),
             other => log::info!("settings snapshot: {other:?} (not run headless)"),
         }
     }
