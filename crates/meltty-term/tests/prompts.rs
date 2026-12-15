@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use meltty_term::{Point, RowFlags, TermEvent, Terminal};
+use meltty_term::{Direction, Point, RowFlags, TermEvent, Terminal};
 
 /// A shell cycle: prompt, command line, output, exit status.
 fn cycle(command: &str, output: &str, exit: i32) -> String {
@@ -282,4 +282,154 @@ fn command_points_are_cleared_when_their_text_is_gone() {
     t.advance(b"\r\n\r\n\r\n");
     t.resize(size(12, 3));
     assert_eq!(t.last_command().unwrap().prompt, None);
+}
+
+// ----- navigation --------------------------------------------------------------------------
+
+/// Five commands, each printing two lines, on a short screen.
+fn history_of_commands() -> Terminal {
+    let mut t = new_term(20, 4);
+    for i in 0..5 {
+        t.advance(cycle(&format!("cmd{i}"), &format!("out{i}a\r\nout{i}b\r\n"), 0).as_bytes());
+    }
+    t.advance(b"\x1b]133;A\x07$ ");
+    t
+}
+
+#[test]
+fn prev_and_next_prompt() {
+    let t = history_of_commands();
+    // Prompts at lines 0, 3, 6, 9, 12 and 15.
+    assert_eq!(t.prev_prompt(7), Some(6));
+    assert_eq!(t.prev_prompt(6), Some(3));
+    assert_eq!(t.prev_prompt(0), None);
+    assert_eq!(t.next_prompt(6), Some(9));
+    assert_eq!(t.next_prompt(14), Some(15));
+    assert_eq!(t.next_prompt(15), None);
+    assert_eq!(t.prev_prompt(u64::MAX), Some(15));
+}
+
+#[test]
+fn set_mark_counts_as_a_prompt() {
+    let t = term(20, 6, b"a\r\nb\x1b]1337;SetMark\x07\r\nc");
+    assert_eq!(t.prev_prompt(2), Some(1));
+    assert_eq!(t.next_prompt(0), Some(1));
+}
+
+#[test]
+fn scroll_to_prompt_backwards_and_forwards() {
+    let mut t = history_of_commands();
+    let top = |t: &Terminal| t.grid().viewport_top_line();
+    assert_eq!(top(&t), 15 + 1 - 4);
+    assert!(t.scroll_to_prompt(Direction::Backward));
+    assert_eq!(top(&t), 9);
+    assert!(t.scroll_to_prompt(Direction::Backward));
+    assert_eq!(top(&t), 6);
+    t.scroll_to_prompt(Direction::Backward);
+    t.scroll_to_prompt(Direction::Backward);
+    t.scroll_to_prompt(Direction::Backward);
+    assert_eq!(top(&t), 0);
+    assert!(!t.scroll_to_prompt(Direction::Backward), "no prompt above");
+    assert!(t.scroll_to_prompt(Direction::Forward));
+    assert_eq!(top(&t), 3);
+    t.scroll_to_prompt(Direction::Forward);
+    t.scroll_to_prompt(Direction::Forward);
+    assert_eq!(top(&t), 9);
+    assert!(t.scroll_to_prompt(Direction::Forward));
+    assert_eq!(t.grid().display_offset(), 0, "the last prompt is on screen");
+    assert!(!t.scroll_to_prompt(Direction::Forward));
+}
+
+#[test]
+fn scroll_to_line_is_clamped() {
+    let mut t = history_of_commands();
+    assert!(t.scroll_to_line(0));
+    assert_eq!(t.grid().viewport_top_line(), 0);
+    assert!(t.scroll_to_line(u64::MAX));
+    assert_eq!(t.grid().display_offset(), 0);
+}
+
+#[test]
+fn no_prompts_on_the_alternate_screen() {
+    let mut t = history_of_commands();
+    t.advance(b"\x1b[?1049h");
+    assert_eq!(t.prev_prompt(u64::MAX), None);
+    assert!(!t.scroll_to_prompt(Direction::Backward));
+}
+
+// ----- last command output -----------------------------------------------------------------
+
+#[test]
+fn last_command_output_range_and_text() {
+    let input = [cycle("ls", "a\r\nb\r\n", 0).as_bytes(), b"\x1b]133;A\x07$ "].concat();
+    let mut t = term(20, 6, &input);
+    let range = t.last_command_output().unwrap();
+    assert_eq!(
+        (range.start, range.end),
+        (Point::new(1, 0), Point::new(2, 19))
+    );
+    assert!(t.select_last_command_output());
+    assert_eq!(t.selection_text().as_deref(), Some("a\nb"));
+}
+
+#[test]
+fn last_command_output_without_trailing_newline() {
+    let input = b"\x1b]133;A\x07$ \x1b]133;B\x07printf x\r\n\x1b]133;C\x07x\x1b]133;D;0\x07";
+    let mut t = term(20, 6, input);
+    assert!(t.select_last_command_output());
+    assert_eq!(t.selection_text().as_deref(), Some("x"));
+}
+
+#[test]
+fn last_command_output_falls_back_to_the_line_after_the_command() {
+    // No C mark: the output starts on the line after the command line.
+    let input = b"\x1b]133;A\x07$ \x1b]133;B\x07make\r\nbuilding\r\ndone\r\n\x1b]133;D;2\x07";
+    let mut t = term(20, 6, input);
+    assert!(t.select_last_command_output());
+    assert_eq!(t.selection_text().as_deref(), Some("building\ndone"));
+}
+
+#[test]
+fn last_command_output_ends_at_the_next_prompt_without_d() {
+    let input = b"\x1b]133;A\x07$ \x1b]133;C\x07out\r\n\x1b]133;A\x07$ ";
+    let mut t = term(20, 6, input);
+    assert!(t.select_last_command_output());
+    assert_eq!(t.selection_text().as_deref(), Some("out"));
+}
+
+#[test]
+fn last_command_output_of_a_silent_command() {
+    let input = cycle("true", "", 0);
+    let mut t = term(20, 6, input.as_bytes());
+    assert_eq!(t.last_command_output(), None);
+    assert!(!t.select_last_command_output());
+    assert_eq!(t.selection(), None);
+}
+
+#[test]
+fn last_command_output_is_the_last_one() {
+    let mut t = history_of_commands();
+    assert!(t.select_last_command_output());
+    assert_eq!(t.selection_text().as_deref(), Some("out4a\nout4b"));
+}
+
+#[test]
+fn last_command_output_partly_dropped_from_history() {
+    let config = meltty_term::TermConfig {
+        scrollback_lines: 1,
+        ..Default::default()
+    };
+    let mut t = new_term_with(20, 3, config);
+    t.advance(cycle("seq", "1\r\n2\r\n3\r\n4\r\n5\r\n", 0).as_bytes());
+    // Lines 4, 5 and the empty prompt line are on screen, line 3 is the
+    // one line of history; "1" and "2" are gone.
+    assert!(t.select_last_command_output());
+    assert_eq!(t.selection_text().as_deref(), Some("3\n4\n5"));
+}
+
+#[test]
+fn last_command_output_without_shell_integration() {
+    let mut t = term(20, 6, b"plain output\r\n");
+    assert_eq!(t.last_command_output(), None);
+    assert!(!t.select_last_command_output());
 }
