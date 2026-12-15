@@ -55,6 +55,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSGeometry",
     "NSObject",
     "NSString",
+    "NSUserDefaults",
 ] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -85,6 +86,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSResponder",
     "NSView",
     "NSWindow",
+    "NSButton",
+    "NSToolbar",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

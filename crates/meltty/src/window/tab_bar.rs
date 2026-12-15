@@ -1,4 +1,5 @@
-//! A window's tab bar: whether it is shown and where, the titles it shows
+//! A window's tab bar (on its own, or in a unified title row, see
+//! `title_row.rs`): whether it is shown and where, the titles it shows
 //! (kept fresh along with the window title, see
 //! [`TermWindow::update_title`]; a name given with `rename_tab` comes
 //! first), and the mouse on it: a click activates a tab, a middle click
@@ -209,14 +210,16 @@ impl TermWindow {
         }
     }
 
-    /// What is over the content at the top: a transparent title bar,
-    /// except in fullscreen, where it hides.
-    pub(super) fn top_chrome(&self) -> TopChrome {
-        if self.fullscreen || self.titlebar <= 0.0 {
-            TopChrome::None
-        } else {
-            TopChrome::Inset(self.titlebar)
-        }
+    /// What is over the content at the top: a transparent title bar or
+    /// a unified title row, as fullscreen and the tabs leave them.
+    pub(super) fn top_chrome(&self, config: &Config) -> TopChrome {
+        self.title_bar.top(
+            config,
+            self.mux.len(),
+            self.fullscreen,
+            self.fonts.system().scale_factor(),
+            self.fonts.metrics().cell_height,
+        )
     }
 
     /// Where the window chrome is now.
@@ -225,14 +228,17 @@ impl TermWindow {
             config,
             self.surface.size(),
             self.fonts.system().scale_factor(),
-            self.top_chrome(),
+            self.top_chrome(config),
             self.tab_bar_height(config),
         )
     }
 
-    /// Where the tab bar and its tabs are, while it is shown.
+    /// Where the tabs are while they are shown: in the tab bar, or in a
+    /// unified title row.
     pub(super) fn tab_bar_layout(&self, config: &Config) -> Option<BarLayout> {
-        let rect = self.chrome_layout(config).tab_bar?;
+        let Some(rect) = self.chrome_layout(config).tab_bar else {
+            return self.row_layout(config)?.tabs;
+        };
         Some(BarLayout::new(
             rect,
             self.mux.len(),

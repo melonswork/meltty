@@ -5,7 +5,6 @@
 //! pane starts); this re-applies the rest, as [`Changes`] lists them.
 
 use meltty_config::Config;
-use meltty_config::schema::Decorations;
 use meltty_render::SurfaceOptions;
 
 use super::{Blink, TermWindow};
@@ -56,19 +55,9 @@ impl TermWindow {
             });
         }
         if changes.decorations {
-            let decorated = config.window.decorations != Decorations::None;
-            if decorated != (old.window.decorations != Decorations::None) {
-                // winit's switch leaves a plain title bar or none: the
-                // content is no longer under a transparent one.
-                self.window.set_decorations(decorated);
-                self.titlebar = 0.0;
-            }
-            if (old.window.decorations == Decorations::Transparent)
-                != (config.window.decorations == Decorations::Transparent)
-            {
-                log::info!("window.decorations: a transparent title bar applies to new windows");
-            }
+            self.switch_title_bar(old, config);
         }
+        let config = &shared.settings.config;
         platform::configure_window(&self.window, config);
         self.tab_bar.set_shortcuts(config);
         if changes.layout {

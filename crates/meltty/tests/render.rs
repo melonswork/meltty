@@ -623,6 +623,7 @@ fn render_tab_bar(
         m.cell_width,
     );
     let chrome = ChromePaint {
+        row: None,
         tab_bar: Some(TabBarPaint {
             layout: &layout,
             tabs,
@@ -900,4 +901,350 @@ fn tabs_show_their_shortcut_dimmed_at_the_right() {
         })
         .count();
     assert_eq!(right, 0, "no shortcut in a narrow tab");
+}
+
+/// What a unified title row shows in [`render_row`].
+#[derive(Default)]
+struct RowCase<'a> {
+    /// The tabs (the middle one active), or none for the title.
+    tabs: Option<&'a [meltty_app::tabs::TabView<'a>]>,
+    title: &'a str,
+    color: Option<Rgb>,
+    progress: Option<meltty_term::Progress>,
+    hover: Option<meltty_app::tabs::row::RowButton>,
+    pressed: Option<meltty_app::tabs::row::RowButton>,
+    dim: bool,
+    window_buttons: bool,
+}
+
+/// A rendered unified title row.
+struct RowShot {
+    image: RgbaImage,
+    layout: meltty_app::tabs::row::RowLayout,
+    metrics: meltty_font::CellMetrics,
+    colors: meltty_app::tabs::ChromeColors,
+}
+
+impl RowShot {
+    fn px(&self, x: i32, y: i32) -> Rgb {
+        let [r, g, b, _] = self.image.pixel(x as u32, y as u32).expect("pixel");
+        Rgb::new(r, g, b)
+    }
+
+    /// Pixels in `rect` further than 60 from `from`.
+    fn ink(&self, rect: meltty_mux::Rect, from: Rgb) -> usize {
+        self.pixels(rect)
+            .filter(|&p| distance(p, from) > 60)
+            .count()
+    }
+
+    /// The largest distance from `from` of a pixel in `rect`.
+    fn brightest(&self, rect: meltty_mux::Rect, from: Rgb) -> u32 {
+        self.pixels(rect)
+            .map(|p| distance(p, from))
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn pixels(&self, rect: meltty_mux::Rect) -> impl Iterator<Item = Rgb> + '_ {
+        (rect.y..rect.bottom())
+            .flat_map(move |y| (rect.x..rect.right()).map(move |x| self.px(x, y)))
+    }
+}
+
+/// Render a unified title row `cols` cells wide, as high as a 32 pt title
+/// bar, the system's window buttons taking 78 pt at its left unless
+/// meltty draws its own.
+fn render_row(case: &RowCase<'_>, cols: u32) -> Option<RowShot> {
+    use meltty_app::layout;
+    use meltty_app::paint::tab_bar::{ChromePaint, RowPaint};
+    use meltty_app::paint::{FrameParams, Painter};
+    use meltty_app::snapshot_mode::render_scene;
+    use meltty_app::tabs::ChromeColors;
+    use meltty_app::tabs::row::{self, RowLayout, RowSpec};
+
+    let mut renderer = renderer_with_atlas(1024)?;
+    let config = LoadedConfig::defaults(Platform::current()).config;
+    let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+    let m = *fonts.metrics();
+    let height = row::height(layout::px(32.0, SCALE), m.cell_height);
+    let width = cols * m.cell_width;
+    let layout = RowLayout::new(
+        meltty_mux::Rect::new(0, 0, width, height),
+        RowSpec {
+            left: if case.window_buttons {
+                0
+            } else {
+                layout::px(78.0, SCALE)
+            },
+            window_buttons: case.window_buttons,
+            tabs: case.tabs.map(|tabs| (tabs.len(), 1)),
+            cell_width: m.cell_width,
+        },
+    );
+    let colors = ChromeColors::new(&config);
+    let chrome = ChromePaint {
+        row: Some(RowPaint {
+            layout: &layout,
+            tabs: case.tabs.unwrap_or(&[]),
+            title: case.title,
+            color: case.color,
+            progress: case.progress,
+            hover: case.hover,
+            pressed: case.pressed,
+            dim: case.dim,
+        }),
+        tab_bar: None,
+        pane_bars: &[],
+        colors,
+        phase: 0.5,
+    };
+    let background = config::term_rgb(config.colors.background);
+    let params = FrameParams {
+        background,
+        opacity: 1.0,
+        blink_on: true,
+        unfocused_cursor: config.cursor.unfocused,
+        dim_inactive: 0.0,
+        dividers: &[],
+        divider_color: background,
+        ligatures: false,
+        broadcast: None,
+        chrome: Some(&chrome),
+        decor: Default::default(),
+    };
+    let mut painter = Painter::new();
+    painter.build(&mut renderer, &mut fonts, &mut [], &params);
+    let image = render_scene(&mut renderer, painter.scene(), width, height).expect("render");
+    Some(RowShot {
+        image,
+        layout,
+        metrics: m,
+        colors,
+    })
+}
+
+#[test]
+fn the_unified_row_shows_tabs_between_the_window_buttons_and_plus() {
+    use meltty_app::tabs::TabView;
+    use meltty_term::{Progress, ProgressState};
+
+    let red = Rgb::new(200, 40, 40);
+    let tabs = [
+        TabView {
+            title: "red",
+            active: false,
+            progress: None,
+            color: Some(red),
+            mark: None,
+            shortcut: Some("⌘1"),
+        },
+        TabView {
+            title: "active",
+            active: true,
+            progress: None,
+            color: None,
+            mark: None,
+            shortcut: Some("⌘2"),
+        },
+        TabView {
+            title: "build",
+            active: false,
+            progress: Some(Progress {
+                state: ProgressState::Normal,
+                percent: Some(100),
+            }),
+            color: None,
+            mark: None,
+            shortcut: Some("⌘3"),
+        },
+    ];
+    let case = RowCase {
+        tabs: Some(&tabs),
+        ..RowCase::default()
+    };
+    let Some(shot) = render_row(&case, 100) else {
+        return;
+    };
+    let colors = shot.colors;
+    let rect = shot.layout.rect;
+    let bar = shot.layout.tabs.as_ref().expect("tabs");
+    // The system's buttons' place: the row's colour and nothing else.
+    let gap = meltty_mux::Rect::new(0, 0, shot.layout.title.x as u32, rect.height);
+    assert_eq!(shot.ink(gap, colors.background), 0, "room for the buttons");
+    assert_eq!(bar.tab(0).map(|t| t.x), Some(shot.layout.title.x));
+    let tab = |i: usize| bar.tab(i).expect("tab");
+    assert_eq!(shot.px(tab(0).x + 3, 3), colors.tab(false, Some(red)).0);
+    assert_eq!(shot.px(tab(1).x + 3, 3), colors.active_background);
+    assert!(shot.ink(tab(1), colors.active_background) > 0, "a title");
+    let t = meltty_app::tabs::bar::progress_thickness(shot.metrics.cell_height) as i32;
+    let y = rect.height as i32 - 2 * t + t / 2;
+    assert_eq!(
+        shot.px(tab(2).x + tab(2).width as i32 / 2, y),
+        colors.normal
+    );
+    // "+" at the right end, after the last tab.
+    let plus = shot.layout.new_tab;
+    assert_eq!(tab(2).right(), plus.x);
+    assert_eq!(plus.right(), rect.right());
+    let mid = (
+        plus.x + plus.width as i32 / 2,
+        plus.y + plus.height as i32 / 2,
+    );
+    assert!(distance(shot.px(mid.0, mid.1), colors.background) > 60, "+");
+    assert_eq!(shot.px(plus.x + 1, plus.y + 1), colors.background);
+}
+
+#[test]
+fn the_unified_row_shows_the_title_without_tabs() {
+    use meltty_term::{Progress, ProgressState};
+
+    let case = RowCase {
+        title: "vim notes.md",
+        progress: Some(Progress {
+            state: ProgressState::Error,
+            percent: None,
+        }),
+        ..RowCase::default()
+    };
+    let Some(shot) = render_row(&case, 100) else {
+        return;
+    };
+    let colors = shot.colors;
+    let rect = shot.layout.rect;
+    let cw = shot.metrics.cell_width as i32;
+    let centre = rect.width as i32 / 2;
+    let around =
+        |from: i32, to: i32| meltty_mux::Rect::new(from, 0, (to - from) as u32, rect.height);
+    assert!(
+        shot.ink(around(centre - 3 * cw, centre + 3 * cw), colors.background) > 0,
+        "the title in the middle"
+    );
+    assert_eq!(
+        shot.ink(around(0, centre - 10 * cw), colors.background),
+        0,
+        "nothing left of it"
+    );
+    let t = meltty_app::tabs::bar::progress_thickness(shot.metrics.cell_height) as i32;
+    let y = rect.height as i32 - 2 * t + t / 2;
+    assert_eq!(shot.px(centre, y), colors.error, "its progress under it");
+    assert!(shot.layout.tabs.is_none());
+
+    // A tab colour fills the row.
+    let teal = Rgb::new(20, 120, 120);
+    let case = RowCase {
+        title: "vim notes.md",
+        color: Some(teal),
+        ..RowCase::default()
+    };
+    let Some(shot) = render_row(&case, 100) else {
+        return;
+    };
+    assert_eq!(shot.px(3, 3), teal);
+    assert_eq!(shot.px(rect.width as i32 - 3, 3), teal);
+}
+
+#[test]
+fn an_inactive_windows_row_fades() {
+    use meltty_app::tabs::TabView;
+
+    let tab = |title, active| TabView {
+        title,
+        active,
+        progress: None,
+        color: None,
+        mark: None,
+        shortcut: None,
+    };
+    let tabs = [tab("one", false), tab("two", true), tab("three", false)];
+    let active = RowCase {
+        tabs: Some(&tabs),
+        ..RowCase::default()
+    };
+    let inactive = RowCase {
+        tabs: Some(&tabs),
+        dim: true,
+        ..RowCase::default()
+    };
+    let (Some(on), Some(off)) = (render_row(&active, 100), render_row(&inactive, 100)) else {
+        return;
+    };
+    let colors = on.colors;
+    let bar = on.layout.tabs.as_ref().expect("tabs");
+    for (i, background) in [(0, colors.background), (1, colors.active_background)] {
+        let rect = bar.tab(i).expect("tab");
+        let (bright, dim) = (
+            on.brightest(rect, background),
+            off.brightest(rect, background),
+        );
+        assert!(
+            dim < bright && dim > 0,
+            "tab {i}: dimmed {dim}, focused {bright}"
+        );
+    }
+    assert_eq!(off.px(3, 3), colors.background, "the fills stay");
+}
+
+#[test]
+fn drawn_window_buttons_end_the_row_and_highlight_under_the_pointer() {
+    use meltty_app::tabs::row::RowButton;
+
+    let plain = RowCase {
+        title: "shell",
+        window_buttons: true,
+        ..RowCase::default()
+    };
+    let hovered = RowCase {
+        hover: Some(RowButton::Close),
+        pressed: Some(RowButton::NewTab),
+        ..plain
+    };
+    let (Some(shot), Some(hover)) = (render_row(&plain, 100), render_row(&hovered, 100)) else {
+        return;
+    };
+    let colors = shot.colors;
+    let layout = &shot.layout;
+    for button in [
+        RowButton::NewTab,
+        RowButton::Minimize,
+        RowButton::Maximize,
+        RowButton::Close,
+    ] {
+        let area = layout.button(button).expect("drawn");
+        assert!(
+            shot.ink(area, colors.background) > 0,
+            "{button:?} has an icon"
+        );
+    }
+    let close = layout.button(RowButton::Close).expect("close");
+    assert_eq!(close.right(), layout.rect.right(), "close ends the row");
+    // The highlight: a round fill behind the icon, off the icon's strokes.
+    let spot = |b: RowButton| {
+        let r = layout.button(b).expect("button");
+        let side = (shot.metrics.cell_height as f32 * 1.25).round() as i32;
+        let side = side.min(r.width as i32).min(r.height as i32);
+        (
+            r.x + r.width as i32 / 2 - side / 4 - 1,
+            r.y + r.height as i32 / 2 + side / 3,
+        )
+    };
+    for button in [RowButton::Close, RowButton::NewTab] {
+        let (x, y) = spot(button);
+        assert_eq!(shot.px(x, y), colors.background, "{button:?} plain");
+        assert_ne!(hover.px(x, y), colors.background, "{button:?} highlighted");
+    }
+    let (x, y) = spot(RowButton::Minimize);
+    assert_eq!(hover.px(x, y), colors.background, "only those");
+    let pressed = distance(
+        hover.px(spot(RowButton::NewTab).0, spot(RowButton::NewTab).1),
+        colors.background,
+    );
+    let over = distance(
+        hover.px(spot(RowButton::Close).0, spot(RowButton::Close).1),
+        colors.background,
+    );
+    assert!(
+        pressed > over,
+        "pressed ({pressed}) shows more than hovered ({over})"
+    );
 }

@@ -258,6 +258,7 @@ fn run_layout(
         })
         .collect();
     let chrome = ChromePaint {
+        row: None,
         tab_bar: bar.as_ref().map(|layout| TabBarPaint {
             layout,
             tabs: &views,
@@ -361,6 +362,7 @@ pub fn render_terminal(
         .into_iter()
         .collect();
     let chrome = ChromePaint {
+        row: None,
         tab_bar: None,
         pane_bars: &pane_bars,
         colors: ChromeColors::new(config),

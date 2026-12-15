@@ -468,6 +468,9 @@ pub enum Decorations {
     Transparent,
     /// No title bar and no border.
     None,
+    /// One row at the top is the title bar and the tab bar: the window
+    /// controls, the tabs (or the title) and a button that opens a tab.
+    Unified,
 }
 
 /// How new windows open.
@@ -1414,6 +1417,10 @@ mod tests {
         assert_eq!(
             window("decorations = \"transparent\"").unwrap().decorations,
             Decorations::Transparent
+        );
+        assert_eq!(
+            window("decorations = \"unified\"").unwrap().decorations,
+            Decorations::Unified
         );
     }
 }

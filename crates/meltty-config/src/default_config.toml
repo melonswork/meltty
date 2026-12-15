@@ -93,8 +93,9 @@
 # blur = false
 
 # Title bar: "full" (system title bar), "transparent" (macOS: the terminal
-# extends under a transparent title bar; elsewhere like "full") or "none"
-# (no title bar or border).
+# extends under a transparent title bar; elsewhere like "full"), "unified"
+# (one row is the title bar and the tab bar: window buttons, tabs or the
+# title, and "+") or "none" (no title bar or border).
 # decorations = "full"
 
 # Size of new windows in cells: columns 10 to 1000, lines 2 to 1000.
