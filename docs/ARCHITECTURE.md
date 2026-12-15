@@ -199,8 +199,8 @@ integration tests can drive the painter and panes directly):
   scheduling. `panes.rs` starts and closes panes and reports focus
   changes, `pointer.rs` the mouse (wheel, reports, click focus, divider
   drags, pointer shape), `reconfigure.rs` applies a reloaded config,
-  `tab_bar.rs` decides where the tab bar goes and keeps tab titles
-  fresh.
+  `tab_bar.rs` decides where the tab bar goes, keeps tab titles fresh
+  and handles clicks and drags on it.
 - `layout.rs`: pure window geometry (padding, title bar inset, tab bar,
   cell-snapped tiles) and `LayoutCommand`s (split, focus, resize, zoom,
   tabs …) applied to the mux model; the window and `--layout` snapshots

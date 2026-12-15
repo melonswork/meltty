@@ -547,10 +547,10 @@ impl TermWindow {
                 }
                 self.ime(ime);
             }
-            WindowEvent::CursorMoved { position, .. } => self.cursor_moved(position, shared),
+            WindowEvent::CursorMoved { position, .. } => self.pointer_moved(position, shared),
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
             WindowEvent::MouseInput { state, button, .. } => {
-                self.mouse_input(state, button, shared);
+                return self.mouse_button(state, button, shared);
             }
             WindowEvent::MouseWheel { delta, phase, .. } => self.mouse_wheel(delta, phase, shared),
             _ => {}

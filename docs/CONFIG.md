@@ -102,7 +102,8 @@ the title its program set (OSC 0/2), else the program in the foreground,
 else the last part of the directory the shell reported (OSC 7). Long
 titles end with `…`. Tabs share the width equally; when they would get
 narrower than 10 cells, the bar shows as many as fit around the active
-tab. Its colours are `[colors.tab_bar]`.
+tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
+middle-click it to close it with its panes, drag it to move it.
 
 ## `[panes]`
 

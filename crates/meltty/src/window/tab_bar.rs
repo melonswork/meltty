@@ -1,6 +1,7 @@
-//! A window's tab bar: whether it is shown and where, and the titles it
-//! shows (kept fresh along with the window title, see
-//! [`TermWindow::update_title`]).
+//! A window's tab bar: whether it is shown and where, the titles it shows
+//! (kept fresh along with the window title, see
+//! [`TermWindow::update_title`]), and the mouse on it: a click activates
+//! a tab, a middle click closes it, dragging a tab moves it.
 //!
 //! The pure parts (titles, geometry) are in [`crate::tabs`]; drawing is
 //! `paint/tab_bar.rs`.
@@ -8,8 +9,11 @@
 use std::path::PathBuf;
 
 use meltty_config::Config;
+use winit::event::{ElementState, MouseButton};
 
 use super::TermWindow;
+use crate::actions::Request;
+use crate::app::Shared;
 use crate::layout;
 use crate::pane::{Pane, PaneId};
 use crate::tabs::bar::{self, BarLayout};
@@ -23,6 +27,27 @@ pub(super) struct TabBarState {
     home: Option<PathBuf>,
     /// The title of every tab, by index, as last drawn.
     titles: Vec<String>,
+    /// The left button went down on a tab (the active one now).
+    drag: Option<TabDrag>,
+}
+
+/// A press on a tab, which becomes a drag that moves the tab once the
+/// pointer has moved far enough.
+#[derive(Debug, Clone, Copy)]
+struct TabDrag {
+    /// Where the button went down.
+    press_x: i32,
+    /// The pointer moved past [`bar::DRAG_THRESHOLD`].
+    moving: bool,
+}
+
+/// Whether a mouse button event was for the tab bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BarInput {
+    /// Not on the bar: the panes get it.
+    Elsewhere,
+    /// The bar took it; the application may have to act.
+    Handled(Option<Request>),
 }
 
 impl Default for TabBarState {
@@ -32,6 +57,7 @@ impl Default for TabBarState {
                 .filter(|h| !h.is_empty())
                 .map(PathBuf::from),
             titles: Vec::new(),
+            drag: None,
         }
     }
 }
@@ -140,5 +166,88 @@ impl TermWindow {
             }
         }
         changed
+    }
+}
+
+impl TermWindow {
+    /// A mouse button on the tab bar: a left press activates the tab
+    /// under the pointer and may start dragging it, a middle press closes
+    /// it with its panes.
+    pub(super) fn tab_bar_button(
+        &mut self,
+        state: ElementState,
+        button: MouseButton,
+        shared: &Shared,
+    ) -> BarInput {
+        if state == ElementState::Released {
+            if button == MouseButton::Left && self.tab_bar.drag.take().is_some() {
+                return BarInput::Handled(None);
+            }
+            return BarInput::Elsewhere;
+        }
+        let (Some(point), Some(bar)) = (
+            self.pointer.position(),
+            self.tab_bar_layout(&shared.settings.config),
+        ) else {
+            return BarInput::Elsewhere;
+        };
+        if !bar.rect.contains(point) {
+            return BarInput::Elsewhere;
+        }
+        let Some(index) = bar.tab_at(point) else {
+            return BarInput::Handled(None);
+        };
+        match button {
+            MouseButton::Left => {
+                if index != self.mux.active() && self.mux.select(index).is_ok() {
+                    self.relayout();
+                }
+                self.tab_bar.drag = Some(TabDrag {
+                    press_x: point.x,
+                    moving: false,
+                });
+                BarInput::Handled(None)
+            }
+            MouseButton::Middle => BarInput::Handled(self.close_tab(index)),
+            _ => BarInput::Handled(None),
+        }
+    }
+
+    /// The pointer moved: a tab being dragged takes the place of the tab
+    /// under the pointer.
+    pub(super) fn drag_tab(&mut self, shared: &Shared) {
+        let (Some(drag), Some(point)) = (self.tab_bar.drag, self.pointer.position()) else {
+            return;
+        };
+        if !drag.moving && (point.x - drag.press_x).abs() < bar::DRAG_THRESHOLD {
+            return;
+        }
+        self.tab_bar.drag = Some(TabDrag {
+            moving: true,
+            ..drag
+        });
+        let Some(bar) = self.tab_bar_layout(&shared.settings.config) else {
+            return;
+        };
+        let from = self.mux.active();
+        if let Some(to) = bar.slot_at(point.x)
+            && to != from
+            && self.mux.move_tab(from, to).is_ok()
+        {
+            self.window.request_redraw();
+        }
+    }
+
+    /// Close tab `index` with all its panes. Returns a request to close
+    /// the window if it was the last tab.
+    fn close_tab(&mut self, index: usize) -> Option<Request> {
+        let panes = self.mux.tab(index)?.panes();
+        for pane in panes {
+            log::info!("{pane}: closed");
+            if self.close_pane(pane) {
+                return Some(Request::CloseWindow);
+            }
+        }
+        None
     }
 }

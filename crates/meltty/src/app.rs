@@ -313,10 +313,7 @@ impl App {
             };
             let request = match step {
                 Step::Action(action) => window.perform(&action, &mut self.shared),
-                Step::Mouse(mouse) => {
-                    window.simulate_mouse(mouse, &mut self.shared);
-                    None
-                }
+                Step::Mouse(mouse) => window.simulate_mouse(mouse, &mut self.shared),
                 Step::Sleep(_) => None,
             };
             if let Some(request) = request {
