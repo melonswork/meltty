@@ -61,7 +61,7 @@ pub enum Command {
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
     JumpToPrompt(Jump),
-    /// Drop the focused pane's scrollback.
+    /// Drop the focused pane's scrollback and the screen above the cursor line.
     ClearScrollback,
     /// Soft reset (DECSTR): modes, colours and charsets, but not the text.
     ResetTerminal,
@@ -146,7 +146,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::Copy | Command::SelectAll => not_available_yet(action, "selection"),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
-        Command::ClearScrollback => window.update_focused(shared, |term| term.clear_scrollback()),
+        Command::ClearScrollback => window.update_focused(shared, |term| term.clear_above_cursor()),
         // DECSTR: modes, colours and charsets, but not the text.
         Command::ResetTerminal => window.update_focused(shared, |term| term.advance(b"\x1b[!p")),
         Command::ResetAndClear => {
