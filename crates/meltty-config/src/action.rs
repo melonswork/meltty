@@ -3,6 +3,10 @@
 //! In TOML an action is a snake_case string (`"split_right"`) or, for the
 //! actions that take an argument, a one-key inline table
 //! (`{ goto_tab = 3 }`, `{ send_text = "\u001bb" }`).
+//!
+//! Every action also has a title for people ("Split Pane Right"), shown
+//! in the command palette with its search keywords, next to its name and
+//! description in the table below.
 
 use std::fmt;
 
@@ -12,7 +16,10 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::util::{did_you_mean, toml_string};
 
 macro_rules! actions {
-    ($( $variant:ident = $name:literal : $desc:literal ),* $(,)?) => {
+    ($(
+        $variant:ident = $name:literal : $desc:literal
+            => $title:literal $([ $($keyword:literal),* $(,)? ])?
+    ),* $(,)?) => {
         /// Something a keybinding can do.
         ///
         /// The binary dispatches these; this crate only names and parses
@@ -55,6 +62,25 @@ macro_rules! actions {
                     Action::SendText(_) => "Write text to the focused pane as if typed",
                 }
             }
+
+            /// The action's title for people, in title case, as the
+            /// command palette lists it (`"Split Pane Right"`).
+            pub fn title(&self) -> &'static str {
+                match self {
+                    $( Action::$variant => $title, )*
+                    Action::GotoTab(_) => "Go to Tab",
+                    Action::SendText(_) => "Send Text",
+                }
+            }
+
+            /// Other words people may search for the action by, in lower
+            /// case (`"vertical"` for `split_right`); often none.
+            pub fn keywords(&self) -> &'static [&'static str] {
+                match self {
+                    $( Action::$variant => &[ $($($keyword),*)? ], )*
+                    Action::GotoTab(_) | Action::SendText(_) => &[],
+                }
+            }
         }
     };
 }
@@ -63,67 +89,128 @@ const GOTO_TAB: &str = "goto_tab";
 const SEND_TEXT: &str = "send_text";
 
 actions! {
-    SplitRight = "split_right": "Split the focused pane, new pane on the right",
-    SplitDown = "split_down": "Split the focused pane, new pane below",
-    ClosePane = "close_pane": "Close the focused pane (its tab and window when it is the last one)",
-    NewTab = "new_tab": "Open a new tab",
-    CloseTab = "close_tab": "Close the current tab and all its panes",
-    NewWindow = "new_window": "Open a new window",
-    CloseWindow = "close_window": "Close the current window and all its tabs",
-    Quit = "quit": "Quit meltty",
-    Hide = "hide": "Hide meltty's windows until it is activated again (macOS)",
-    HideOthers = "hide_others": "Hide the other applications (macOS)",
-    FocusPaneLeft = "focus_pane_left": "Focus the pane to the left",
-    FocusPaneRight = "focus_pane_right": "Focus the pane to the right",
-    FocusPaneUp = "focus_pane_up": "Focus the pane above",
-    FocusPaneDown = "focus_pane_down": "Focus the pane below",
-    NextPane = "next_pane": "Focus the next pane in the tab",
-    PreviousPane = "previous_pane": "Focus the previous pane in the tab",
-    ResizePaneLeft = "resize_pane_left": "Move the focused pane's nearest vertical divider left",
-    ResizePaneRight = "resize_pane_right": "Move the focused pane's nearest vertical divider right",
-    ResizePaneUp = "resize_pane_up": "Move the focused pane's nearest horizontal divider up",
-    ResizePaneDown = "resize_pane_down": "Move the focused pane's nearest horizontal divider down",
-    ToggleZoom = "toggle_zoom": "Maximize the focused pane within its tab, or restore the layout",
-    EqualizePanes = "equalize_panes": "Give all panes in the tab equal space",
-    NextTab = "next_tab": "Go to the next tab",
-    PreviousTab = "previous_tab": "Go to the previous tab",
-    MoveTabLeft = "move_tab_left": "Move the current tab one position left",
-    MoveTabRight = "move_tab_right": "Move the current tab one position right",
-    RenameTab = "rename_tab": "Name the current tab (an empty name goes back to the automatic title)",
-    Copy = "copy": "Copy the selection to the clipboard",
-    Paste = "paste": "Paste from the clipboard",
-    PasteSelection = "paste_selection": "Paste the primary selection (Linux; the clipboard elsewhere)",
-    PasteHistory = "paste_history": "Choose a recently copied or pasted text to paste",
-    SelectAll = "select_all": "Select the whole scrollback and screen",
-    Find = "find": "Open the search bar",
-    FindNext = "find_next": "Go to the next search match",
-    FindPrevious = "find_previous": "Go to the previous search match",
-    ClearScrollback = "clear_scrollback": "Clear the scrollback and the screen above the cursor line",
-    ResetTerminal = "reset_terminal": "Reset terminal state (modes, colours, charsets), keep the text",
-    ResetAndClear = "reset_and_clear": "Reset terminal state and clear the screen and scrollback",
-    ScrollLineUp = "scroll_line_up": "Scroll the view up one line",
-    ScrollLineDown = "scroll_line_down": "Scroll the view down one line",
-    ScrollPageUp = "scroll_page_up": "Scroll the view up one page",
-    ScrollPageDown = "scroll_page_down": "Scroll the view down one page",
-    ScrollToTop = "scroll_to_top": "Scroll to the start of the scrollback",
-    ScrollToBottom = "scroll_to_bottom": "Scroll to the bottom (live output)",
-    JumpToPreviousPrompt = "jump_to_previous_prompt": "Scroll to the previous shell prompt or mark (OSC 133, OSC 1337 SetMark)",
-    JumpToNextPrompt = "jump_to_next_prompt": "Scroll to the next shell prompt or mark (OSC 133, OSC 1337 SetMark)",
-    SetMark = "set_mark": "Mark the cursor's line; the prompt jumps stop there (iTerm2's Set Mark)",
-    SelectLastCommandOutput = "select_last_command_output": "Select the output of the last command and copy it to the clipboard (OSC 133 marks)",
-    CopyMode = "copy_mode": "Select text with the keyboard, vi style (y copies, Escape leaves)",
-    IncreaseFontSize = "increase_font_size": "Make the font bigger in this window",
-    DecreaseFontSize = "decrease_font_size": "Make the font smaller in this window",
-    ResetFontSize = "reset_font_size": "Restore the configured font size in this window",
-    ToggleFullscreen = "toggle_fullscreen": "Enter or leave fullscreen",
-    Minimize = "minimize": "Minimize the window to the Dock or task bar",
-    ToggleBroadcastInput = "toggle_broadcast_input": "Send typed input to every pane in the tab, or stop",
-    ToggleSecureInput = "toggle_secure_input": "Turn secure keyboard entry on or off (macOS)",
-    ToggleTimestamps = "toggle_timestamps": "Show or hide when each line was written, at the right of the panes",
-    UndoClose = "undo_close": "Bring back the pane or tab closed last, within window.undo_close_seconds",
-    PasswordManager = "password_manager": "Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it",
-    ReloadConfig = "reload_config": "Re-read the config file now",
-    OpenConfigFile = "open_config_file": "Open the config file in the default editor (created if missing)",
+    SplitRight = "split_right": "Split the focused pane, new pane on the right"
+        => "Split Pane Right" ["vertical", "side by side", "new pane"],
+    SplitDown = "split_down": "Split the focused pane, new pane below"
+        => "Split Pane Down" ["horizontal", "below", "new pane"],
+    ClosePane = "close_pane": "Close the focused pane (its tab and window when it is the last one)"
+        => "Close Pane" ["kill", "exit"],
+    NewTab = "new_tab": "Open a new tab"
+        => "New Tab",
+    CloseTab = "close_tab": "Close the current tab and all its panes"
+        => "Close Tab",
+    NewWindow = "new_window": "Open a new window"
+        => "New Window",
+    CloseWindow = "close_window": "Close the current window and all its tabs"
+        => "Close Window",
+    Quit = "quit": "Quit meltty"
+        => "Quit meltty" ["exit"],
+    Hide = "hide": "Hide meltty's windows until it is activated again (macOS)"
+        => "Hide meltty",
+    HideOthers = "hide_others": "Hide the other applications (macOS)"
+        => "Hide Other Applications",
+    FocusPaneLeft = "focus_pane_left": "Focus the pane to the left"
+        => "Focus Pane Left" ["go to", "select", "move"],
+    FocusPaneRight = "focus_pane_right": "Focus the pane to the right"
+        => "Focus Pane Right" ["go to", "select", "move"],
+    FocusPaneUp = "focus_pane_up": "Focus the pane above"
+        => "Focus Pane Above" ["go to", "select", "move", "up"],
+    FocusPaneDown = "focus_pane_down": "Focus the pane below"
+        => "Focus Pane Below" ["go to", "select", "move", "down"],
+    NextPane = "next_pane": "Focus the next pane in the tab"
+        => "Next Pane" ["focus"],
+    PreviousPane = "previous_pane": "Focus the previous pane in the tab"
+        => "Previous Pane" ["focus"],
+    ResizePaneLeft = "resize_pane_left": "Move the focused pane's nearest vertical divider left"
+        => "Resize Pane Left" ["divider", "shrink", "grow"],
+    ResizePaneRight = "resize_pane_right": "Move the focused pane's nearest vertical divider right"
+        => "Resize Pane Right" ["divider", "shrink", "grow"],
+    ResizePaneUp = "resize_pane_up": "Move the focused pane's nearest horizontal divider up"
+        => "Resize Pane Up" ["divider", "shrink", "grow"],
+    ResizePaneDown = "resize_pane_down": "Move the focused pane's nearest horizontal divider down"
+        => "Resize Pane Down" ["divider", "shrink", "grow"],
+    ToggleZoom = "toggle_zoom": "Maximize the focused pane within its tab, or restore the layout"
+        => "Toggle Pane Zoom" ["maximize", "unzoom", "restore"],
+    EqualizePanes = "equalize_panes": "Give all panes in the tab equal space"
+        => "Equalize Panes" ["balance", "even", "same size"],
+    NextTab = "next_tab": "Go to the next tab"
+        => "Next Tab",
+    PreviousTab = "previous_tab": "Go to the previous tab"
+        => "Previous Tab",
+    MoveTabLeft = "move_tab_left": "Move the current tab one position left"
+        => "Move Tab Left" ["reorder"],
+    MoveTabRight = "move_tab_right": "Move the current tab one position right"
+        => "Move Tab Right" ["reorder"],
+    RenameTab = "rename_tab": "Name the current tab (an empty name goes back to the automatic title)"
+        => "Rename Tab" ["name", "title", "label"],
+    Copy = "copy": "Copy the selection to the clipboard"
+        => "Copy" ["clipboard"],
+    Paste = "paste": "Paste from the clipboard"
+        => "Paste" ["clipboard"],
+    PasteSelection = "paste_selection": "Paste the primary selection (Linux; the clipboard elsewhere)"
+        => "Paste Primary Selection" ["middle click"],
+    PasteHistory = "paste_history": "Choose a recently copied or pasted text to paste"
+        => "Paste from History" ["clipboard", "recent"],
+    SelectAll = "select_all": "Select the whole scrollback and screen"
+        => "Select All",
+    Find = "find": "Open the search bar"
+        => "Find" ["search"],
+    FindNext = "find_next": "Go to the next search match"
+        => "Find Next" ["search", "match"],
+    FindPrevious = "find_previous": "Go to the previous search match"
+        => "Find Previous" ["search", "match"],
+    ClearScrollback = "clear_scrollback": "Clear the scrollback and the screen above the cursor line"
+        => "Clear Scrollback" ["clear screen", "history", "cls"],
+    ResetTerminal = "reset_terminal": "Reset terminal state (modes, colours, charsets), keep the text"
+        => "Reset Terminal",
+    ResetAndClear = "reset_and_clear": "Reset terminal state and clear the screen and scrollback"
+        => "Reset and Clear Terminal" ["clear screen", "scrollback"],
+    ScrollLineUp = "scroll_line_up": "Scroll the view up one line"
+        => "Scroll Up One Line",
+    ScrollLineDown = "scroll_line_down": "Scroll the view down one line"
+        => "Scroll Down One Line",
+    ScrollPageUp = "scroll_page_up": "Scroll the view up one page"
+        => "Scroll Up One Page",
+    ScrollPageDown = "scroll_page_down": "Scroll the view down one page"
+        => "Scroll Down One Page",
+    ScrollToTop = "scroll_to_top": "Scroll to the start of the scrollback"
+        => "Scroll to Top" ["start", "beginning", "scrollback"],
+    ScrollToBottom = "scroll_to_bottom": "Scroll to the bottom (live output)"
+        => "Scroll to Bottom" ["end", "live output"],
+    JumpToPreviousPrompt = "jump_to_previous_prompt": "Scroll to the previous shell prompt or mark (OSC 133, OSC 1337 SetMark)"
+        => "Jump to Previous Prompt" ["mark", "command"],
+    JumpToNextPrompt = "jump_to_next_prompt": "Scroll to the next shell prompt or mark (OSC 133, OSC 1337 SetMark)"
+        => "Jump to Next Prompt" ["mark", "command"],
+    SetMark = "set_mark": "Mark the cursor's line; the prompt jumps stop there (iTerm2's Set Mark)"
+        => "Set Mark" ["bookmark"],
+    SelectLastCommandOutput = "select_last_command_output": "Select the output of the last command and copy it to the clipboard (OSC 133 marks)"
+        => "Select Last Command Output" ["copy"],
+    CopyMode = "copy_mode": "Select text with the keyboard, vi style (y copies, Escape leaves)"
+        => "Toggle Copy Mode" ["vi", "keyboard selection", "visual"],
+    IncreaseFontSize = "increase_font_size": "Make the font bigger in this window"
+        => "Increase Font Size" ["zoom in", "bigger", "larger"],
+    DecreaseFontSize = "decrease_font_size": "Make the font smaller in this window"
+        => "Decrease Font Size" ["zoom out", "smaller"],
+    ResetFontSize = "reset_font_size": "Restore the configured font size in this window"
+        => "Reset Font Size" ["actual size", "zoom"],
+    ToggleFullscreen = "toggle_fullscreen": "Enter or leave fullscreen"
+        => "Toggle Full Screen" ["fullscreen", "maximize"],
+    Minimize = "minimize": "Minimize the window to the Dock or task bar"
+        => "Minimize Window" ["dock", "taskbar"],
+    ToggleBroadcastInput = "toggle_broadcast_input": "Send typed input to every pane in the tab, or stop"
+        => "Toggle Broadcast Input" ["all panes", "group", "synchronize"],
+    ToggleSecureInput = "toggle_secure_input": "Turn secure keyboard entry on or off (macOS)"
+        => "Toggle Secure Keyboard Entry" ["password", "keylogger"],
+    ToggleTimestamps = "toggle_timestamps": "Show or hide when each line was written, at the right of the panes"
+        => "Toggle Timestamps" ["time", "when", "show", "hide"],
+    UndoClose = "undo_close": "Bring back the pane or tab closed last, within window.undo_close_seconds"
+        => "Undo Close" ["reopen", "restore", "bring back", "closed pane", "closed tab"],
+    PasswordManager = "password_manager": "Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it"
+        => "Open Password Manager" ["keychain", "secret", "login", "credentials"],
+    ReloadConfig = "reload_config": "Re-read the config file now"
+        => "Reload Config" ["configuration", "settings", "refresh"],
+    OpenConfigFile = "open_config_file": "Open the config file in the default editor (created if missing)"
+        => "Open Config File" ["configuration", "settings", "preferences", "edit", "toml"],
 }
 
 impl Action {
@@ -133,6 +220,11 @@ impl Action {
             .iter()
             .find(|(n, _, _)| *n == name)
             .map(|(_, a, _)| a.clone())
+    }
+
+    /// Every action without an argument, in documentation order.
+    pub fn simple() -> impl Iterator<Item = &'static Action> {
+        SIMPLE_ACTIONS.iter().map(|(_, a, _)| a)
     }
 
     /// Every config name, including `goto_tab` and `send_text`.
@@ -375,6 +467,39 @@ mod tests {
             Action::SendText("\u{1}".into()).to_string(),
             "send_text = \"\\u0001\""
         );
+    }
+
+    #[test]
+    fn every_action_has_a_unique_title() {
+        let mut titles = std::collections::HashSet::new();
+        for action in Action::simple() {
+            let title = action.title();
+            assert!(!title.trim().is_empty(), "{action}");
+            assert_eq!(title, title.trim(), "{action}");
+            assert!(titles.insert(title), "{action}: title `{title}` twice");
+            assert!(
+                title.starts_with(|c: char| c.is_ascii_uppercase()),
+                "{action}: `{title}`"
+            );
+        }
+        assert_eq!(titles.len(), SIMPLE_ACTIONS.len());
+        assert_eq!(Action::SplitRight.title(), "Split Pane Right");
+        assert_eq!(Action::CopyMode.title(), "Toggle Copy Mode");
+        assert!(!Action::GotoTab(2).title().is_empty());
+    }
+
+    #[test]
+    fn keywords_are_lower_case_words() {
+        for action in Action::simple() {
+            for keyword in action.keywords() {
+                assert!(!keyword.trim().is_empty(), "{action}");
+                assert_eq!(*keyword, keyword.trim(), "{action}");
+                assert_eq!(*keyword, keyword.to_lowercase(), "{action}");
+            }
+        }
+        assert!(Action::SplitRight.keywords().contains(&"vertical"));
+        assert!(Action::NewTab.keywords().is_empty());
+        assert!(Action::SendText("x".into()).keywords().is_empty());
     }
 
     #[test]
