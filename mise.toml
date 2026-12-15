@@ -34,8 +34,11 @@ run = "cargo fmt --all"
 description = "Check formatting without changing files"
 run = "cargo fmt --all -- --check"
 
+# `build.warnings = "deny"` makes cargo's own lints (unused dependencies)
+# errors too, not only the compiler's.
 [tasks.lint]
 description = "Clippy over all targets, warnings are errors"
+env = { CARGO_BUILD_WARNINGS = "deny" }
 run = "cargo clippy --workspace --all-targets -- -D warnings"
 
 # meltty runs on macOS and Linux: code behind `cfg(target_os = …)` for the
@@ -44,6 +47,7 @@ run = "cargo clippy --workspace --all-targets -- -D warnings"
 # already does.
 [tasks."lint:linux"]
 description = "Clippy over all targets for x86_64 Linux, warnings are errors"
+env = { CARGO_BUILD_WARNINGS = "deny" }
 run = """
 if [ "$(uname -s)" = Darwin ]; then
   export CC_x86_64_unknown_linux_gnu="${CC_x86_64_unknown_linux_gnu:-clang}"
