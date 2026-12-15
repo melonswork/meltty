@@ -32,6 +32,7 @@ use crate::cli::Cli;
 use crate::clipboard::Clipboard;
 use crate::config::{self, Changes, Settings};
 use crate::io::Notify;
+use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
 use crate::platform;
 use crate::script::{self, Script, Step};
@@ -57,6 +58,17 @@ pub enum UserEvent {
     /// A request from outside the windows (the macOS application menu),
     /// handled in the active window.
     Request(Request),
+    /// A desktop notification was clicked or closed.
+    Notification(Feedback),
+}
+
+/// Sends notification clicks and closes (from any thread) to the event
+/// loop.
+fn notification_sink(proxy: EventLoopProxy<UserEvent>) -> FeedbackSink {
+    let proxy = Mutex::new(proxy);
+    Arc::new(move |feedback| {
+        let _ = proxy.lock().send_event(UserEvent::Notification(feedback));
+    })
 }
 
 /// Sends a pane's IO events to the event loop.
@@ -106,6 +118,8 @@ pub struct Shared {
     /// Windows open without taking the keyboard focus (scripted runs, so
     /// typing in other apps does not land in them).
     pub background: bool,
+    /// Desktop notifications.
+    pub notifier: Notifier,
     proxy: EventLoopProxy<UserEvent>,
 }
 
@@ -183,6 +197,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             clipboard: Clipboard::new(),
             debug_frame,
             background,
+            notifier: Notifier::new(notification_sink(event_loop.create_proxy())),
             proxy: event_loop.create_proxy(),
         },
         windows: HashMap::new(),
@@ -241,6 +256,22 @@ impl App {
         match self.windows.get_mut(&window) {
             Some(target) => target.ask_before_request(request, &busy, &self.shared),
             None => false,
+        }
+    }
+
+    /// A notification was clicked or closed: tell the pane's window.
+    fn notification_feedback(&mut self, feedback: Feedback) {
+        let Some(Resolved { pane, notification }) = self.shared.notifier.feedback(feedback) else {
+            return;
+        };
+        let Some(window) = self.window_of(pane) else {
+            return;
+        };
+        match feedback {
+            Feedback::Activated { button, .. } => {
+                window.notification_clicked(pane, &notification, button);
+            }
+            Feedback::Closed { .. } => window.notification_closed(pane, &notification),
         }
     }
 
@@ -449,6 +480,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Config(update) => self.reload_config(*update),
+            UserEvent::Notification(feedback) => self.notification_feedback(feedback),
             UserEvent::Request(request) => {
                 let window = self
                     .active_window

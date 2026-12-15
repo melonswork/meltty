@@ -43,6 +43,7 @@ use crate::snapshot_mode::write_scene_png;
 mod bell;
 mod confirm;
 mod events;
+mod notifications;
 mod osc52;
 mod panes;
 mod pointer;

@@ -47,7 +47,7 @@ not done (with the reason).
 | cmd+click URLs and file paths | [ ] |
 | OSC 8 hyperlinks | [ ] |
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] |
-| Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [ ] |
+| Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [ ] |
 | Tab progress bars (OSC 9;4) | [ ] |
 | Tab colors (OSC 6 tab color escape) | [ ] |

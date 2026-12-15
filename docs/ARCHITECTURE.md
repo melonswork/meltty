@@ -211,6 +211,10 @@ integration tests can drive the painter and panes directly):
 - `pane.rs` (terminal + PTY + painter state), `io.rs` (reader thread,
   wake-up coalescing, synchronized output hold), `clipboard.rs`,
   `platform/{macos,linux}.rs`.
+- `notify.rs`: desktop notifications (rate limits, clean text, what was
+  shown for which pane) over a platform backend
+  (`platform/notify_{macos,linux}.rs`: notification centre or
+  `osascript`, D-Bus); clicks and closes come back as user events.
 - `shell_integration.rs`: writes the scripts of `shell-integration/`
   (built into the binary) to the cache directory and changes a shell's
   spawn options so it loads them (zsh `ZDOTDIR`, bash `--posix` + `ENV`,

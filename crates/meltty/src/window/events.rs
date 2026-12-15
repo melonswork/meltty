@@ -1,5 +1,5 @@
 //! Terminal events beyond the window basics (title, modes, pointer):
-//! clipboard access.
+//! clipboard access and desktop notifications.
 
 use meltty_term::TermEvent;
 
@@ -15,6 +15,9 @@ impl TermWindow {
                 self.clipboard_store(clipboard, &text, shared);
             }
             TermEvent::ClipboardLoad(request) => self.clipboard_load(pane, request, shared),
+            TermEvent::Notification(notification) => self.notify(pane, notification, shared),
+            TermEvent::CloseNotification(id) => shared.notifier.close(pane, &id),
+            TermEvent::NotificationQuery(query) => self.notification_query(pane, &query, shared),
             _ => {}
         }
     }
