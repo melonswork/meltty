@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use meltty_config::Config;
+use meltty_config::{Config, Platform};
 use meltty_mux::{PaneClosed, Tab};
 use meltty_pty::ExitStatus;
 use meltty_render::{
@@ -33,7 +33,7 @@ use parking_lot::{Condvar, FairMutex, Mutex};
 use crate::cli::{Cli, SnapshotArgs};
 use crate::config::{self, Settings};
 use crate::io::{MAX_PARSE_CHUNK, Notify};
-use crate::layout::{self, Mux, Outcome};
+use crate::layout::{self, ChromeLayout, Mux, Outcome, TopChrome};
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::tab_bar::{ChromePaint, PaneBar, TabBarPaint};
@@ -43,7 +43,7 @@ use crate::paint::{
 use crate::pane::{Pane, PaneId, PaneLaunch};
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::progress;
-use crate::tabs::title::tab_title;
+use crate::tabs::title::{tab_shortcuts, tab_title};
 use crate::tabs::{ChromeColors, TabView};
 
 /// Largest `--input` file read.
@@ -144,7 +144,8 @@ fn run_layout(
         u32::from(args.cols) * m.cell_width + 2 * layout::px(config.window.padding.x, scale);
     let height =
         u32::from(args.rows) * m.cell_height + 2 * layout::px(config.window.padding.y, scale);
-    let params = layout::layout_params(config, &m, (width, height), scale, 0.0, 0);
+    let edges = ChromeLayout::new(config, (width, height), scale, TopChrome::None, 0);
+    let params = layout::layout_params(config, &m, (width, height), scale, &edges);
     let mut mux = Mux::new(Tab::new(PaneId::next()));
     for &command in &args.layout {
         if let Outcome::Close(panes) = layout::apply(&mut mux, command, &params) {
@@ -163,10 +164,12 @@ fn run_layout(
     };
     let height = height + bar_height;
     let size = (width, height);
-    let params = layout::layout_params(config, &m, size, scale, 0.0, bar_height);
-    let bar = layout::tab_bar_rect(config, size, scale, 0.0, bar_height)
+    let edges = ChromeLayout::new(config, size, scale, TopChrome::None, bar_height);
+    let params = layout::layout_params(config, &m, size, scale, &edges);
+    let bar = edges
+        .tab_bar
         .map(|rect| BarLayout::new(rect, mux.len(), mux.active(), m.cell_width));
-    let bounds = layout::pane_bounds(config, size, bar.as_ref().map(|b| b.rect));
+    let bounds = edges.bounds;
     let tab = mux.active_tab();
     let layout = tab.layout(&params);
     let focused = tab.focused();
@@ -219,6 +222,11 @@ fn run_layout(
             (title, progress.filter(|_| config.tabs.show_progress), color)
         })
         .collect();
+    let shortcuts = if config.tabs.show_shortcuts {
+        tab_shortcuts(&config.keybindings, Platform::current())
+    } else {
+        Vec::new()
+    };
     let views: Vec<TabView<'_>> = tabs
         .iter()
         .enumerate()
@@ -228,6 +236,10 @@ fn run_layout(
             progress: *progress,
             color: *color,
             mark: None,
+            shortcut: shortcuts
+                .get(index)
+                .filter(|s| !s.is_empty())
+                .map(String::as_str),
         })
         .collect();
     // Without a tab bar, progress goes on the panes.
@@ -246,6 +258,7 @@ fn run_layout(
         })
         .collect();
     let chrome = ChromePaint {
+        row: None,
         tab_bar: bar.as_ref().map(|layout| TabBarPaint {
             layout,
             tabs: &views,
@@ -349,6 +362,7 @@ pub fn render_terminal(
         .into_iter()
         .collect();
     let chrome = ChromePaint {
+        row: None,
         tab_bar: None,
         pane_bars: &pane_bars,
         colors: ChromeColors::new(config),

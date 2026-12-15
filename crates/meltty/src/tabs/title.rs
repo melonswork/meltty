@@ -1,8 +1,11 @@
-//! Tab titles: which name a tab gets, and fitting it into the tab.
+//! Tab titles: which name a tab gets, fitting it into the tab, and the
+//! shortcut shown next to it.
 
 use std::borrow::Cow;
 use std::path::Path;
 
+use meltty_config::{Action, Keybindings, Platform};
+use meltty_input::{Key, KeyCombo, Modifiers, NamedKey};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -72,9 +75,148 @@ pub fn ellipsize(text: &str, max_cells: usize, out: &mut String) -> usize {
     cells
 }
 
+/// Width of `text` in cells, as the tab bar draws it.
+pub fn text_cells(text: &str) -> usize {
+    text.graphemes(true).map(grapheme_cells).sum()
+}
+
+/// Tabs that show the shortcut going to them (`goto_tab` 1 to 9).
+pub const SHORTCUT_TABS: u16 = 9;
+
+/// The shortcut labels of the first [`SHORTCUT_TABS`] tabs, by index:
+/// the combo bound to `goto_tab` for that tab with the fewest modifiers,
+/// written as [`shortcut_label`] does; empty for a tab nothing goes to.
+pub fn tab_shortcuts(keybindings: &Keybindings, platform: Platform) -> Vec<String> {
+    (1..=SHORTCUT_TABS)
+        .map(|n| {
+            keybindings
+                .combos_for(&Action::GotoTab(n))
+                .min_by_key(|combo| combo.mods.bits().count_ones())
+                .map(|combo| shortcut_label(&combo, platform))
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// How a tab shows a key combo: macOS's symbols (`⌃⌥⇧⌘`, then the key:
+/// `⌘1`, `⇧⌘T`), elsewhere modifier names joined with `+` (`Alt+1`,
+/// `Ctrl+Shift+T`).
+pub fn shortcut_label(combo: &KeyCombo, platform: Platform) -> String {
+    let mut out = String::new();
+    match platform {
+        Platform::MacOs => {
+            for (m, symbol) in [
+                (Modifiers::CTRL, "⌃"),
+                (Modifiers::ALT, "⌥"),
+                (Modifiers::SHIFT, "⇧"),
+                (Modifiers::SUPER, "⌘"),
+                (Modifiers::HYPER, "Hyper-"),
+                (Modifiers::META, "Meta-"),
+            ] {
+                if combo.mods.contains(m) {
+                    out.push_str(symbol);
+                }
+            }
+        }
+        Platform::Linux => {
+            for (m, name) in [
+                (Modifiers::CTRL, "Ctrl+"),
+                (Modifiers::ALT, "Alt+"),
+                (Modifiers::SHIFT, "Shift+"),
+                (Modifiers::SUPER, "Super+"),
+                (Modifiers::HYPER, "Hyper+"),
+                (Modifiers::META, "Meta+"),
+            ] {
+                if combo.mods.contains(m) {
+                    out.push_str(name);
+                }
+            }
+        }
+    }
+    let mac = platform == Platform::MacOs;
+    match combo.key {
+        Key::Char(' ') => out.push_str("Space"),
+        Key::Char(c) => out.extend(c.to_uppercase()),
+        Key::Named(NamedKey::F(n)) => {
+            out.push('F');
+            out.push_str(&n.to_string());
+        }
+        Key::Named(named) => {
+            let symbol = match named {
+                NamedKey::Enter if mac => Some("↩"),
+                NamedKey::Tab if mac => Some("⇥"),
+                NamedKey::Escape if mac => Some("⎋"),
+                NamedKey::Backspace if mac => Some("⌫"),
+                NamedKey::Delete if mac => Some("⌦"),
+                NamedKey::PageUp if mac => Some("⇞"),
+                NamedKey::PageDown if mac => Some("⇟"),
+                NamedKey::Escape => Some("Esc"),
+                NamedKey::Delete => Some("Del"),
+                NamedKey::PageUp => Some("PgUp"),
+                NamedKey::PageDown => Some("PgDn"),
+                NamedKey::ArrowLeft => Some("←"),
+                NamedKey::ArrowRight => Some("→"),
+                NamedKey::ArrowUp => Some("↑"),
+                NamedKey::ArrowDown => Some("↓"),
+                _ => None,
+            };
+            match symbol {
+                Some(symbol) => out.push_str(symbol),
+                None => {
+                    // The config spelling, capitalized: "Home".
+                    let name = KeyCombo::new(combo.key, Modifiers::empty()).to_string();
+                    let mut chars = name.chars();
+                    if let Some(first) = chars.next() {
+                        out.extend(first.to_uppercase());
+                        out.push_str(chars.as_str());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn combo(text: &str) -> KeyCombo {
+        text.parse().expect("a valid combo")
+    }
+
+    #[test]
+    fn shortcuts_read_like_the_platform_writes_them() {
+        let mac = |c: &str| shortcut_label(&combo(c), Platform::MacOs);
+        let linux = |c: &str| shortcut_label(&combo(c), Platform::Linux);
+        assert_eq!(mac("cmd+1"), "⌘1");
+        assert_eq!(mac("cmd+shift+t"), "⇧⌘T");
+        assert_eq!(mac("ctrl+alt+enter"), "⌃⌥↩");
+        assert_eq!(mac("cmd+f5"), "⌘F5");
+        assert_eq!(linux("alt+1"), "Alt+1");
+        assert_eq!(linux("ctrl+shift+t"), "Ctrl+Shift+T");
+        assert_eq!(linux("super+pageup"), "Super+PgUp");
+        assert_eq!(linux("ctrl+home"), "Ctrl+Home");
+        assert_eq!(linux("ctrl+space"), "Ctrl+Space");
+        assert_eq!(text_cells("⌘1"), 2);
+    }
+
+    #[test]
+    fn each_of_the_first_nine_tabs_gets_its_goto_tab_combo() {
+        let mac = tab_shortcuts(&Keybindings::defaults(Platform::MacOs), Platform::MacOs);
+        assert_eq!(mac.len(), 9);
+        assert_eq!(mac[0], "⌘1");
+        assert_eq!(mac[8], "⌘9");
+        let linux = tab_shortcuts(&Keybindings::defaults(Platform::Linux), Platform::Linux);
+        assert_eq!(linux[1], "Alt+2");
+
+        let mut table = Keybindings::empty();
+        table.bind(combo("ctrl+shift+3"), Action::GotoTab(3));
+        table.bind(combo("alt+3"), Action::GotoTab(3));
+        let shortcuts = tab_shortcuts(&table, Platform::Linux);
+        assert_eq!(shortcuts[2], "Alt+3", "the combo with fewer modifiers");
+        assert_eq!(shortcuts[0], "", "nothing goes to tab 1");
+    }
 
     #[test]
     fn the_program_title_comes_first() {

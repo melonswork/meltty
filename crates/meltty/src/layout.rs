@@ -19,91 +19,220 @@ use meltty_render::Rect;
 use meltty_term::TermSize;
 
 use crate::pane::PaneId;
+use crate::tabs::row;
 
 /// A window's tabs and splits, keyed by pane.
 pub type Mux = meltty_mux::Window<PaneId>;
 
+/// The title bar a window has (`window.decorations`, as far as the
+/// platform has it), as the layout sees it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TitleBar {
+    /// The system's title bar outside the content, or none.
+    Native,
+    /// A transparent title bar over the content, this many logical points
+    /// high.
+    Transparent(f32),
+    /// The unified title row: the title bar and the tab bar in one. The
+    /// row is at least as high as the system's title bar under it, this
+    /// many logical points.
+    Unified(f32),
+}
+
+impl TitleBar {
+    /// What is at the top of a window with `tabs` tabs, fullscreen or not,
+    /// at display `scale` with cells `cell_height` physical pixels high.
+    /// Fullscreen hides title bars, and with them a unified row with no
+    /// tabs to show; one with tabs is only as high as the tab bar there.
+    pub fn top(
+        self,
+        config: &Config,
+        tabs: usize,
+        fullscreen: bool,
+        scale: f32,
+        cell_height: u32,
+    ) -> TopChrome {
+        match self {
+            TitleBar::Native => TopChrome::None,
+            TitleBar::Transparent(_) if fullscreen => TopChrome::None,
+            TitleBar::Transparent(points) => TopChrome::Inset(points),
+            TitleBar::Unified(_) if fullscreen && !tabs_in_row(config, tabs) => TopChrome::None,
+            TitleBar::Unified(points) => {
+                let titlebar = if fullscreen { 0 } else { px(points, scale) };
+                TopChrome::Row(row::height(titlebar, cell_height))
+            }
+        }
+    }
+}
+
+/// Whether a unified row shows the tabs of a window with `tabs` tabs
+/// (else the window title): when the tab bar would show, at the top.
+pub fn tabs_in_row(config: &Config, tabs: usize) -> bool {
+    config.tabs.position == TabBarPosition::Top && config.tabs.visibility.is_visible(tabs)
+}
+
+/// What a window has at its top besides a tab bar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TopChrome {
+    /// Nothing over the content: the system's title bar is outside it, or
+    /// there is none.
+    None,
+    /// A transparent title bar over the content, this many logical points
+    /// high: the panes, and a tab bar at the top, start below it, out of
+    /// the window buttons' way.
+    Inset(f32),
+    /// The unified title row, this many physical pixels high: the title
+    /// bar, and the tab bar too when the tabs are at the top.
+    Row(u32),
+}
+
+/// Where a window's chrome goes, in physical pixels: what is kept from
+/// the panes at the top and the bottom, and where the tab bar is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChromeLayout {
+    /// The unified title row, across the top.
+    pub row: Option<meltty_mux::Rect>,
+    /// The tab bar, while it is shown on its own: across the whole width,
+    /// at the top (below a transparent title bar) or at the bottom, as
+    /// `tabs.position` says. Tabs in a unified row are not in it.
+    pub tab_bar: Option<meltty_mux::Rect>,
+    /// What is above a tab bar at the top, painted like it: the strip
+    /// under a transparent title bar.
+    pub above: Option<meltty_mux::Rect>,
+    /// Pixels at the top that are not pane area (padding not counted).
+    pub top: u32,
+    /// Pixels at the bottom that are not pane area (padding not counted).
+    pub bottom: u32,
+    /// The part of the window pane tiles may cover (see [`tile_in`]): all
+    /// of it but the unified row, the tab bar and what is above a bar at
+    /// the top.
+    pub bounds: meltty_mux::Rect,
+}
+
+impl ChromeLayout {
+    /// The chrome of a window `size` physical pixels big at display
+    /// `scale`, with `top` over its content and a tab bar `tab_bar`
+    /// physical pixels high (0: hidden; at the top of a unified row, the
+    /// tabs are in the row).
+    pub fn new(
+        config: &Config,
+        size: (u32, u32),
+        scale: f32,
+        top: TopChrome,
+        tab_bar: u32,
+    ) -> ChromeLayout {
+        let (width, height) = size;
+        let (inset, tab_bar) = extent(config, scale, top, tab_bar);
+        let (row, inset) = match top {
+            TopChrome::None | TopChrome::Inset(_) => (None, inset),
+            TopChrome::Row(_) => {
+                let row = inset.min(height);
+                (Some(meltty_mux::Rect::new(0, 0, width, row)), row)
+            }
+        };
+        let y = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        // Panes reach under a transparent title bar, not under the row.
+        let start = if row.is_some() { inset } else { 0 };
+        if tab_bar == 0 {
+            return ChromeLayout {
+                row,
+                tab_bar: None,
+                above: None,
+                top: inset,
+                bottom: 0,
+                bounds: meltty_mux::Rect::new(0, y(start), width, height - start),
+            };
+        }
+        match config.tabs.position {
+            TabBarPosition::Top => {
+                let bar = meltty_mux::Rect::new(0, y(inset), width, tab_bar.min(height));
+                let below = bar.bottom().clamp(0, y(height)) as u32;
+                ChromeLayout {
+                    row,
+                    tab_bar: Some(bar),
+                    above: (inset > 0).then(|| meltty_mux::Rect::new(0, 0, width, inset)),
+                    top: inset + tab_bar,
+                    bottom: 0,
+                    bounds: meltty_mux::Rect::new(0, y(below), width, height - below),
+                }
+            }
+            TabBarPosition::Bottom => {
+                let bar_y = height.saturating_sub(tab_bar).max(start);
+                ChromeLayout {
+                    row,
+                    tab_bar: Some(meltty_mux::Rect::new(
+                        0,
+                        y(bar_y),
+                        width,
+                        tab_bar.min(height - bar_y),
+                    )),
+                    above: None,
+                    top: inset,
+                    bottom: tab_bar,
+                    bounds: meltty_mux::Rect::new(0, y(start), width, bar_y - start),
+                }
+            }
+        }
+    }
+
+    /// The size of a window at display `scale` whose chrome (`top` and a
+    /// tab bar `tab_bar` physical pixels high, as for [`ChromeLayout::new`])
+    /// leaves `content` physical pixels to the panes and their padding,
+    /// however low the content is.
+    pub fn window_size(
+        config: &Config,
+        content: (u32, u32),
+        scale: f32,
+        top: TopChrome,
+        tab_bar: u32,
+    ) -> (u32, u32) {
+        let (top, tab_bar) = extent(config, scale, top, tab_bar);
+        let height = content.1.saturating_add(top).saturating_add(tab_bar);
+        (content.0, height)
+    }
+}
+
+/// Physical pixels `top` and a tab bar `tab_bar` high take from a window
+/// at display `scale`, before a window lower than them cuts them short:
+/// the title bar inset or the unified row at the top, and the tab bar
+/// (none of its own when a unified row holds the tabs).
+fn extent(config: &Config, scale: f32, top: TopChrome, tab_bar: u32) -> (u32, u32) {
+    match top {
+        TopChrome::None => (0, tab_bar),
+        TopChrome::Inset(points) => (px(points, scale), tab_bar),
+        TopChrome::Row(row) => match config.tabs.position {
+            TabBarPosition::Top => (row, 0),
+            TabBarPosition::Bottom => (row, tab_bar),
+        },
+    }
+}
+
 /// The mux layout parameters of a window `size` physical pixels big at
-/// display `scale`: the window minus its padding (and `titlebar` logical
-/// points at the top, under a transparent title bar, and a tab bar
-/// `tab_bar` physical pixels high, see [`tab_bar_rect`]), dividers of the
-/// configured width, panes at least 2×1 cells, splits snapped to the cell
-/// grid.
+/// display `scale` with `chrome`: the window minus its padding and the
+/// chrome, dividers of the configured width, panes at least 2×1 cells,
+/// splits snapped to the cell grid.
 pub fn layout_params(
     config: &Config,
     metrics: &CellMetrics,
     size: (u32, u32),
     scale: f32,
-    titlebar: f32,
-    tab_bar: u32,
+    chrome: &ChromeLayout,
 ) -> LayoutParams {
     let (width, height) = size;
     let pad_x = px(config.window.padding.x, scale);
     let pad_y = px(config.window.padding.y, scale);
-    let (bar_top, bar_bottom) = match config.tabs.position {
-        TabBarPosition::Top => (tab_bar, 0),
-        TabBarPosition::Bottom => (0, tab_bar),
-    };
-    let top = pad_y + px(titlebar, scale) + bar_top;
+    let top = pad_y + chrome.top;
     LayoutParams {
         area: meltty_mux::Rect::new(
             pad_x as i32,
             top as i32,
             width.saturating_sub(2 * pad_x),
-            height.saturating_sub(top + pad_y + bar_bottom),
+            height.saturating_sub(top + pad_y + chrome.bottom),
         ),
         divider: px(config.panes.divider_width, scale),
         min_pane: Size::new(metrics.cell_width * 2, metrics.cell_height),
         cell: Some(Size::new(metrics.cell_width, metrics.cell_height)),
         padding: 0,
-    }
-}
-
-/// Where the tab bar of a window `size` physical pixels big goes when it
-/// is `height` physical pixels high (`None` for 0: no bar): across the
-/// whole width, at the top below a transparent title bar (`titlebar`
-/// logical points, so it stays clear of the window buttons) or at the
-/// bottom, as `tabs.position` says.
-pub fn tab_bar_rect(
-    config: &Config,
-    size: (u32, u32),
-    scale: f32,
-    titlebar: f32,
-    height: u32,
-) -> Option<meltty_mux::Rect> {
-    if height == 0 {
-        return None;
-    }
-    let (width, window_height) = size;
-    let y = match config.tabs.position {
-        TabBarPosition::Top => px(titlebar, scale),
-        TabBarPosition::Bottom => window_height.saturating_sub(height),
-    };
-    Some(meltty_mux::Rect::new(
-        0,
-        i32::try_from(y).unwrap_or(i32::MAX),
-        width,
-        height.min(window_height),
-    ))
-}
-
-/// The part of a window `size` big that pane tiles may cover: all of it
-/// but the tab bar (and what is above a bar at the top).
-pub fn pane_bounds(
-    config: &Config,
-    size: (u32, u32),
-    bar: Option<meltty_mux::Rect>,
-) -> meltty_mux::Rect {
-    let (width, height) = size;
-    match (bar, config.tabs.position) {
-        (None, _) => meltty_mux::Rect::new(0, 0, width, height),
-        (Some(bar), TabBarPosition::Top) => {
-            let top = bar.bottom().max(0);
-            meltty_mux::Rect::new(0, top, width, height.saturating_sub(top as u32))
-        }
-        (Some(bar), TabBarPosition::Bottom) => {
-            meltty_mux::Rect::new(0, 0, width, bar.y.clamp(0, height as i32) as u32)
-        }
     }
 }
 
@@ -347,11 +476,20 @@ mod tests {
         let mut config = Config::default();
         config.window.padding.x = 5.0;
         config.window.padding.y = 4.0;
-        let p = layout_params(&config, &metrics, (1000, 800), 2.0, 0.0, 0);
+        let size = (1000, 800);
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::None, 0);
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
         assert_eq!(p.area, meltty_mux::Rect::new(10, 8, 980, 784));
-        let p = layout_params(&config, &metrics, (1000, 800), 2.0, 28.0, 0);
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::Inset(28.0), 0);
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
         assert_eq!(p.area, meltty_mux::Rect::new(10, 64, 980, 728));
         assert_eq!(p.cell, Some(Size::new(10, 20)));
+        assert_eq!(chrome.above, None, "nothing to paint without a tab bar");
+        assert_eq!(
+            chrome.bounds,
+            meltty_mux::Rect::new(0, 0, 1000, 800),
+            "the panes reach under a transparent title bar"
+        );
     }
 
     #[test]
@@ -365,28 +503,135 @@ mod tests {
             ..test_metrics()
         };
         let size = (1000, 800);
-        let p = layout_params(&config, &metrics, size, 2.0, 28.0, 30);
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::Inset(28.0), 30);
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
         assert_eq!(p.area, meltty_mux::Rect::new(10, 94, 980, 698));
-        let bar = tab_bar_rect(&config, size, 2.0, 28.0, 30);
-        assert_eq!(bar, Some(meltty_mux::Rect::new(0, 56, 1000, 30)));
-        assert_eq!(
-            pane_bounds(&config, size, bar),
-            meltty_mux::Rect::new(0, 86, 1000, 714)
-        );
-        assert_eq!(tab_bar_rect(&config, size, 2.0, 28.0, 0), None);
+        assert_eq!(chrome.tab_bar, Some(meltty_mux::Rect::new(0, 56, 1000, 30)));
+        assert_eq!(chrome.above, Some(meltty_mux::Rect::new(0, 0, 1000, 56)));
+        assert_eq!(chrome.bounds, meltty_mux::Rect::new(0, 86, 1000, 714));
+        let hidden = ChromeLayout::new(&config, size, 2.0, TopChrome::Inset(28.0), 0);
+        assert_eq!(hidden.tab_bar, None);
 
         config.tabs.position = TabBarPosition::Bottom;
-        let p = layout_params(&config, &metrics, size, 2.0, 0.0, 30);
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::None, 30);
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
         assert_eq!(p.area, meltty_mux::Rect::new(10, 8, 980, 754));
-        let bar = tab_bar_rect(&config, size, 2.0, 28.0, 30);
-        assert_eq!(bar, Some(meltty_mux::Rect::new(0, 770, 1000, 30)));
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::Inset(28.0), 30);
         assert_eq!(
-            pane_bounds(&config, size, bar),
-            meltty_mux::Rect::new(0, 0, 1000, 770)
+            chrome.tab_bar,
+            Some(meltty_mux::Rect::new(0, 770, 1000, 30))
+        );
+        assert_eq!(chrome.above, None);
+        assert_eq!(chrome.bounds, meltty_mux::Rect::new(0, 0, 1000, 770));
+    }
+
+    #[test]
+    fn a_unified_row_is_the_title_bar_and_holds_the_tabs() {
+        let mut config = Config::default();
+        config.window.padding.x = 5.0;
+        config.window.padding.y = 4.0;
+        let metrics = test_metrics();
+        let size = (1000, 800);
+        // Tabs in the row: no tab bar of its own, panes below the row.
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::Row(64), 30);
+        assert_eq!(chrome.row, Some(meltty_mux::Rect::new(0, 0, 1000, 64)));
+        assert_eq!(chrome.tab_bar, None);
+        assert_eq!((chrome.top, chrome.bottom), (64, 0));
+        assert_eq!(chrome.bounds, meltty_mux::Rect::new(0, 64, 1000, 736));
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
+        assert_eq!(p.area, meltty_mux::Rect::new(10, 72, 980, 720));
+        // The title alone: the same row, so a second tab moves nothing.
+        let title = ChromeLayout::new(&config, size, 2.0, TopChrome::Row(64), 0);
+        assert_eq!(layout_params(&config, &metrics, size, 2.0, &title), p);
+        assert_eq!(title.bounds, chrome.bounds);
+
+        // Tabs at the bottom: the title on top, the tab bar below the panes.
+        config.tabs.position = TabBarPosition::Bottom;
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::Row(64), 30);
+        assert_eq!(chrome.row, Some(meltty_mux::Rect::new(0, 0, 1000, 64)));
+        assert_eq!(
+            chrome.tab_bar,
+            Some(meltty_mux::Rect::new(0, 770, 1000, 30))
+        );
+        assert_eq!((chrome.top, chrome.bottom), (64, 30));
+        assert_eq!(chrome.bounds, meltty_mux::Rect::new(0, 64, 1000, 706));
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
+        assert_eq!(p.area, meltty_mux::Rect::new(10, 72, 980, 690));
+    }
+
+    #[test]
+    fn a_window_sized_for_its_content_leaves_all_of_it_to_the_panes() {
+        let mut config = Config::default();
+        let tops = [TopChrome::None, TopChrome::Inset(28.0), TopChrome::Row(64)];
+        for position in [TabBarPosition::Top, TabBarPosition::Bottom] {
+            config.tabs.position = position;
+            for top in tops {
+                for tab_bar in [0, 30] {
+                    // Content lower than the row too: two lines of a
+                    // small font.
+                    for content in [(1000, 800), (464, 58), (100, 1)] {
+                        let size = ChromeLayout::window_size(&config, content, 2.0, top, tab_bar);
+                        let chrome = ChromeLayout::new(&config, size, 2.0, top, tab_bar);
+                        assert_eq!(size.0, content.0);
+                        assert_eq!(
+                            size.1 - chrome.top - chrome.bottom,
+                            content.1,
+                            "{position:?}, {top:?}, tab bar {tab_bar}, {content:?}"
+                        );
+                    }
+                }
+            }
+        }
+        config.tabs.position = TabBarPosition::Top;
+        let row = ChromeLayout::window_size(&config, (464, 58), 2.0, TopChrome::Row(64), 30);
+        assert_eq!(row, (464, 122), "the whole row over the content");
+        let inset = ChromeLayout::window_size(&config, (464, 58), 2.0, TopChrome::Inset(28.0), 30);
+        assert_eq!(inset, (464, 144), "the title bar and the tab bar");
+    }
+
+    #[test]
+    fn the_unified_row_follows_the_title_bar_and_the_font() {
+        let config = Config::default();
+        let unified = TitleBar::Unified(32.0);
+        // At least the system's title bar (64 px at 2×), with one tab too.
+        assert_eq!(unified.top(&config, 1, false, 2.0, 20), TopChrome::Row(64));
+        assert_eq!(unified.top(&config, 3, false, 2.0, 20), TopChrome::Row(64));
+        // A font too big for the title bar makes it as high as a tab bar.
+        let tall = crate::tabs::bar::height(70);
+        assert_eq!(
+            unified.top(&config, 3, false, 2.0, 70),
+            TopChrome::Row(tall)
+        );
+        assert!(tall > 64);
+        // Over a taller title bar (macOS's compact toolbar's), its height.
+        let taller = TitleBar::Unified(40.0);
+        assert_eq!(taller.top(&config, 3, false, 2.0, 70), TopChrome::Row(80));
+        // Fullscreen: only with tabs to show, as high as the tab bar.
+        assert_eq!(unified.top(&config, 1, true, 2.0, 20), TopChrome::None);
+        assert_eq!(
+            unified.top(&config, 2, true, 2.0, 20),
+            TopChrome::Row(crate::tabs::bar::height(20))
+        );
+        let mut never = config.clone();
+        never.tabs.visibility = meltty_config::schema::TabBarVisibility::Never;
+        assert_eq!(unified.top(&never, 4, false, 2.0, 20), TopChrome::Row(64));
+        assert_eq!(unified.top(&never, 4, true, 2.0, 20), TopChrome::None);
+        let mut bottom = config.clone();
+        bottom.tabs.position = TabBarPosition::Bottom;
+        assert!(!tabs_in_row(&bottom, 3));
+        assert_eq!(unified.top(&bottom, 3, true, 2.0, 20), TopChrome::None);
+        // The other title bars.
+        assert_eq!(
+            TitleBar::Transparent(32.0).top(&config, 1, false, 2.0, 20),
+            TopChrome::Inset(32.0)
         );
         assert_eq!(
-            pane_bounds(&config, size, None),
-            meltty_mux::Rect::new(0, 0, 1000, 800)
+            TitleBar::Transparent(32.0).top(&config, 1, true, 2.0, 20),
+            TopChrome::None
+        );
+        assert_eq!(
+            TitleBar::Native.top(&config, 3, false, 2.0, 20),
+            TopChrome::None
         );
     }
 

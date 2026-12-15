@@ -70,7 +70,7 @@ impl Config {
             theme: theme::DEFAULT_THEME.to_owned(),
             keybindings_inherit_defaults: true,
             font: FontConfig::default_for(platform),
-            window: WindowConfig::default(),
+            window: WindowConfig::default_for(platform),
             tabs: TabsConfig::default(),
             panes: PanesConfig::default(),
             colors: Colors::default(),
@@ -266,18 +266,31 @@ pub struct WindowConfig {
     pub confirm_close: bool,
 }
 
-impl Default for WindowConfig {
-    fn default() -> WindowConfig {
+impl WindowConfig {
+    /// The defaults on `platform`: macOS windows have the unified title
+    /// row (the system draws its buttons there), Linux windows the window
+    /// manager's title bar.
+    pub fn default_for(platform: Platform) -> WindowConfig {
         WindowConfig {
             padding: Padding { x: 6.0, y: 4.0 },
             opacity: 1.0,
             blur: false,
-            decorations: Decorations::Full,
+            decorations: match platform {
+                Platform::MacOs => Decorations::Unified,
+                Platform::Linux => Decorations::Full,
+            },
             columns: 100,
             lines: 30,
             startup_mode: StartupMode::Windowed,
             confirm_close: true,
         }
+    }
+}
+
+impl Default for WindowConfig {
+    /// The defaults for [`Platform::current`].
+    fn default() -> WindowConfig {
+        WindowConfig::default_for(Platform::current())
     }
 }
 
@@ -456,11 +469,10 @@ fn triggers<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Trigger>, D::Error> {
 }
 
 /// Window title bar and border.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Decorations {
     /// The system title bar and border.
-    #[default]
     Full,
     /// A transparent title bar over full-size content: the terminal
     /// extends under it and the window controls float on top (macOS; same
@@ -468,6 +480,21 @@ pub enum Decorations {
     Transparent,
     /// No title bar and no border.
     None,
+    /// One row at the top is the title bar and the tab bar: the window
+    /// controls, the tabs (or the title) and a button that opens a tab.
+    Unified,
+}
+
+impl Decorations {
+    /// The name the configuration file uses.
+    pub fn name(self) -> &'static str {
+        match self {
+            Decorations::Full => "full",
+            Decorations::Transparent => "transparent",
+            Decorations::None => "none",
+            Decorations::Unified => "unified",
+        }
+    }
 }
 
 /// How new windows open.
@@ -495,6 +522,9 @@ pub struct TabsConfig {
     /// Draw a progress bar on tabs (on panes while the tab bar is
     /// hidden) whose program reports progress (OSC 9;4).
     pub show_progress: bool,
+    /// Show the key combo that goes to each of the first nine tabs
+    /// (`goto_tab`) on the tab, dimmed, where there is room.
+    pub show_shortcuts: bool,
 }
 
 impl Default for TabsConfig {
@@ -503,6 +533,7 @@ impl Default for TabsConfig {
             visibility: TabBarVisibility::Auto,
             position: TabBarPosition::Top,
             show_progress: true,
+            show_shortcuts: false,
         }
     }
 }
@@ -1235,10 +1266,17 @@ mod tests {
         assert_eq!(linux.mouse.url_modifier, Modifiers::CTRL);
         assert!(mac.mouse.copy_on_select);
         assert!(!linux.mouse.copy_on_select);
+        assert_eq!(mac.window.decorations, Decorations::Unified);
+        assert_eq!(linux.window.decorations, Decorations::Full);
         assert_eq!(mac.keybindings, Keybindings::defaults(Platform::MacOs));
         assert_eq!(linux.keybindings, Keybindings::defaults(Platform::Linux));
         // Everything else is shared.
-        assert_eq!(mac.window, linux.window);
+        let window = WindowConfig {
+            decorations: Decorations::Full,
+            ..mac.window.clone()
+        };
+        assert_eq!(window, linux.window);
+        assert_eq!(mac.tabs, linux.tabs);
         assert_eq!(mac.terminal, linux.terminal);
         assert_eq!(mac.colors, linux.colors);
     }
@@ -1409,6 +1447,10 @@ mod tests {
         assert_eq!(
             window("decorations = \"transparent\"").unwrap().decorations,
             Decorations::Transparent
+        );
+        assert_eq!(
+            window("decorations = \"unified\"").unwrap().decorations,
+            Decorations::Unified
         );
     }
 }

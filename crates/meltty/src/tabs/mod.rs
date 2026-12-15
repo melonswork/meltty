@@ -13,9 +13,13 @@
 //!   pointer.
 //! - [`progress`]: aggregating the progress of several panes, the part of
 //!   a bar that is filled, the indeterminate animation.
+//! - [`row`]: the unified title row, the title bar and the tab bar in one
+//!   (`window.decorations = "unified"`): where its tabs and buttons are,
+//!   what is under the pointer, double clicks on its empty space.
 
 pub mod bar;
 pub mod progress;
+pub mod row;
 pub mod title;
 
 use std::path::PathBuf;
@@ -105,7 +109,24 @@ pub struct ChromeColors {
 /// How much a coloured tab that is not active fades into the bar.
 const INACTIVE_FADE: f32 = 0.45;
 
+/// How much the titles in the unified row of a window that is not active
+/// fade into their background.
+const INACTIVE_WINDOW_FADE: f32 = 0.4;
+
 impl ChromeColors {
+    /// The colours of a unified title row while its window is not the
+    /// active one: the titles fade, as the system's title bars do.
+    #[must_use]
+    pub fn dimmed(&self) -> ChromeColors {
+        ChromeColors {
+            foreground: self.foreground.mix(self.background, INACTIVE_WINDOW_FADE),
+            active_foreground: self
+                .active_foreground
+                .mix(self.active_background, INACTIVE_WINDOW_FADE),
+            ..*self
+        }
+    }
+
     /// Background and title colours of a tab: the bar's, or, for a tab
     /// with its own `color`, that colour (faded into the bar while the tab
     /// is not active) with whichever title colour reads better on it.
@@ -179,6 +200,9 @@ pub struct TabView<'a> {
     pub color: Option<Rgb>,
     /// Activity or bell in its panes since it was last active.
     pub mark: Option<Mark>,
+    /// The key combo that goes to it (`tabs.show_shortcuts`), drawn
+    /// dimmed at its right where there is room.
+    pub shortcut: Option<&'a str>,
 }
 
 #[cfg(test)]
@@ -256,5 +280,29 @@ mod tests {
         let (fill, _) = colors.tab(false, Some(yellow));
         assert_eq!(fill, yellow.mix(colors.background, INACTIVE_FADE));
         assert_ne!(fill, yellow, "inactive coloured tabs fade");
+    }
+
+    #[test]
+    fn an_inactive_windows_row_fades_its_titles() {
+        let colors = ChromeColors::new(&Config::default());
+        let dim = colors.dimmed();
+        assert_eq!(
+            (dim.background, dim.active_background),
+            (colors.background, colors.active_background),
+            "the fills stay"
+        );
+        assert_eq!(
+            dim.foreground,
+            colors
+                .foreground
+                .mix(colors.background, INACTIVE_WINDOW_FADE)
+        );
+        assert_eq!(
+            dim.active_foreground,
+            colors
+                .active_foreground
+                .mix(colors.active_background, INACTIVE_WINDOW_FADE)
+        );
+        assert_eq!(dim.normal, colors.normal, "progress keeps its colours");
     }
 }

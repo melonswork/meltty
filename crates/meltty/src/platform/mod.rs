@@ -30,6 +30,27 @@ pub use notify_macos::notification_backend;
 #[cfg(target_os = "macos")]
 pub use secure_input_macos::*;
 
+/// Where the system's window buttons (macOS's traffic lights) are in a
+/// unified title row, in logical points from the window's left edge, and
+/// how high the title bar they are in is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ButtonsExtent {
+    /// The left edge of the first button.
+    pub left: f32,
+    /// The right edge of the last button.
+    pub right: f32,
+    /// The height of the title bar, logical points.
+    pub height: f32,
+}
+
+impl ButtonsExtent {
+    /// Points the buttons take with a gap after them as wide as the
+    /// margin before them.
+    pub fn gap(self) -> f32 {
+        self.right + self.left.max(0.0)
+    }
+}
+
 /// Start `command` and wait for it on a thread, so it leaves no zombie.
 fn spawn_reaped(command: &mut Command) -> std::io::Result<()> {
     let mut child = command.spawn()?;
@@ -39,4 +60,19 @@ fn spawn_reaped(command: &mut Command) -> std::io::Result<()> {
             let _ = child.wait();
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tabs_keep_the_buttons_margin_after_them() {
+        let buttons = ButtonsExtent {
+            left: 9.0,
+            right: 69.0,
+            height: 32.0,
+        };
+        assert_eq!(buttons.gap(), 78.0);
+    }
 }

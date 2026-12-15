@@ -15,7 +15,6 @@ use meltty_render::Rect;
 use meltty_term::{Progress, TermEvent, Terminal};
 
 use super::TermWindow;
-use crate::layout;
 use crate::paint::tab_bar::PaneBar;
 use crate::pane::PaneId;
 use crate::tabs::{bar, progress};
@@ -87,7 +86,7 @@ impl TermWindow {
         }
         let thickness = bar::progress_thickness(self.fonts.metrics().cell_height) as f32;
         // Below a transparent title bar, clear of the window buttons.
-        let top = layout::px(self.titlebar_inset(), self.fonts.system().scale_factor()) as f32;
+        let top = self.chrome_layout(config).top as f32;
         layout
             .panes
             .iter()

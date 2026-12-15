@@ -25,8 +25,9 @@ reports an error. Made with `meltty --snapshot` by
   input to every pane of a tab, several windows. New panes start in the
   focused pane's directory.
 - **Minimal chrome**: no toolbars or scrollbars, a tab bar only once there
-  are two tabs, thin dividers, dimmed inactive panes; a transparent title
-  bar or none at all.
+  are two tabs, thin dividers, dimmed inactive panes; a title bar unified
+  with the tab bar in one row (the window buttons, the tabs, "+"; the
+  default on macOS), a transparent one or none at all.
 - **Images**: the kitty graphics protocol (including Unicode placeholders
   and animation), iTerm2 inline images (`imgcat`) and sixel, in one image
   store with a memory limit.
@@ -40,9 +41,10 @@ reports an error. Made with `meltty --snapshot` by
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long
   command ends), marks, triggers, notifications, tab colours, tab names,
-  OSC 52 clipboard with a read policy, Option as Meta, minimum contrast,
-  secure keyboard entry, a global hotkey, fullscreen, transparency and
-  blur, file drops, confirm before closing a running program.
+  each tab's shortcut on it, OSC 52 clipboard with a read policy, Option
+  as Meta, minimum contrast, secure keyboard entry, a global hotkey,
+  fullscreen, transparency and blur, file drops, confirm before closing a
+  running program.
 - **Keys**: every shortcut can be rebound or removed, the application
   menu's too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.
@@ -133,7 +135,7 @@ family = "JetBrains Mono"
 size = 14.0
 
 [window]
-decorations = "transparent"      # "full", "transparent" (macOS) or "none"
+decorations = "unified"          # "full", "unified", "transparent" (macOS) or "none"
 opacity = 0.95
 blur = true
 
