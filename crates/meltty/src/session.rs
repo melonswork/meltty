@@ -42,6 +42,10 @@ pub const MAX_TABS: usize = 64;
 /// restored. Also keeps the file's nesting well within what the JSON
 /// parser accepts (128 levels; a split takes two).
 pub const MAX_PANES: usize = 32;
+/// Panes in all at most: each starts a login shell and takes a
+/// pseudo-terminal, of which a system has a few hundred (`kern.tty.ptmx_max`
+/// is 511 on macOS). Tabs past this are neither saved nor restored.
+pub const MAX_TOTAL_PANES: usize = 128;
 /// Longest tab name kept, in characters.
 const MAX_NAME: usize = 256;
 /// Longest directory kept, in bytes.
@@ -187,14 +191,26 @@ impl Session {
     }
 
     /// At most [`MAX_WINDOWS`] windows with tabs, [`MAX_TABS`] tabs per
-    /// window, tabs of at most [`MAX_PANES`] panes.
+    /// window, tabs of at most [`MAX_PANES`] panes, and [`MAX_TOTAL_PANES`]
+    /// panes in all: the tabs from the first that would go past it on are
+    /// dropped.
     fn limit(&mut self) {
         self.windows.truncate(MAX_WINDOWS);
+        let mut left = MAX_TOTAL_PANES;
         for window in &mut self.windows {
             window.tabs.truncate(MAX_TABS);
-            window
-                .tabs
-                .retain(|tab| tab.layout.pane_count() <= MAX_PANES);
+            window.tabs.retain(|tab| {
+                let panes = tab.layout.pane_count();
+                if panes > MAX_PANES {
+                    return false;
+                }
+                if panes > left {
+                    left = 0;
+                    return false;
+                }
+                left -= panes;
+                true
+            });
         }
         self.windows.retain(|window| !window.tabs.is_empty());
     }
@@ -212,7 +228,7 @@ impl Session {
 
     /// Keep what can be restored: at most [`MAX_WINDOWS`] windows with
     /// tabs, [`MAX_TABS`] tabs per window, tabs of at most [`MAX_PANES`]
-    /// panes; ratios within 0–1, indexes in range, names without control
+    /// panes, [`MAX_TOTAL_PANES`] panes in all; ratios within 0–1, indexes in range, names without control
     /// characters, sizes and positions in sane ranges, and only working
     /// directories that are absolute and exist.
     pub fn sanitize(mut self) -> Session {
@@ -808,6 +824,67 @@ mod tests {
         };
         assert_eq!(ratio, 0.0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_session_starts_a_bounded_number_of_shells() {
+        // Every window full of one-pane tabs: 2048 shells unchecked.
+        let window = WindowState {
+            frame: Frame::default(),
+            tabs: vec![
+                TabState {
+                    name: None,
+                    layout: pane(None),
+                    focused: 0,
+                };
+                MAX_TABS
+            ],
+            active_tab: MAX_TABS - 1,
+        };
+        let session = Session {
+            version: VERSION,
+            windows: vec![window; MAX_WINDOWS],
+        };
+        let text = session.to_json();
+        assert!((text.len() as u64) < MAX_FILE_BYTES);
+        let loaded = Session::parse(text.as_bytes()).unwrap();
+        let panes: usize = loaded
+            .windows
+            .iter()
+            .flat_map(|w| &w.tabs)
+            .map(|t| t.layout.pane_count())
+            .sum();
+        assert_eq!(panes, MAX_TOTAL_PANES);
+        assert_eq!(loaded.windows.len(), MAX_TOTAL_PANES / MAX_TABS);
+        assert!(loaded.windows.iter().all(|w| w.active_tab < w.tabs.len()));
+        // Once a tab does not fit, the smaller ones after it go too.
+        let big = |panes: usize| {
+            let mut layout = pane(None);
+            for _ in 1..panes {
+                layout = split(SavedAxis::Vertical, 0.5, layout, pane(None));
+            }
+            TabState {
+                name: None,
+                layout,
+                focused: 0,
+            }
+        };
+        let full = WindowState {
+            frame: Frame::default(),
+            tabs: vec![big(MAX_PANES); MAX_TOTAL_PANES / MAX_PANES - 1],
+            active_tab: 0,
+        };
+        let last = WindowState {
+            frame: Frame::default(),
+            tabs: vec![big(MAX_PANES - 1), big(MAX_PANES), big(1)],
+            active_tab: 0,
+        };
+        let session = Session::new(vec![full, last]);
+        assert_eq!(session.windows[1].tabs.len(), 1);
+        assert_eq!(
+            session.windows[1].tabs[0].layout.pane_count(),
+            MAX_PANES - 1
+        );
     }
 
     #[test]
