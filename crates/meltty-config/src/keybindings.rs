@@ -230,6 +230,7 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
         ("ctrl+shift+pagedown", MoveTabRight),
         ("ctrl+shift+pageup", MoveTabLeft),
         ("ctrl+plus", IncreaseFontSize),
+        ("ctrl+equal", IncreaseFontSize),
         ("ctrl+minus", DecreaseFontSize),
         ("ctrl+0", ResetFontSize),
         ("shift+pageup", ScrollPageUp),
@@ -239,7 +240,8 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
     ])
 }
 
-/// Linux only: Terminator's pane focus on Alt+arrows.
+/// Linux only: Terminator's pane focus on Alt+arrows, the rest of its
+/// set and the keys other Linux terminals share.
 pub(crate) fn linux_defaults() -> Vec<Binding> {
     use Action::*;
     table(vec![
@@ -247,6 +249,18 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+right", FocusPaneRight),
         ("alt+up", FocusPaneUp),
         ("alt+down", FocusPaneDown),
+        ("super+t", ToggleBroadcastInput),
+        ("ctrl+alt+a", RenameTab),
+        ("ctrl+shift+r", ResetTerminal),
+        ("ctrl+shift+a", SelectAll),
+        ("shift+insert", PasteSelection),
+        ("ctrl+shift+k", ClearScrollback),
+        ("ctrl+shift+home", ScrollToTop),
+        ("ctrl+shift+end", ScrollToBottom),
+        ("alt+shift+up", JumpToPreviousPrompt),
+        ("alt+shift+down", JumpToNextPrompt),
+        ("alt+shift+a", SelectLastCommandOutput),
+        ("alt+shift+m", SetMark),
         ("ctrl+shift+space", CopyMode),
         ("ctrl+shift+h", PasteHistory),
     ])
@@ -266,6 +280,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("alt+delete", text("\u{1b}d")),
         ("cmd+c", Copy),
         ("cmd+v", Paste),
+        ("cmd+a", SelectAll),
         ("cmd+t", NewTab),
         ("cmd+n", NewWindow),
         ("cmd+w", ClosePane),
@@ -297,16 +312,24 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+g", FindNext),
         ("cmd+shift+g", FindPrevious),
         ("cmd+k", ClearScrollback),
+        ("cmd+up", ScrollLineUp),
+        ("cmd+down", ScrollLineDown),
+        ("cmd+home", ScrollToTop),
+        ("cmd+end", ScrollToBottom),
         ("cmd+plus", IncreaseFontSize),
+        ("cmd+equal", IncreaseFontSize),
         ("cmd+minus", DecreaseFontSize),
         ("cmd+0", ResetFontSize),
         ("cmd+shift+up", JumpToPreviousPrompt),
         ("cmd+shift+down", JumpToNextPrompt),
         ("cmd+shift+a", SelectLastCommandOutput),
+        ("cmd+shift+m", SetMark),
         ("cmd+shift+c", CopyMode),
         ("cmd+shift+h", PasteHistory),
         ("cmd+alt+i", ToggleBroadcastInput),
+        ("cmd+shift+i", RenameTab),
         ("cmd+ctrl+f", ToggleFullscreen),
+        ("cmd+m", Minimize),
         ("cmd+,", OpenConfigFile),
         ("cmd+q", Quit),
     ])
@@ -388,6 +411,7 @@ mod tests {
             ("ctrl+shift+pagedown", MoveTabRight),
             ("ctrl+shift+pageup", MoveTabLeft),
             ("ctrl+plus", IncreaseFontSize),
+            ("ctrl+equal", IncreaseFontSize),
             ("ctrl+minus", DecreaseFontSize),
             ("ctrl+0", ResetFontSize),
             ("shift+pageup", ScrollPageUp),
@@ -398,14 +422,62 @@ mod tests {
             ("alt+right", FocusPaneRight),
             ("alt+up", FocusPaneUp),
             ("alt+down", FocusPaneDown),
+            ("super+t", ToggleBroadcastInput),
+            ("ctrl+alt+a", RenameTab),
+            ("ctrl+shift+r", ResetTerminal),
+            ("ctrl+shift+a", SelectAll),
+            ("shift+insert", PasteSelection),
+            ("ctrl+shift+k", ClearScrollback),
+            ("ctrl+shift+home", ScrollToTop),
+            ("ctrl+shift+end", ScrollToBottom),
+            ("alt+shift+up", JumpToPreviousPrompt),
+            ("alt+shift+down", JumpToNextPrompt),
+            ("alt+shift+a", SelectLastCommandOutput),
+            ("alt+shift+m", SetMark),
             ("ctrl+shift+space", CopyMode),
             ("ctrl+shift+h", PasteHistory),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 35);
-        // No Command-key bindings on Linux.
-        assert!(t.iter().all(|b| !b.combo.mods.contains(Modifiers::SUPER)));
+        assert_eq!(t.len(), 48);
+        // The only Super-key binding on Linux is Terminator's.
+        let super_combos: Vec<_> = t
+            .iter()
+            .filter(|b| b.combo.mods.contains(Modifiers::SUPER))
+            .map(|b| b.combo)
+            .collect();
+        assert_eq!(super_combos, [combo("super+t")]);
+    }
+
+    #[test]
+    fn linux_has_a_key_for_what_macos_binds() {
+        let linux = Keybindings::defaults(Platform::Linux);
+        let macos = Keybindings::defaults(Platform::MacOs);
+        let missing: Vec<_> = macos
+            .iter()
+            .map(|b| &b.action)
+            .filter(|a| {
+                !matches!(
+                    a,
+                    // Text editing keys, tab numbers (Alt+digits are
+                    // readline's), line scrolling (the ctrl+shift+up/down
+                    // of other terminals resize panes in Terminator), the
+                    // search bar's own Enter and Shift+Enter, and macOS
+                    // app conventions.
+                    Action::SendText(_)
+                        | Action::GotoTab(_)
+                        | Action::ScrollLineUp
+                        | Action::ScrollLineDown
+                        | Action::FindNext
+                        | Action::FindPrevious
+                        | Action::OpenConfigFile
+                        | Action::Minimize
+                        | Action::Quit
+                )
+            })
+            .filter(|a| linux.combos_for(a).next().is_none())
+            .collect();
+        assert!(missing.is_empty(), "no Linux key for {missing:?}");
     }
 
     #[test]
@@ -424,6 +496,7 @@ mod tests {
         for (keys, want) in [
             ("cmd+c", Copy),
             ("cmd+v", Paste),
+            ("cmd+a", SelectAll),
             ("cmd+t", NewTab),
             ("cmd+n", NewWindow),
             ("cmd+w", ClosePane),
@@ -446,16 +519,24 @@ mod tests {
             ("cmd+g", FindNext),
             ("cmd+shift+g", FindPrevious),
             ("cmd+k", ClearScrollback),
+            ("cmd+up", ScrollLineUp),
+            ("cmd+down", ScrollLineDown),
+            ("cmd+home", ScrollToTop),
+            ("cmd+end", ScrollToBottom),
             ("cmd+plus", IncreaseFontSize),
+            ("cmd+equal", IncreaseFontSize),
             ("cmd+minus", DecreaseFontSize),
             ("cmd+0", ResetFontSize),
             ("cmd+shift+up", JumpToPreviousPrompt),
             ("cmd+shift+down", JumpToNextPrompt),
             ("cmd+shift+a", SelectLastCommandOutput),
+            ("cmd+shift+m", SetMark),
             ("cmd+shift+c", CopyMode),
             ("cmd+shift+h", PasteHistory),
             ("cmd+alt+i", ToggleBroadcastInput),
+            ("cmd+shift+i", RenameTab),
             ("cmd+ctrl+f", ToggleFullscreen),
+            ("cmd+m", Minimize),
             ("cmd+,", OpenConfigFile),
             ("cmd+q", Quit),
         ] {
@@ -469,7 +550,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 29 + 52);
+        assert_eq!(t.len(), 30 + 61);
     }
 
     #[test]
@@ -505,6 +586,24 @@ mod tests {
         assert_eq!(action(&t, &e), Some(Action::IncreaseFontSize));
         // The numpad plus is matched exactly.
         assert_eq!(action(&t, &ch('+', CTRL)), Some(Action::IncreaseFontSize));
+    }
+
+    #[test]
+    fn zoom_in_and_out_without_shift() {
+        // Cmd+= and Ctrl+= zoom in, like Cmd+- and Ctrl+- zoom out.
+        for (platform, mods) in [(Platform::MacOs, CMD), (Platform::Linux, CTRL)] {
+            let t = Keybindings::defaults(platform);
+            assert_eq!(
+                action(&t, &ch('=', mods)),
+                Some(Action::IncreaseFontSize),
+                "{platform}"
+            );
+            assert_eq!(
+                action(&t, &ch('-', mods)),
+                Some(Action::DecreaseFontSize),
+                "{platform}"
+            );
+        }
     }
 
     #[test]

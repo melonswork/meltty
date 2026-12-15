@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.100.1", components = "clippy,rustfmt" }
+rust = { version = "1.100.1", components = "clippy,rustfmt", targets = "x86_64-unknown-linux-gnu" }
 
 [env]
 RUST_BACKTRACE = "1"
@@ -38,9 +38,24 @@ run = "cargo fmt --all -- --check"
 description = "Clippy over all targets, warnings are errors"
 run = "cargo clippy --workspace --all-targets -- -D warnings"
 
+# meltty runs on macOS and Linux: code behind `cfg(target_os = …)` for the
+# other system must still build. On macOS this lints the Linux build
+# (`clang` compiles the few C sources of dev-dependencies); on Linux `lint`
+# already does.
+[tasks."lint:linux"]
+description = "Clippy over all targets for x86_64 Linux, warnings are errors"
+run = """
+if [ "$(uname -s)" = Darwin ]; then
+  export CC_x86_64_unknown_linux_gnu="${CC_x86_64_unknown_linux_gnu:-clang}"
+  cargo clippy --workspace --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
+else
+  echo "lint:linux: the native lint covers this system"
+fi
+"""
+
 [tasks.check]
-description = "Everything a commit must pass: fmt, clippy, tests"
-depends = ["fmt:check", "lint", "test"]
+description = "Everything a commit must pass: fmt, clippy (also for Linux), tests"
+depends = ["fmt:check", "lint", "lint:linux", "test"]
 
 [tasks.pre-commit]
 description = "Checks that run before every commit"

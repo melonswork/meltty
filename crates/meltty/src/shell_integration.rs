@@ -489,6 +489,27 @@ mod tests {
     }
 
     #[test]
+    fn zsh_ctrl_u_deletes_to_the_start_of_the_line() {
+        let Some(zsh) = find(&["/bin/zsh", "/usr/bin/zsh", "/opt/homebrew/bin/zsh"]) else {
+            return; // No zsh here.
+        };
+        let dir = temp_dir("zsh-keys");
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        install(&dir.join("si")).unwrap();
+        let mut options = shell(zsh.to_str().unwrap());
+        inject_unless(&mut options, &dir.join("si"), nothing, &[]);
+        let script = "_meltty_first_prompt >/dev/null; bindkey -M emacs '^U'";
+        let out = run(&options, &home, script);
+        assert_eq!(out.trim(), r#""^U" backward-kill-line"#);
+        // A binding of the user's own stays.
+        fs::write(home.join(".zshrc"), "bindkey -M emacs '^U' undo\n").unwrap();
+        let out = run(&options, &home, script);
+        assert_eq!(out.trim(), r#""^U" undo"#);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn bash_loads_the_integration_and_the_users_files() {
         let Some(bash) = find(&[
             "/opt/homebrew/bin/bash",

@@ -22,7 +22,7 @@ rebound or removed (`"none"`). Defaults:
 | ctrl+shift+n / ctrl+shift+p, ctrl+tab / ctrl+shift+tab | next / previous pane |
 | ctrl+pagedown / ctrl+pageup | next / previous tab |
 | ctrl+shift+pagedown / ctrl+shift+pageup | move tab right / left |
-| ctrl+plus / ctrl+minus / ctrl+0 | font size up / down / reset |
+| ctrl+plus or ctrl+= / ctrl+minus / ctrl+0 | font size up / down / reset |
 | shift+pageup / shift+pagedown | scroll a page |
 | ctrl+shift+g | reset and clear |
 | f11 | fullscreen |
@@ -32,8 +32,23 @@ rebound or removed (`"none"`). Defaults:
 | Keys | Action |
 | --- | --- |
 | alt+arrows | focus pane in that direction (Terminator) |
+| super+t | toggle broadcast input to all panes in tab (Terminator's group all in tab) |
+| ctrl+alt+a | name the tab (Terminator's edit tab title) |
+| ctrl+shift+r | reset (Terminator) |
+| ctrl+shift+a | select all (GNOME Terminal) |
+| shift+insert | paste the primary selection (xterm, VTE) |
+| ctrl+shift+k | clear scrollback |
+| ctrl+shift+home / ctrl+shift+end | scroll to top / bottom |
+| alt+shift+up / alt+shift+down | jump to previous / next prompt |
+| alt+shift+a | select and copy the output of the last command |
+| alt+shift+m | set a mark (a stop for the prompt jumps) |
 | ctrl+shift+space | copy mode (vi-style keyboard selection) |
 | ctrl+shift+h | paste history |
+
+Terminator's super+shift+t (ungroup) is not bound: broadcast is one
+toggle, so super+t stops it again. Prompt jumps sit on alt+shift+arrows,
+next to the alt+arrows pane focus, because Terminator's ctrl+shift+arrows
+resize panes.
 
 ## macOS only: natural text editing + iTerm2 conventions
 
@@ -47,7 +62,7 @@ cmd+alt+arrows (iTerm2).
 | alt+backspace | send `ESC DEL` (delete word back) |
 | cmd+backspace | send `^U` (delete to line start) |
 | alt+delete | send `ESC d` (delete word forward) |
-| cmd+c / cmd+v | copy / paste |
+| cmd+c / cmd+v / cmd+a | copy / paste / select all |
 | cmd+t / cmd+n | new tab / new window |
 | cmd+w | close pane |
 | cmd+d / cmd+shift+d | split right / split down |
@@ -59,16 +74,27 @@ cmd+alt+arrows (iTerm2).
 | cmd+ctrl+arrows | resize pane |
 | cmd+f, cmd+g, cmd+shift+g | find, next, previous |
 | cmd+k | clear scrollback |
-| cmd+plus / cmd+minus / cmd+0 | font size |
+| cmd+up / cmd+down | scroll a line (iTerm2) |
+| cmd+home / cmd+end | scroll to top / bottom (iTerm2) |
+| cmd+plus or cmd+= / cmd+minus / cmd+0 | font size |
 | cmd+shift+up / cmd+shift+down | jump to previous / next prompt |
 | cmd+shift+a | select and copy the output of the last command (iTerm2) |
+| cmd+shift+m | set a mark, a stop for the prompt jumps (iTerm2) |
 | cmd+shift+c | copy mode (vi-style keyboard selection, iTerm2) |
 | cmd+shift+h | paste history (iTerm2) |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
+| cmd+shift+i | name the tab |
 | cmd+ctrl+f | fullscreen |
+| cmd+m | minimize the window |
 | cmd+, | open config file |
 | cmd+q | quit |
 
+cmd+h and cmd+alt+h (hide meltty, hide others) come from the application
+menu. The menu sees keys before the window, so it gives up any of its
+key equivalents that the keybinding table binds differently or unbinds.
+
 `macos.option_as_alt` defaults to `"none"` so Option keeps producing
 characters (important for layouts such as Polish Pro that type letters with
-Option); the arrow/backspace bindings above work regardless.
+Option); the arrow/backspace bindings above work regardless, because
+keybindings are matched on the modifiers held (Option included) and only
+the key sent to the program loses Alt.

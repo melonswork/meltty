@@ -133,8 +133,11 @@ The tab bar spans the window's width, one line of text high (it follows
 the font size), above the panes (below a transparent title bar, clear of
 the window buttons) or below them. A tab is named after its focused pane:
 the title its program set (OSC 0/2), else the program in the foreground,
-else the last part of the directory the shell reported (OSC 7). Long
-titles end with `…`. Tabs share the width equally; when they would get
+else the last part of the directory the shell reported (OSC 7). A name
+given with `rename_tab` comes first, in the tab bar and the window title:
+type it in the bar over the bottom of the pane, Enter sets it, Escape
+keeps the old one, and an empty name goes back to the automatic title.
+Long titles end with `…`. Tabs share the width equally; when they would get
 narrower than 10 cells, the bar shows as many as fit around the active
 tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
 middle-click it to close it with its panes (while programs run in it,
@@ -276,6 +279,7 @@ the values a reset returns to.
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
 | `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard (up to 8 MiB) but not read it, `copy-paste` also lets them read it after you allow it (a question in the pane, the first time each pane asks; the answer holds for that pane), `none` ignores OSC 52. Reads that are not allowed get an empty clipboard. |
+| `confirm_paste` | bool | `true` | Ask before pasting text into a program that did not turn on bracketed paste when the text has a line break (a shell would run it) or control characters such as Esc or Ctrl-C (they would act as keys): a bar over the bottom of the pane says which; Enter or `y` pastes, Escape or `n` drops the paste. With bracketed paste (zsh, fish, bash 5.1 and later, most editors) control characters are removed and nothing is asked. |
 | `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound (on Linux with `canberra-gtk-play` when it is installed), or nothing. Unless `none`, a bell in a window without focus also asks for attention (the Dock icon bounces once, or the taskbar entry flashes). |
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux. At most 5 per pane in 10 seconds. |
 | `notify_command_after_ms` | integer, 0–86400000 | `0` | Send a desktop notification when a command that ran at least this many milliseconds finishes in a pane without focus (a background tab, another window, or meltty in the background), with its exit status and how long it took. Needs the shell's OSC 133 marks (see `shell_integration`) and `notifications`. `0` turns it off. |
@@ -291,7 +295,11 @@ startup files. They are written to
 
 - **zsh**: `ZDOTDIR` points at meltty's `.zshenv`, which restores your
   `ZDOTDIR`, runs your `.zshenv` and loads the integration; zsh then reads
-  your `.zprofile`, `.zshrc` and `.zlogin` as usual.
+  your `.zprofile`, `.zshrc` and `.zlogin` as usual. At the first prompt
+  the integration binds Ctrl-U (what `cmd+backspace` sends) to
+  `backward-kill-line` in the emacs keymap, so it deletes to the start of
+  the line as in bash and fish rather than the whole line, unless your
+  `.zshrc` bound Ctrl-U itself.
 - **bash**: bash starts with `--posix` and `ENV` pointing at meltty's
   script, which turns POSIX mode off again and reads the files bash would
   have read (`/etc/profile` and the first of `~/.bash_profile`,
@@ -326,7 +334,10 @@ it; clicking a pane focuses it.
 Dragging selects text; Alt/Option-drag selects a block, Shift-click
 extends the selection, and dragging above or below the pane scrolls it. A
 double click selects a word, or the URL, email address, quoted string or
-file path under the pointer; a triple click selects a line.
+file path under the pointer; a triple click selects a line. An
+Alt/Option click without a drag moves the cursor there with arrow keys,
+as iTerm2 does, when it is on the cursor's line (wrapped rows included):
+handy at a shell prompt.
 
 With `url_modifier` held, links under the pointer are underlined and the
 pointer becomes a hand; a click opens them, also in programs that take the
@@ -342,7 +353,7 @@ Options that only have an effect on macOS.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt (programs get Esc-prefixed keys, as with Alt on Linux) instead of typing special characters. Keep `"none"` for keyboard layouts that type letters with Option, such as Polish Pro. The default `alt+left`/`alt+right`/`alt+backspace`/`alt+delete` text navigation bindings work regardless. |
+| `option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt (programs get Esc-prefixed keys, as with Alt on Linux) instead of typing special characters. Keep `"none"` for keyboard layouts that type letters with Option, such as Polish Pro. Keybindings see Option either way: the default `alt+left`/`alt+right`/`alt+backspace`/`alt+delete` text navigation and `cmd+alt+arrows` pane focus work with any setting, and an `alt+…` binding of your own takes the key before Option types its character. |
 
 ## `[keybindings]`
 
@@ -423,8 +434,8 @@ An explicitly unbound (`"none"`) combo stops the search. Caps Lock and Num
 Lock are ignored. Key releases never trigger bindings. Write shifted
 letters as `ctrl+shift+c`, not `ctrl+C`.
 
-Font size keys: `cmd+plus` is Cmd+Shift+= on a US keyboard. To also zoom
-with Cmd+= add `"cmd+equal" = "increase_font_size"`.
+Font size keys: `cmd+plus` is Cmd+Shift+= on a US keyboard; `cmd+=`
+(`ctrl+=`) is bound too, so zooming in works with or without Shift.
 
 ### Default keybindings
 
@@ -457,6 +468,7 @@ Terminator's shortcuts.
 | `ctrl+shift+pagedown` | `move_tab_right` | |
 | `ctrl+shift+pageup` | `move_tab_left` | |
 | `ctrl+plus` | `increase_font_size` | |
+| `ctrl+=` | `increase_font_size` | |
 | `ctrl+minus` | `decrease_font_size` | |
 | `ctrl+0` | `reset_font_size` | |
 | `shift+pageup` | `scroll_page_up` | |
@@ -472,6 +484,18 @@ Terminator's shortcuts.
 | `alt+right` | `focus_pane_right` | |
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
+| `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
+| `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
+| `ctrl+shift+r` | `reset_terminal` | Terminator's reset |
+| `ctrl+shift+a` | `select_all` | |
+| `shift+insert` | `paste_selection` | The primary selection, as in xterm and VTE |
+| `ctrl+shift+k` | `clear_scrollback` | |
+| `ctrl+shift+home` | `scroll_to_top` | |
+| `ctrl+shift+end` | `scroll_to_bottom` | |
+| `alt+shift+up` | `jump_to_previous_prompt` | |
+| `alt+shift+down` | `jump_to_next_prompt` | |
+| `alt+shift+a` | `select_last_command_output` | Selects and copies it |
+| `alt+shift+m` | `set_mark` | |
 | `ctrl+shift+space` | `copy_mode` | |
 | `ctrl+shift+h` | `paste_history` | |
 
@@ -492,6 +516,7 @@ send what shells and readline-style line editors understand.
 | `alt+delete` | `{ send_text = "\u001bd" }` | Esc d: delete word forward |
 | `cmd+c` | `copy` | |
 | `cmd+v` | `paste` | |
+| `cmd+a` | `select_all` | |
 | `cmd+t` | `new_tab` | |
 | `cmd+n` | `new_window` | |
 | `cmd+w` | `close_pane` | |
@@ -523,18 +548,31 @@ send what shells and readline-style line editors understand.
 | `cmd+g` | `find_next` | |
 | `cmd+shift+g` | `find_previous` | |
 | `cmd+k` | `clear_scrollback` | |
+| `cmd+up` | `scroll_line_up` | |
+| `cmd+down` | `scroll_line_down` | |
+| `cmd+home` | `scroll_to_top` | |
+| `cmd+end` | `scroll_to_bottom` | |
 | `cmd+plus` | `increase_font_size` | |
+| `cmd+=` | `increase_font_size` | |
 | `cmd+minus` | `decrease_font_size` | |
 | `cmd+0` | `reset_font_size` | |
 | `cmd+shift+up` | `jump_to_previous_prompt` | |
 | `cmd+shift+down` | `jump_to_next_prompt` | |
 | `cmd+shift+a` | `select_last_command_output` | Selects and copies it (iTerm2) |
+| `cmd+shift+m` | `set_mark` | A stop for the prompt jumps (iTerm2) |
 | `cmd+shift+c` | `copy_mode` | |
 | `cmd+shift+h` | `paste_history` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
+| `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
+| `cmd+m` | `minimize` | |
 | `cmd+,` | `open_config_file` | |
 | `cmd+q` | `quit` | |
+
+The application menu also hides meltty with `cmd+h` and the other apps
+with `cmd+alt+h`. macOS gives menu shortcuts the key before the window, so
+the menu lets go of `cmd+h`, `cmd+alt+h` and `cmd+q` when `[keybindings]`
+binds them to something else or unbinds them (`"none"`).
 
 ### Actions
 
@@ -564,6 +602,7 @@ send what shells and readline-style line editors understand.
 | `previous_tab` | Go to the previous tab |
 | `move_tab_left` | Move the current tab one position left |
 | `move_tab_right` | Move the current tab one position right |
+| `rename_tab` | Name the current tab (an empty name goes back to the automatic title) |
 | `copy` | Copy the selection to the clipboard |
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
@@ -581,16 +620,18 @@ send what shells and readline-style line editors understand.
 | `scroll_page_down` | Scroll the view down one page |
 | `scroll_to_top` | Scroll to the start of the scrollback |
 | `scroll_to_bottom` | Scroll to the bottom (live output) |
-| `jump_to_previous_prompt` | Scroll to the previous shell prompt (OSC 133 marks) |
-| `jump_to_next_prompt` | Scroll to the next shell prompt (OSC 133 marks) |
+| `jump_to_previous_prompt` | Scroll to the previous shell prompt or mark (OSC 133, OSC 1337 SetMark) |
+| `jump_to_next_prompt` | Scroll to the next shell prompt or mark (OSC 133, OSC 1337 SetMark) |
+| `set_mark` | Mark the cursor's line; the prompt jumps stop there (iTerm2's Set Mark) |
 | `select_last_command_output` | Select the output of the last command and copy it to the clipboard (OSC 133 marks) |
 | `copy_mode` | Select text with the keyboard, vi style (y copies, Escape leaves) |
 | `increase_font_size` | Make the font bigger in this window |
 | `decrease_font_size` | Make the font smaller in this window |
 | `reset_font_size` | Restore the configured font size in this window |
 | `toggle_fullscreen` | Enter or leave fullscreen |
+| `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
-| `toggle_secure_input` | Turn secure keyboard entry on or off (macOS) |
+| `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the application menu's Secure Keyboard Entry item |
 | `reload_config` | Re-read the config file now |
 | `open_config_file` | Open the config file in the default editor (created if missing) |
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |

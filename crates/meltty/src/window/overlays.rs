@@ -6,13 +6,12 @@
 //! reach them before the keybindings and the program, and every frame
 //! brings what they show up to date.
 
-use meltty_input::KeyEvent;
-
 use super::TermWindow;
 use super::copy::Copy;
 use super::find::Find;
 use super::history::History;
 use crate::app::Shared;
+use crate::input::keyboard::Keystroke;
 
 /// The overlay state of a window.
 #[derive(Debug, Default)]
@@ -40,16 +39,16 @@ pub(super) enum OverlayKey {
 }
 
 impl TermWindow {
-    /// Offer `key` to the overlay of the focused pane.
-    pub(super) fn overlay_key(&mut self, key: &KeyEvent, shared: &mut Shared) -> OverlayKey {
+    /// Offer a key to the overlay of the focused pane.
+    pub(super) fn overlay_key(&mut self, stroke: &Keystroke, shared: &mut Shared) -> OverlayKey {
         if self.history_has_keyboard() {
-            return self.history_key(key, shared);
+            return self.history_key(&stroke.key, shared);
         }
         if self.find_has_keyboard() {
-            return self.find_key(key, shared);
+            return self.find_key(stroke, shared);
         }
         if self.copy_has_keyboard() {
-            return self.copy_key(key, shared);
+            return self.copy_key(stroke, shared);
         }
         OverlayKey::Pass
     }

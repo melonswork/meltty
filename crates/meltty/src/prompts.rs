@@ -2,11 +2,16 @@
 //! last command.
 //!
 //! Shells with OSC 133 integration mark the row each prompt starts on
-//! ([`RowFlags::PROMPT`]); the jump actions scroll the view so the
-//! previous or next marked prompt is at its top. The output of a command
-//! runs from its `C` mark to its `D` mark ([`CommandInfo`]).
+//! ([`RowFlags::PROMPT`]), and programs can mark any row with OSC 1337
+//! `SetMark` ([`RowFlags::MARK`]); the jump actions scroll the view so the
+//! previous or next marked row is at its top, like iTerm2's marks. The
+//! output of a command runs from its `C` mark to its `D` mark
+//! ([`CommandInfo`]).
 
 use meltty_term::{CommandInfo, Grid, RowFlags, Scroll};
+
+/// Rows the prompt jumps stop at.
+const STOPS: RowFlags = RowFlags::PROMPT.union(RowFlags::MARK);
 
 /// The most text [`output_text`] returns: a command can print far more
 /// than anyone wants on the clipboard.
@@ -21,15 +26,15 @@ pub enum Jump {
     Next,
 }
 
-/// The scroll that brings the previous or next prompt to the top of the
-/// view of `grid`, or `None` when there is no such prompt (or the view
-/// would not move). A prompt on the live screen scrolls back to the
-/// bottom.
+/// The scroll that brings the previous or next prompt (or mark) to the
+/// top of the view of `grid`, or `None` when there is no such prompt (or
+/// the view would not move). A prompt on the live screen scrolls back to
+/// the bottom.
 pub fn prompt_scroll(grid: &Grid, jump: Jump) -> Option<Scroll> {
     let top = grid.viewport_top_line();
     let is_prompt = |line: u64| {
         grid.line(line)
-            .is_some_and(|row| row.flags().contains(RowFlags::PROMPT))
+            .is_some_and(|row| row.flags().intersects(STOPS))
     };
     let target = match jump {
         Jump::Previous => (grid.first_line()..top).rev().find(|&l| is_prompt(l))?,
@@ -198,6 +203,24 @@ mod tests {
         let text = output_of_last(&term, MAX_OUTPUT_TEXT).unwrap();
         assert!(text.ends_with("8\n9"), "{text:?}");
         assert!(!text.contains('0'), "{text:?}");
+    }
+
+    #[test]
+    fn jumps_stop_at_set_marks() {
+        let mut term = Terminal::new(TermSize::new(20, 5), TermConfig::default());
+        for mark in 0..2 {
+            term.advance(format!("\x1b]1337;SetMark\x07mark {mark}\r\n").as_bytes());
+            for line in 0..10 {
+                term.advance(format!("line {line}\r\n").as_bytes());
+            }
+        }
+        assert!(jump(&mut term, Jump::Previous));
+        assert_eq!(top_text(&term), "mark 1");
+        assert!(jump(&mut term, Jump::Previous));
+        assert_eq!(top_text(&term), "mark 0");
+        assert!(!jump(&mut term, Jump::Previous), "no older mark");
+        assert!(jump(&mut term, Jump::Next));
+        assert_eq!(top_text(&term), "mark 1");
     }
 
     #[test]

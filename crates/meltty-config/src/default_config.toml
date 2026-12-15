@@ -272,6 +272,10 @@
 # in the pane) or "none".
 # osc52 = "copy"
 
+# Ask before pasting text with a line break (which a shell runs) or control
+# characters into a program that did not turn on bracketed paste.
+# confirm_paste = true
+
 # The bell: "visual" (flash the pane), "audible" (system alert sound) or
 # "none".
 # bell = "visual"

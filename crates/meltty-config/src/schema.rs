@@ -826,6 +826,9 @@ pub struct TerminalConfig {
     pub grapheme_clustering: bool,
     /// What programs may do with the clipboard via OSC 52.
     pub osc52: Osc52,
+    /// Ask before pasting text with a line break or control characters
+    /// into a program that did not turn on bracketed paste.
+    pub confirm_paste: bool,
     /// What the bell (BEL) does.
     pub bell: Bell,
     /// Show desktop notifications requested by programs (OSC 9, 99, 777).
@@ -855,6 +858,7 @@ impl Default for TerminalConfig {
             scrollback_lines: 10_000,
             grapheme_clustering: true,
             osc52: Osc52::Copy,
+            confirm_paste: true,
             bell: Bell::Visual,
             notifications: true,
             notify_command_after_ms: 0,
@@ -1241,6 +1245,7 @@ mod tests {
         assert_eq!(c.terminal.term, "xterm-256color");
         assert_eq!(c.terminal.scrollback_lines, 10_000);
         assert_eq!(c.terminal.osc52, Osc52::Copy);
+        assert!(c.terminal.confirm_paste);
         assert_eq!(c.terminal.image_memory_limit_mb, 320);
         assert_eq!(c.terminal.shell, None);
         assert_eq!(c.tabs.visibility, TabBarVisibility::Auto);

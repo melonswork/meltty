@@ -203,7 +203,9 @@ integration tests can drive the painter and panes directly):
   drags, pointer shape), `select.rs` mouse selection, copying and
   autoscroll, `links.rs` hovering and opening links, `reconfigure.rs`
   applies a reloaded config, `tab_bar.rs` decides where the tab bar goes,
-  keeps tab titles fresh and handles clicks and drags on it,
+  keeps tab titles fresh (and the names `rename_tab` gives, which
+  `confirm.rs` asks for in its question bar) and handles clicks and drags
+  on it,
   `progress.rs` keeps the progress programs report (OSC 9;4) and animates
   it. `overlays.rs` routes keys, IME text and pastes to the modes that
   take the keyboard from a pane's program, in order: the paste history
@@ -226,7 +228,7 @@ integration tests can drive the painter and panes directly):
 - `actions.rs`: every config `Action` → a `Command`, and one `perform`
   that carries it out in a window; actions the terminal cannot support yet
   log "not available yet". `prompts.rs` finds the OSC 133 prompt marks
-  the prompt jumps scroll to.
+  and OSC 1337 marks the prompt jumps scroll to.
 - `input/`: winit → input model; `mouse.rs` has the pure mouse decisions
   (hit testing, cell mapping, wheel routing and accumulation, pointer
   shapes), `selection.rs` click counting and selection gestures,

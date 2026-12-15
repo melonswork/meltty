@@ -9,6 +9,9 @@
 //!   that ends on the left half of a cell does not select it.
 //! - [`autoscroll_lines`] scrolls the view while a drag is above or below
 //!   the pane, faster the further away the pointer is.
+//! - [`cursor_steps`]: an Alt/Option click without a drag moves the
+//!   cursor there with arrow keys (iTerm2's "Option-click moves cursor"),
+//!   within the line it is on.
 //!
 //! The window (`window/select.rs`) carries the decisions out on the
 //! terminal's selection.
@@ -16,7 +19,7 @@
 use std::time::{Duration, Instant};
 
 use meltty_input::Modifiers;
-use meltty_term::{Point, SelectionType, Side};
+use meltty_term::{CellFlags, Grid, Point, SelectionType, Side};
 
 use crate::pane::PaneId;
 
@@ -99,6 +102,77 @@ pub fn side(x: u32, cell_width: u32) -> Side {
     }
 }
 
+/// Longest line, in rows, an Alt/Option click moves the cursor along.
+const MAX_CLICK_ROWS: u64 = 1000;
+
+/// Whether a press that is click number `clicks` with `mods` held can
+/// move the cursor when it is released without a drag (Alt/Option alone:
+/// a drag selects a block instead).
+pub fn click_moves_cursor(clicks: u8, mods: Modifiers) -> bool {
+    clicks == 1 && mods.contains(Modifiers::ALT) && !mods.contains(Modifiers::SHIFT)
+}
+
+/// The arrow key presses that move the cursor at `cursor` to `target`
+/// in `grid`: negative for Left, positive for Right, counting characters
+/// (a wide character is one press). `None` unless `target` is on the
+/// cursor's line, soft-wrapped rows included, so a click elsewhere does
+/// nothing. A target past the end of the text moves to its end, one in
+/// the prompt before `input` (where the shell's command line starts,
+/// OSC 133 B) to its start.
+pub fn cursor_steps(
+    grid: &Grid,
+    cursor: Point,
+    target: Point,
+    input: Option<Point>,
+) -> Option<isize> {
+    let wrapped = |line: u64| grid.line(line).is_some_and(|r| r.is_wrapped());
+    let mut first = cursor.line;
+    while first > grid.first_line() && wrapped(first - 1) {
+        first -= 1;
+        if cursor.line - first > MAX_CLICK_ROWS {
+            return None;
+        }
+    }
+    let mut last = cursor.line;
+    while wrapped(last) {
+        last += 1;
+        if last - cursor.line > MAX_CLICK_ROWS {
+            return None;
+        }
+    }
+    if !(first..=last).contains(&target.line) {
+        return None;
+    }
+    let mut target = target;
+    if target.line == last {
+        let end = grid.line(last)?.content_len();
+        target.col = target.col.min(end.max(cursor.col));
+    }
+    if let Some(input) = input.filter(|p| p.line >= first && *p <= cursor) {
+        target = target.max(input);
+    }
+    let (from, to, sign) = if target < cursor {
+        (target, cursor, -1)
+    } else {
+        (cursor, target, 1)
+    };
+    let mut steps = 0isize;
+    for line in from.line..=to.line {
+        let row = grid.line(line)?;
+        let cells = row.cells();
+        let start = if line == from.line { from.col } else { 0 };
+        let end = if line == to.line { to.col } else { cells.len() };
+        let spacer = CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER;
+        steps += cells
+            .get(start..end.min(cells.len()))
+            .unwrap_or_default()
+            .iter()
+            .filter(|c| !c.flags.intersects(spacer))
+            .count() as isize;
+    }
+    Some(sign * steps)
+}
+
 /// Lines to scroll per [`AUTOSCROLL_INTERVAL`] while a drag is at pixel
 /// `y` and the pane's text spans `top..bottom`: positive scrolls up into
 /// the history (above the pane), negative down, 0 inside.
@@ -175,6 +249,68 @@ mod tests {
             "nothing to extend"
         );
         assert_eq!(gesture(2, Modifiers::SHIFT, true), Gesture::Word);
+    }
+
+    #[test]
+    fn only_a_plain_alt_click_moves_the_cursor() {
+        assert!(click_moves_cursor(1, Modifiers::ALT));
+        assert!(!click_moves_cursor(2, Modifiers::ALT));
+        assert!(!click_moves_cursor(1, Modifiers::empty()));
+        assert!(!click_moves_cursor(1, Modifiers::ALT | Modifiers::SHIFT));
+    }
+
+    /// A terminal `cols` wide after `text`, and its cursor as a point.
+    fn term_after(cols: u16, text: &str) -> (meltty_term::Terminal, Point) {
+        let mut term = meltty_term::Terminal::new(
+            meltty_term::TermSize::new(cols, 4),
+            meltty_term::TermConfig::default(),
+        );
+        term.advance(text.as_bytes());
+        let c = term.cursor();
+        let cursor = Point::new(term.grid().screen_top_line() + c.row as u64, c.col);
+        (term, cursor)
+    }
+
+    #[test]
+    fn alt_click_steps_along_the_cursor_line() {
+        let (term, cursor) = term_after(20, "$ echo abc");
+        let top = term.grid().screen_top_line();
+        let steps = |col| cursor_steps(term.grid(), cursor, Point::new(top, col), None);
+        assert_eq!(steps(2), Some(-8), "to the start of `echo`");
+        assert_eq!(steps(0), Some(-10), "no prompt mark");
+        assert_eq!(steps(10), Some(0));
+        assert_eq!(steps(15), Some(0), "past the end of the text");
+        assert_eq!(
+            cursor_steps(term.grid(), cursor, Point::new(top + 1, 0), None),
+            None,
+            "another line"
+        );
+        // A click in the prompt goes to the start of the command line.
+        let input = Some(Point::new(top, 2));
+        assert_eq!(
+            cursor_steps(term.grid(), cursor, Point::new(top, 0), input),
+            Some(-8)
+        );
+    }
+
+    #[test]
+    fn alt_click_steps_across_wrapped_rows_and_wide_characters() {
+        // `$ ` then 12 characters wrapped at 10 columns: the cursor is on
+        // the second row, after `ab`.
+        let (term, cursor) = term_after(10, "$ 0123456789ab");
+        let top = term.grid().screen_top_line();
+        assert_eq!(cursor, Point::new(top + 1, 4));
+        let steps = |line, col| cursor_steps(term.grid(), cursor, Point::new(line, col), None);
+        assert_eq!(steps(top, 2), Some(-12));
+        assert_eq!(steps(top + 1, 0), Some(-4));
+        // Wide characters count once.
+        let (term, cursor) = term_after(20, "$ 日本x");
+        let top = term.grid().screen_top_line();
+        assert_eq!(cursor.col, 7);
+        assert_eq!(
+            cursor_steps(term.grid(), cursor, Point::new(top, 2), None),
+            Some(-3)
+        );
     }
 
     #[test]

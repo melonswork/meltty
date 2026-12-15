@@ -62,6 +62,16 @@ pub const OLD_BASH: &[&str] = &[];
 /// The application menu's Quit item: there is no application menu.
 pub fn intercept_quit(_on_quit: Box<dyn Fn() + Send + Sync>) {}
 
+/// The application menu's key equivalents: there is no application menu.
+pub fn sync_menu_keys(_table: &meltty_config::Keybindings) {}
+
+/// The application menu's Secure Keyboard Entry item: there is no
+/// application menu (nor secure keyboard entry).
+pub fn add_secure_input_item(_on_toggle: Box<dyn Fn() + Send + Sync>) {}
+
+/// The Secure Keyboard Entry item's tick: there is no such item.
+pub fn check_secure_input_item(_on: bool) {}
+
 /// Play the desktop's bell sound with `canberra-gtk-play` if it is
 /// installed (most GTK desktops); otherwise there is no sound.
 pub fn beep() {

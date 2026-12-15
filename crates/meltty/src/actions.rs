@@ -70,10 +70,14 @@ pub enum Command {
     CopyMode,
     /// Show or close the paste history.
     PasteHistory,
+    /// Ask for a name for the current tab.
+    RenameTab,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
     JumpToPrompt(Jump),
+    /// Mark the focused pane's cursor line for the prompt jumps.
+    SetMark,
     /// Drop the focused pane's scrollback and the screen above the cursor line.
     ClearScrollback,
     /// Soft reset (DECSTR): modes, colours and charsets, but not the text.
@@ -84,6 +88,8 @@ pub enum Command {
     FontSize(FontStep),
     /// Enter or leave fullscreen.
     ToggleFullscreen,
+    /// Minimize the window.
+    Minimize,
     /// Something for the application.
     App(Request),
     /// Needs a terminal feature that does not exist yet (named here).
@@ -138,18 +144,21 @@ pub fn command(action: &Action) -> Command {
         Action::DecreaseFontSize => C::FontSize(FontStep::Decrease),
         Action::ResetFontSize => C::FontSize(FontStep::Reset),
         Action::ToggleFullscreen => C::ToggleFullscreen,
+        Action::Minimize => C::Minimize,
         Action::ReloadConfig => C::App(Request::ReloadConfig),
         Action::OpenConfigFile => C::App(Request::OpenConfigFile),
         Action::ToggleSecureInput => C::App(Request::ToggleSecureInput),
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
+        Action::SetMark => C::SetMark,
         Action::SelectLastCommandOutput => C::SelectLastCommandOutput,
         Action::Find => C::Find,
         Action::FindNext => C::FindNext(SearchDirection::Backward),
         Action::FindPrevious => C::FindNext(SearchDirection::Forward),
         Action::CopyMode => C::CopyMode,
         Action::PasteHistory => C::PasteHistory,
+        Action::RenameTab => C::RenameTab,
     }
 }
 
@@ -175,8 +184,10 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::FindNext(direction) => window.find_next(direction),
         Command::CopyMode => window.copy_mode(),
         Command::PasteHistory => window.paste_history(shared),
+        Command::RenameTab => window.rename_tab(),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
+        Command::SetMark => window.update_focused(shared, |term| term.set_mark()),
         Command::ClearScrollback => window.update_focused(shared, |term| term.clear_above_cursor()),
         // DECSTR: modes, colours and charsets, but not the text.
         Command::ResetTerminal => window.update_focused(shared, |term| term.advance(b"\x1b[!p")),
@@ -195,6 +206,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
             window.set_font_size(size);
         }
         Command::ToggleFullscreen => window.toggle_fullscreen(),
+        Command::Minimize => window.minimize(),
         Command::App(request) => return Some(request),
         Command::Unavailable(needs) => not_available_yet(action, needs),
     }
@@ -265,9 +277,12 @@ mod tests {
             (Action::ResetFontSize, Command::FontSize(FontStep::Reset)),
             (Action::Copy, Command::Copy),
             (Action::SelectAll, Command::SelectAll),
+            (Action::Minimize, Command::Minimize),
+            (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),
             (Action::PasteHistory, Command::PasteHistory),
+            (Action::RenameTab, Command::RenameTab),
             (
                 Action::FindNext,
                 Command::FindNext(SearchDirection::Backward),

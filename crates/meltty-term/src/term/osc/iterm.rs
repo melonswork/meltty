@@ -45,13 +45,7 @@ impl Terminal {
                 self.remote_host = (!host.is_empty()).then_some(host);
             }
             (b"ClearScrollback", None) => self.clear_scrollback_from_app(),
-            (b"SetMark", None) => {
-                let y = self.cursor.y;
-                crate::term::grid_mut!(self)
-                    .row_mut(y)
-                    .flags
-                    .insert(RowFlags::MARK);
-            }
+            (b"SetMark", None) => self.set_mark(),
             (b"StealFocus", None) => self.push_event(TermEvent::StealFocus),
             (b"RequestAttention", Some(v)) => {
                 let attention = match v {
@@ -145,6 +139,16 @@ impl Terminal {
             host: self.remote_host.clone(),
             path: PathBuf::from(path),
         });
+    }
+
+    /// Put a navigation mark on the cursor row ([`RowFlags::MARK`]), as
+    /// OSC 1337 `SetMark` does.
+    pub fn set_mark(&mut self) {
+        let y = self.cursor.y;
+        crate::term::grid_mut!(self)
+            .row_mut(y)
+            .flags
+            .insert(RowFlags::MARK);
     }
 
     /// The value of user variable `name` (OSC 1337 `SetUserVar`).

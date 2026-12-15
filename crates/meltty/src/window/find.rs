@@ -6,13 +6,13 @@
 use std::time::Duration;
 
 use meltty_config::Action;
-use meltty_input::KeyEvent;
 use meltty_term::{Direction, Point, SelectionType};
 
 use super::TermWindow;
 use super::overlays::OverlayKey;
 use crate::app::Shared;
 use crate::find::{FindBar, FindKey};
+use crate::input::keyboard::Keystroke;
 use crate::paint::highlight::SearchMarks;
 use crate::paint::overlay::{FindView, Overlay};
 use crate::pane::PaneId;
@@ -122,7 +122,8 @@ impl TermWindow {
     }
 
     /// A key while the search bar has the keyboard.
-    pub(super) fn find_key(&mut self, key: &KeyEvent, shared: &mut Shared) -> OverlayKey {
+    pub(super) fn find_key(&mut self, stroke: &Keystroke, shared: &mut Shared) -> OverlayKey {
+        let key = &stroke.key;
         // Option still counts as Alt for the toggles when it types
         // characters on macOS.
         let raw = self.mouse_mods() | key.mods;
@@ -137,7 +138,7 @@ impl TermWindow {
             FindKey::Close => self.close_find(true),
             FindKey::NotMine => {
                 // Text sent by a binding would go to the program.
-                let binding = shared.settings.config.keybindings.lookup(key);
+                let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
                 if binding.is_some_and(|b| matches!(b.action, Action::SendText(_))) {
                     return OverlayKey::Handled(None);
                 }
