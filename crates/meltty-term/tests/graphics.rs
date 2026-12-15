@@ -240,6 +240,41 @@ fn png_direct_and_compressed() {
 }
 
 #[test]
+fn advance_until_image_stops_for_a_transmission_to_be_decoded() {
+    let mut t = new_term(80, 24);
+    let px = rgba(25, 30);
+    let mut input = b"ab".to_vec();
+    input.extend(gr("a=T,f=100,i=7", &png(25, 30, &px)));
+    let end = input.len();
+    input.extend(gr("a=q,f=24,s=1,v=1,i=9", &rgb(1, 1)));
+    input.extend(b"cd");
+
+    let (consumed, image) = t.advance_until_image(&input);
+    assert_eq!(consumed, end);
+    let image = image.expect("a transmission to decode");
+    // Neither the image nor its answer yet, and nothing after it.
+    assert_eq!((count(&t), drain(&mut t)), ((0, 0), String::new()));
+    assert_eq!(cursor(&t), (2, 0));
+    let decoded = std::thread::spawn(move || image.decode()).join().unwrap();
+    t.finish_image(decoded);
+    assert_eq!(drain(&mut t), ans("i=7;OK"));
+    assert_eq!(count(&t), (1, 1));
+    // 3 columns, 2 rows: the cursor moves past it.
+    assert_eq!(cursor(&t), (5, 1));
+    let d = draws(&mut t);
+    assert_eq!(pixels(&mut t, &d[0]), px);
+    // The query after it is not stored: no image to decode.
+    let (rest, image) = t.advance_until_image(&input[consumed..]);
+    assert_eq!(rest, input.len() - consumed - 2);
+    let decoded = image.expect("the query's data").decode();
+    t.finish_image(decoded);
+    assert_eq!(drain(&mut t), ans("i=9;OK"));
+    t.advance(&input[input.len() - 2..]);
+    assert_eq!(count(&t), (1, 1));
+    assert_eq!(cursor(&t), (7, 1));
+}
+
+#[test]
 fn bad_png_is_reported() {
     let mut t = new_term(80, 24);
     let data = png(4, 4, &rgba(4, 4));

@@ -6,8 +6,8 @@ use std::time::Instant;
 use super::Terminal;
 use crate::color::Palette;
 use crate::graphics::{
-    CellSize, Context, ImageDraw, ImagePixels, ImageStats, IndexedPalette, Screen, ScrollEvent,
-    View,
+    CellSize, Context, ImageDecode, ImageDraw, ImagePixels, ImageStats, IndexedPalette, Screen,
+    ScrollEvent, View, kitty,
 };
 use crate::point::Point;
 
@@ -39,17 +39,38 @@ impl Terminal {
         CellSize::new(self.size.cell_width, self.size.cell_height)
     }
 
-    /// A kitty graphics command.
-    fn graphics_command(&mut self, data: &[u8]) {
-        let mut ctx = Context {
+    /// The state a kitty graphics command needs.
+    fn graphics_context(&self) -> Context {
+        Context {
             screen: self.graphics_screen(),
             cursor_x: self.cursor.x,
             cursor_y: self.cursor.y,
             screen_top: self.grid().screen_top_line() as i64,
             cell: self.cell_size(),
             cursor_move: None,
-        };
+        }
+    }
+
+    /// A kitty graphics command. A finished transmission pauses the
+    /// parser to decode its data (see `finish_kitty`).
+    fn graphics_command(&mut self, data: &[u8]) {
+        let mut ctx = self.graphics_context();
         if let Some(answer) = self.graphics.command(data, &mut ctx) {
+            self.reply(answer);
+        }
+        if let Some((cols, rows)) = ctx.cursor_move {
+            self.move_past_image(cols, rows);
+        }
+        if let Some(job) = self.graphics.take_kitty_job() {
+            self.pending_image = Some(ImageDecode::kitty(job));
+        }
+    }
+
+    /// Store the decoded data of a kitty transmission, answer, and place
+    /// it for `a=T`.
+    pub(crate) fn finish_kitty(&mut self, done: kitty::Done) {
+        let mut ctx = self.graphics_context();
+        if let Some(answer) = self.graphics.finish_kitty(done, &mut ctx) {
             self.reply(answer);
         }
         if let Some((cols, rows)) = ctx.cursor_move {

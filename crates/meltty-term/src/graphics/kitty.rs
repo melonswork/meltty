@@ -75,7 +75,41 @@ impl Loading {
     }
 }
 
+/// A finished transmission whose data is not decoded yet: decoding a
+/// large PNG takes tens of milliseconds, so the terminal does it without
+/// holding its lock (see [`ImageDecode`](super::ImageDecode)).
+#[derive(Debug, Clone)]
+pub(crate) struct Job {
+    load: Loading,
+    /// The data was read from a file or shared memory.
+    from_file: bool,
+    /// Most bytes a decoded PNG may take.
+    max: usize,
+    /// The command that finished the transmission.
+    last: Command,
+}
+
+impl Job {
+    /// Decode the data.
+    pub(crate) fn run(mut self) -> Done {
+        let result = decode(&mut self.load, self.from_file, self.max);
+        Done {
+            load: self.load,
+            result,
+            last: self.last,
+        }
+    }
+}
+
+/// A decoded [`Job`], to store with [`Graphics::finish_kitty`].
+pub(crate) struct Done {
+    load: Loading,
+    result: Result<Decoded, GraphicsError>,
+    last: Command,
+}
+
 /// What a finished transmission produced.
+#[derive(Debug)]
 pub(crate) struct Decoded {
     pub width: u32,
     pub height: u32,
@@ -263,9 +297,26 @@ impl Graphics {
             self.loading = Some(load);
             return None;
         }
-        let mut load = load;
-        let result = decode(&mut load, medium != b'd', self.max_data());
-        self.finish(&load, result, cmd, ctx)
+        // Decoded and finished later (`finish_kitty`), outside the
+        // terminal's lock if the caller wants.
+        self.decoding = Some(Job {
+            load,
+            from_file: medium != b'd',
+            max: self.max_data(),
+            last: *cmd,
+        });
+        None
+    }
+
+    /// The transmission the last command finished, to decode.
+    pub(crate) fn take_kitty_job(&mut self) -> Option<Job> {
+        self.decoding.take()
+    }
+
+    /// Store (and for `a=T` place) the image of a decoded transmission,
+    /// and answer, as the command that finished it would have.
+    pub(crate) fn finish_kitty(&mut self, done: Done, ctx: &mut Context) -> Option<Vec<u8>> {
+        self.finish(&done.load, done.result, &done.last, ctx)
     }
 
     /// Start a transmission: validate the keys, assign the image id, and

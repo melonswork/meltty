@@ -175,11 +175,10 @@ impl Terminal {
 
     // ----- iTerm2 files -----------------------------------------------------------------
 
-    /// `File=args:base64`: a whole file in one sequence.
+    /// `File=args:base64`: a whole file in one sequence. The parser
+    /// pauses to decode it.
     pub(crate) fn iterm_file(&mut self, args_and_data: &[u8]) {
-        if let Some((args, image)) = self.graphics.iterm_file(args_and_data) {
-            self.place_iterm(&args, image);
-        }
+        self.pending_image = self.graphics.iterm_file(args_and_data);
     }
 
     /// `MultipartFile=args`: a multipart transfer starts.
@@ -192,11 +191,10 @@ impl Terminal {
         self.graphics.iterm_upload_part(data);
     }
 
-    /// `FileEnd`: the multipart transfer is complete.
+    /// `FileEnd`: the multipart transfer is complete. The parser pauses
+    /// to decode the file.
     pub(crate) fn iterm_file_end(&mut self) {
-        if let Some((args, image)) = self.graphics.iterm_upload_end() {
-            self.place_iterm(&args, image);
-        }
+        self.pending_image = self.graphics.iterm_upload_end();
     }
 
     /// Show an iTerm2 image at the cursor, sized by `args`. Like iTerm2,
@@ -205,7 +203,7 @@ impl Terminal {
     /// cursor ends on its last row, right of it: at the right edge, with
     /// a pending wrap. WezTerm's `doNotMoveCursor` leaves the cursor (and
     /// the screen) where it was.
-    fn place_iterm(&mut self, args: &Args, image: InlineImage) {
+    pub(crate) fn place_iterm(&mut self, args: &Args, image: InlineImage) {
         let cell = self.cell_size();
         let screen = self.graphics_screen();
         let (x0, y0) = (self.cursor.x, self.cursor.y);

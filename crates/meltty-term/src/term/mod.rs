@@ -46,7 +46,7 @@ use crate::command::CommandInfo;
 use crate::config::TermConfig;
 use crate::cursor::{CursorState, CursorStyle};
 use crate::event::{Progress, TermEvent, WorkingDirectory};
-use crate::graphics::{Graphics, Screen};
+use crate::graphics::{DecodedImage, Done, Graphics, ImageDecode, Screen};
 use crate::grid::{Grid, GridCursor, Scroll};
 use crate::hyperlink::HyperlinkTable;
 use crate::modes::{ColorScheme, TermModes};
@@ -292,6 +292,9 @@ pub struct Terminal {
     dcs_overflow: bool,
     /// Images and their placements (kitty graphics protocol).
     graphics: Graphics,
+    /// An image file that arrived and is not decoded yet: the parser
+    /// pauses for it (see [`Terminal::advance_until_image`]).
+    pending_image: Option<ImageDecode>,
 }
 
 impl Terminal {
@@ -347,6 +350,7 @@ impl Terminal {
             dcs_buf: Vec::new(),
             dcs_overflow: false,
             graphics: Graphics::new(config.image_memory_limit),
+            pending_image: None,
             size,
             config,
         };
@@ -401,11 +405,61 @@ impl Terminal {
     }
 
     /// Process bytes read from the PTY.
-    pub fn advance(&mut self, bytes: &[u8]) {
+    ///
+    /// Image files are decoded on the way. To decode them without
+    /// holding a lock on the terminal, use
+    /// [`advance_until_image`](Terminal::advance_until_image) instead.
+    pub fn advance(&mut self, mut bytes: &[u8]) {
+        loop {
+            let (consumed, image) = self.advance_until_image(bytes);
+            let Some(image) = image else {
+                debug_assert_eq!(consumed, bytes.len());
+                return;
+            };
+            self.finish_image(image.decode());
+            bytes = &bytes[consumed..];
+        }
+    }
+
+    /// Process bytes read from the PTY up to the end of a sequence that
+    /// carries an image file to decode (an iTerm2 file, a kitty graphics
+    /// transmission). Returns how many bytes were consumed (all of them
+    /// if no image file ended) and the image file.
+    ///
+    /// Decode the image with [`ImageDecode::decode`], which can take tens
+    /// of milliseconds, without holding a lock on the terminal, give the
+    /// result to [`finish_image`](Terminal::finish_image), then pass the
+    /// rest of the bytes again. Changes made to the terminal in between
+    /// (a resize) apply before the image, as if they had happened just
+    /// before its sequence ended.
+    pub fn advance_until_image(&mut self, bytes: &[u8]) -> (usize, Option<ImageDecode>) {
         self.begin_update();
         let mut parser = std::mem::take(&mut self.parser);
-        parser.advance(self, bytes);
+        let consumed = parser.advance_until_paused(self, bytes);
         self.parser = parser;
+        self.check_selection();
+        (consumed, self.pending_image.take())
+    }
+
+    /// Show (or store, or answer for) an image file that
+    /// [`advance_until_image`](Terminal::advance_until_image) stopped
+    /// for, decoded, as its sequence would have.
+    pub fn finish_image(&mut self, image: DecodedImage) {
+        self.begin_update();
+        match image.0 {
+            Done::Iterm { args, image } => {
+                if let Some(image) = image
+                    && self.graphics.enabled()
+                {
+                    self.place_iterm(&args, image);
+                }
+            }
+            Done::Kitty(done) => {
+                if self.graphics.enabled() {
+                    self.finish_kitty(*done);
+                }
+            }
+        }
         self.check_selection();
     }
 
@@ -942,5 +996,9 @@ impl Perform for Terminal {
 
     fn apc_dispatch(&mut self, payload: &[u8]) {
         self.apc(payload);
+    }
+
+    fn paused(&self) -> bool {
+        self.pending_image.is_some()
     }
 }

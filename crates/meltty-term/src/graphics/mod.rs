@@ -3,7 +3,9 @@
 //! iTerm2's OSC 1337 files place at the cursor.
 //!
 //! Images are decoded to RGBA (or kept as palette indices) when they
-//! arrive and charged to a per-terminal memory quota
+//! arrive (image files after the parser paused for them, see
+//! [`Terminal::advance_until_image`](crate::Terminal::advance_until_image))
+//! and charged to a per-terminal memory quota
 //! ([`TermConfig::image_memory_limit`](crate::TermConfig::image_memory_limit));
 //! when the quota is exceeded, images without visible placements go
 //! first, least recently used first. Like kitty, the primary and
@@ -21,11 +23,12 @@ mod animation;
 mod base64;
 mod command;
 mod decode;
+mod deferred;
 mod delete;
 mod file;
 mod inline;
 pub(crate) mod iterm;
-mod kitty;
+pub(crate) mod kitty;
 mod placeholder;
 mod placement;
 mod put;
@@ -41,6 +44,8 @@ use crate::row::Row;
 use placeholder::Run;
 use store::{ImageSet, MAX_IMAGES};
 
+pub(crate) use deferred::Done;
+pub use deferred::{DecodedImage, ImageDecode};
 pub use placeholder::PLACEHOLDER;
 
 pub(crate) use decode::IndexedPalette;
@@ -159,6 +164,8 @@ pub(crate) struct Graphics {
     clock: u64,
     /// A chunked transmission in progress.
     loading: Option<kitty::Loading>,
+    /// A transmission the last command finished, to decode.
+    decoding: Option<kitty::Job>,
     /// Decoded payload of the command being handled (reused).
     payload: Vec<u8>,
     /// What was drawn last, to tell visible placements from others.
@@ -188,6 +195,7 @@ impl Graphics {
             limit,
             clock: 0,
             loading: None,
+            decoding: None,
             payload: Vec::new(),
             last_view: None,
             runs: Vec::new(),
@@ -219,6 +227,7 @@ impl Graphics {
     /// gone, and with them the images without virtual placements.
     pub fn hard_reset(&mut self) {
         self.loading = None;
+        self.decoding = None;
         self.last_view = None;
         self.sixel = None;
         self.sixel_settings = sixel::Settings::default();
