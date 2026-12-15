@@ -239,7 +239,9 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
     ])
 }
 
-/// Linux only: Terminator's pane focus on Alt+arrows.
+/// Linux only: Terminator's pane focus on Alt+arrows, and keys for what
+/// macOS binds to Command (GNOME Terminal's and Konsole's where they have
+/// one).
 pub(crate) fn linux_defaults() -> Vec<Binding> {
     use Action::*;
     table(vec![
@@ -249,6 +251,21 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+down", FocusPaneDown),
         ("ctrl+shift+space", CopyMode),
         ("ctrl+shift+h", PasteHistory),
+        ("alt+1", GotoTab(1)),
+        ("alt+2", GotoTab(2)),
+        ("alt+3", GotoTab(3)),
+        ("alt+4", GotoTab(4)),
+        ("alt+5", GotoTab(5)),
+        ("alt+6", GotoTab(6)),
+        ("alt+7", GotoTab(7)),
+        ("alt+8", GotoTab(8)),
+        ("alt+9", GotoTab(9)),
+        ("alt+shift+up", JumpToPreviousPrompt),
+        ("alt+shift+down", JumpToNextPrompt),
+        ("ctrl+shift+a", SelectLastCommandOutput),
+        ("ctrl+shift+k", ClearScrollback),
+        ("ctrl+shift+b", ToggleBroadcastInput),
+        ("ctrl+shift+,", OpenConfigFile),
     ])
 }
 
@@ -400,10 +417,18 @@ mod tests {
             ("alt+down", FocusPaneDown),
             ("ctrl+shift+space", CopyMode),
             ("ctrl+shift+h", PasteHistory),
+            ("alt+1", GotoTab(1)),
+            ("alt+9", GotoTab(9)),
+            ("alt+shift+up", JumpToPreviousPrompt),
+            ("alt+shift+down", JumpToNextPrompt),
+            ("ctrl+shift+a", SelectLastCommandOutput),
+            ("ctrl+shift+k", ClearScrollback),
+            ("ctrl+shift+b", ToggleBroadcastInput),
+            ("ctrl+shift+,", OpenConfigFile),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 35);
+        assert_eq!(t.len(), 50);
         // No Command-key bindings on Linux.
         assert!(t.iter().all(|b| !b.combo.mods.contains(Modifiers::SUPER)));
     }

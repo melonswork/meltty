@@ -29,11 +29,25 @@ rebound or removed (`"none"`). Defaults:
 
 ## Linux only
 
+Terminator's pane focus, plus keys for what macOS binds to Command:
+tabs by number as in GNOME Terminal and Konsole, the rest on
+ctrl+shift letters Terminator leaves free (prompt jumps go to
+alt+shift+up/down, as ctrl+shift+up/down resize panes). Quit has no
+key: closing the last window quits, and ctrl+shift+q closes a window as
+in Terminator. Find next/previous are Enter/Shift+Enter in the search
+bar.
+
 | Keys | Action |
 | --- | --- |
 | alt+arrows | focus pane in that direction (Terminator) |
 | ctrl+shift+space | copy mode (vi-style keyboard selection) |
 | ctrl+shift+h | paste history |
+| alt+1 … alt+9 | go to tab n |
+| alt+shift+up / alt+shift+down | jump to previous / next prompt |
+| ctrl+shift+a | select and copy the output of the last command |
+| ctrl+shift+k | clear scrollback |
+| ctrl+shift+b | toggle broadcast input to all panes in tab |
+| ctrl+shift+, | open config file |
 
 ## macOS only: natural text editing + iTerm2 conventions
 

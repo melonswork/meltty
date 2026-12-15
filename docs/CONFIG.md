@@ -466,6 +466,11 @@ Terminator's shortcuts.
 
 #### Linux only
 
+Terminator's pane focus, and keys for what macOS has on Command. `quit`
+has no default (closing the last window quits; `ctrl+shift+q` closes a
+window, as in Terminator), nor do `find_next` and `find_previous` (Enter
+and Shift+Enter in the search bar).
+
 | Keys | Action | |
 | --- | --- | --- |
 | `alt+left` | `focus_pane_left` | Terminator's pane focus |
@@ -474,6 +479,21 @@ Terminator's shortcuts.
 | `alt+down` | `focus_pane_down` | |
 | `ctrl+shift+space` | `copy_mode` | |
 | `ctrl+shift+h` | `paste_history` | |
+| `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
+| `alt+2` | `{ goto_tab = 2 }` | |
+| `alt+3` | `{ goto_tab = 3 }` | |
+| `alt+4` | `{ goto_tab = 4 }` | |
+| `alt+5` | `{ goto_tab = 5 }` | |
+| `alt+6` | `{ goto_tab = 6 }` | |
+| `alt+7` | `{ goto_tab = 7 }` | |
+| `alt+8` | `{ goto_tab = 8 }` | |
+| `alt+9` | `{ goto_tab = 9 }` | |
+| `alt+shift+up` | `jump_to_previous_prompt` | |
+| `alt+shift+down` | `jump_to_next_prompt` | |
+| `ctrl+shift+a` | `select_last_command_output` | |
+| `ctrl+shift+k` | `clear_scrollback` | |
+| `ctrl+shift+b` | `toggle_broadcast_input` | |
+| `ctrl+shift+,` | `open_config_file` | |
 
 #### macOS only
 
