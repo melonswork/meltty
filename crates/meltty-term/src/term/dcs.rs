@@ -10,7 +10,8 @@
 //! - XTGETTCAP (`DCS + q hexname;hexname… ST`): request terminfo
 //!   capabilities; answered with one `DCS 1 + r hexname=hexvalue ST`
 //!   (just `hexname` for booleans) per known name and `DCS 0 + r hexname
-//!   ST` per unknown one, like kitty.
+//!   ST` per unknown one, like kitty. A name that is not valid hex gets
+//!   `DCS 0 + r ST`: received bytes are never echoed.
 //! - Sixel images (`DCS P1 ; P2 ; P3 q data ST`): the data streams into
 //!   the decoder in `graphics`, unbuffered.
 //!
@@ -205,22 +206,28 @@ impl Terminal {
     }
 
     /// Answer XTGETTCAP for the hex-encoded, `;`-separated `names`.
+    ///
+    /// The reply never contains the received bytes: names are echoed
+    /// re-encoded from what they decoded to, and a name that is not valid
+    /// hex is answered without one (`DCS 0 + r ST`). Anything else would
+    /// let printed text type into the shell (control characters such as
+    /// CR reach the DCS data).
     fn xtgettcap(&mut self, names: &[u8]) {
         let mut reply = String::new();
         for hex_name in names.split(|&b| b == b';').take(MAX_XTGETTCAP_NAMES) {
-            let Ok(hex_name) = std::str::from_utf8(hex_name) else {
+            let Some(name) = std::str::from_utf8(hex_name).ok().and_then(hex_decode) else {
+                reply.push_str("\x1bP0+r\x1b\\");
                 continue;
             };
-            let found = hex_decode(hex_name).and_then(|name| {
-                CAPABILITIES
-                    .iter()
-                    .find(|(cap, _)| cap.as_bytes() == name.as_slice())
-            });
-            // Echo the name in upper case hex, as received names may not be.
-            let hex_name = hex_name.to_ascii_uppercase();
+            let found = CAPABILITIES
+                .iter()
+                .find(|(cap, _)| cap.as_bytes() == name.as_slice());
+            // Only hex digits, in upper case.
+            let hex_name = hex_encode(&name);
             match found {
                 Some((_, Some(value))) => {
-                    let _ = write!(reply, "\x1bP1+r{hex_name}={}\x1b\\", hex_encode(value));
+                    let value = hex_encode(value.as_bytes());
+                    let _ = write!(reply, "\x1bP1+r{hex_name}={value}\x1b\\");
                 }
                 Some((_, None)) => {
                     let _ = write!(reply, "\x1bP1+r{hex_name}\x1b\\");
@@ -263,10 +270,10 @@ fn hex_decode(hex: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Encode `s` as upper case hex.
-fn hex_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 2);
-    for b in s.bytes() {
+/// Encode `bytes` as upper case hex.
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
         let _ = write!(out, "{b:02X}");
     }
     out
@@ -283,6 +290,6 @@ mod tests {
         assert_eq!(hex_decode("544"), None);
         assert_eq!(hex_decode("zz"), None);
         assert_eq!(hex_decode(""), None);
-        assert_eq!(hex_encode("TN"), "544E");
+        assert_eq!(hex_encode(b"TN"), "544E");
     }
 }
