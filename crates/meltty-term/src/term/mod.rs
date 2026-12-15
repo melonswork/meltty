@@ -525,6 +525,49 @@ impl Terminal {
         self.check_selection();
     }
 
+    /// Clear the scrollback and the screen above the cursor line, the
+    /// usual cmd+k: the cursor line and everything below it move to the
+    /// top of the screen, so the prompt being edited stays. If the shell
+    /// marks prompts (OSC 133) and the cursor is in one, the whole prompt
+    /// is kept, so multi-line prompts survive.
+    ///
+    /// On the alternate screen only the primary screen's scrollback is
+    /// cleared: the full-screen program owns its screen.
+    ///
+    /// Kept lines keep their absolute line numbers, so marks and the
+    /// selection on them stay valid; a selection that was entirely in
+    /// the cleared part is cleared.
+    pub fn clear_above_cursor(&mut self) {
+        self.begin_update();
+        if !self.alt_active {
+            let top = self.primary.screen_top_line();
+            let cursor_line = top + self.cursor.y as u64;
+            let keep_from = self
+                .command
+                .as_ref()
+                .filter(|c| c.output.is_none())
+                .and_then(|c| c.prompt)
+                .map(|p| p.line)
+                .filter(|&line| line >= top && line <= cursor_line)
+                .unwrap_or(cursor_line);
+            // At most the cursor row, so it fits.
+            let n = (keep_from - top) as usize;
+            if n > 0 {
+                let rows = self.rows();
+                // Scrolled into the history (keeping line numbers), which
+                // is dropped next.
+                self.primary
+                    .scroll_up(0, rows - 1, n, &Cell::default(), true);
+                self.cursor.y -= n;
+                if let Some(saved) = &mut self.saved_primary {
+                    saved.cursor.y = saved.cursor.y.saturating_sub(n);
+                }
+            }
+        }
+        self.clear_scrollback_from_app();
+        self.check_selection();
+    }
+
     /// `CSI 3 J` and friends: drop the primary screen's scrollback.
     pub(crate) fn clear_scrollback_from_app(&mut self) {
         self.primary.clear_history();
