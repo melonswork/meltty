@@ -62,6 +62,30 @@ pub const OLD_BASH: &[&str] = &[];
 /// The application menu's Quit item: there is no application menu.
 pub fn intercept_quit(_on_quit: Box<dyn Fn() + Send + Sync>) {}
 
+/// Play the desktop's bell sound with `canberra-gtk-play` if it is
+/// installed (most GTK desktops); otherwise there is no sound.
+pub fn beep() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static MISSING: AtomicBool = AtomicBool::new(false);
+    if MISSING.load(Ordering::Relaxed) {
+        return;
+    }
+    let child = Command::new("canberra-gtk-play")
+        .args(["--id=bell", "--description=meltty bell"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    match child {
+        // Reaped on a thread so it does not linger as a zombie.
+        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+        Err(e) => {
+            MISSING.store(true, Ordering::Relaxed);
+            log::info!("no audible bell: canberra-gtk-play: {e}");
+        }
+    }
+}
+
 /// Open `path` with the desktop's handler.
 pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
     Command::new("xdg-open").arg(path).spawn().map(drop)

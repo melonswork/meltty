@@ -252,8 +252,8 @@
 # in the pane) or "none".
 # osc52 = "copy"
 
-# The bell: "visual" (flash the pane, mark its tab), "audible" (system
-# alert sound) or "none".
+# The bell: "visual" (flash the pane), "audible" (system alert sound) or
+# "none".
 # bell = "visual"
 
 # Show desktop notifications that programs request (OSC 9, 99, 777).

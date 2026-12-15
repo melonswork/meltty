@@ -208,7 +208,7 @@ the values a reset returns to.
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
 | `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard (up to 8 MiB) but not read it, `copy-paste` also lets them read it after you allow it (a question in the pane, the first time each pane asks; the answer holds for that pane), `none` ignores OSC 52. Reads that are not allowed get an empty clipboard. |
-| `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound, or nothing. |
+| `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane, play the system alert sound (on Linux with `canberra-gtk-play` when it is installed), or nothing. Unless `none`, a window without focus also asks for attention (the Dock icon bounces once). |
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777). |
 | `image_memory_limit_mb` | integer, 0–65536 | `320` | Memory for images per pane (kitty graphics protocol, iTerm2 inline images, sixel), in MB. Least recently used images that are not on screen are evicted first. `0` turns images off. |
 

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use meltty_config::schema::{Bell, Decorations, StartupMode};
+use meltty_config::schema::{Decorations, StartupMode};
 use meltty_config::{Action, Config};
 use meltty_input::{KeyEvent, KeyState, encode_key, encode_paste, encode_text};
 use meltty_mux::{LayoutParams, Tab};
@@ -23,7 +23,7 @@ use meltty_term::{Scroll, TermEvent, TermModes, TermSize};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{Ime, Modifiers, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{Fullscreen, UserAttentionType, Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::actions::{self, Request};
 use crate::app::Shared;
@@ -40,6 +40,7 @@ use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
 
+mod bell;
 mod confirm;
 mod events;
 mod osc52;
@@ -173,6 +174,10 @@ pub struct TermWindow {
     /// Whether the program in a pane may read the clipboard (OSC 52), as
     /// answered the first time it asked.
     clipboard_access: HashMap<PaneId, bool>,
+    /// Panes flashing for a visual bell, since when (see `bell.rs`).
+    flashes: HashMap<PaneId, Instant>,
+    /// When the bell rang last.
+    last_bell: Option<Instant>,
 }
 
 impl std::fmt::Debug for TermWindow {
@@ -286,6 +291,8 @@ impl TermWindow {
             question: None,
             confirmed: None,
             clipboard_access: HashMap::new(),
+            flashes: HashMap::new(),
+            last_bell: None,
         };
         this.spawn_pane(pane, launch, shared)?;
         this.window.request_redraw();
@@ -431,7 +438,7 @@ impl TermWindow {
                         self.update_title();
                     }
                 }
-                TermEvent::Bell => self.bell(&shared.settings.config),
+                TermEvent::Bell => self.ring(id, shared),
                 TermEvent::CursorStyleChanged(_) => {
                     self.blink.reset(Instant::now());
                     self.window.request_redraw();
@@ -485,15 +492,6 @@ impl TermWindow {
             log::debug!("title: {title}");
             self.window.set_title(title);
             self.title = title.to_owned();
-        }
-    }
-
-    fn bell(&self, config: &Config) {
-        // TODO(app): stage 2 flashes the pane (visual bell) or plays a
-        // sound.
-        if config.terminal.bell != Bell::None && !self.focused {
-            self.window
-                .request_user_attention(Some(UserAttentionType::Informational));
         }
     }
 
@@ -812,6 +810,9 @@ impl TermWindow {
     pub fn redraw(&mut self, shared: &mut Shared) -> Result<FrameStatus, RenderError> {
         if self.layout_dirty {
             self.resize_panes(shared);
+        }
+        if self.animate_bell(Instant::now()) {
+            self.window.request_redraw();
         }
         let config = &shared.settings.config;
         let Some(renderer) = shared.renderer.as_mut() else {

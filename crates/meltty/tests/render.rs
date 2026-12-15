@@ -157,6 +157,32 @@ fn questions_cover_the_last_row() {
 }
 
 #[test]
+fn the_visual_bell_flashes_the_whole_pane() {
+    let mut render = PaneRender::default();
+    render.decor.flash = 1.0;
+    let Some(shot) = Shot::with(b"ding", 10, 2, render) else {
+        return;
+    };
+    let mut quiet = PaneRender::default();
+    quiet.decor.flash = 0.0;
+    let Some(plain) = Shot::with(b"ding", 10, 2, quiet) else {
+        return;
+    };
+    let fg = shot.config.colors.foreground;
+    let fg = Rgb::new(fg.r, fg.g, fg.b);
+    let bg = shot.background();
+    for (x, y) in [(0, 0), (shot.image.width / 2, shot.image.height - 1)] {
+        let flashed = shot.px(x, y);
+        assert_eq!(plain.px(x, y), bg);
+        assert!(
+            distance(flashed, fg) < distance(bg, fg),
+            "{flashed:?} at {x},{y}"
+        );
+        assert!(distance(flashed, bg) > 30, "{flashed:?} visible");
+    }
+}
+
+#[test]
 fn padding_and_empty_cells_use_the_background() {
     let Some(shot) = Shot::new(b"", 4, 2) else {
         return;

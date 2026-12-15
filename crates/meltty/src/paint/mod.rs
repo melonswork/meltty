@@ -234,6 +234,7 @@ impl Painter {
                     &mut self.glyphs,
                 )?;
             }
+            decor::paint_flash(&mut layer, snapshot, pane.tile, pane.render.decor.flash);
             if let Some(text) = &pane.render.decor.banner {
                 // Its own layer: the bar covers the cursor.
                 let mut layer = self.scene.layer(clip);

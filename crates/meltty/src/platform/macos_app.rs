@@ -1,11 +1,11 @@
-//! AppKit glue: the application menu's Quit item.
+//! AppKit glue: the application menu's Quit item and the alert sound.
 
 use std::sync::OnceLock;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSBeep};
 
 /// What the menu's Quit item does instead of terminating the app.
 static ON_QUIT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -76,4 +76,9 @@ pub fn intercept_quit(on_quit: Box<dyn Fn() + Send + Sync>) {
     } else {
         log::debug!("no Quit item in the application menu");
     }
+}
+
+/// Play the system alert sound.
+pub fn beep() {
+    NSBeep();
 }

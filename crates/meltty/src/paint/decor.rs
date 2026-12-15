@@ -23,7 +23,12 @@ const BANNER_FADE: f32 = 0.12;
 pub struct PaneDecor {
     /// A one-line message over the pane's last row (an inline question).
     pub banner: Option<String>,
+    /// Strength of the visual bell's flash, 0 (none) to 1.
+    pub flash: f32,
 }
+
+/// How opaque the visual bell's flash is at its strongest.
+const FLASH_OPACITY: f32 = 0.22;
 
 /// Window-wide decoration settings of a frame.
 #[derive(Debug, Clone, Copy, Default)]
@@ -73,6 +78,15 @@ pub fn paint_prompt_marks(
         let y = origin.1 + i as f32 * cell_height + inset;
         let rect = Rect::new(x, y, width, cell_height - 2.0 * inset);
         layer.background_quad(Quad::new(rect, rgb(color)).with_corner_radius(width / 2.0));
+    }
+}
+
+/// Flash the pane's tile for the visual bell: the text colour over
+/// everything, `level` (0–1) of the way to its strongest.
+pub fn paint_flash(layer: &mut Layer<'_>, snapshot: &PaneSnapshot, tile: Rect, level: f32) {
+    let opacity = FLASH_OPACITY * level.clamp(0.0, 1.0);
+    if opacity > 0.0 {
+        layer.overlay(tile, rgb(snapshot.colors.foreground).with_opacity(opacity));
     }
 }
 
