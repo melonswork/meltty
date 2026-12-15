@@ -10,7 +10,8 @@
 //!   one above. Enter (and `find_next`) goes to the next match up into
 //!   the history, Shift+Enter (`find_previous`) back down; both wrap.
 //! - The bar counts the matches (from the newest, so the first match
-//!   found is 1) and shows "3/17".
+//!   found is 1) and shows "3/17". New output is counted as it arrives,
+//!   without counting the history again.
 //!
 //! Searching and counting are incremental ([`FindBar::step`] runs them
 //! for a time budget per frame), so a huge scrollback never blocks
@@ -77,12 +78,26 @@ pub enum FindKey {
     NotMine,
 }
 
+/// Most rows of new output counted at once. More output than this
+/// between two frames starts the count over (it goes on within the time
+/// budget of the following frames).
+const MAX_NEW_ROWS: u64 = ROWS_PER_STEP as u64;
+
 /// The match count.
+///
+/// The count follows new output: lines that became history keep their
+/// matches (history never changes until a reflow, which changes the
+/// damage epoch), so only the lines that could have changed since the
+/// last count, the screen then and the output since, are counted again.
 #[derive(Debug, Clone, Default)]
 struct Count {
-    /// What the count is for: pattern serial, damage epoch, end line,
-    /// columns.
-    key: Option<(u64, u64, u64, usize)>,
+    /// What the count is for: pattern serial, damage epoch, columns.
+    key: Option<(u64, u64, usize)>,
+    /// One past the newest line counted (the grid's end line then).
+    end: u64,
+    /// The first line that could still change when `end` was counted:
+    /// the start of the logical line at the top of the screen.
+    live: u64,
     /// Starts of the matches found so far, newest first.
     starts: Vec<Point>,
     /// The last line of the next chunk to count, while counting (lines
@@ -97,19 +112,72 @@ struct Count {
 }
 
 impl Count {
+    /// Count from scratch, from the newest line up.
+    fn restart(&mut self, key: (u64, u64, usize), grid: &Grid) {
+        self.key = Some(key);
+        self.starts.clear();
+        self.capped = false;
+        self.end = grid.end_line();
+        self.live = live_start(grid);
+        self.next = self.end.checked_sub(1);
+    }
+
+    /// The grid has new output since the count reached `self.end`:
+    /// forget the matches of lines that left the history, and count the
+    /// lines that could have changed again. Returns `false` if the
+    /// count must start over instead.
+    fn add_output(&mut self, grid: &Grid, search: &RegexSearch) -> bool {
+        let end = grid.end_line();
+        let first_line = grid.first_line();
+        let from = self.live.max(first_line);
+        if end < self.end || end - from > MAX_NEW_ROWS || self.next.is_some_and(|n| n >= from) {
+            // Too much output, or still counting the old screen.
+            return false;
+        }
+        // Newest first: the matches to count again lead, the ones that
+        // left the history trail.
+        let again = self.starts.partition_point(|p| p.line >= from);
+        let mut older = self.starts.split_off(again);
+        let kept = older.partition_point(|p| p.line >= first_line);
+        if kept < older.len() {
+            // Every uncounted line was older still: gone too.
+            older.truncate(kept);
+            self.next = None;
+            self.capped = false;
+        }
+        if self.next.is_some_and(|n| n < first_line) {
+            self.next = None;
+        }
+        self.starts.clear();
+        let mut last = end - 1;
+        loop {
+            let first = self.count_chunk(grid, search, last, from);
+            if first <= from {
+                break;
+            }
+            last = first - 1;
+        }
+        self.starts.append(&mut older);
+        if self.starts.len() > MAX_COUNT {
+            self.starts.truncate(MAX_COUNT);
+            self.capped = true;
+            self.next = None;
+        } else if self.capped && self.starts.len() < MAX_COUNT {
+            // Fewer matches than the cap, but the older ones were never
+            // counted.
+            return false;
+        }
+        self.end = end;
+        self.live = live_start(grid);
+        true
+    }
+
     /// Count the matches of `search` in the chunk ending at line `last`
     /// the way the terminal searches it (soft wraps joined, at most
-    /// `MAX_CHUNK_ROWS` rows, trailing blanks trimmed). Returns the
-    /// chunk's first line.
-    fn count_chunk(&mut self, grid: &Grid, search: &RegexSearch, last: u64) -> u64 {
-        let wrapped = |l: u64| grid.line(l).is_some_and(|row| row.is_wrapped());
-        let mut first = last;
-        while first > grid.first_line()
-            && last - first + 1 < MAX_CHUNK_ROWS as u64
-            && wrapped(first - 1)
-        {
-            first -= 1;
-        }
+    /// `MAX_CHUNK_ROWS` rows, trailing blanks trimmed), not above line
+    /// `floor`. Returns the chunk's first line.
+    fn count_chunk(&mut self, grid: &Grid, search: &RegexSearch, last: u64, floor: u64) -> u64 {
+        let first = chunk_start(grid, last, floor.max(grid.first_line()));
         self.text.clear();
         self.cells.clear();
         for line in first..=last {
@@ -154,6 +222,24 @@ impl Count {
         self.starts[found..].reverse();
         first
     }
+}
+
+/// The first line of the chunk ending at line `last`: up the soft-wrapped
+/// rows of its logical line, at most `MAX_CHUNK_ROWS` rows, not above
+/// line `floor`.
+fn chunk_start(grid: &Grid, last: u64, floor: u64) -> u64 {
+    let wrapped = |l: u64| grid.line(l).is_some_and(|row| row.is_wrapped());
+    let mut first = last;
+    while first > floor && last - first + 1 < MAX_CHUNK_ROWS as u64 && wrapped(first - 1) {
+        first -= 1;
+    }
+    first
+}
+
+/// The first line that can still change: the start of the logical line
+/// at the top of the screen (rows above the screen are history).
+fn live_start(grid: &Grid) -> u64 {
+    chunk_start(grid, grid.screen_top_line(), grid.first_line())
 }
 
 /// The state of a search bar. See the [module docs](self).
@@ -476,23 +562,22 @@ impl FindBar {
     /// Count on until `deadline`. Returns whether the count changed.
     fn count_step(&mut self, term: &Terminal, search: &RegexSearch, deadline: Instant) -> bool {
         let grid = term.grid();
-        let key = (
-            self.serial,
-            term.damage_epoch(),
-            grid.end_line(),
-            grid.cols(),
-        );
+        let key = (self.serial, term.damage_epoch(), grid.cols());
         let mut changed = false;
         if self.count.key != Some(key) {
-            self.count.key = Some(key);
-            self.count.starts.clear();
-            self.count.capped = false;
-            self.count.next = grid.end_line().checked_sub(1);
+            self.count.restart(key, grid);
+            changed = true;
+        } else if grid.end_line() != self.count.end {
+            if !self.count.add_output(grid, search) {
+                self.count.restart(key, grid);
+            }
             changed = true;
         }
         while let Some(last) = self.count.next {
             changed = true;
-            let first = self.count.count_chunk(grid, search, last);
+            let first = self
+                .count
+                .count_chunk(grid, search, last, grid.first_line());
             self.count.next = (first > grid.first_line()).then(|| first - 1);
             if self.count.starts.len() > MAX_COUNT {
                 self.count.starts.truncate(MAX_COUNT);
@@ -812,6 +897,77 @@ mod tests {
         bar.set_query(" +$".into());
         settle(&mut bar, &mut t);
         assert_eq!(bar.counter(), "0/0");
+    }
+
+    /// The total of the counter.
+    fn total(bar: &FindBar) -> String {
+        let counter = bar.counter();
+        counter
+            .split_once('/')
+            .map_or(counter.clone(), |(_, t)| t.to_owned())
+    }
+
+    /// The total a count from scratch finds.
+    fn fresh_total(query: &str, t: &mut Terminal) -> String {
+        let mut bar = FindBar::new(query, Point::new(u64::MAX, 0));
+        settle(&mut bar, t);
+        total(&bar)
+    }
+
+    /// New output is counted on its own: lines that became history
+    /// keep their matches, so a stream of output does not restart the
+    /// count of the whole scrollback.
+    #[test]
+    fn new_output_does_not_count_everything_again() {
+        let mut text = String::new();
+        for i in 0..3000 {
+            text.push_str(&format!("foo {i}\r\n"));
+        }
+        let mut t = term(5, &text);
+        let mut bar = FindBar::new("foo", Point::new(u64::MAX, 0));
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), "1/3000");
+        for i in 0..20 {
+            t.advance(format!("foo new {i}\r\nbar\r\n").as_bytes());
+            // No time to count the history: only the new lines are.
+            bar.step(&mut t, Duration::ZERO);
+            assert!(!bar.is_busy(), "counted at once");
+        }
+        // The current match is still the one found first.
+        assert_eq!(bar.counter(), "21/3020");
+        assert_eq!(fresh_total("foo", &mut t), "3020");
+        // The screen can change too: its lines are counted again.
+        t.advance(b"\x1b[2J\x1b[Hfoo foo\r\n");
+        bar.step(&mut t, Duration::ZERO);
+        assert!(!bar.is_busy());
+        assert_eq!(total(&bar), fresh_total("foo", &mut t));
+    }
+
+    /// Matches on lines that leave the history are no longer counted.
+    #[test]
+    fn the_count_forgets_lines_that_leave_the_history() {
+        let size = TermSize {
+            cols: 20,
+            rows: 3,
+            cell_width: 10,
+            cell_height: 20,
+        };
+        let config = TermConfig {
+            scrollback_lines: 10,
+            ..TermConfig::default()
+        };
+        let mut t = Terminal::new(size, config);
+        t.advance(b"foo 1\r\nfoo 2\r\nfoo 3\r\n");
+        let mut bar = FindBar::new("foo", Point::new(u64::MAX, 0));
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.counter(), "1/3");
+        for i in 0..4 {
+            t.advance(b"x\r\nx\r\nx\r\n");
+            bar.step(&mut t, Duration::ZERO);
+            assert!(!bar.is_busy());
+            assert_eq!(total(&bar), fresh_total("foo", &mut t), "round {i}");
+        }
+        assert_eq!(total(&bar), "0");
     }
 
     #[test]
