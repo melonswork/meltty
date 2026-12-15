@@ -270,6 +270,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
             ("--input", input.is_some()),
             ("--wait-ms", wait.is_some()),
             ("--layout", layout.is_some()),
+            ("--timestamps", timestamps),
             ("-e", cli.command.is_some()),
         ];
         if let Some((option, _)) = terminal_only.iter().find(|(_, given)| *given) {
@@ -516,6 +517,7 @@ mod tests {
         assert!(args(&["--settings-snapshot", "o", "--input", "f"]).is_err());
         assert!(args(&["--settings-snapshot", "o", "--snapshot", "p"]).is_err());
         assert!(args(&["--settings-snapshot", "o", "-e", "ls"]).is_err());
+        assert!(args(&["--settings-snapshot", "o", "--timestamps"]).is_err());
     }
 
     #[test]
