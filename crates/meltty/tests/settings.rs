@@ -368,6 +368,20 @@ fn themes_preview_in_the_terminal_windows_until_one_is_chosen() {
 }
 
 #[test]
+fn a_click_inside_the_font_list_keeps_its_search_focused() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("font.family")));
+    assert_eq!(h.view.focus(), Some(Target::PopupSearch));
+    // The padding under the last font.
+    let list = h.view.target_rect(Target::Popup).expect("the list is open");
+    h.click_at(list.x + list.width / 2.0, list.bottom() - 2.0);
+    assert!(h.shown(Target::Popup), "still open");
+    assert_eq!(h.view.focus(), Some(Target::PopupSearch));
+}
+
+#[test]
 fn search_finds_options_on_every_page() {
     let Some(mut h) = Harness::new(None, Page::Appearance) else {
         return;

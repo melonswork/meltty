@@ -780,6 +780,8 @@ impl SettingsView {
                 out.extend(self.show_page(page, now));
                 self.focus = Some(Target::Pages);
             }
+            // The popup's search field keeps the keyboard.
+            Target::Popup | Target::PopupItem(_) => self.activate(target, now, out),
             t if t.is_text() => {
                 self.set_focus(Some(t), now, out);
                 let at = self.field_offset(t, x);
