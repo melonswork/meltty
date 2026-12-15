@@ -1,0 +1,305 @@
+# meltty
+
+A fast, GPU-accelerated terminal emulator for macOS and Linux, written in
+Rust: pane splits with Terminator's shortcuts, minimal chrome, the kitty
+graphics protocol, iTerm2 inline images and sixel, kitty's text sizing
+protocol, progress bars on tabs, rebindable keys, sane macOS text
+navigation and one TOML file for its configuration.
+
+![meltty with three panes: a heading drawn with the text sizing protocol and an inline image, colours and text styles, and a build reporting progress to the tab bar](docs/images/screenshot.png)
+
+<sub>Two tabs, one with three panes. Left: a heading three rows tall (OSC
+66) and an image shown with iTerm2's `imgcat` protocol. Top right:
+colours, underline styles, a hyperlink and powerline glyphs. Bottom right:
+a build whose progress (OSC 9;4) fills the active tab; the other tab
+reports an error. Made with `meltty --snapshot` by
+[`docs/images/screenshot.sh`](docs/images/screenshot.sh).</sub>
+
+## Features
+
+- **Fast**: wgpu (Metal on macOS, Vulkan or OpenGL on Linux), instanced
+  quads, its own VT parser with a fast path for plain text, and no drawing
+  at all while nothing changes.
+- **Splits and tabs**: split right or down, focus by direction, resize
+  with keys or by dragging a divider, zoom a pane, equalize, broadcast
+  input to every pane of a tab, several windows. New panes start in the
+  focused pane's directory.
+- **Minimal chrome**: no toolbars or scrollbars, a tab bar only once there
+  are two tabs, thin dividers, dimmed inactive panes; a transparent title
+  bar or none at all.
+- **Images**: the kitty graphics protocol (including Unicode placeholders
+  and animation), iTerm2 inline images (`imgcat`) and sixel, in one image
+  store with a memory limit.
+- **Text sizing**: kitty's OSC 66 (scaled, wide, fractional and aligned
+  text), as presenterm uses for large headings.
+- **Progress bars** from OSC 9;4 on the tab, on the pane when the tab bar
+  is hidden, and on the Dock icon on macOS.
+- **iTerm2's everyday features**: regex search with highlights, vi-style
+  copy mode, smart double-click selection, block selection, Option-click to
+  move the cursor, copy on select, paste history, paste confirmation,
+  cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
+  (prompt marks, jump to prompt, select the last output, notify when a long
+  command ends), marks, triggers, notifications, tab colours, tab names,
+  OSC 52 clipboard with a read policy, Option as Meta, minimum contrast,
+  secure keyboard entry, a global hotkey, fullscreen, transparency and
+  blur, file drops, confirm before closing a running program.
+- **Keys**: every shortcut can be rebound or removed, the application
+  menu's too. Keyboard layouts that type letters with Option (Polish Pro)
+  keep working, and shortcuts work on non-Latin layouts.
+- **Modern terminal protocols**: 24-bit colour, styled and coloured
+  underlines, the kitty keyboard protocol, SGR mouse, bracketed paste,
+  synchronized output, in-band resize, colour scheme reports, desktop
+  notifications (OSC 9, 777, 99).
+
+The full checklist, with what is deliberately left out, is in
+[docs/FEATURES.md](docs/FEATURES.md).
+
+## Install
+
+meltty is built from source. [mise](https://mise.jdx.dev) installs the
+pinned Rust toolchain and runs the build tasks; in a checkout of this
+repository:
+
+```sh
+mise trust && mise install
+```
+
+### macOS
+
+macOS 12 or later, with the Xcode command line tools
+(`xcode-select --install`).
+
+```sh
+mise run bundle                       # builds target/release/meltty.app
+cp -R target/release/meltty.app /Applications/
+```
+
+The app bundle is what the notification centre needs: started outside it
+(`mise run run`), meltty shows notifications through `osascript` instead.
+
+### Linux
+
+Besides Rust the build only needs a C toolchain (`gcc` or `clang`), which
+Rust links with: the system libraries are loaded when meltty starts, so
+no `-dev` packages are needed.
+
+```sh
+mise run install                      # PREFIX=~/.local by default
+```
+
+This installs `bin/meltty`, the desktop entry and the icons under
+`PREFIX` (`DESTDIR` is honoured for packaging). At run time meltty needs
+libxkbcommon, X11 (libX11, libXcursor, libXrandr, libXi,
+libxkbcommon-x11) or Wayland (libwayland-client, libwayland-egl), a
+Vulkan driver or EGL/OpenGL (Mesa), a D-Bus notification service and
+fontconfig's fonts; desktop installs have all of them. The package names
+per distribution are in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#building-and-installing).
+
+### From a checkout
+
+```sh
+mise run run              # debug build (extra arguments go to meltty)
+mise run run:release      # optimized build
+mise run check            # what every commit must pass: fmt, clippy, tests
+mise run bench            # parser and renderer benchmarks
+```
+
+```
+meltty [-e COMMAND [ARGS...]] [-d DIR] [--config PATH]
+meltty --print-default-config
+meltty --snapshot OUT.png [--size COLSxROWS] (--input FILE | -e COMMAND ...)
+```
+
+`--snapshot` renders headlessly into a PNG (see `meltty --help`).
+
+## Configuration
+
+meltty reads `~/.config/meltty/meltty.toml` (`$XDG_CONFIG_HOME/meltty/`
+when set), on macOS too. A missing file means the defaults, every option
+is optional, and saving the file applies it to running windows. Mistakes
+never stop meltty: a bad value falls back to its default and the problem
+is shown at the bottom of the window.
+
+`cmd+,` (macOS) or `ctrl+shift+,` (Linux) opens the file, creating it
+with every option and its default commented out; `meltty
+--print-default-config` prints the same.
+
+```toml
+theme = "tokyo-night"            # top-level keys before the first [section]
+
+[font]
+family = "JetBrains Mono"
+size = 14.0
+
+[window]
+decorations = "transparent"      # "full", "transparent" (macOS) or "none"
+opacity = 0.95
+blur = true
+
+[macos]
+option_as_alt = "left"           # left Option is Alt, right Option types characters
+
+[keybindings]
+"cmd+k" = "none"                                # give cmd+k to the program
+"shift+enter" = { send_text = "\u001b\r" }      # type text
+
+[keybindings.macos]
+"cmd+e" = "split_right"
+
+[keybindings.linux]
+"super+e" = "split_right"
+
+[[triggers]]                     # arrays of tables go last
+regex = '\b(error|FAILED)\b'
+color = "#ec6a72"
+```
+
+Every option, action and default binding is in
+[docs/CONFIG.md](docs/CONFIG.md).
+
+## Default keybindings
+
+Terminator's shortcuts work on both platforms. On top of them macOS gets
+iTerm2's and the system's conventions, Linux the rest of Terminator's set
+and keys for what macOS puts on Command. Every binding can be changed or
+removed in `[keybindings]`.
+
+| | macOS | Linux |
+| --- | --- | --- |
+| Split right / down | `cmd+d` / `cmd+shift+d` | `ctrl+shift+e` / `ctrl+shift+o` |
+| Close pane | `cmd+w` | `ctrl+shift+w` |
+| Focus pane left/right/up/down | `cmd+alt+arrows` | `alt+arrows` |
+| Next / previous pane | `cmd+]` / `cmd+[` | `ctrl+shift+n` / `ctrl+shift+p`, `ctrl+tab` / `ctrl+shift+tab` |
+| Resize pane | `cmd+ctrl+arrows` | `ctrl+shift+arrows` |
+| Zoom pane | `cmd+shift+enter` | `ctrl+shift+x`, `ctrl+shift+z` |
+| Broadcast input to the tab | `cmd+alt+i` | `super+t` |
+| New tab / window | `cmd+t` / `cmd+n` | `ctrl+shift+t` / `ctrl+shift+i` |
+| Next / previous tab | `cmd+shift+]` / `cmd+shift+[` | `ctrl+pagedown` / `ctrl+pageup` |
+| Go to tab 1–9 | `cmd+1` … `cmd+9` | `alt+1` … `alt+9` |
+| Move tab right / left | `ctrl+shift+pagedown` / `ctrl+shift+pageup` | same |
+| Name the tab | `cmd+shift+i` | `ctrl+alt+a` |
+| Close window | `ctrl+shift+q` | `ctrl+shift+q` |
+| Copy / paste | `cmd+c` / `cmd+v` | `ctrl+shift+c` / `ctrl+shift+v` |
+| Select all | `cmd+a` | `ctrl+shift+a` |
+| Paste the primary selection | | `shift+insert` |
+| Find, next, previous | `cmd+f`, `cmd+g`, `cmd+shift+g` | `ctrl+shift+f`, then Enter / Shift+Enter |
+| Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
+| Paste history | `cmd+shift+h` | `ctrl+shift+h` |
+| Previous / next prompt | `cmd+shift+up` / `cmd+shift+down` | `alt+shift+up` / `alt+shift+down` |
+| Select and copy the last output | `cmd+shift+a` | `alt+shift+a` |
+| Set a mark | `cmd+shift+m` | `alt+shift+m` |
+| Clear scrollback | `cmd+k` | `ctrl+shift+k` |
+| Scroll a page / to top / to bottom | `shift+pageup` / `cmd+home` / `cmd+end` | `shift+pageup` / `ctrl+shift+home` / `ctrl+shift+end` |
+| Font size bigger / smaller / reset | `cmd+=` / `cmd+-` / `cmd+0` | `ctrl+=` / `ctrl+-` / `ctrl+0` |
+| Reset terminal / reset and clear | `ctrl+shift+r` / `ctrl+shift+g` | `ctrl+shift+r` / `ctrl+shift+g` |
+| Fullscreen | `cmd+ctrl+f`, `f11` | `f11` |
+| Open the config file | `cmd+,` | `ctrl+shift+,` |
+| Minimize, hide, hide others, quit | `cmd+m`, `cmd+h`, `cmd+alt+h`, `cmd+q` | (closing the last window quits) |
+
+On macOS the Terminator keys (`ctrl+shift+e`, `ctrl+shift+o`, …) work as
+well, and the system's text editing keys send what shells and other
+readline-style line editors understand:
+
+| macOS keys | Sends | Does |
+| --- | --- | --- |
+| `cmd+left` / `cmd+right` | `^A` / `^E` | start / end of the line |
+| `alt+left` / `alt+right` | `Esc b` / `Esc f` | word back / forward |
+| `alt+backspace` | `Esc Backspace` | delete the word before the cursor |
+| `alt+delete` | `Esc d` | delete the word after the cursor |
+| `cmd+backspace` | `^U` | delete to the start of the line |
+
+These work with the default `macos.option_as_alt = "none"`, where Option
+still types characters such as `ą` or `ć`.
+
+## Shell integration
+
+For zsh, bash (4.4 or later) and fish meltty loads its shell integration
+by itself, without changes to your startup files (turn it off with
+`terminal.shell_integration = false`). The shell then marks its prompts,
+commands and their exit status (OSC 133) and reports its working
+directory (OSC 7), which gives you:
+
+- a short bar next to each prompt, red when the command failed;
+- jumping between prompts, and selecting and copying the last command's
+  output;
+- new tabs and panes in the current directory;
+- a notification when a long command finishes in the background
+  (`terminal.notify_command_after_ms`);
+- progress bars that go away at the next prompt.
+
+Over ssh, or in a shell started with `-e`, source the script for that
+shell from [`shell-integration/`](shell-integration/).
+
+## Graphics
+
+All three common image protocols work, so most image tools work without
+configuration:
+
+```sh
+imgcat photo.jpg           # iTerm2's imgcat (or wezterm imgcat)
+kitten icat photo.jpg      # kitty's protocol: also yazi, timg, chafa, presenterm
+img2sixel photo.png        # sixel: also lsix, chafa -f sixels, gnuplot
+```
+
+iTerm2 images may be PNG, JPEG, GIF, BMP, WebP or TIFF (animated GIF, PNG
+and WebP play). kitty images can be sent directly, as files, as
+temporary files or through shared memory, with placements above or below
+the text, Unicode placeholders and animation. Images scroll and reflow
+with the text. Each pane keeps at most `terminal.image_memory_limit_mb`
+(320 MB) of images, evicting those off screen first; `0` turns images
+off.
+
+## Text sizing
+
+meltty implements kitty's [text sizing
+protocol](https://sw.kovidgoyal.net/kitty/text-sizing-protocol/)
+(OSC 66): text scaled up to seven rows tall, a fixed width, fractional
+scales and their alignment. presenterm uses it for large slide titles
+(`font_size` in its themes). Try it:
+
+```sh
+printf '\e]66;s=2;Hello, meltty\a\n\n'
+```
+
+## Progress bars
+
+Programs report progress with ConEmu's OSC 9;4, which Windows Terminal,
+iTerm2 and ghostty also show: `0` removes it, `1` is normal with a
+percentage, `2` an error, `3` indeterminate, `4` paused.
+
+```sh
+for p in 10 40 70 100; do printf '\e]9;4;1;%d\a' "$p"; sleep 1; done
+printf '\e]9;4;0\a'
+```
+
+The bar runs under the tab's title, or along the top of the pane while
+the tab bar is hidden, and on macOS over the Dock icon. A tab with
+several busy panes shows the most urgent state.
+
+## Limitations
+
+- No accessibility tree: VoiceOver and screen readers cannot read the
+  terminal.
+- On Wayland: dropped files are not accepted (winit 0.30 has no drag and
+  drop there), there is no global hotkey, and a notification click cannot
+  raise the window.
+- Window blur is macOS only, and only macOS shows progress outside the
+  window (on the Dock icon).
+- No profiles, session restoration, tmux control mode integration,
+  timestamps, password manager, badges or status bar.
+- Text sizing does not draw parts of a character (the protocol's `x`,
+  `y`, `c` and `r` keys).
+- Keys inside copy mode, the search bar and the paste history list are
+  fixed.
+- macOS and Linux only.
+
+## Documentation
+
+- [docs/FEATURES.md](docs/FEATURES.md): the feature checklist.
+- [docs/CONFIG.md](docs/CONFIG.md): every option, action and keybinding.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates, threading,
+  rendering, packaging.
+- [docs/adr/](docs/adr/): design decisions (no UI framework, own terminal
+  core, graphics protocols, fonts, keybindings).
+- [AGENTS.md](AGENTS.md): rules for working on the code.
