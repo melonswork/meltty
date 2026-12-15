@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.100.1", components = "clippy,rustfmt" }
+rust = { version = "1.100.1", components = "clippy,rustfmt", targets = "x86_64-unknown-linux-gnu" }
 
 [env]
 RUST_BACKTRACE = "1"
@@ -38,9 +38,18 @@ run = "cargo fmt --all -- --check"
 description = "Clippy over all targets, warnings are errors"
 run = "cargo clippy --workspace --all-targets -- -D warnings"
 
+[tasks."lint:linux"]
+description = "Clippy for Linux from macOS, so Linux-only code is checked too"
+env = { CC_x86_64_unknown_linux_gnu = "clang" }
+run = """
+# On Linux `lint` already covers it.
+[ "$(uname -s)" = Linux ] && exit 0
+cargo clippy --workspace --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
+"""
+
 [tasks.check]
-description = "Everything a commit must pass: fmt, clippy, tests"
-depends = ["fmt:check", "lint", "test"]
+description = "Everything a commit must pass: fmt, clippy (also for Linux), tests"
+depends = ["fmt:check", "lint", "lint:linux", "test"]
 
 [tasks.pre-commit]
 description = "Checks that run before every commit"
