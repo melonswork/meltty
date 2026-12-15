@@ -23,6 +23,7 @@ mod mode;
 mod osc;
 mod print;
 mod report;
+mod selection;
 mod sgr;
 
 use std::collections::BTreeMap;
@@ -275,6 +276,8 @@ pub struct Terminal {
     user_vars: BTreeMap<String, String>,
     /// Host from OSC 1337 `RemoteHost`, for `CurrentDir`.
     remote_host: Option<String>,
+    /// The current selection.
+    selection: Option<selection::ActiveSelection>,
     /// The DCS being received, and its data (capped).
     dcs_kind: dcs::DcsKind,
     dcs_buf: Vec<u8>,
@@ -328,6 +331,7 @@ impl Terminal {
             last_command: None,
             user_vars: BTreeMap::new(),
             remote_host: None,
+            selection: None,
             dcs_kind: dcs::DcsKind::Ignore,
             dcs_buf: Vec::new(),
             dcs_overflow: false,
@@ -378,6 +382,7 @@ impl Terminal {
         self.pointer_alt.clear();
         self.command = None;
         self.last_command = None;
+        self.selection = None;
         self.damage_epoch += 1;
         self.set_generation();
     }
@@ -388,6 +393,7 @@ impl Terminal {
         let mut parser = std::mem::take(&mut self.parser);
         parser.advance(self, bytes);
         self.parser = parser;
+        self.check_selection();
     }
 
     /// Start a mutation: bump the generation stamped on modified rows.
@@ -449,12 +455,20 @@ impl Terminal {
 
     fn resize_grids(&mut self) {
         let (cols, rows) = (self.cols(), self.rows());
-        // Points kept on the primary screen move with their text.
+        // Points kept on a screen move with their text: command marks on
+        // the primary screen, then the selection on the active one.
         let mut primary_anchors: Vec<Option<Point>> = [&self.command, &self.last_command]
             .into_iter()
             .flatten()
             .flat_map(|c| [c.prompt, c.input, c.output, c.end])
             .collect();
+        let command_anchors = primary_anchors.len();
+        let mut alt_anchors = Vec::new();
+        if self.alt_active {
+            alt_anchors = self.selection_anchors();
+        } else {
+            primary_anchors.extend(self.selection_anchors());
+        }
         let mut live = self.cursor.grid_cursor();
         if self.alt_active {
             // The primary screen's cursor is the one 1049 saved, if any.
@@ -467,7 +481,8 @@ impl Terminal {
             if let Some(saved) = &mut self.saved_primary {
                 saved.cursor.set_grid_cursor(primary);
             }
-            self.alternate.resize(cols, rows, false, &mut live, &mut []);
+            self.alternate
+                .resize(cols, rows, false, &mut live, &mut alt_anchors);
             clamp_saved(&mut self.saved_alt, cols, rows);
         } else {
             self.primary
@@ -479,6 +494,12 @@ impl Terminal {
         }
         self.cursor.set_grid_cursor(live);
         // Put the anchors back.
+        let selection_anchors = if self.alt_active {
+            alt_anchors
+        } else {
+            primary_anchors.split_off(command_anchors)
+        };
+        self.restore_selection_anchors(&selection_anchors);
         let mut mapped = primary_anchors.into_iter();
         for command in [&mut self.command, &mut self.last_command]
             .into_iter()

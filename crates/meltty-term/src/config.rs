@@ -25,11 +25,16 @@ pub struct TermConfig {
     /// Initial state of mode 1007: in the alternate screen, the mouse
     /// wheel sends cursor keys (scrolls in `less`, `man`, …).
     pub alternate_scroll: bool,
+    /// Characters that end a word for semantic (double click) selection,
+    /// in addition to whitespace.
+    pub word_separators: String,
 }
 
 impl TermConfig {
     /// Default scrollback length.
     pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+    /// Default word separators (alacritty's).
+    pub const DEFAULT_WORD_SEPARATORS: &str = ",│`|:\"' ()[]{}<>\t";
 }
 
 impl Default for TermConfig {
@@ -42,6 +47,7 @@ impl Default for TermConfig {
             max_apc_bytes: meltty_vt::ParserConfig::DEFAULT_MAX_APC_LEN,
             cursor_style: CursorStyle::default(),
             alternate_scroll: true,
+            word_separators: TermConfig::DEFAULT_WORD_SEPARATORS.to_owned(),
         }
     }
 }

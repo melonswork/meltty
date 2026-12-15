@@ -208,6 +208,8 @@ impl Terminal {
             return;
         }
         let pointer = self.pointer_shape();
+        // A selection belongs to the screen it was made on.
+        self.selection = None;
         if on {
             if save_cursor {
                 self.save_cursor();

@@ -25,6 +25,8 @@
 //! assert_eq!(colors.fg, snapshot.palette().foreground);
 //! ```
 
+use std::ops::Range;
+
 use crate::cell::{Cell, CellFlags};
 use crate::color::{CellColors, Palette, Rgb};
 use crate::cursor::CursorStyle;
@@ -39,6 +41,7 @@ pub struct RenderRow {
     flags: RowFlags,
     generation: u64,
     cells: Vec<Cell>,
+    selection: Option<Range<usize>>,
     damaged: bool,
 }
 
@@ -70,8 +73,15 @@ impl RenderRow {
         &self.cells
     }
 
-    /// `true` if the row changed (or moved) since the previous
-    /// [`update`](RenderSnapshot::update), so its drawing must be rebuilt.
+    /// The selected columns of this row, if any (draw them with the
+    /// palette's selection colours).
+    pub fn selection(&self) -> Option<Range<usize>> {
+        self.selection.clone()
+    }
+
+    /// `true` if the row changed (or moved, or its selection changed)
+    /// since the previous [`update`](RenderSnapshot::update), so its
+    /// drawing must be rebuilt.
     pub fn is_damaged(&self) -> bool {
         self.damaged
     }
@@ -178,16 +188,19 @@ impl RenderSnapshot {
         self.modes = term.modes();
         self.palette.clone_from(term.palette());
 
+        let selection = term.selection_range();
         self.rows.resize_with(grid.rows(), RenderRow::default);
         for ((line, row), out) in grid.viewport().zip(&mut self.rows) {
-            let damaged = full || out.line != line || out.generation != row.generation();
-            out.damaged = damaged;
-            if damaged {
+            let changed = full || out.line != line || out.generation != row.generation();
+            if changed {
                 out.line = line;
                 out.flags = row.flags();
                 out.generation = row.generation();
                 copy_cells(&mut out.cells, row.cells());
             }
+            let selected = selection.and_then(|s| s.columns(line, self.cols));
+            out.damaged = changed || out.selection != selected;
+            out.selection = selected;
         }
 
         let state = term.cursor();
