@@ -269,6 +269,48 @@ fn line_selection_extends_across_soft_wraps() {
     );
 }
 
+// ----- select all --------------------------------------------------------------------------
+
+#[test]
+fn select_all_covers_history_and_screen() {
+    let mut t = term(10, 2, b"1\r\n2\r\n3\r\n4");
+    assert!(t.select_all());
+    assert_eq!(t.selection_text().as_deref(), Some("1\n2\n3\n4"));
+}
+
+#[test]
+fn select_all_ends_at_the_last_line_with_text() {
+    let mut t = term(10, 5, b"one\r\n\r\ntwo\r\n");
+    assert!(t.select_all());
+    assert_eq!(t.selection_text().as_deref(), Some("one\n\ntwo"));
+    assert_eq!(
+        t.selection_range(),
+        Some(SelectionRange::new(p(0, 0), p(2, 9), false))
+    );
+}
+
+#[test]
+fn select_all_keeps_soft_wraps_joined() {
+    let mut t = term(4, 4, b"abcdefg\r\nh");
+    assert!(t.select_all());
+    assert_eq!(t.selection_text().as_deref(), Some("abcdefg\nh"));
+}
+
+#[test]
+fn select_all_without_text() {
+    let mut t = term(10, 3, b"");
+    t.select(SelectionType::Simple, p(0, 0), p(0, 3));
+    assert!(!t.select_all());
+    assert_eq!(t.selection(), None);
+}
+
+#[test]
+fn select_all_on_the_alternate_screen() {
+    let mut t = term(10, 3, b"shell\r\n\x1b[?1049h\x1b[Happ");
+    assert!(t.select_all());
+    assert_eq!(t.selection_text().as_deref(), Some("app"));
+}
+
 // ----- anchoring ---------------------------------------------------------------------------
 
 #[test]

@@ -46,6 +46,32 @@ impl Terminal {
         self.update_selection(end, Side::Right);
     }
 
+    /// Select everything on the active screen, scrollback included, up
+    /// to the last line with text. Returns `false` (and clears the
+    /// selection) if there is no text.
+    pub fn select_all(&mut self) -> bool {
+        let grid = self.grid();
+        let (first, end) = (grid.first_line(), grid.end_line());
+        let last = (first..end)
+            .rev()
+            .find(|&line| grid.line(line).is_some_and(|row| !row.is_blank()));
+        match last {
+            Some(last) => {
+                let cols = grid.cols();
+                self.select(
+                    SelectionType::Simple,
+                    Point::new(first, 0),
+                    Point::new(last, cols - 1),
+                );
+                true
+            }
+            None => {
+                self.selection = None;
+                false
+            }
+        }
+    }
+
     /// Drop the selection.
     pub fn clear_selection(&mut self) {
         self.selection = None;
