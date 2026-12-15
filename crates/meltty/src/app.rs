@@ -317,6 +317,13 @@ impl App {
                     window.simulate_mouse(mouse, &mut self.shared);
                     None
                 }
+                Step::Key(combo) => {
+                    window.simulate_key(&script::key_event(combo), &mut self.shared)
+                }
+                Step::Type(text) => {
+                    window.simulate_text(text);
+                    None
+                }
                 Step::Sleep(_) => None,
             };
             if let Some(request) = request {

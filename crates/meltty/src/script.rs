@@ -10,16 +10,22 @@
 //! - `sleep=MS` waits before the next step;
 //! - simulated mouse input in physical pixels: `move=XxY`,
 //!   `press=left|middle|right`, `release=…`, `wheel=LINES` (positive is
-//!   up) and `pixels=PX` (a trackpad scroll).
+//!   up) and `pixels=PX` (a trackpad scroll);
+//! - simulated keys: `key=COMBO` presses a key as written in keybindings
+//!   (`key=enter`, `key=shift+n`, `key=ctrl+v`), going through the
+//!   keybindings and overlays like a real press, and `type=TEXT` types
+//!   text as an input method commits it (escapes as in `send_text`).
 //!
 //! Steps are [`STEP_GAP`] apart so each one is drawn. With
-//! `MELTTY_DEBUG_FRAME_PNG` this makes splits, tabs and font zoom
-//! checkable without a keyboard (`…,sleep=500,quit` ends the run).
+//! `MELTTY_DEBUG_FRAME_PNG` this makes splits, tabs, font zoom, the
+//! selection and the search bar checkable without a keyboard
+//! (`…,sleep=500,quit` ends the run).
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use meltty_config::Action;
+use meltty_input::{Key, KeyCombo, KeyEvent, Modifiers};
 
 /// Environment variable with the steps.
 pub const DEBUG_ACTIONS_ENV: &str = "MELTTY_DEBUG_ACTIONS";
@@ -37,6 +43,10 @@ pub enum Step {
     Action(Action),
     /// Simulate mouse input.
     Mouse(MouseStep),
+    /// Press a key (see [`key_event`]).
+    Key(KeyCombo),
+    /// Type text, as an input method commits it.
+    Type(String),
     /// Wait this long before the next step.
     Sleep(Duration),
 }
@@ -126,6 +136,13 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 Step::Action(Action::GotoTab(n))
             }
             Some(("send_text", text)) => Step::Action(Action::SendText(unescape(text))),
+            Some(("key", combo)) => Step::Key(
+                combo
+                    .trim()
+                    .parse()
+                    .map_err(|e| format!("bad key {combo:?}: {e}"))?,
+            ),
+            Some(("type", text)) => Step::Type(unescape(text)),
             Some(("move", at)) => {
                 let bad = || format!("bad position {at:?}");
                 let (x, y) = at.split_once('x').ok_or_else(bad)?;
@@ -150,6 +167,33 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
         steps.push(step);
     }
     Ok(steps)
+}
+
+/// The key press a keyboard would send for `combo`: a letter with no
+/// modifiers but Shift also types itself (`shift+n` types `N`).
+pub fn key_event(combo: KeyCombo) -> KeyEvent {
+    let typing = !combo
+        .mods
+        .intersects(Modifiers::CTRL | Modifiers::ALT | Modifiers::SUPER);
+    let shifted = match combo.key {
+        Key::Char(c) => Some(c.to_uppercase().next().unwrap_or(c)),
+        Key::Named(_) => None,
+    };
+    let text = match combo.key {
+        Key::Char(c) if typing => Some(if combo.mods.contains(Modifiers::SHIFT) {
+            c.to_uppercase().collect()
+        } else {
+            c.to_string()
+        }),
+        _ => None,
+    };
+    KeyEvent {
+        key: combo.key,
+        shifted,
+        text,
+        mods: combo.mods,
+        ..KeyEvent::default()
+    }
 }
 
 fn mouse_button(name: &str) -> Result<winit::event::MouseButton, String> {
@@ -209,11 +253,34 @@ mod tests {
                 Step::Mouse(MouseStep::Pixels(40.0)),
             ]
         );
+        assert_eq!(
+            parse("key=shift+n,type=a\\tb").unwrap(),
+            [
+                Step::Key(KeyCombo::new(Key::Char('n'), Modifiers::SHIFT)),
+                Step::Type("a\tb".into()),
+            ]
+        );
+        assert!(parse("key=shift+nope").is_err());
         assert!(parse("move=10").is_err());
         assert!(parse("press=thumb").is_err());
         assert!(parse("split_sideways").is_err());
         assert!(parse("sleep=soon").is_err());
         assert_eq!(parse(" , ").unwrap(), []);
+    }
+
+    #[test]
+    fn simulated_keys_type_like_a_keyboard() {
+        let key = |s: &str| key_event(s.parse().unwrap());
+        let n = key("n");
+        assert_eq!((n.key, n.text.as_deref()), (Key::Char('n'), Some("n")));
+        let shift_n = key("shift+n");
+        assert_eq!(shift_n.text.as_deref(), Some("N"));
+        assert_eq!(shift_n.shifted, Some('N'));
+        assert_eq!(shift_n.mods, Modifiers::SHIFT);
+        assert_eq!(key("ctrl+v").text, None);
+        let enter = key("enter");
+        assert_eq!(enter.key, Key::Named(meltty_input::NamedKey::Enter));
+        assert_eq!(enter.text, None);
     }
 
     #[test]

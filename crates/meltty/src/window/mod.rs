@@ -23,6 +23,7 @@ use meltty_term::{Scroll, TermEvent, TermModes, TermSize};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{Ime, Modifiers, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
+use winit::keyboard::PhysicalKey;
 use winit::window::{Fullscreen, UserAttentionType, Window, WindowId};
 
 use crate::actions::{self, Request};
@@ -563,17 +564,43 @@ impl TermWindow {
         if key.state == KeyState::Release && self.swallowed.take(event.physical_key) {
             return None;
         }
-        if let Some(binding) = config.keybindings.lookup(&key) {
+        self.dispatch_key(&key, Some(event.physical_key), shared)
+    }
+
+    /// A key after conversion: its keybinding's action, else the focused
+    /// pane's program. `physical` is the key whose release to drop when
+    /// a binding takes the press.
+    fn dispatch_key(
+        &mut self,
+        key: &KeyEvent,
+        physical: Option<PhysicalKey>,
+        shared: &mut Shared,
+    ) -> Option<Request> {
+        let config = &shared.settings.config;
+        if let Some(binding) = config.keybindings.lookup(key) {
             let action = binding.action.clone();
             log::debug!("{:?} → {action}", binding.combo);
-            self.swallowed.swallow(event.physical_key);
+            if let Some(physical) = physical {
+                self.swallowed.swallow(physical);
+            }
             return self.perform(&action, shared);
         }
-        if key.state != KeyState::Release && !keyboard::is_modifier(&key) {
+        if key.state != KeyState::Release && !keyboard::is_modifier(key) {
             self.hide_pointer_while_typing(shared);
         }
-        self.send_key(&key);
+        self.send_key(key);
         None
+    }
+
+    /// A simulated key press from `MELTTY_DEBUG_ACTIONS`.
+    pub fn simulate_key(&mut self, key: &KeyEvent, shared: &mut Shared) -> Option<Request> {
+        self.dispatch_key(key, None, shared)
+    }
+
+    /// Simulated typing from `MELTTY_DEBUG_ACTIONS`, as an input method
+    /// would commit it.
+    pub fn simulate_text(&mut self, text: String) {
+        self.ime(Ime::Commit(text));
     }
 
     fn send_key(&mut self, key: &KeyEvent) {
