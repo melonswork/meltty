@@ -131,6 +131,8 @@ pub fn term_config(config: &Config) -> TermConfig {
     }
     palette.cursor = Some(term_rgb(colors.cursor));
     palette.cursor_text = Some(term_rgb(colors.cursor_text));
+    palette.selection_background = Some(term_rgb(colors.selection_background));
+    palette.selection_foreground = colors.selection_foreground.map(term_rgb);
     let shape = match config.cursor.style {
         ConfigCursorStyle::Block => CursorShape::Block,
         ConfigCursorStyle::Bar => CursorShape::Bar,
@@ -144,6 +146,7 @@ pub fn term_config(config: &Config) -> TermConfig {
             shape,
             blinking: config.cursor.blink,
         },
+        word_separators: config.mouse.word_separators.clone(),
         ..TermConfig::default()
     }
 }
@@ -226,6 +229,12 @@ mod tests {
         assert_eq!(tc.palette.colors[196], meltty_term::Rgb::new(255, 0, 0));
         assert_eq!(tc.palette.cursor, Some(term_rgb(config.colors.cursor)));
         assert_eq!(tc.scrollback_lines, config.terminal.scrollback_lines);
+        assert_eq!(
+            tc.palette.selection_background,
+            Some(term_rgb(config.colors.selection_background))
+        );
+        assert_eq!(tc.palette.selection_foreground, None);
+        assert_eq!(tc.word_separators, config.mouse.word_separators);
     }
 
     #[test]
@@ -283,6 +292,15 @@ mod tests {
 
         let mut new = old.clone();
         new.cursor.style = ConfigCursorStyle::Bar;
+        assert!(Changes::between(&old, &new).terminal);
+
+        // Double-click word boundaries and selection colours live in the
+        // terminal.
+        let mut new = old.clone();
+        new.mouse.word_separators = ",".into();
+        assert!(Changes::between(&old, &new).terminal);
+        let mut new = old.clone();
+        new.colors.selection_foreground = Some(meltty_config::Rgb::new(1, 1, 1));
         assert!(Changes::between(&old, &new).terminal);
 
         let mut new = old.clone();
