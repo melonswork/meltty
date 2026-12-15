@@ -28,8 +28,9 @@ pub struct TermConfig {
     /// Characters that end a word for semantic (double click) selection,
     /// in addition to whitespace.
     pub word_separators: String,
-    /// Memory for images (kitty graphics protocol) in bytes; 0 turns
-    /// image protocols off.
+    /// Memory for images (kitty graphics protocol, iTerm2 inline images,
+    /// sixel), image data still being received included, in bytes; 0
+    /// turns image protocols off.
     pub image_memory_limit: usize,
 }
 

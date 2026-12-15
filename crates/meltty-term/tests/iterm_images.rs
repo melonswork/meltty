@@ -455,6 +455,25 @@ fn a_new_transfer_replaces_an_unfinished_one() {
     assert_eq!(draws(&mut t).len(), 1);
 }
 
+/// A multipart file being received counts against the memory limit and
+/// evicts images as it grows, before it is decoded next to them.
+#[test]
+fn multipart_files_being_received_evict_images() {
+    let limit = 2 * (8 * 8 * 4 + 1024) + 100;
+    let config = TermConfig {
+        image_memory_limit: limit,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(20, 10, config);
+    t.advance(&imgcat("a.png", &png(8, 8), ""));
+    t.advance(&imgcat("b.png", &png(8, 8), ""));
+    assert_eq!(t.image_stats().images, 2);
+    t.advance(b"\x1b]1337;MultipartFile=inline=1\x07");
+    t.advance(format!("\x1b]1337;FilePart={}\x07", "AAAA".repeat(400)).as_bytes());
+    assert_eq!(t.image_stats().images, 1, "evicted for the file");
+    assert!(t.image_stats().bytes <= limit);
+}
+
 #[test]
 fn files_over_the_memory_limit_are_ignored() {
     let config = TermConfig {

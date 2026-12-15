@@ -6,8 +6,11 @@
 //! arrive and charged to a per-terminal memory quota
 //! ([`TermConfig::image_memory_limit`](crate::TermConfig::image_memory_limit));
 //! when the quota is exceeded, images without visible placements go
-//! first, least recently used first. Like kitty, the primary and
-//! alternate screens have separate images.
+//! first, least recently used first. Image data still being received
+//! (chunked kitty transmissions, iTerm2 multipart files, the sixel
+//! canvas) is charged too, and evicts images to make room as it grows,
+//! so the quota bounds the memory images take. Like kitty, the primary
+//! and alternate screens have separate images.
 //!
 //! Placements are anchored to absolute grid lines, so they scroll with
 //! the text into the scrollback and are dropped with it. The renderer
@@ -38,7 +41,7 @@ use std::time::Instant;
 
 use crate::row::Row;
 use placeholder::Run;
-use store::{ImageSet, MAX_IMAGES};
+use store::{Image, ImageSet, MAX_IMAGES};
 
 pub use placeholder::PLACEHOLDER;
 
@@ -109,7 +112,8 @@ pub struct ImageStats {
     pub images: usize,
     /// Their placements (virtual ones included).
     pub placements: usize,
-    /// Memory charged to the quota, in bytes.
+    /// Memory charged to the quota, in bytes: the images and the image
+    /// data still being received.
     pub bytes: usize,
 }
 
@@ -156,6 +160,10 @@ pub(crate) struct Graphics {
     limit: usize,
     /// Logical clock for least-recently-used eviction.
     clock: u64,
+    /// Bytes image data being received may still grow by without looking
+    /// at the quota again: what was free the last time, less what was
+    /// taken since. Storing images sets it to 0.
+    room: usize,
     /// A chunked transmission in progress.
     loading: Option<kitty::Loading>,
     /// Decoded payload of the command being handled (reused).
@@ -184,6 +192,7 @@ impl Graphics {
             screens: Default::default(),
             limit,
             clock: 0,
+            room: 0,
             loading: None,
             payload: Vec::new(),
             last_view: None,
@@ -242,9 +251,43 @@ impl Graphics {
         self.clock
     }
 
-    /// Memory charged for all images.
+    /// Memory held by image data still being received.
+    fn receiving(&self) -> usize {
+        self.loading.as_ref().map_or(0, kitty::Loading::held)
+            + self.upload.as_ref().map_or(0, |upload| upload.held())
+            + self.sixel.as_ref().map_or(0, |decoder| decoder.held())
+    }
+
+    /// Memory charged for all images and the image data being received.
     fn used(&self) -> usize {
-        self.screens.iter().map(ImageSet::cost).sum()
+        self.screens.iter().map(ImageSet::cost).sum::<usize>() + self.receiving()
+    }
+
+    /// Make room within the limit for `n` more bytes of image data being
+    /// received, besides `held` bytes of it kept outside `self` for the
+    /// moment: evict images if needed, in the quota's order (`keep`
+    /// last). `false`, evicting nothing, if they do not fit even without
+    /// any image.
+    fn make_room(&mut self, n: usize, held: usize, keep: Option<u64>) -> bool {
+        if n <= self.room {
+            self.room -= n;
+            return true;
+        }
+        let kept = self
+            .screens
+            .iter()
+            .flat_map(|set| &set.images)
+            .find(|img| Some(img.key) == keep)
+            .map_or(0, Image::cost);
+        let wanted = held.saturating_add(n);
+        if self.receiving().saturating_add(kept).saturating_add(wanted) > self.limit {
+            return false;
+        }
+        self.evict(keep, wanted);
+        self.room = self
+            .limit
+            .saturating_sub(self.used().saturating_add(wanted));
+        true
     }
 
     /// Largest number of bytes a transmission may carry.
@@ -254,7 +297,8 @@ impl Graphics {
 
     // ----- sixel -------------------------------------------------------------------
 
-    /// A sixel image starts, with background mode `p2`.
+    /// A sixel image starts, with background mode `p2`. Its canvas is
+    /// charged to the quota as it grows.
     pub fn sixel_start(&mut self, p2: u16) {
         self.sixel = None;
         if !self.enabled() {
@@ -269,8 +313,9 @@ impl Graphics {
 
     /// More data of the sixel image being received, if any.
     pub fn sixel_feed(&mut self, data: &[u8]) {
-        if let Some(decoder) = &mut self.sixel {
-            decoder.feed(data);
+        if let Some(mut decoder) = self.sixel.take() {
+            decoder.feed(data, &mut |held, more| self.make_room(more, held, None));
+            self.sixel = Some(decoder);
         }
     }
 
@@ -278,7 +323,7 @@ impl Graphics {
     /// was drawn. The shared palette keeps its colour changes.
     pub fn sixel_finish(&mut self) -> Option<sixel::Image> {
         let mut decoder = self.sixel.take()?;
-        let image = decoder.finish();
+        let image = decoder.finish(&mut |held, more| self.make_room(more, held, None));
         if !self.sixel_settings.private_registers {
             self.sixel_settings.shared = decoder.palette().clone();
         }
@@ -394,8 +439,16 @@ impl Graphics {
     /// least recently used first. `keep` (the image just added) goes
     /// last.
     fn enforce_quota(&mut self, keep: Option<u64>) {
+        self.evict(keep, 0);
+    }
+
+    /// Evict images as [`enforce_quota`](Graphics::enforce_quota) does,
+    /// until `extra` more bytes fit as well.
+    fn evict(&mut self, keep: Option<u64>, extra: usize) {
+        self.room = 0;
         let over = |g: &Graphics| {
-            g.used() > g.limit || g.screens.iter().any(|s| s.images.len() > MAX_IMAGES)
+            g.used().saturating_add(extra) > g.limit
+                || g.screens.iter().any(|s| s.images.len() > MAX_IMAGES)
         };
         if !over(self) {
             return;

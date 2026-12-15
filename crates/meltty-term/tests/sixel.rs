@@ -367,3 +367,25 @@ fn memory_limit_bounds_a_sixel() {
     t.advance(&block(200, 198));
     assert!(t.image_stats().bytes <= 64 * 1024);
 }
+
+/// The canvas of a sixel being received counts against the memory limit
+/// and evicts images before it grows: the images, the canvas and the
+/// finished image never take more than the limit together.
+#[test]
+fn sixel_canvas_evicts_images_before_it_grows() {
+    let limit = 2 * (60 * 60 * 4 + 1024) + 1000;
+    let config = TermConfig {
+        image_memory_limit: limit,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(80, 24, config);
+    t.advance(&block(60, 60));
+    t.advance(&block(60, 60));
+    assert_eq!(t.image_stats().images, 2);
+    t.advance(b"\x1bP0;0;0q\"1;1;60;60#1!60~");
+    assert_eq!(t.image_stats().images, 1, "evicted for the canvas");
+    assert!(t.image_stats().bytes <= limit);
+    t.advance(b"\x1b\\");
+    assert_eq!(t.image_stats().images, 2);
+    assert!(t.image_stats().bytes <= limit);
+}

@@ -590,6 +590,46 @@ fn image_larger_than_the_quota_is_refused() {
     );
 }
 
+/// Data still being received counts against the quota: a chunked
+/// transmission evicts images as it grows, not only once it is decoded
+/// and stored next to them.
+#[test]
+fn quota_charges_transmissions_in_progress() {
+    let mut t = small_quota(2);
+    let limit = 2 * (800 + 1024);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    put_rgb(&mut t, "i=2,q=2", 10, 20);
+    let data = rgb(10, 20);
+    send(&mut t, "a=t,f=24,s=10,v=20,i=3,m=1,q=2", &data[..300]);
+    assert_eq!(count(&t).0, 1, "the least recently used went first");
+    assert!(t.image_stats().bytes <= limit);
+    send(&mut t, "m=0,q=2", &data[300..]);
+    assert_eq!(count(&t).0, 2);
+    assert!(t.image_stats().bytes <= limit);
+    assert!(!exists(&mut t, 1));
+    assert!(exists(&mut t, 2));
+    assert!(exists(&mut t, 3));
+}
+
+/// Image data being received cannot be evicted: a transmission that does
+/// not fit next to the data of others in progress fails.
+#[test]
+fn transmissions_in_progress_share_the_quota() {
+    let mut t = small_quota(2);
+    let limit = 2 * (800 + 1024);
+    let data = rgb(30, 30);
+    // An unfinished iTerm2 file holding 1203 × 3 bytes.
+    t.advance(b"\x1b]1337;MultipartFile=inline=1\x07");
+    t.advance(format!("\x1b]1337;FilePart={}\x07", "AAAA".repeat(1200)).as_bytes());
+    assert!(t.image_stats().bytes > 3000);
+    assert_eq!(
+        send(&mut t, "a=t,f=24,s=10,v=20,i=1,m=1", &data[..600]),
+        ans("i=1;ENOSPC:Image data larger than the image memory left")
+    );
+    assert!(t.image_stats().bytes <= limit);
+    assert_eq!(count(&t).0, 0);
+}
+
 #[test]
 fn lowering_the_limit_evicts() {
     let mut t = new_term(80, 24);

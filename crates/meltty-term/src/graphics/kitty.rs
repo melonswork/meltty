@@ -62,6 +62,11 @@ pub(crate) struct Loading {
 }
 
 impl Loading {
+    /// Memory the data received so far holds.
+    pub fn held(&self) -> usize {
+        self.data.capacity()
+    }
+
     fn new(cmd: &Command, screen: Screen) -> Loading {
         Loading {
             cmd: *cmd,
@@ -242,7 +247,7 @@ impl Graphics {
             if cmd.quiet != 0 {
                 load.cmd.quiet = cmd.quiet;
             }
-            if let Err(e) = append(&mut load.data, payload, load.cap) {
+            if let Err(e) = self.append(&mut load, payload) {
                 return self.finish(&load, Err(e), cmd, ctx);
             }
             let done = load.cmd.more == 0;
@@ -347,7 +352,7 @@ impl Graphics {
     /// files and shared memory, the first chunk otherwise.
     #[allow(clippy::result_large_err)]
     fn read_data(
-        &self,
+        &mut self,
         cmd: &Command,
         payload: &[u8],
         medium: u8,
@@ -398,7 +403,7 @@ impl Graphics {
             } else {
                 load.expected + if compressed { 1024 } else { 10 }
             };
-            if let Err(e) = append(&mut load.data, payload, load.cap) {
+            if let Err(e) = self.append(&mut load, payload) {
                 return Err((load, e));
             }
             let done = cmd.more == 0;
@@ -497,13 +502,33 @@ impl Graphics {
     }
 }
 
-/// Append a chunk, refusing to grow past `cap`.
-fn append(data: &mut Vec<u8>, chunk: &[u8], cap: usize) -> Result<(), GraphicsError> {
-    if data.len() + chunk.len() > cap {
-        return Err(GraphicsError::new("EFBIG", "Too much data"));
+impl Graphics {
+    /// Append a chunk to the data of `load` (not in `self`), refusing to
+    /// grow past its cap. The allocation grows geometrically up to the
+    /// cap, and the memory quota makes room for the growth first.
+    fn append(&mut self, load: &mut Loading, chunk: &[u8]) -> Result<(), GraphicsError> {
+        let data = &mut load.data;
+        let needed = data.len() + chunk.len();
+        if needed > load.cap {
+            return Err(GraphicsError::new("EFBIG", "Too much data"));
+        }
+        let held = data.capacity();
+        if needed > held {
+            let target = needed.max(held.saturating_mul(2)).min(load.cap);
+            let keep = load.frame.map(|(key, _)| key);
+            if !self.make_room(target - held, held, keep) {
+                let msg = if keep.is_some() {
+                    "Cache size exceeded cannot add new frames"
+                } else {
+                    "Image data larger than the image memory left"
+                };
+                return Err(GraphicsError::new("ENOSPC", msg));
+            }
+            data.reserve_exact(target - data.len());
+        }
+        data.extend_from_slice(chunk);
+        Ok(())
     }
-    data.extend_from_slice(chunk);
-    Ok(())
 }
 
 /// Turn the received bytes into pixels (taking them out of `load`).

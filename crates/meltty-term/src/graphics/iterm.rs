@@ -307,25 +307,41 @@ impl Upload {
         })
     }
 
-    /// Append base64 `part`. `false` if it is not base64 or the file gets
-    /// too big.
-    fn push(&mut self, part: &[u8]) -> bool {
+    /// Memory the file holds so far.
+    pub fn held(&self) -> usize {
+        self.data.capacity()
+    }
+
+    /// The allocation the file needs to take base64 `part`: grown
+    /// geometrically, but not past the limit. `None` if it gets too big.
+    fn capacity_for(&self, part: &[u8]) -> Option<usize> {
         // Each 4 characters decode to at most 3 bytes, plus a group
         // carried over.
         let most = (part.len() / 4 + 1) * 3;
         let needed = self.data.len().saturating_add(most);
-        if needed > self.max.saturating_add(3) {
+        let max = self.max.saturating_add(3);
+        if needed > max {
             log::debug!(
                 "iTerm2 image {} ignored: more data than the image memory limit allows",
                 self.args.display_name()
             );
-            return false;
+            return None;
         }
-        if needed > self.data.capacity() {
-            // Grow geometrically, but not past the limit.
-            let target = needed
-                .max(self.data.capacity().saturating_mul(2))
-                .min(self.max.saturating_add(3));
+        let capacity = self.data.capacity();
+        Some(if needed > capacity {
+            needed.max(capacity.saturating_mul(2)).min(max)
+        } else {
+            capacity
+        })
+    }
+
+    /// Append base64 `part`. `false` if it is not base64 or the file gets
+    /// too big.
+    fn push(&mut self, part: &[u8]) -> bool {
+        let Some(target) = self.capacity_for(part) else {
+            return false;
+        };
+        if target > self.data.capacity() {
             self.data.reserve_exact(target - self.data.len());
         }
         if !self.base64.feed(part, &mut self.data) {
@@ -373,11 +389,29 @@ impl Graphics {
             return None;
         }
         let mut upload = Upload::new(args, self.max_data())?;
-        if !upload.push(&args_and_data[colon + 1..]) {
+        if !self.push_upload(&mut upload, &args_and_data[colon + 1..]) {
             return None;
         }
         let (args, data) = upload.finish()?;
         self.decode_iterm(args, &data)
+    }
+
+    /// Append base64 `part` to `upload` (not in `self`), making room for
+    /// it in the memory quota first. `false` if it does not fit or is not
+    /// base64.
+    fn push_upload(&mut self, upload: &mut Upload, part: &[u8]) -> bool {
+        let held = upload.held();
+        let Some(target) = upload.capacity_for(part) else {
+            return false;
+        };
+        if target > held && !self.make_room(target - held, held, None) {
+            log::debug!(
+                "iTerm2 image {} ignored: more data than the image memory left allows",
+                upload.args.display_name()
+            );
+            return false;
+        }
+        upload.push(part)
     }
 
     /// `MultipartFile=args`: a transfer in parts starts (replacing any
@@ -396,10 +430,10 @@ impl Graphics {
     /// `FilePart=base64`: more of the transfer. Without one (none
     /// started, or it failed) the data is dropped.
     pub(crate) fn iterm_upload_part(&mut self, data: &[u8]) {
-        if let Some(upload) = &mut self.upload
-            && !upload.push(data)
+        if let Some(mut upload) = self.upload.take()
+            && self.push_upload(&mut upload, data)
         {
-            self.upload = None;
+            self.upload = Some(upload);
         }
     }
 
