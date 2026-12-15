@@ -42,6 +42,7 @@ use crate::snapshot_mode::write_scene_png;
 mod panes;
 mod pointer;
 mod reconfigure;
+mod select;
 
 use pointer::Pointer;
 

@@ -57,6 +57,8 @@ pub enum Command {
     Copy,
     /// Select everything.
     SelectAll,
+    /// Select the output of the last command (OSC 133 marks).
+    SelectLastCommandOutput,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
@@ -130,9 +132,9 @@ pub fn command(action: &Action) -> Command {
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
-        // TODO(term): search, and a selection for the last output.
+        Action::SelectLastCommandOutput => C::SelectLastCommandOutput,
+        // TODO(app): the search bar.
         Action::Find | Action::FindNext | Action::FindPrevious => C::Unavailable("search"),
-        Action::SelectLastCommandOutput => C::Unavailable("selection"),
     }
 }
 
@@ -142,8 +144,11 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::Layout(command) => return window.run_layout(command, shared),
         Command::SendText(text) => window.write_input(text.as_bytes()),
         Command::Paste(selection) => window.paste(shared, selection),
-        // TODO(term): copy and select once the terminal has a selection.
-        Command::Copy | Command::SelectAll => not_available_yet(action, "selection"),
+        Command::Copy => {
+            window.copy_selection(shared);
+        }
+        Command::SelectAll => window.select_all(shared),
+        Command::SelectLastCommandOutput => window.select_last_command_output(shared),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
         Command::ClearScrollback => window.update_focused(shared, |term| term.clear_above_cursor()),
@@ -189,12 +194,7 @@ mod tests {
 
     #[test]
     fn only_actions_waiting_for_the_terminal_are_unavailable() {
-        let waiting = [
-            Action::Find,
-            Action::FindNext,
-            Action::FindPrevious,
-            Action::SelectLastCommandOutput,
-        ];
+        let waiting = [Action::Find, Action::FindNext, Action::FindPrevious];
         let actions = all_actions();
         assert!(actions.len() > 50, "{}", actions.len());
         for action in actions {
@@ -237,6 +237,12 @@ mod tests {
             (Action::ScrollPageDown, Command::Scroll(Scroll::PageDown)),
             (Action::PasteSelection, Command::Paste(Selection::Primary)),
             (Action::ResetFontSize, Command::FontSize(FontStep::Reset)),
+            (Action::Copy, Command::Copy),
+            (Action::SelectAll, Command::SelectAll),
+            (
+                Action::SelectLastCommandOutput,
+                Command::SelectLastCommandOutput,
+            ),
             (
                 Action::SendText("\x01".into()),
                 Command::SendText("\x01".into()),
