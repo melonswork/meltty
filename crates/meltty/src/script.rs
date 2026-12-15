@@ -13,7 +13,9 @@
 //!   up) and `pixels=PX` (a trackpad scroll);
 //! - simulated keys: `key=COMBO` presses a key as written in keybindings
 //!   (`key=enter`, `key=shift+n`, `key=ctrl+v`), going through the
-//!   keybindings and overlays like a real press, and `type=TEXT` types
+//!   keybindings and overlays like a real press (but not inline
+//!   questions such as "Quit meltty?": only real keys answer those, and a
+//!   scripted key goes past them to the pane), and `type=TEXT` types
 //!   text as an input method commits it (escapes as in `send_text`);
 //! - `drop=PATH` drops a file on the window, as from a file manager.
 //!
