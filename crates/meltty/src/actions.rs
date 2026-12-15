@@ -74,6 +74,8 @@ pub enum Command {
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
     JumpToPrompt(Jump),
+    /// Mark the focused pane's cursor line for the prompt jumps.
+    SetMark,
     /// Drop the focused pane's scrollback and the screen above the cursor line.
     ClearScrollback,
     /// Soft reset (DECSTR): modes, colours and charsets, but not the text.
@@ -147,6 +149,7 @@ pub fn command(action: &Action) -> Command {
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
+        Action::SetMark => C::SetMark,
         Action::SelectLastCommandOutput => C::SelectLastCommandOutput,
         Action::Find => C::Find,
         Action::FindNext => C::FindNext(SearchDirection::Backward),
@@ -180,6 +183,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::PasteHistory => window.paste_history(shared),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
+        Command::SetMark => window.update_focused(shared, |term| term.set_mark()),
         Command::ClearScrollback => window.update_focused(shared, |term| term.clear_above_cursor()),
         // DECSTR: modes, colours and charsets, but not the text.
         Command::ResetTerminal => window.update_focused(shared, |term| term.advance(b"\x1b[!p")),
@@ -270,6 +274,7 @@ mod tests {
             (Action::Copy, Command::Copy),
             (Action::SelectAll, Command::SelectAll),
             (Action::Minimize, Command::Minimize),
+            (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),
             (Action::PasteHistory, Command::PasteHistory),

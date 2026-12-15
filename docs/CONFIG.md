@@ -487,6 +487,7 @@ Terminator's shortcuts.
 | `alt+shift+up` | `jump_to_previous_prompt` | |
 | `alt+shift+down` | `jump_to_next_prompt` | |
 | `alt+shift+a` | `select_last_command_output` | Selects and copies it |
+| `alt+shift+m` | `set_mark` | |
 | `ctrl+shift+space` | `copy_mode` | |
 | `ctrl+shift+h` | `paste_history` | |
 
@@ -550,6 +551,7 @@ send what shells and readline-style line editors understand.
 | `cmd+shift+up` | `jump_to_previous_prompt` | |
 | `cmd+shift+down` | `jump_to_next_prompt` | |
 | `cmd+shift+a` | `select_last_command_output` | Selects and copies it (iTerm2) |
+| `cmd+shift+m` | `set_mark` | A stop for the prompt jumps (iTerm2) |
 | `cmd+shift+c` | `copy_mode` | |
 | `cmd+shift+h` | `paste_history` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
@@ -610,6 +612,7 @@ binds them to something else or unbinds them (`"none"`).
 | `scroll_to_bottom` | Scroll to the bottom (live output) |
 | `jump_to_previous_prompt` | Scroll to the previous shell prompt or mark (OSC 133, OSC 1337 SetMark) |
 | `jump_to_next_prompt` | Scroll to the next shell prompt or mark (OSC 133, OSC 1337 SetMark) |
+| `set_mark` | Mark the cursor's line; the prompt jumps stop there (iTerm2's Set Mark) |
 | `select_last_command_output` | Select the output of the last command and copy it to the clipboard (OSC 133 marks) |
 | `copy_mode` | Select text with the keyboard, vi style (y copies, Escape leaves) |
 | `increase_font_size` | Make the font bigger in this window |

@@ -106,6 +106,7 @@ actions! {
     ScrollToBottom = "scroll_to_bottom": "Scroll to the bottom (live output)",
     JumpToPreviousPrompt = "jump_to_previous_prompt": "Scroll to the previous shell prompt or mark (OSC 133, OSC 1337 SetMark)",
     JumpToNextPrompt = "jump_to_next_prompt": "Scroll to the next shell prompt or mark (OSC 133, OSC 1337 SetMark)",
+    SetMark = "set_mark": "Mark the cursor's line; the prompt jumps stop there (iTerm2's Set Mark)",
     SelectLastCommandOutput = "select_last_command_output": "Select the output of the last command and copy it to the clipboard (OSC 133 marks)",
     CopyMode = "copy_mode": "Select text with the keyboard, vi style (y copies, Escape leaves)",
     IncreaseFontSize = "increase_font_size": "Make the font bigger in this window",

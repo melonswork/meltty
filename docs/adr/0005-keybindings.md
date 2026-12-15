@@ -40,6 +40,7 @@ rebound or removed (`"none"`). Defaults:
 | ctrl+shift+home / ctrl+shift+end | scroll to top / bottom |
 | alt+shift+up / alt+shift+down | jump to previous / next prompt |
 | alt+shift+a | select and copy the output of the last command |
+| alt+shift+m | set a mark (a stop for the prompt jumps) |
 | ctrl+shift+space | copy mode (vi-style keyboard selection) |
 | ctrl+shift+h | paste history |
 
@@ -77,6 +78,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+plus or cmd+= / cmd+minus / cmd+0 | font size |
 | cmd+shift+up / cmd+shift+down | jump to previous / next prompt |
 | cmd+shift+a | select and copy the output of the last command (iTerm2) |
+| cmd+shift+m | set a mark, a stop for the prompt jumps (iTerm2) |
 | cmd+shift+c | copy mode (vi-style keyboard selection, iTerm2) |
 | cmd+shift+h | paste history (iTerm2) |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
