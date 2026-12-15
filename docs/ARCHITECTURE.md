@@ -170,9 +170,8 @@ main thread ── winit event loop (App)
 - Operations: split (right/down), close, directional focus by geometry,
   next/previous, resize by keyboard or mouse drag on dividers, zoom (maximize
   one pane, Terminator's "toggle zoom"), equalize, broadcast input.
-- New panes/tabs start in the focused pane's working directory (OSC 7, else
-  the foreground process's cwd; OSC 7 is not tracked by the terminal yet,
-  so today it is always the foreground process's cwd).
+- New panes/tabs start in the focused pane's working directory (OSC 7 when
+  it names this host, else the foreground process's cwd).
 - Pane ids are always allocated by the caller (the binary). Closing the
   active tab returns to the previously active tab (like kitty). Broadcast
   input is per-tab state (`Tab::input_panes`).
@@ -200,7 +199,8 @@ integration tests can drive the painter and panes directly):
   to the mux model; the window and `--layout` snapshots share it.
 - `actions.rs`: every config `Action` → a `Command`, and one `perform`
   that carries it out in a window; actions the terminal cannot support yet
-  log "not available yet".
+  log "not available yet". `prompts.rs` finds the OSC 133 prompt marks
+  the prompt jumps scroll to.
 - `input/`: winit → input model; `mouse.rs` has the pure mouse decisions
   (hit testing, cell mapping, wheel routing and accumulation, pointer
   shapes).
