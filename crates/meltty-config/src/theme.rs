@@ -212,7 +212,8 @@ pub(crate) struct Palette {
     pub(crate) background: u32,
     /// `None`: the foreground.
     pub(crate) cursor: Option<u32>,
-    /// `None`: the background.
+    /// `None`: the background, or the foreground where that is more
+    /// readable on the cursor (a cursor close to the background).
     pub(crate) cursor_text: Option<u32>,
     /// `None`: the background a quarter of the way to the foreground.
     pub(crate) selection_background: Option<u32>,
@@ -262,11 +263,22 @@ impl Palette {
         };
         let match_background = normal.yellow;
         let current_background = normal.red.mix(normal.yellow, 0.5);
+        let cursor = self.cursor.map_or(foreground, c);
+        let cursor_text = self.cursor_text.map_or_else(
+            || {
+                if foreground.contrast_ratio(cursor) > background.contrast_ratio(cursor) {
+                    foreground
+                } else {
+                    background
+                }
+            },
+            c,
+        );
         Colors {
             foreground,
             background,
-            cursor: self.cursor.map_or(foreground, c),
-            cursor_text: self.cursor_text.map_or(background, c),
+            cursor,
+            cursor_text,
             selection_foreground: self.selection_foreground.map(c),
             selection_background: self
                 .selection_background
@@ -625,6 +637,11 @@ mod tests {
                     >= 3.0,
                 "{name}: tab text"
             );
+            // Lowest: Catppuccin Latte's own, 2.3.
+            assert!(
+                colors.cursor_text.contrast_ratio(colors.cursor) >= 2.0,
+                "{name}: cursor text"
+            );
             assert!(colors.indexed.is_empty());
         }
     }
@@ -645,6 +662,37 @@ mod tests {
         assert_eq!(colors.cursor_text, c(0x000000));
         assert_eq!(colors.selection_background, c(0x404040));
         assert_eq!(colors.selection_foreground, None);
+    }
+
+    /// The text under a cursor that is closer to the background than to
+    /// the foreground is the foreground (Zenburn's brown cursor).
+    #[test]
+    fn cursor_text_is_readable_on_the_cursor() {
+        let mut p = Palette {
+            foreground: 0xdcdccc,
+            background: 0x3f3f3f,
+            cursor: Some(0x73635a),
+            cursor_text: None,
+            selection_background: None,
+            selection_foreground: None,
+            ansi: [0x111111; 16],
+        };
+        assert_eq!(p.colors().cursor_text, c(0xdcdccc));
+        // A light cursor keeps the background as its text.
+        p.cursor = Some(0xc0c0c0);
+        assert_eq!(p.colors().cursor_text, c(0x3f3f3f));
+        // A theme's own cursor text is kept.
+        p.cursor = Some(0x73635a);
+        p.cursor_text = Some(0x3f3f3f);
+        assert_eq!(p.colors().cursor_text, c(0x3f3f3f));
+        // Built-in themes with a mid-tone cursor and no cursor text.
+        for (name, text) in [
+            ("Zenburn", 0xdcdccc),
+            ("Light Owl", 0x403f53),
+            ("Ayu Light", 0x5b6066),
+        ] {
+            assert_eq!(builtin_theme(name).unwrap().cursor_text, c(text), "{name}");
+        }
     }
 
     #[test]

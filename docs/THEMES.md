@@ -13,9 +13,10 @@ the background, and the cursor, cursor text and selection colours where
 the source has them. A colour the source gives with transparency (VS
 Code themes do) is composited over the background. What a source leaves
 out is derived: the cursor is the foreground, the cursor text the
-background, the selection the background a quarter of the way to the
-foreground, and selected text keeps its colour. Tab bar, divider, search
-and progress colours are always derived from the palette.
+background (or the foreground, if that is more readable on the cursor),
+the selection the background a quarter of the way to the foreground,
+and selected text keeps its colour. Tab bar, divider, search and
+progress colours are always derived from the palette.
 
 | Family | Source | Licence |
 | --- | --- | --- |
