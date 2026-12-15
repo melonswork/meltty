@@ -13,13 +13,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use meltty_config::watch::ConfigWatcher;
 use meltty_config::{ConfigUpdate, LoadedConfig, Platform};
 use meltty_font::FontIndex;
 use meltty_pty::ExitStatus;
-use meltty_render::{FrameStatus, RenderError, Renderer};
+use meltty_render::{FrameStatus, RenderError, Renderer, RendererOptions, WindowSurface};
 use meltty_term::TermEvent;
 use parking_lot::Mutex;
 use winit::application::ApplicationHandler;
@@ -46,6 +46,13 @@ use crate::window::TermWindow;
 /// Environment variable naming a PNG file that receives every frame
 /// drawn (rendered again offscreen), for debugging and agents.
 pub const DEBUG_FRAME_ENV: &str = "MELTTY_DEBUG_FRAME_PNG";
+
+/// Attempts at moving the windows to a new GPU device after the old one
+/// was lost, before meltty gives up and quits.
+const GPU_RECOVERY_ATTEMPTS: u32 = 3;
+/// The wait after a failed attempt, times the number of failures (a GPU
+/// may take a moment to come back after a driver reset or resume).
+const GPU_RECOVERY_DELAY: Duration = Duration::from_secs(1);
 
 /// Events from other threads to the event loop.
 #[derive(Debug)]
@@ -165,6 +172,10 @@ pub struct App {
     hotkey: Option<Hotkey>,
     /// Global hotkeys work here (not on Wayland); known once running.
     hotkeys_supported: bool,
+    /// Failed attempts at replacing a lost GPU device.
+    gpu_failures: u32,
+    /// When to try replacing the lost GPU device again.
+    gpu_retry: Option<Instant>,
 }
 
 /// Run the GUI until the last window closes. `started` is when the
@@ -231,6 +242,8 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         focused: false,
         hotkey: None,
         hotkeys_supported: false,
+        gpu_failures: 0,
+        gpu_retry: None,
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -495,10 +508,56 @@ impl App {
             }
             Ok(_) => {}
             Err(RenderError::DeviceLost) => {
-                self.error = Some(anyhow::anyhow!("the GPU device was lost"));
-                event_loop.exit();
+                // Unless an attempt is already scheduled.
+                if self.gpu_retry.is_none() {
+                    self.recover_gpu(event_loop);
+                }
             }
             Err(e) => log::error!("drawing failed: {e}"),
+        }
+    }
+
+    /// The GPU device was lost (a driver reset, the GPU removed, some
+    /// drivers after sleep): move every window to a new device and draw
+    /// them again, keeping the panes and their programs. Quits only when
+    /// that keeps failing.
+    fn recover_gpu(&mut self, event_loop: &ActiveEventLoop) {
+        self.gpu_retry = None;
+        let Some(renderer) = self.shared.renderer.as_mut() else {
+            return;
+        };
+        let options =
+            RendererOptions::default().with_display_handle(event_loop.owned_display_handle());
+        let mut surfaces: Vec<&mut WindowSurface> = self
+            .windows
+            .values_mut()
+            .map(TermWindow::surface_mut)
+            .collect();
+        match renderer.recover(options, &mut surfaces) {
+            Ok(()) => {
+                self.gpu_failures = 0;
+                let info = renderer.adapter_info();
+                log::warn!(
+                    "the GPU device was lost; drawing with {} ({:?}) again",
+                    info.name,
+                    info.backend
+                );
+                for window in self.windows.values() {
+                    window.request_redraw();
+                }
+            }
+            Err(e) => {
+                self.gpu_failures += 1;
+                if self.gpu_failures >= GPU_RECOVERY_ATTEMPTS {
+                    self.error = Some(anyhow::anyhow!(
+                        "the GPU device was lost and could not be replaced: {e}"
+                    ));
+                    event_loop.exit();
+                } else {
+                    log::error!("the GPU device was lost and could not be replaced yet: {e}");
+                    self.gpu_retry = Some(Instant::now() + GPU_RECOVERY_DELAY * self.gpu_failures);
+                }
+            }
         }
     }
 }
@@ -529,6 +588,9 @@ impl ApplicationHandler<UserEvent> for App {
         }
         if let StartCause::ResumeTimeReached { .. } = cause {
             let now = Instant::now();
+            if self.gpu_retry.is_some_and(|t| t <= now) {
+                self.recover_gpu(event_loop);
+            }
             for window in self.windows.values_mut() {
                 window.on_timer(now);
             }
@@ -618,6 +680,7 @@ impl ApplicationHandler<UserEvent> for App {
             .values_mut()
             .filter_map(|w| w.next_deadline(now))
             .chain(self.script.deadline())
+            .chain(self.gpu_retry)
             .min();
         event_loop.set_control_flow(match next {
             Some(deadline) => ControlFlow::WaitUntil(deadline),

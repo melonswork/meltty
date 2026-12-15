@@ -399,6 +399,12 @@ impl TermWindow {
         &mut self.fonts
     }
 
+    /// The surface the window is drawn into (moved to a new GPU device
+    /// after the old one was lost).
+    pub fn surface_mut(&mut self) -> &mut WindowSurface {
+        &mut self.surface
+    }
+
     /// Ask for a redraw.
     pub fn request_redraw(&self) {
         self.window.request_redraw();
@@ -1048,6 +1054,10 @@ impl TermWindow {
         let Some(renderer) = shared.renderer.as_mut() else {
             return Ok(FrameStatus::Skipped);
         };
+        if renderer.is_device_lost() {
+            // Nothing can be built on it until the application replaced it.
+            return Err(RenderError::DeviceLost);
+        }
         let params = self.layout_params(config);
         let bar = self.tab_bar_layout(config);
         self.clear_active_marks();

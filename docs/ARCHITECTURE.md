@@ -194,7 +194,9 @@ integration tests can drive the painter and panes directly):
   and the config watcher, the windows and the state they share (`Shared`:
   config, renderer and its glyph atlas, font index, clipboard). It loads
   the config after starting the `ConfigWatcher` and applies reloads to
-  every window; a broken file keeps the config in effect.
+  every window; a broken file keeps the config in effect. When the GPU
+  device is lost it moves every window to a new device
+  (`Renderer::recover`), keeping the panes.
 - `window/`: one OS window (`TermWindow`): surface, `meltty_mux::Window`,
   the panes it owns (in every tab), its own `FontSystem` (scale and font
   zoom are per window), keyboard/IME state, cursor blink and redraw
