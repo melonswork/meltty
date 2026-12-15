@@ -149,6 +149,10 @@ DOCKER_CONTEXT=colima-meltty-linux mise run test:linux
 colima stop meltty-linux
 ```
 
+`colima start` also makes its profile the current Docker context;
+`docker context use NAME` with the name `docker context show` gave
+before switches back.
+
 Each checkout keeps its builds in a Docker volume of its own
 (`meltty-linux-target-` with the checkout's directory name and a checksum
 of its path), so later runs only rebuild what changed and worktrees never
