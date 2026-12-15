@@ -489,6 +489,20 @@ fn in_band_resize_reports_on_enable() {
     );
 }
 
+#[test]
+fn in_band_resize_reports_every_resize() {
+    let (mut t, _) = feed(80, 24, b"\x1b[?2048h");
+    t.resize(size(100, 30));
+    let events: Vec<TermEvent> = t.drain_events().collect();
+    assert_eq!(replies(&events), "\x1b[48;30;100;600;1000t");
+    t.resize(size(100, 30));
+    assert_eq!(t.drain_events().count(), 0, "same size: no report");
+    t.advance(b"\x1b[?2048l");
+    t.resize(size(90, 30));
+    let events: Vec<TermEvent> = t.drain_events().collect();
+    assert_eq!(replies(&events), "", "reports are off");
+}
+
 // ----- DECRQM ---------------------------------------------------------------------------------
 
 fn decrqm(setup: &[u8], query: &str) -> String {
