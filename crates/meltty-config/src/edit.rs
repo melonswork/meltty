@@ -1,0 +1,1010 @@
+//! Editing the config file in place, for the settings window.
+//!
+//! The file stays the one place settings are stored: the settings window
+//! changes it one key at a time and keeps everything else as written
+//! (comments, order, formatting, unknown keys). A value set back to its
+//! default is removed rather than written, so the file only holds what the
+//! user changed. Every edit reads the file afresh, applies the change and
+//! writes the result atomically (a temporary file renamed over the old
+//! one, through symlinks), so changes made in an editor at the same time
+//! are kept, and a file that does not parse is never overwritten.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
+
+use crate::load::{ConfigError, Diagnostic, Location, Severity, read_config_file};
+use crate::options::same_value;
+
+/// What a file created by the settings window starts with.
+pub const NEW_FILE_HEADER: &str = "\
+# meltty configuration. The settings window edits this file in place and
+# keeps comments and ordering; every option is described in docs/CONFIG.md.
+";
+
+/// How often [`edit_config_file`] starts over when the file changes
+/// between reading and writing it.
+const MAX_ATTEMPTS: usize = 4;
+
+/// How many symlinks [`resolve_symlinks`] follows.
+const MAX_SYMLINKS: usize = 40;
+
+/// Editing the config file failed.
+#[derive(Debug, thiserror::Error)]
+pub enum EditError {
+    /// The file could not be read or does not parse; it was not written.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    /// Writing the file failed.
+    #[error("cannot write config file {}: {source}", .path.display())]
+    Write {
+        /// The file.
+        path: PathBuf,
+        /// The cause.
+        #[source]
+        source: io::Error,
+    },
+    /// The file kept changing while it was being edited.
+    #[error("config file {} keeps changing; not written", .path.display())]
+    Busy {
+        /// The file.
+        path: PathBuf,
+    },
+}
+
+/// A config file being edited: its parsed text, formatting included.
+#[derive(Debug, Clone)]
+pub struct ConfigEditor {
+    doc: DocumentMut,
+}
+
+impl ConfigEditor {
+    /// An editor for the text of a config file. Text that is not valid
+    /// TOML is a [`ConfigError::Syntax`] with the error's location.
+    pub fn parse(src: &str) -> Result<ConfigEditor, ConfigError> {
+        let mut doc: DocumentMut = src.parse().map_err(|e: toml_edit::TomlError| {
+            let span = e.span();
+            ConfigError::Syntax {
+                path: None,
+                diagnostic: Box::new(Diagnostic {
+                    severity: Severity::Error,
+                    key: String::new(),
+                    message: format!("invalid TOML: {}", e.message().trim_end()),
+                    location: span.as_ref().map(|s| Location::of_offset(src, s.start)),
+                    span,
+                }),
+            }
+        })?;
+        // A file of comments only (like the commented example config)
+        // keeps them all in the document's trailing text, which is written
+        // after everything: make them a prefix instead, so new settings go
+        // below them rather than above.
+        if doc.is_empty() {
+            let comments = raw(doc.trailing()).to_owned();
+            doc.set_trailing("");
+            doc.decor_mut().set_prefix(comments);
+        }
+        Ok(ConfigEditor { doc })
+    }
+
+    /// An editor for a config file that does not exist yet: just
+    /// [`NEW_FILE_HEADER`].
+    pub fn new_file() -> ConfigEditor {
+        let mut doc = DocumentMut::new();
+        doc.decor_mut().set_prefix(NEW_FILE_HEADER);
+        ConfigEditor { doc }
+    }
+
+    /// The edited text.
+    pub fn text(&self) -> String {
+        self.doc.to_string()
+    }
+
+    /// The value at `path` as written in the file, if any.
+    pub fn get(&self, path: &[&str]) -> Option<toml::Value> {
+        let (last, parents) = path.split_last()?;
+        let mut table: &dyn TableLike = self.doc.as_table();
+        for key in parents {
+            table = table.get(key)?.as_table_like()?;
+        }
+        let text = match table.get(last)? {
+            Item::Value(v) => v.to_string(),
+            Item::Table(t) => t.clone().into_inline_table().to_string(),
+            _ => return None,
+        };
+        let parsed: toml::Table = format!("v = {}", text.trim()).parse().ok()?;
+        parsed.get("v").cloned()
+    }
+
+    /// Set the option at `path` to `value`, or remove it when `value` is
+    /// `None` or equal to `default`, so the file only holds what differs
+    /// from the defaults.
+    pub fn set_option(
+        &mut self,
+        path: &[&str],
+        value: Option<&toml::Value>,
+        default: Option<&toml::Value>,
+    ) {
+        match value {
+            Some(value) if !same_value(Some(value), default) => self.set(path, value),
+            _ => {
+                self.remove(path);
+            }
+        }
+    }
+
+    /// Set the value at `path`, creating tables as needed. An existing
+    /// value keeps its place and its comments; a table value given for an
+    /// existing table is set key by key.
+    pub fn set(&mut self, path: &[&str], value: &toml::Value) {
+        let Some((last, parents)) = path.split_last() else {
+            return;
+        };
+        let next_position = self.next_table_position();
+        let Some(item) = self.item_mut(parents, Some(next_position)) else {
+            return;
+        };
+        let inline = item.is_inline_table();
+        if let Some(table) = item.as_table_like_mut() {
+            set_in(table, inline, last, value);
+        }
+    }
+
+    /// Remove the value at `path`; whether it was there. Comment lines
+    /// above it move to what follows, and tables left empty by the removal
+    /// go too.
+    pub fn remove(&mut self, path: &[&str]) -> bool {
+        let Some((last, parents)) = path.split_last() else {
+            return false;
+        };
+        // A table written with its own header: its comments go to the
+        // next table that stays.
+        let header_comments = self
+            .std_table(&path.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>())
+            .filter(|t| is_visible(t) && !path.is_empty())
+            .map(header_comments);
+        if let Some(comments) = header_comments.filter(|c| !c.is_empty()) {
+            self.carry_comments(path, &comments, true);
+        }
+        let Some(table) = self.table_mut(parents, None) else {
+            return false;
+        };
+        let comments = if table.get(last).is_some_and(Item::is_value) {
+            remove_from(table, last)
+        } else {
+            table.remove(last).map(|_| String::new())
+        };
+        let Some(comments) = comments else {
+            return false;
+        };
+        if !comments.is_empty() {
+            self.carry_comments(parents, &comments, false);
+        }
+        self.prune(parents);
+        true
+    }
+
+    /// The table-like item at `path`; with `create`, missing tables are
+    /// added (a new top-level table at that position, so it is written
+    /// last) and values in the way are replaced.
+    fn table_mut(&mut self, path: &[&str], create: Option<isize>) -> Option<&mut dyn TableLike> {
+        self.item_mut(path, create)?.as_table_like_mut()
+    }
+
+    /// The item at `path`, made like [`table_mut`](Self::table_mut).
+    fn item_mut(&mut self, path: &[&str], create: Option<isize>) -> Option<&mut Item> {
+        // New tables are set apart by a blank line from what is above.
+        let has_content = !self.doc.is_empty()
+            || self
+                .doc
+                .decor()
+                .prefix()
+                .is_some_and(|p| !raw(p).trim().is_empty());
+        let mut item = self.doc.as_item_mut();
+        for (depth, key) in path.iter().enumerate() {
+            // Inside an inline table everything is a value.
+            let inline = item.is_value();
+            let dotted = item.as_table().is_some_and(Table::is_dotted);
+            let table = item.as_table_like_mut()?;
+            if !table.get(key).is_some_and(Item::is_table_like) {
+                let position = create?;
+                let child = if inline {
+                    Item::Value(Value::InlineTable(InlineTable::new()))
+                } else {
+                    let mut t = Table::new();
+                    t.set_implicit(true);
+                    t.set_dotted(dotted);
+                    if depth == 0 {
+                        t.set_position(Some(position));
+                    }
+                    if has_content {
+                        t.decor_mut().set_prefix("\n");
+                    }
+                    Item::Table(t)
+                };
+                table.insert(key, child);
+            }
+            item = table.get_mut(key)?;
+        }
+        Some(item)
+    }
+
+    /// A position after every table in the document.
+    fn next_table_position(&self) -> isize {
+        let mut max = 0;
+        visit_tables(self.doc.as_table(), &mut Vec::new(), &mut |t, _| {
+            if let Some(p) = t.position() {
+                max = max.max(p);
+            }
+        });
+        max + 1
+    }
+
+    /// Put comment lines that stood in the body of the table at `path`
+    /// (after its last remaining value) before whatever follows it; with
+    /// `skip_children`, before what follows the table's sub-tables.
+    fn carry_comments(&mut self, path: &[&str], comments: &str, skip_children: bool) {
+        let order = print_order(&self.doc);
+        let is_path = |p: &[String]| p.iter().map(String::as_str).eq(path.iter().copied());
+        let is_child =
+            |p: &[String]| p.len() > path.len() && p.iter().zip(path).all(|(a, b)| a == b);
+        let after = order.iter().position(|p| is_path(p));
+        let next = after.and_then(|i| {
+            order[i + 1..]
+                .iter()
+                .filter(|p| !(skip_children && is_child(p)))
+                .find(|p| self.std_table(p).is_some_and(is_visible))
+                .cloned()
+        });
+        match next.and_then(|p| self.std_table_mut(&p)) {
+            Some(table) => {
+                let decor = table.decor_mut();
+                let old = decor.prefix().map(raw).unwrap_or("\n").to_owned();
+                decor.set_prefix(format!("{comments}{old}"));
+            }
+            None => {
+                let old = raw(self.doc.trailing()).to_owned();
+                self.doc.set_trailing(format!("{comments}{old}"));
+            }
+        }
+    }
+
+    /// Remove the tables on `path` that are now empty, deepest first;
+    /// comments on their headers are carried to what follows.
+    fn prune(&mut self, path: &[&str]) {
+        for depth in (1..=path.len()).rev() {
+            let (parents, key) = (&path[..depth - 1], path[depth - 1]);
+            let Some(parent) = self.table_mut(parents, None) else {
+                return;
+            };
+            let Some(item) = parent.get(key) else {
+                return;
+            };
+            let empty = match item {
+                Item::Table(t) => t.is_empty(),
+                Item::Value(Value::InlineTable(t)) => t.is_empty(),
+                _ => false,
+            };
+            if !empty {
+                return;
+            }
+            let comments = match item {
+                Item::Table(t) => header_comments(t),
+                _ => String::new(),
+            };
+            if !comments.is_empty() {
+                // Carry from this table's place: it is still in the order.
+                self.carry_comments(&path[..depth], &comments, true);
+            }
+            if let Some(parent) = self.table_mut(parents, None) {
+                parent.remove(key);
+            }
+        }
+    }
+
+    fn std_table(&self, path: &[String]) -> Option<&Table> {
+        let mut table = self.doc.as_table();
+        for key in path {
+            table = table.get(key)?.as_table()?;
+        }
+        Some(table)
+    }
+
+    fn std_table_mut(&mut self, path: &[String]) -> Option<&mut Table> {
+        let mut table = self.doc.as_table_mut();
+        for key in path {
+            table = table.get_mut(key)?.as_table_mut()?;
+        }
+        Some(table)
+    }
+}
+
+/// The text of a decor or trailing part (always text after parsing).
+fn raw(s: &toml_edit::RawString) -> &str {
+    s.as_str().unwrap_or("")
+}
+
+/// The comment lines of a decor prefix, each ending in a newline (blank
+/// lines before the first comment are kept, so sections stay apart).
+fn comment_lines(prefix: &str) -> String {
+    if !prefix.contains('#') {
+        return String::new();
+    }
+    let mut out = String::new();
+    for line in prefix.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || (trimmed.is_empty() && out.is_empty()) {
+            out.push_str(line.trim_start_matches([' ', '\t']));
+        }
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// The comments before and after a table's header line.
+fn header_comments(table: &Table) -> String {
+    let decor = table.decor();
+    let mut text = comment_lines(decor.prefix().map(raw).unwrap_or(""));
+    let suffix = decor.suffix().map(raw).unwrap_or("");
+    if suffix.contains('#') {
+        text.push_str(suffix.trim_start());
+        text.push('\n');
+    }
+    text
+}
+
+/// Whether a table's header is written.
+fn is_visible(table: &Table) -> bool {
+    !(table.is_implicit() && table.get_values().is_empty()) && !table.is_dotted()
+}
+
+/// Set `key` in `table` (an inline one with `inline`) to `value`, keeping
+/// the decor of a value there.
+fn set_in(table: &mut dyn TableLike, inline: bool, key: &str, value: &toml::Value) {
+    if !table.contains_key(key) {
+        table.insert(key, Item::Value(to_edit_value(value)));
+        if inline {
+            // Spacing of the new last entry; inline tables have no comments.
+            table.fmt();
+        }
+        return;
+    }
+    if let toml::Value::Table(entries) = value
+        && let Some(existing_item) = table.get_mut(key)
+        && existing_item.is_table_like()
+    {
+        let inline = existing_item.is_inline_table();
+        let Some(existing) = existing_item.as_table_like_mut() else {
+            return;
+        };
+        // Merge, so the table keeps its form (a header, inline, dotted).
+        let stale: Vec<String> = existing
+            .iter()
+            .map(|(k, _)| k.to_owned())
+            .filter(|k| !entries.contains_key(k))
+            .collect();
+        for k in stale {
+            existing.remove(&k);
+        }
+        for (k, v) in entries {
+            set_in(existing, inline, k, v);
+        }
+        return;
+    }
+    let mut new = to_edit_value(value);
+    match table.get_mut(key) {
+        Some(Item::Value(old)) => {
+            *new.decor_mut() = old.decor().clone();
+            *old = new;
+        }
+        Some(other) => *other = Item::Value(new),
+        None => {
+            table.insert(key, Item::Value(new));
+        }
+    }
+}
+
+/// Remove the value `key` from `table`. Returns the comment lines above
+/// it that found no new place (the caller keeps them), or `None` if it was
+/// not there.
+fn remove_from(table: &mut dyn TableLike, key: &str) -> Option<String> {
+    let keys: Vec<String> = table.iter().map(|(k, _)| k.to_owned()).collect();
+    let index = keys.iter().position(|k| k == key)?;
+    let prefix = table
+        .key(key)
+        .and_then(|k| k.leaf_decor().prefix())
+        .map(raw)
+        .unwrap_or("")
+        .to_owned();
+    table.remove(key)?;
+    let comments = comment_lines(&prefix);
+    if comments.is_empty() {
+        return Some(comments);
+    }
+    // The next value line of the same table takes them.
+    let next = keys[index + 1..]
+        .iter()
+        .find(|k| table.get(k).is_some_and(Item::is_value));
+    if let Some(mut k) = next.and_then(|k| table.key_mut(k)) {
+        let decor = k.leaf_decor_mut();
+        let old = decor.prefix().map(raw).unwrap_or("").to_owned();
+        decor.set_prefix(format!("{comments}{old}"));
+        return Some(String::new());
+    }
+    Some(comments)
+}
+
+/// A TOML value as a `toml_edit` value in default formatting.
+fn to_edit_value(value: &toml::Value) -> Value {
+    match value {
+        toml::Value::String(s) => Value::from(s.as_str()),
+        toml::Value::Integer(i) => Value::from(*i),
+        toml::Value::Float(f) => Value::from(*f),
+        toml::Value::Boolean(b) => Value::from(*b),
+        toml::Value::Datetime(d) => d
+            .to_string()
+            .parse::<Value>()
+            .unwrap_or_else(|_| Value::from(d.to_string())),
+        toml::Value::Array(items) => {
+            let mut array = toml_edit::Array::new();
+            for item in items {
+                array.push(to_edit_value(item));
+            }
+            Value::Array(array)
+        }
+        toml::Value::Table(entries) => {
+            let mut table = InlineTable::new();
+            for (k, v) in entries {
+                table.insert(k, to_edit_value(v));
+            }
+            Value::InlineTable(table)
+        }
+    }
+}
+
+/// Call `f` with every standard table (not inline, not array-of-tables
+/// entries) and its path, parents first.
+fn visit_tables<'t>(
+    table: &'t Table,
+    path: &mut Vec<String>,
+    f: &mut dyn FnMut(&'t Table, &[String]),
+) {
+    f(table, path);
+    for (key, item) in table.iter() {
+        if let Item::Table(t) = item {
+            path.push(key.to_owned());
+            visit_tables(t, path, f);
+            path.pop();
+        }
+    }
+}
+
+/// The paths of the standard tables in the order they are written (the
+/// order `toml_edit` writes them: by position, a table without one right
+/// after the table before it).
+fn print_order(doc: &DocumentMut) -> Vec<Vec<String>> {
+    let mut tables = Vec::new();
+    let mut last = 0;
+    visit_tables(doc.as_table(), &mut Vec::new(), &mut |t, p| {
+        if let Some(pos) = t.position() {
+            last = pos;
+        }
+        tables.push((!p.is_empty(), last, p.to_vec()));
+    });
+    tables.sort_by_key(|(nested, pos, _)| (*nested, *pos));
+    tables.into_iter().map(|(_, _, p)| p).collect()
+}
+
+/// Read the config file at `path` (a missing one starts as
+/// [`ConfigEditor::new_file`]), apply `edit` and write the result back
+/// atomically, through symlinks. Returns the new text.
+///
+/// The file is read right before the edit, so changes made elsewhere are
+/// kept; if it changes again before the write, the edit starts over. A
+/// file that is not valid TOML is not written ([`ConfigError::Syntax`]).
+/// When the edit changes nothing, nothing is written.
+pub fn edit_config_file(
+    path: &Path,
+    mut edit: impl FnMut(&mut ConfigEditor),
+) -> Result<String, EditError> {
+    for _ in 0..MAX_ATTEMPTS {
+        let before = read_config_file(path)?;
+        let mut editor = match &before {
+            Some(src) => ConfigEditor::parse(src).map_err(|e| e.with_path(path))?,
+            None => ConfigEditor::new_file(),
+        };
+        edit(&mut editor);
+        let text = editor.text();
+        let unchanged = match &before {
+            Some(src) => *src == text,
+            None => editor.doc.is_empty(),
+        };
+        if unchanged {
+            return Ok(before.unwrap_or_default());
+        }
+        // Someone else wrote in the meantime: start over from their text.
+        if read_config_file(path)? != before {
+            continue;
+        }
+        write_atomically(path, text.as_bytes()).map_err(|source| EditError::Write {
+            path: path.to_owned(),
+            source,
+        })?;
+        return Ok(text);
+    }
+    Err(EditError::Busy {
+        path: path.to_owned(),
+    })
+}
+
+/// The file a path finally names, following symlinks (relative ones from
+/// the directory of the link). The result need not exist.
+pub fn resolve_symlinks(path: &Path) -> io::Result<PathBuf> {
+    let mut path = path.to_owned();
+    for _ in 0..MAX_SYMLINKS {
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let target = fs::read_link(&path)?;
+                path = match path.parent() {
+                    Some(dir) if target.is_relative() => dir.join(target),
+                    _ => target,
+                };
+            }
+            _ => return Ok(path),
+        }
+    }
+    Err(io::Error::other(format!(
+        "too many levels of symbolic links: {}",
+        path.display()
+    )))
+}
+
+/// Replace the file `path` names (through symlinks) with `contents`,
+/// atomically: the data is written to a temporary file in the same
+/// directory, flushed, and renamed over the old file, so a reader sees
+/// either the old or the new file, never part of one. The file keeps its
+/// permissions; missing parent directories are created.
+pub fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let target = resolve_symlinks(path)?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| io::Error::other(format!("not a file name: {}", target.display())))?;
+    let dir = match target.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_owned(),
+        _ => PathBuf::from("."),
+    };
+    fs::create_dir_all(&dir)?;
+    let tmp = dir.join(format!(
+        ".{}.meltty-{}-{}.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        if let Ok(meta) = fs::metadata(&target) {
+            file.set_permissions(meta.permissions())?;
+        }
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, &target)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result?;
+    // Make the rename itself durable; not every platform can open a
+    // directory, so this is best effort.
+    if let Ok(d) = fs::File::open(&dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::load::parse_for;
+    use crate::platform::Platform;
+
+    fn edited(src: &str, edit: impl FnOnce(&mut ConfigEditor)) -> String {
+        let mut editor = ConfigEditor::parse(src).unwrap();
+        edit(&mut editor);
+        let text = editor.text();
+        // Whatever the edit, the result is valid TOML.
+        text.parse::<toml::Table>()
+            .unwrap_or_else(|e| panic!("invalid result:\n{text}\n{e}"));
+        text
+    }
+
+    fn float(v: f64) -> toml::Value {
+        toml::Value::Float(v)
+    }
+
+    fn string(s: &str) -> toml::Value {
+        toml::Value::String(s.to_owned())
+    }
+
+    #[test]
+    fn changing_a_value_keeps_everything_else() {
+        let src = "\
+# my config
+theme = \"meltty-dark\"   # the theme
+
+[window]
+# see-through
+opacity = 0.9 # fancy
+columns = 100
+
+[font]
+size = 13.0
+";
+        let out = edited(src, |e| e.set(&["window", "opacity"], &float(0.5)));
+        assert_eq!(out, src.replace("opacity = 0.9", "opacity = 0.5"));
+    }
+
+    #[test]
+    fn new_values_go_into_their_table_or_a_new_one_at_the_end() {
+        let src = "[window]\ncolumns = 100\n\n[font]\nsize = 13.0\n";
+        let out = edited(src, |e| {
+            e.set(&["window", "opacity"], &float(0.5));
+            e.set(&["tabs", "position"], &string("bottom"));
+            e.set(&["colors", "normal", "red"], &string("#ff0000"));
+        });
+        assert_eq!(
+            out,
+            "[window]\ncolumns = 100\nopacity = 0.5\n\n[font]\nsize = 13.0\n\n\
+             [tabs]\nposition = \"bottom\"\n\n[colors.normal]\nred = \"#ff0000\"\n"
+        );
+    }
+
+    #[test]
+    fn top_level_values_go_before_the_first_table() {
+        let src = "# header\n\n[window]\ncolumns = 100\n";
+        let out = edited(src, |e| e.set(&["theme"], &string("Dracula")));
+        assert_eq!(
+            out,
+            "theme = \"Dracula\"\n# header\n\n[window]\ncolumns = 100\n"
+        );
+    }
+
+    #[test]
+    fn dotted_and_inline_tables_keep_their_form() {
+        let src = "window.opacity = 0.9\nfont = { size = 12.0 }\n";
+        let out = edited(src, |e| {
+            e.set(&["window", "blur"], &toml::Value::Boolean(true));
+            e.set(&["font", "size"], &float(14.0));
+            e.set(&["font", "family"], &string("Menlo"));
+        });
+        assert_eq!(
+            out,
+            "window.opacity = 0.9\nwindow.blur = true\nfont = { size = 14.0, family = \"Menlo\" }\n"
+        );
+    }
+
+    #[test]
+    fn tables_are_merged_key_by_key() {
+        let src = "[window.padding]\nx = 1 # left and right\ny = 2\n";
+        let mut padding = toml::Table::new();
+        padding.insert("x".into(), float(3.0));
+        padding.insert("y".into(), float(2.0));
+        let out = edited(src, |e| {
+            e.set(&["window", "padding"], &toml::Value::Table(padding.clone()))
+        });
+        assert_eq!(out, "[window.padding]\nx = 3.0 # left and right\ny = 2.0\n");
+        // A single number becomes a table.
+        let out = edited("[window]\npadding = 8\n", |e| {
+            e.set(&["window", "padding"], &toml::Value::Table(padding))
+        });
+        assert_eq!(out, "[window]\npadding = { x = 3.0, y = 2.0 }\n");
+    }
+
+    #[test]
+    fn a_default_value_removes_the_key() {
+        let src = "[window]\nopacity = 0.5\ncolumns = 100\n";
+        let default = float(1.0);
+        let out = edited(src, |e| {
+            e.set_option(&["window", "opacity"], Some(&float(1.0)), Some(&default))
+        });
+        assert_eq!(out, "[window]\ncolumns = 100\n");
+        // f32 precision: 0.2 from the schema equals 0.2 from the user.
+        let out = edited("[panes]\ndim_inactive = 0.2\n", |e| {
+            let default = float(0.2f32 as f64);
+            e.set_option(
+                &["panes", "dim_inactive"],
+                Some(&float(0.2)),
+                Some(&default),
+            )
+        });
+        assert_eq!(out, "");
+        let out = edited(src, |e| e.set_option(&["window", "opacity"], None, None));
+        assert_eq!(out, "[window]\ncolumns = 100\n");
+    }
+
+    #[test]
+    fn removing_the_last_key_removes_the_table() {
+        let src = "theme = \"x\"\n\n[window]\nopacity = 0.5\n\n[font]\nsize = 13.0\n";
+        let out = edited(src, |e| assert!(e.remove(&["window", "opacity"])));
+        assert_eq!(out, "theme = \"x\"\n\n[font]\nsize = 13.0\n");
+        let out = edited("[colors.normal]\nred = \"#ff0000\"\n", |e| {
+            assert!(e.remove(&["colors", "normal", "red"]));
+        });
+        assert_eq!(out, "");
+        let out = edited("font = { size = 12.0 }\n", |e| {
+            assert!(e.remove(&["font", "size"]));
+        });
+        assert_eq!(out, "");
+        let mut editor = ConfigEditor::parse(src).unwrap();
+        assert!(!editor.remove(&["window", "columns"]));
+        assert!(!editor.remove(&["nope", "nothing"]));
+        assert!(!editor.remove(&["theme", "deeper"]));
+        assert_eq!(editor.text(), src);
+    }
+
+    #[test]
+    fn comments_above_a_removed_key_are_kept() {
+        let src = "[window]\n# keep me\nopacity = 0.5\ncolumns = 100\n";
+        let out = edited(src, |e| assert!(e.remove(&["window", "opacity"])));
+        assert_eq!(out, "[window]\n# keep me\ncolumns = 100\n");
+
+        // The last key: the comments go before the next table.
+        let src = "[window]\ncolumns = 100\n# keep me\nopacity = 0.5\n\n[font]\nsize = 13.0\n";
+        let out = edited(src, |e| assert!(e.remove(&["window", "opacity"])));
+        assert_eq!(
+            out,
+            "[window]\ncolumns = 100\n# keep me\n\n[font]\nsize = 13.0\n"
+        );
+
+        // The last key of the file: at the end.
+        let src = "[window]\ncolumns = 100\n# keep me\nopacity = 0.5\n";
+        let out = edited(src, |e| assert!(e.remove(&["window", "opacity"])));
+        assert_eq!(out, "[window]\ncolumns = 100\n# keep me\n");
+
+        // A table removed as empty keeps the comments on its header.
+        let src = "# my settings\n[window]\nopacity = 0.5\n\n[font]\nsize = 13.0\n";
+        let out = edited(src, |e| assert!(e.remove(&["window", "opacity"])));
+        assert_eq!(out, "# my settings\n\n[font]\nsize = 13.0\n");
+        let src = "# my settings\n[window]\nopacity = 0.5\n";
+        let out = edited(src, |e| assert!(e.remove(&["window", "opacity"])));
+        assert_eq!(out, "# my settings\n");
+    }
+
+    #[test]
+    fn comment_only_files_get_new_settings_below() {
+        let src = "# everything commented out\n# [window]\n# opacity = 1.0\n";
+        let out = edited(src, |e| e.set(&["window", "opacity"], &float(0.5)));
+        assert_eq!(out, format!("{src}\n[window]\nopacity = 0.5\n"));
+        let out = edited(src, |e| e.set(&["theme"], &string("Nord")));
+        assert_eq!(out, format!("{src}theme = \"Nord\"\n"));
+    }
+
+    #[test]
+    fn values_get_back_out() {
+        let editor = ConfigEditor::parse(
+            "theme = \"Nord\"\n[window]\npadding = { x = 1, y = 2 }\n[font]\nfeatures = [\"+ss01\"]\n",
+        )
+        .unwrap();
+        assert_eq!(editor.get(&["theme"]), Some(string("Nord")));
+        let padding = editor.get(&["window", "padding"]).unwrap();
+        assert_eq!(padding.get("y"), Some(&toml::Value::Integer(2)));
+        assert_eq!(
+            editor.get(&["font", "features"]),
+            Some(toml::Value::Array(vec![string("+ss01")]))
+        );
+        assert!(editor.get(&["font"]).unwrap().is_table());
+        assert_eq!(editor.get(&["window", "opacity"]), None);
+    }
+
+    #[test]
+    fn syntax_errors_have_a_location() {
+        let err = ConfigEditor::parse("[window]\nopacity = = 1\n").unwrap_err();
+        let ConfigError::Syntax { diagnostic, .. } = err else {
+            panic!("{err:?}");
+        };
+        assert_eq!(diagnostic.location.map(|l| l.line), Some(2));
+        assert!(
+            diagnostic.message.starts_with("invalid TOML"),
+            "{}",
+            diagnostic.message
+        );
+    }
+
+    #[test]
+    fn special_keys_are_quoted() {
+        let out = edited("", |e| e.set(&["keybindings", "cmd+,"], &string("new_tab")));
+        assert_eq!(out, "[keybindings]\n\"cmd+,\" = \"new_tab\"\n");
+        let loaded = parse_for(&out, Platform::MacOs).unwrap();
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    }
+
+    // ---------------------------------------------------------- files
+
+    fn temp() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
+    }
+
+    #[test]
+    fn edit_config_file_writes_only_the_change() {
+        let dir = temp();
+        let path = dir.path().join("meltty.toml");
+        let src = "# mine\n[window]\nopacity = 0.9\n";
+        fs::write(&path, src).unwrap();
+        let text = edit_config_file(&path, |e| e.set(&["window", "opacity"], &float(0.5))).unwrap();
+        assert_eq!(text, "# mine\n[window]\nopacity = 0.5\n");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        // No temporary files are left behind.
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["meltty.toml"]);
+    }
+
+    #[test]
+    fn a_missing_file_is_created_with_a_header() {
+        let dir = temp();
+        let path = dir.path().join("sub").join("meltty.toml");
+        // Nothing to change: nothing written.
+        edit_config_file(&path, |e| {
+            e.remove(&["window", "opacity"]);
+        })
+        .unwrap();
+        assert!(!path.exists());
+        let text = edit_config_file(&path, |e| e.set(&["theme"], &string("dracula"))).unwrap();
+        assert_eq!(text, format!("{NEW_FILE_HEADER}theme = \"dracula\"\n"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        let loaded = parse_for(&text, Platform::Linux).unwrap();
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+        let text = edit_config_file(&path, |e| e.set(&["window", "opacity"], &float(0.5))).unwrap();
+        assert_eq!(
+            text,
+            format!("{NEW_FILE_HEADER}theme = \"dracula\"\n\n[window]\nopacity = 0.5\n")
+        );
+    }
+
+    #[test]
+    fn an_invalid_file_is_not_overwritten() {
+        let dir = temp();
+        let path = dir.path().join("meltty.toml");
+        let src = "[window\nopacity = 0.9\n";
+        fs::write(&path, src).unwrap();
+        let err = edit_config_file(&path, |e| e.set(&["theme"], &string("Nord"))).unwrap_err();
+        let EditError::Config(ConfigError::Syntax {
+            path: Some(p),
+            diagnostic,
+        }) = err
+        else {
+            panic!("{err:?}");
+        };
+        assert_eq!(p, path);
+        assert_eq!(diagnostic.location.map(|l| l.line), Some(1));
+        assert_eq!(fs::read_to_string(&path).unwrap(), src);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_written_through() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = temp();
+        let dotfiles = dir.path().join("dotfiles");
+        fs::create_dir(&dotfiles).unwrap();
+        let real = dotfiles.join("meltty.toml");
+        fs::write(&real, "[window]\nopacity = 0.9\n").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        let config = dir.path().join("config");
+        fs::create_dir(&config).unwrap();
+        // A relative link to a link.
+        let middle = config.join("middle.toml");
+        symlink("../dotfiles/meltty.toml", &middle).unwrap();
+        let path = config.join("meltty.toml");
+        symlink("middle.toml", &path).unwrap();
+        assert_eq!(
+            resolve_symlinks(&path).unwrap(),
+            config.join("../dotfiles/meltty.toml")
+        );
+
+        edit_config_file(&path, |e| e.set(&["window", "opacity"], &float(0.5))).unwrap();
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(
+            fs::symlink_metadata(&middle)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_to_string(&real).unwrap(),
+            "[window]\nopacity = 0.5\n"
+        );
+        let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "permissions are kept");
+        // The temporary file was made next to the target.
+        assert_eq!(fs::read_dir(&dotfiles).unwrap().count(), 1);
+
+        // A symlink loop is an error, not a hang.
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        symlink(&b, &a).unwrap();
+        symlink(&a, &b).unwrap();
+        assert!(resolve_symlinks(&a).is_err());
+        assert!(edit_config_file(&a, |e| e.set(&["theme"], &string("Nord"))).is_err());
+    }
+
+    #[test]
+    fn writes_are_atomic() {
+        // A reader never sees a partial file: the new contents appear in
+        // one rename. Check that the old file is replaced (a new inode)
+        // rather than truncated and rewritten in place.
+        let dir = temp();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "theme = \"Nord\"\n").unwrap();
+        let reader = fs::File::open(&path).unwrap();
+        write_atomically(&path, b"theme = \"Dracula\"\n").unwrap();
+        let mut old = String::new();
+        io::Read::read_to_string(&mut &reader, &mut old).unwrap();
+        assert_eq!(old, "theme = \"Nord\"\n", "the open file is untouched");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theme = \"Dracula\"\n");
+    }
+
+    #[test]
+    fn external_changes_are_kept() {
+        let dir = temp();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "[window]\nopacity = 0.9\n").unwrap();
+        edit_config_file(&path, |e| e.set(&["window", "opacity"], &float(0.5))).unwrap();
+        // Someone edits the file in an editor…
+        fs::write(
+            &path,
+            "[window]\nopacity = 0.5\n\n[font]\nsize = 15.0 # big\n",
+        )
+        .unwrap();
+        // …and the next edit from the settings window keeps that.
+        let text =
+            edit_config_file(&path, |e| e.set(&["tabs", "position"], &string("bottom"))).unwrap();
+        assert_eq!(
+            text,
+            "[window]\nopacity = 0.5\n\n[font]\nsize = 15.0 # big\n\n[tabs]\nposition = \"bottom\"\n"
+        );
+    }
+
+    #[test]
+    fn a_change_during_the_edit_starts_it_over() {
+        let dir = temp();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "[window]\nopacity = 0.9\n").unwrap();
+        let mut calls = 0;
+        let text = edit_config_file(&path, |e| {
+            calls += 1;
+            if calls == 1 {
+                // Another program writes between our read and our write.
+                fs::write(&path, "[window]\nopacity = 0.9\ncolumns = 120\n").unwrap();
+            }
+            e.set(&["window", "opacity"], &float(0.5));
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(text, "[window]\nopacity = 0.5\ncolumns = 120\n");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+
+        // A file that never holds still is left alone.
+        let mut n = 0;
+        let err = edit_config_file(&path, |e| {
+            n += 1;
+            fs::write(&path, format!("[window]\ncolumns = {}\n", 100 + n)).unwrap();
+            e.set(&["theme"], &string("Nord"));
+        })
+        .unwrap_err();
+        assert!(matches!(err, EditError::Busy { .. }), "{err:?}");
+    }
+}

@@ -8,6 +8,7 @@ pub mod color;
 pub mod default_config;
 #[cfg(test)]
 mod docs_tests;
+pub mod edit;
 pub mod keybindings;
 mod keys;
 pub mod load;
