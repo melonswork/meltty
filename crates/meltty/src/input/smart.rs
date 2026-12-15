@@ -145,12 +145,41 @@ fn quoted(text: &str, at: usize) -> Option<Range<usize>> {
 /// brackets that has a `/` and something besides slashes, trailing
 /// punctuation dropped.
 fn path(text: &str, at: usize) -> Option<Range<usize>> {
+    let range = path_token(text, at)?;
+    let token = &text[range.clone()];
+    let valid = token.contains('/') && token.chars().any(|c| c != '/' && c != '.');
+    valid.then_some(range)
+}
+
+/// The run of path characters (no spaces, quotes or brackets) around
+/// byte `at`, trailing punctuation dropped, if it still contains `at`.
+fn path_token(text: &str, at: usize) -> Option<Range<usize>> {
     let is_path =
         |c: char| !c.is_whitespace() && !c.is_control() && !"\"'`()[]{}<>|;&,=".contains(c);
     let range = trim_end(text, run(text, at, is_path), &['.', ':', ';', '!', '?']);
-    let token = &text[range.clone()];
-    let valid = token.contains('/') && token.chars().any(|c| c != '/' && c != '.');
-    (valid && range.contains(&at)).then_some(range)
+    range.contains(&at).then_some(range)
+}
+
+/// Text under `point` that may name a file (a run of path characters
+/// with a `/` or a `.` in it, such as `src/main.rs:12` or `Cargo.toml`),
+/// with its first and last cell. Whether the file exists is for the
+/// caller to find out ([`crate::links::path_target`]).
+pub fn path_at(term: &Terminal, point: Point) -> Option<(Point, Point, String)> {
+    let grid = term.grid();
+    let line = LineText::around(grid, point.line);
+    let at = line.offset_of(point)?;
+    if at >= line.text.len() || !line.text.is_char_boundary(at) {
+        return None;
+    }
+    let range = path_token(&line.text, at)?;
+    let token = &line.text[range.clone()];
+    let named = token.contains(['/', '.']) && token.chars().any(char::is_alphanumeric);
+    if !named {
+        return None;
+    }
+    let text = token.to_owned();
+    let (start, end) = line.points(grid, range)?;
+    Some((start, end, text))
 }
 
 /// The text of a logical line and the cells it came from.
@@ -343,6 +372,20 @@ mod tests {
             Some("\"https://example.com/a?b=c\"")
         );
         assert_eq!(unit_text(&t, Point::new(top, 1)), None, "a word");
+    }
+
+    #[test]
+    fn file_names_under_the_pointer() {
+        let t = term(40, "see Cargo.toml, src/a.rs:3 or (x)");
+        let top = t.grid().screen_top_line();
+        let at = |col| path_at(&t, Point::new(top, col)).map(|(_, _, text)| text);
+        assert_eq!(at(6).as_deref(), Some("Cargo.toml"));
+        assert_eq!(at(18).as_deref(), Some("src/a.rs:3"));
+        assert_eq!(at(1), None, "no dot or slash");
+        assert_eq!(at(32), None, "a bracket");
+        assert_eq!(at(39), None, "a blank");
+        let (start, end, _) = path_at(&t, Point::new(top, 4)).expect("a name");
+        assert_eq!((start, end), (Point::new(top, 4), Point::new(top, 13)));
     }
 
     #[test]

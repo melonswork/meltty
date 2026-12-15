@@ -85,6 +85,21 @@ pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
     Command::new("open").arg("-t").arg(path).spawn().map(drop)
 }
 
+/// Open a web or mail `url` in the default browser or mail program.
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    super::spawn_reaped(Command::new("open").arg("--").arg(url))
+}
+
+/// Open `path` with its default application.
+pub fn open_path(path: &Path) -> std::io::Result<()> {
+    super::spawn_reaped(Command::new("open").arg("--").arg(path))
+}
+
+/// Show `path` selected in the Finder.
+pub fn reveal_path(path: &Path) -> std::io::Result<()> {
+    super::spawn_reaped(Command::new("open").arg("-R").arg("--").arg(path))
+}
+
 /// The primary selection: macOS has none, so it is not kept.
 pub fn set_primary_selection(_clipboard: &mut arboard::Clipboard, _text: &str) {}
 

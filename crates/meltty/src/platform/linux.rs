@@ -48,6 +48,23 @@ pub fn open_in_editor(path: &Path) -> std::io::Result<()> {
     Command::new("xdg-open").arg(path).spawn().map(drop)
 }
 
+/// Open a web or mail `url` with the desktop's handler.
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    super::spawn_reaped(Command::new("xdg-open").arg(url))
+}
+
+/// Open `path` with the desktop's handler.
+pub fn open_path(path: &Path) -> std::io::Result<()> {
+    super::spawn_reaped(Command::new("xdg-open").arg(path))
+}
+
+/// Show `path` in the file manager: its directory opened (`xdg-open` has
+/// no way to select a file).
+pub fn reveal_path(path: &Path) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(path);
+    super::spawn_reaped(Command::new("xdg-open").arg(dir))
+}
+
 /// Put `text` in the primary selection.
 pub fn set_primary_selection(clipboard: &mut arboard::Clipboard, text: &str) {
     if let Err(e) = clipboard

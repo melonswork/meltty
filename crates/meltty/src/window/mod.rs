@@ -39,6 +39,7 @@ use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::snapshot_mode::write_scene_png;
 
+mod links;
 mod panes;
 mod pointer;
 mod reconfigure;

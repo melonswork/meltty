@@ -216,7 +216,7 @@ the values a reset returns to.
 | --- | --- | --- | --- |
 | `hide_while_typing` | bool | `true` | Hide the mouse pointer while typing; it comes back when moved. |
 | `copy_on_select` | bool | `true` (macOS), `false` (Linux) | Copy selected text to the clipboard as soon as it is selected. On Linux the primary selection is always set (paste it with a middle click or `paste_selection`). |
-| `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks and detected URLs) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
+| `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks, detected URLs and names of files that exist) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
 | `word_separators` | string | ``",│`\|:\"'()[]{}<>"`` | Characters that end a word for double-click selection, besides whitespace. |
 | `scroll_multiplier` | float, 0.01–100 | `1.0` | Multiplier for mouse wheel and trackpad scrolling. |
 
@@ -226,6 +226,19 @@ and the wheel instead; hold Shift to keep the mouse for meltty. Full-screen
 programs that do not report the mouse (less, man) get the wheel as arrow
 keys (alternate scroll mode). Dragging a divider resizes the panes next to
 it; clicking a pane focuses it.
+
+Dragging selects text; Alt/Option-drag selects a block, Shift-click
+extends the selection, and dragging above or below the pane scrolls it. A
+double click selects a word, or the URL, email address, quoted string or
+file path under the pointer; a triple click selects a line.
+
+With `url_modifier` held, links under the pointer are underlined and the
+pointer becomes a hand; a click opens them, also in programs that take the
+mouse (unless `url_modifier` is `"none"`). Only `http`, `https`, `ftp`,
+`mailto` and `file` links open. File names in the text (`src/main.rs:12`,
+`~/notes.txt`) are found relative to the pane's working directory and
+open with their default application; files that would run something
+(executables, scripts, app bundles) are shown in the file manager instead.
 
 ## `[macos]`
 

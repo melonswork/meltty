@@ -12,6 +12,7 @@ pub mod config;
 pub mod input;
 pub mod io;
 pub mod layout;
+pub mod links;
 pub mod paint;
 pub mod pane;
 pub mod platform;

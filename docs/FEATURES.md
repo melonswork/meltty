@@ -44,8 +44,8 @@ not done (with the reason).
 | Copy mode (keyboard selection) | [ ] |
 | Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
 | Copy on select, paste history | [ ] |
-| cmd+click URLs and file paths | [ ] |
-| OSC 8 hyperlinks | [ ] |
+| cmd+click URLs and file paths | [x] |
+| OSC 8 hyperlinks | [x] |
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [ ] |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [ ] |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [ ] |
