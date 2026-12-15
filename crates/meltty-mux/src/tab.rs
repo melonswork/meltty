@@ -1,8 +1,10 @@
 //! A tab: a split tree of panes with focus.
 
 mod navigate;
+mod reopen;
 mod resize;
 
+pub use reopen::Place;
 pub use resize::DividerDrag;
 
 use std::sync::atomic::{AtomicU64, Ordering};

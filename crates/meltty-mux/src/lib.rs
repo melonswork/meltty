@@ -13,6 +13,8 @@
 //! - Focus moves by direction on screen ([`Tab::focus_direction`]) or in
 //!   tree order; panes resize by keyboard ([`Tab::resize_pane`]) or by
 //!   dragging a divider ([`Tab::begin_drag`]).
+//! - A closed pane can be put back where it was ([`Tab::place_of`],
+//!   [`Tab::reopen`]).
 //!
 //! Pane ids are the caller's (any `Copy + Eq` type, unique in the
 //! window); the mux never invents them. Operations that take pixel
@@ -47,6 +49,6 @@ mod window;
 pub use error::MuxError;
 pub use geometry::{Axis, Direction, Point, Rect};
 pub use layout::{Divider, Layout, LayoutParams, PaneLayout, Size};
-pub use tab::{Closed, DividerDrag, Tab, TabId};
+pub use tab::{Closed, DividerDrag, Place, Tab, TabId};
 pub use tree::SplitId;
 pub use window::{PaneClosed, TabClosed, Window};

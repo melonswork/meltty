@@ -197,7 +197,9 @@ main thread ── winit event loop (App)
 - A window has tabs; a tab has a binary split tree of panes with ratios.
 - Operations: split (right/down), close, directional focus by geometry,
   next/previous, resize by keyboard or mouse drag on dividers, zoom (maximize
-  one pane, Terminator's "toggle zoom"), equalize, broadcast input.
+  one pane, Terminator's "toggle zoom"), equalize, broadcast input, and
+  reopening a closed pane where it was (`Tab::place_of` before the close,
+  `Tab::reopen` after: next to what is left of its sibling subtree).
 - New panes/tabs start in the focused pane's working directory (OSC 7 when
   it names this host, else the foreground process's cwd).
 - Pane ids are always allocated by the caller (the binary). Closing the
