@@ -12,6 +12,8 @@ use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::platform::x11::WindowAttributesExtX11;
 use winit::window::{Window, WindowAttributes};
 
+use crate::input::keyboard::{self, RawKey};
+
 /// The application id (Wayland) and WM_CLASS (X11).
 const APP_ID: &str = "meltty";
 
@@ -35,6 +37,18 @@ pub fn configure_window(_window: &Window, _config: &Config) {}
 /// Alt is always Alt on Linux.
 pub fn alt_is_alt(_config: &Config, _modifiers: &Modifiers) -> bool {
     true
+}
+
+/// Lock states of a key event, as far as the event shows them (winit
+/// reports none): a keypad key that types a character means Num Lock is
+/// on.
+pub fn lock_modifiers(raw: &RawKey<'_>) -> meltty_input::Modifiers {
+    let mut locks = meltty_input::Modifiers::empty();
+    locks.set(
+        meltty_input::Modifiers::NUM_LOCK,
+        keyboard::num_lock_shown(raw),
+    );
+    locks
 }
 
 /// Whether a process name is a helper that starts login shells, not a

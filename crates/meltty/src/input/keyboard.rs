@@ -17,6 +17,9 @@
 //!   Backspace, Command or Ctrl chords) Option composes nothing and stays
 //!   Alt, for keybindings and programs alike.
 //! - For modifier keys, `mods` is the state after the event.
+//! - winit reports no lock states: the window adds what the platform
+//!   knows of them (`platform::lock_modifiers`), with
+//!   [`num_lock_shown`] on Linux.
 
 use meltty_input::{Key, KeyEvent, KeyLocation, KeyState, Modifiers, NamedKey};
 use winit::event::ElementState;
@@ -150,6 +153,14 @@ pub fn convert_modifiers(state: ModifiersState) -> Modifiers {
 /// characters.
 fn option_composes(key: Key, mods: Modifiers) -> bool {
     matches!(key, Key::Char(_)) && !mods.intersects(Modifiers::CTRL | Modifiers::SUPER)
+}
+
+/// Whether a key event shows that Num Lock is on: a keypad key that types
+/// a character. On Linux the keypad digits are navigation keys (End,
+/// Down …) with Num Lock off; macOS keypads always type and have no Num
+/// Lock.
+pub fn num_lock_shown(raw: &RawKey<'_>) -> bool {
+    raw.location == WinitLocation::Numpad && matches!(raw.logical, WinitKey::Character(_))
 }
 
 /// Whether `key` is a modifier key on its own (Shift, Ctrl, Alt, Super …).
@@ -519,6 +530,33 @@ mod tests {
         assert_eq!(ev.key, Key::Char('5'));
         assert_eq!(ev.location, KeyLocation::Numpad);
         assert_eq!(ev.state, KeyState::Repeat);
+    }
+
+    #[test]
+    fn keypad_keys_that_type_show_num_lock() {
+        let one = ch("1");
+        let mut digit = press(&one, &one, KeyCode::Numpad1);
+        digit.location = WinitLocation::Numpad;
+        assert!(num_lock_shown(&digit));
+        // Num Lock off: the key is End.
+        let end = WinitKey::Named(WinitNamed::End);
+        let mut nav = press(&end, &end, KeyCode::Numpad1);
+        nav.location = WinitLocation::Numpad;
+        assert!(!num_lock_shown(&nav));
+        // The 1 of the main keyboard.
+        assert!(!num_lock_shown(&press(&one, &one, KeyCode::Digit1)));
+        // With Num Lock on, a keypad digit types its digit even after an
+        // application turned the application keypad on (smkx).
+        let mut term = meltty_term::Terminal::new(
+            meltty_term::TermSize::new(20, 2),
+            meltty_term::TermConfig::default(),
+        );
+        term.advance(b"\x1b[?1h\x1b=");
+        let mut key = convert(&digit, ModifiersState::empty(), true).unwrap();
+        key.mods.set(Modifiers::NUM_LOCK, num_lock_shown(&digit));
+        let mut out = Vec::new();
+        meltty_input::encode_key(&key, &term.keyboard_modes(), &mut out);
+        assert_eq!(out, b"1");
     }
 
     /// The bytes a key sends to a terminal that received `setup`.

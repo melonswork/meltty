@@ -17,6 +17,8 @@ use winit::platform::macos::{
 };
 use winit::window::{Window, WindowAttributes};
 
+use crate::input::keyboard::RawKey;
+
 /// Event loop settings. `background`: do not activate the app when it
 /// starts (scripted debug runs leave the keyboard focus where it is).
 pub fn event_loop<T>(builder: &mut EventLoopBuilder<T>, background: bool) {
@@ -76,6 +78,11 @@ pub fn alt_is_alt(config: &Config, modifiers: &Modifiers) -> bool {
         return setting == ConfigOptionAsAlt::Both;
     }
     (left && setting.left()) || (right && setting.right())
+}
+
+/// Lock states of a key event: none (macOS keypads have no Num Lock).
+pub fn lock_modifiers(_raw: &RawKey<'_>) -> meltty_input::Modifiers {
+    meltty_input::Modifiers::empty()
 }
 
 /// Whether a process name is the `login(1)` that starts login shells

@@ -1,5 +1,6 @@
 //! Platform specifics behind one interface: window attributes, Option as
-//! Alt, opening files and links, the primary selection and the Dock tile.
+//! Alt, lock states of key events, opening files and links, the primary
+//! selection and the Dock tile.
 
 use std::process::Command;
 
