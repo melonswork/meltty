@@ -615,27 +615,32 @@ fn plist_color(node: roxmltree::Node<'_, '_>) -> Option<u32> {
 /// Display P3 to sRGB (both with the sRGB transfer function, D65), out of
 /// gamut colours clipped.
 fn p3_to_srgb(p3: [f64; 3]) -> [f64; 3] {
-    fn linear(v: f64) -> f64 {
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    }
-    fn encoded(v: f64) -> f64 {
-        let v = v.clamp(0.0, 1.0);
-        if v <= 0.0031308 {
-            v * 12.92
-        } else {
-            1.055 * v.powf(1.0 / 2.4) - 0.055
-        }
-    }
-    let [r, g, b] = p3.map(linear);
+    let [r, g, b] = p3.map(srgb_linear);
     [
-        encoded(1.224_940_2 * r - 0.224_940_2 * g),
-        encoded(-0.042_056_9 * r + 1.042_056_9 * g),
-        encoded(-0.019_637_6 * r - 0.078_636_0 * g + 1.098_273_6 * b),
+        srgb_encoded(1.224_940_2 * r - 0.224_940_2 * g),
+        srgb_encoded(-0.042_056_9 * r + 1.042_056_9 * g),
+        srgb_encoded(-0.019_637_6 * r - 0.078_636_0 * g + 1.098_273_6 * b),
     ]
+}
+
+/// The linear light of a component encoded with the sRGB transfer
+/// function.
+fn srgb_linear(v: f64) -> f64 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Linear light encoded with the sRGB transfer function, clipped to 0–1.
+fn srgb_encoded(v: f64) -> f64 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.0031308 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
 }
 
 #[cfg(test)]
