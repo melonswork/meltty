@@ -1,6 +1,7 @@
 //! Progress bars (OSC 9;4): combining the progress of several panes (a
 //! tab, a window, the whole app for the Dock), which part of a bar is
-//! filled, and the animation of indeterminate progress.
+//! filled, the animation of indeterminate progress, and a still picture
+//! of a bar for the Dock.
 //!
 //! A tab shows the progress of all its panes as one bar: the most urgent
 //! state wins (error, then paused, then normal, then indeterminate) and
@@ -82,6 +83,34 @@ pub fn fill(progress: Progress, phase: f32) -> (f32, f32) {
 /// fill is a fraction of something).
 pub fn has_track(progress: Progress) -> bool {
     progress.state == ProgressState::Indeterminate || progress.percent.is_some()
+}
+
+/// A progress bar as a still picture (the Dock tile): the filled part in
+/// whole percents, its colour, and whether the track shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarShape {
+    /// Where the filled part starts, 0 to 1.
+    pub start: f32,
+    /// Where it ends, 0 to 1.
+    pub end: f32,
+    /// Its colour.
+    pub color: Rgb,
+    /// Draw the unfilled part as a track.
+    pub track: bool,
+}
+
+/// `progress` as a still picture: indeterminate progress is a segment in
+/// the middle. Rounded to whole percents, so it only changes when a
+/// redraw would show it.
+pub fn still(progress: Progress, colors: &ChromeColors) -> BarShape {
+    let (start, end) = fill(progress, 0.5);
+    let percent = |f: f32| (f * 100.0).round() / 100.0;
+    BarShape {
+        start: percent(start),
+        end: percent(end),
+        color: color(progress.state, colors),
+        track: has_track(progress),
+    }
 }
 
 /// The colour of a bar in `state`.
@@ -183,6 +212,26 @@ mod tests {
         assert!((phase(PERIOD / 2) - 0.5).abs() < 1e-6);
         assert!(phase(PERIOD * 3 + PERIOD / 4) - 0.25 < 1e-6);
         assert!((0.0..1.0).contains(&phase(Duration::from_secs(1_000_000))));
+    }
+
+    #[test]
+    fn still_pictures_round_to_whole_percents() {
+        let colors = ChromeColors::new(&meltty_config::Config::default());
+        let shape = still(p(ProgressState::Normal, Some(40)), &colors);
+        assert_eq!(
+            shape,
+            BarShape {
+                start: 0.0,
+                end: 0.4,
+                color: colors.normal,
+                track: true
+            }
+        );
+        let shape = still(p(ProgressState::Indeterminate, None), &colors);
+        assert_eq!((shape.start, shape.end), (0.35, 0.65));
+        let shape = still(p(ProgressState::Error, None), &colors);
+        assert_eq!((shape.start, shape.end, shape.track), (0.0, 1.0, false));
+        assert_eq!(shape.color, colors.error);
     }
 
     #[test]

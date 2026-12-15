@@ -219,7 +219,8 @@ integration tests can drive the painter and panes directly):
   shapes).
 - `pane.rs` (terminal + PTY + painter state), `io.rs` (reader thread,
   wake-up coalescing, synchronized output hold), `clipboard.rs`,
-  `platform/{macos,linux}.rs`.
+  `platform/{macos,linux}.rs` (`macos/dock.rs`: progress on the Dock
+  tile).
 - `paint/`: `snapshot.rs` copies changed rows (keyed by absolute line and
   row generation) with resolved colours under the lock; `cells.rs` builds
   and caches per-row instances (merged backgrounds, glyphs, decorations);

@@ -28,7 +28,7 @@ not done (with the reason).
 8. **Most iTerm2 features, opinionated** (see below)
    - [ ] every key rebindable
 9. **Progress bar on tab like iTerm2** (OSC 9;4)
-   - [ ] in the tab bar, on the pane when the tab bar is hidden, macOS dock
+   - [x] in the tab bar, on the pane when the tab bar is hidden, macOS dock
 10. **TOML config** at `~/.config/meltty/meltty.toml`
    - [x] defaults, validation, unknown-key warnings, live reload
 

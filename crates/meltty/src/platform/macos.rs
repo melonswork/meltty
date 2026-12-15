@@ -1,4 +1,8 @@
-//! macOS: Option as Alt, transparent title bars, `open`.
+//! macOS: Option as Alt, transparent title bars, `open`, the Dock tile.
+
+mod dock;
+
+pub use dock::Dock;
 
 use std::path::Path;
 use std::process::Command;

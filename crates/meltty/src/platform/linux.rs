@@ -67,3 +67,17 @@ pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
         .text()
         .ok()
 }
+
+/// The macOS Dock tile's progress bar: Linux has no portable equivalent.
+#[derive(Debug, Default)]
+pub struct Dock;
+
+impl Dock {
+    /// No tile.
+    pub fn new() -> Dock {
+        Dock
+    }
+
+    /// Nothing to show.
+    pub fn show(&mut self, _bar: Option<crate::tabs::progress::BarShape>) {}
+}
