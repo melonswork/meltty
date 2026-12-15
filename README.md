@@ -125,14 +125,17 @@ a Debian image with the pinned toolchain, Mesa's software Vulkan driver
 (lavapipe), Xvfb, a headless weston, D-Bus with a notification daemon,
 common fonts and bash, zsh and fish
 ([`packaging/linux/Dockerfile.test`](packaging/linux/Dockerfile.test)).
-Extra arguments run something else there, in the checkout (mounted at
-the same path as on the host):
+A command after `--` runs there instead, in the checkout (mounted at the
+same path as on the host):
 
 ```sh
-mise run test:linux                                   # cargo test --workspace
-mise run test:linux cargo clippy --workspace --all-targets -- -D warnings
-mise run test:linux bash                              # a shell
+mise run test:linux                                       # cargo test --workspace
+mise run test:linux -- cargo clippy --workspace --all-targets -- -D warnings
+mise run test:linux -- bash                               # a shell
 ```
+
+mise keeps the first `--` for itself: without it, a command's own `--`
+(the one before clippy's `-D warnings`) would be dropped.
 
 It uses whichever Docker engine the `docker` command talks to (Docker
 Desktop, colima, Docker on Linux), so `DOCKER_HOST` and `DOCKER_CONTEXT`

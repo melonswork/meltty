@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-#MISE description="Run the workspace tests on Linux in Docker (or a command: mise run test:linux bash)"
+#MISE description="Run the workspace tests on Linux in Docker (or a command: mise run test:linux -- bash)"
 set -euo pipefail
 
 # Builds the test system of packaging/linux/Dockerfile.test and runs
-# `cargo test --workspace` in it, or the command given (`mise run
-# test:linux bash` for a shell). Any Docker engine works (Docker Desktop,
-# colima, Docker on Linux): the docker CLI's DOCKER_HOST, DOCKER_CONTEXT
-# or current context picks it.
+# `cargo test --workspace` in it, or the command given after `--`
+# (`mise run test:linux -- bash` for a shell). mise drops the first `--`
+# of its arguments, so without that one a command's own `--` (`cargo
+# clippy -- -D warnings`) would be lost. Any Docker engine works (Docker
+# Desktop, colima, Docker on Linux): the docker CLI's DOCKER_HOST,
+# DOCKER_CONTEXT or current context picks it.
 #
 # The checkout is mounted at its own path (files written there appear in
 # it). Its target directory lives in a named volume of its own, so later
