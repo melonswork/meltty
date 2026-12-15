@@ -105,6 +105,14 @@ impl Charsets {
         self.single_shift.is_none() && self.sets[usize::from(self.gl)] == Charset::Ascii
     }
 
+    /// Map an ASCII character the way the next one printed would be,
+    /// without consuming a pending single shift.
+    #[inline]
+    pub fn peek(&self, c: char) -> char {
+        let slot = self.single_shift.unwrap_or(self.gl);
+        self.sets[usize::from(slot)].map(c)
+    }
+
     /// Map one printed ASCII character, consuming a pending single shift.
     #[inline]
     pub fn map(&mut self, c: char) -> char {

@@ -312,6 +312,65 @@ fn rep_huge_count() {
     assert_eq!(history(&t).len(), 6551);
 }
 
+#[test]
+fn rep_of_non_ascii_and_in_insert_mode() {
+    assert_eq!(screen_str(&term(5, 3, "é\x1b[6b".as_bytes())), "ééééé|éé");
+    assert_eq!(screen_str(&term(5, 3, "x漢\x1b[2b".as_bytes())), "x漢漢|漢");
+    assert_eq!(
+        screen_str(&term(5, 3, "\x1b[?7lé\x1b[65535b".as_bytes())),
+        "ééééé"
+    );
+    assert_eq!(
+        screen_str(&term(8, 3, "abc\r\x1b[4h\u{e9}\x1b[2b".as_bytes())),
+        "éééabc"
+    );
+    // Regional indicators pair up into flags.
+    let t = term(10, 3, "\u{1F1F5}\x1b[4b".as_bytes());
+    assert_eq!(
+        screen_str(&t),
+        "\u{1F1F5}\u{1F1F5}\u{1F1F5}\u{1F1F5}\u{1F1F5}"
+    );
+    assert_eq!(cursor(&t), (6, 0));
+}
+
+/// REP writes whole runs of a row at once for any character, so floods
+/// of `c CSI 65535 b` cost about what ASCII ones do per cell (non-ASCII,
+/// insert mode and regional indicators took 5 to 40 times longer,
+/// holding the terminal lock for seconds per 64 KiB).
+#[test]
+fn rep_floods_cost_about_what_ascii_ones_do() {
+    let time = |input: &str| {
+        (0..5)
+            .map(|_| {
+                let mut t = new_term(200, 50);
+                let start = std::time::Instant::now();
+                for _ in 0..10 {
+                    t.advance(input.as_bytes());
+                }
+                start.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    let ascii = time("a\x1b[65535b");
+    // Wide characters write twice the cells.
+    for (input, factor) in [
+        ("\u{e9}\x1b[65535b", 3),
+        ("\x1b[4ha\x1b[65535b", 3),
+        ("\x1b[4h\u{e9}\x1b[65535b", 3),
+        ("\x1b(0q\x1b[65535b", 3),
+        ("\u{1F3FB}\x1b[65535b", 3),
+        ("\u{6f22}\x1b[65535b", 5),
+        ("\u{1F1E6}\x1b[65535b", 5),
+    ] {
+        let elapsed = time(input);
+        assert!(
+            elapsed < ascii * factor,
+            "{input:?}: {elapsed:?}, ASCII {ascii:?}"
+        );
+    }
+}
+
 // ----- C0 controls -----------------------------------------------------------------
 
 #[test]
