@@ -9,19 +9,32 @@ not done (with the reason).
 1. **Fast, GPU accelerated**
    - [x] wgpu renderer (Metal on macOS, Vulkan/GL on Linux), instanced quads
    - [x] Own VT parser with a printable fast path; throughput benchmark
+     (`mise run bench`)
    - [x] Frames only on change, no busy loop when idle
+   - [x] Output parsed in bounded slices per lock hold and images decoded
+     without the terminal lock, so drawing is never starved
 2. **UI stack decision** (gpui vs none): [x] winit + wgpu, no framework — ADR 0001
 3. **Sane macOS navigation**
-   - [x] cmd+left/right → line start/end, alt+left/right → word back/forward
-   - [x] alt+backspace, cmd+backspace, alt+delete word/line deletion
+   - [x] cmd+left/right → line start/end, alt+left/right → word back/forward,
+     also with `macos.option_as_alt = "none"` (Option still types characters
+     elsewhere, e.g. on Polish Pro)
+   - [x] alt+backspace, cmd+backspace, alt+delete word/line deletion (zsh's
+     Ctrl-U is rebound to delete to the line start by the shell integration)
 4. **Graphics protocol** — ADR 0003
-   - [x] kitty graphics protocol (incl. unicode placeholders) — primary
-   - [x] iTerm2 inline images (OSC 1337 File=), so `imgcat` works
+   - [x] kitty graphics protocol (incl. unicode placeholders, animation,
+     file/temp file/shared memory transfer) — primary, what `kitten icat` speaks
+   - [x] iTerm2 inline images (OSC 1337 File=, multipart), so `imgcat` works
    - [x] sixel
+   - [x] one image store with a per-pane memory quota and LRU eviction
 5. **kitty text sizing protocol** (OSC 66, as used by presenterm)
    - [x] scaled text (s=1–7), width (w=), fractional scale (n/d), alignment (v/h)
+   - [ ] drawing part of a character (keys x, y, c, r of protocol 1.0): such
+     commands are ignored, so programs detect the feature as missing
 6. **Pane splits with Terminator shortcuts**
    - [x] split right/down, close, directional focus, resize, zoom, tabs — ADR 0005
+   - [x] Terminator's keys on both platforms (ctrl+shift+o/e/w/t/x/z …), its
+     alt+arrows focus and super+t broadcast on Linux; macOS uses iTerm2's
+     cmd+d / cmd+shift+d / cmd+alt+arrows instead
 7. **Minimal chrome**
    - [x] no toolbars/scrollbars; tab bar only with ≥ 2 tabs; thin dividers
    - [x] macOS transparent titlebar option, borderless option
@@ -30,8 +43,12 @@ not done (with the reason).
      copy mode, the search bar and the lists are fixed)
 9. **Progress bar on tab like iTerm2** (OSC 9;4)
    - [x] in the tab bar, on the pane when the tab bar is hidden, macOS dock
+     (Linux launchers show no progress)
 10. **TOML config** at `~/.config/meltty/meltty.toml`
-   - [x] defaults, validation, unknown-key warnings, live reload
+   - [x] defaults, validation, unknown-key warnings, live reload; problems
+     show in the window, not only on stderr
+   - [x] commented example with every default (`meltty
+     --print-default-config`, written by `open_config_file`)
 
 ## iTerm2 feature parity
 
@@ -44,14 +61,15 @@ not done (with the reason).
 | Find with regex, highlights, next/previous | [x] |
 | Copy mode (keyboard selection) | [x] |
 | Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
-| Option-click moves the cursor | [x] |
+| Option-click moves the cursor | [x] on the cursor's line (a shell prompt), with arrow keys like iTerm2 |
 | Copy on select, paste history | [x] |
+| Warn before pasting line breaks or control characters | [x] `terminal.confirm_paste`, unless the program uses bracketed paste |
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |
-| Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] |
+| Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] zsh, bash 4.4+ and fish, loaded without editing startup files |
 | Set Mark, jump between marks (they are stops for the prompt jumps) | [x] |
 | Alert on next mark | [-] `notify_command_after_ms` notifies when a long command ends |
-| Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] |
+| Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it cannot raise the window |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [x] |
 | Tab colors (OSC 6 tab color escape) | [x] |
@@ -61,15 +79,16 @@ not done (with the reason).
 | Clipboard escape (OSC 52) with a read/write policy | [x] |
 | Option as Meta (left/right/both/none) | [x] |
 | 24-bit color, colored/styled underlines, ligatures, emoji | [x] |
-| Transparency and blur | [x] |
+| Transparency and blur | [x] blur on macOS only |
 | Fullscreen | [x] |
 | Drag and drop files → quoted path | [x] macOS and X11 (also XWayland); not on Wayland, which winit 0.30 has no drag and drop for |
-| Secure keyboard entry (macOS) | [x] |
-| Hotkey window (global show/hide) | [x] |
-| Triggers (regex on output → highlight / notify) | [x] |
+| Secure keyboard entry (macOS) | [x] `toggle_secure_input` and the application menu item; off while meltty is in the background |
+| Hotkey window (global show/hide) | [x] shows and hides meltty's windows (no separate drop-down window); macOS and X11, not Wayland, which gives apps no global hotkeys |
+| Triggers (regex on output → highlight / notify / bell) | [x] |
 | Minimum contrast | [x] |
 | Confirm before closing a pane with a running process | [x] |
 | Profiles | [-] one config file; opinionated |
+| Accessibility (VoiceOver, screen readers) | [-] not in v1: everything is drawn with wgpu, so there is no accessibility tree (ADR 0001) |
 | Timestamps (when each line was written) | [-] rows keep no time; a prompt that shows the time, and the command durations in `notify_command_after_ms`, cover the common uses |
 | Password manager | [-] secrets stay in the system keychain or a password manager; meltty never stores them (secure keyboard entry protects typing them) |
 | Session restoration on relaunch, undo close | [-] the shells end with meltty, so restoring layouts and directories would only bring back fresh shells; tmux or zellij keep sessions |
