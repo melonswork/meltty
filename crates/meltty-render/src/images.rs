@@ -115,6 +115,10 @@ impl ImageCache {
         self.entries.len()
     }
 
+    pub(crate) fn budget(&self) -> u64 {
+        self.budget
+    }
+
     pub(crate) fn set_budget(&mut self, budget: u64) {
         self.budget = budget;
         self.evict_to_fit(0);

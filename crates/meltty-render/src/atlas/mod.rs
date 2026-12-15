@@ -346,6 +346,12 @@ impl GlyphAtlas {
         self.generation
     }
 
+    /// Starts this (new) atlas after the generations of `previous`, the
+    /// atlas it replaces: handles from `previous` are invalid here.
+    pub(crate) fn follow(&mut self, previous: &GlyphAtlas) {
+        self.generation = previous.generation.wrapping_add(1);
+    }
+
     pub(crate) fn bind_group(&self) -> &wgpu::BindGroup {
         &self.bind_group
     }

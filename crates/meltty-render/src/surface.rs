@@ -160,6 +160,42 @@ fn choose_present_mode(modes: &[wgpu::PresentMode], mode: PresentMode) -> wgpu::
         .unwrap_or(Wgpu::Fifo)
 }
 
+/// What a surface offers on the renderer's adapter, and the formats
+/// chosen from it: `(capabilities, surface format, view format)`.
+fn surface_formats(
+    renderer: &Renderer,
+    surface: &wgpu::Surface<'static>,
+) -> Result<
+    (
+        wgpu::SurfaceCapabilities,
+        wgpu::TextureFormat,
+        wgpu::TextureFormat,
+    ),
+    RenderError,
+> {
+    let caps = surface.get_capabilities(&renderer.adapter);
+    let srgb_views = renderer
+        .adapter
+        .get_downlevel_capabilities()
+        .flags
+        .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS);
+    let (format, view_format) =
+        choose_format(&caps.formats, srgb_views).ok_or(RenderError::SurfaceUnsupported)?;
+    Ok((caps, format, view_format))
+}
+
+/// The view formats a surface configuration lists for `view_format`.
+fn view_formats(
+    format: wgpu::TextureFormat,
+    view_format: wgpu::TextureFormat,
+) -> Vec<wgpu::TextureFormat> {
+    if view_format == format {
+        vec![]
+    } else {
+        vec![view_format]
+    }
+}
+
 impl WindowSurface {
     pub(crate) fn new(
         renderer: &mut Renderer,
@@ -169,14 +205,7 @@ impl WindowSurface {
         height: u32,
         options: SurfaceOptions,
     ) -> Result<WindowSurface, RenderError> {
-        let caps = surface.get_capabilities(&renderer.adapter);
-        let srgb_views = renderer
-            .adapter
-            .get_downlevel_capabilities()
-            .flags
-            .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS);
-        let (format, view_format) =
-            choose_format(&caps.formats, srgb_views).ok_or(RenderError::SurfaceUnsupported)?;
+        let (caps, format, view_format) = surface_formats(renderer, &surface)?;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -186,11 +215,7 @@ impl WindowSurface {
             present_mode: wgpu::PresentMode::Fifo,
             desired_maximum_frame_latency: 2,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
-            view_formats: if view_format == format {
-                vec![]
-            } else {
-                vec![view_format]
-            },
+            view_formats: view_formats(format, view_format),
         };
         renderer.prepare_format(view_format);
         let mut target = WindowSurface {
@@ -293,6 +318,28 @@ impl WindowSurface {
         self.needs_configure = false;
     }
 
+    /// Moves the window to `renderer` (a new device), drawing through
+    /// `surface`, made from this window by the renderer's instance. The
+    /// options and size are kept; the surface is configured before the
+    /// next frame.
+    fn attach(
+        &mut self,
+        renderer: &mut Renderer,
+        surface: wgpu::Surface<'static>,
+    ) -> Result<(), RenderError> {
+        let (caps, format, view_format) = surface_formats(renderer, &surface)?;
+        // Replacing the surface drops the old one, made for the old device.
+        self.surface = surface;
+        self.caps = caps;
+        self.config.format = format;
+        self.config.view_formats = view_formats(format, view_format);
+        self.view_format = view_format;
+        renderer.prepare_format(view_format);
+        self.frame = renderer.new_frame_resources();
+        self.apply_options();
+        Ok(())
+    }
+
     /// Creates the surface again after it was lost.
     fn recreate(&mut self, renderer: &Renderer) -> Result<(), RenderError> {
         log::warn!("window surface lost, recreating it");
@@ -363,6 +410,43 @@ impl Renderer {
         WindowSurface::new(self, surface, source, width, height, options)
     }
 
+    /// Recovers from the loss of the GPU device
+    /// ([`Renderer::is_device_lost`], [`RenderError::DeviceLost`]): creates
+    /// a new device, on whichever adapter now presents to the first of
+    /// `surfaces`, with new pipelines, glyph atlas and image cache, and
+    /// moves `surfaces` (every window drawn with this renderer) to it.
+    ///
+    /// `options` are used as by [`Renderer::new_with_window`]; the text
+    /// rendering and image budget set since carry over. Glyphs cached
+    /// before are gone (the atlas generation moves on, so scenes built
+    /// before draw as [`FrameStatus::StaleGlyphs`]); images are uploaded
+    /// again by [`Renderer::image`] when drawn. Offscreen targets must be
+    /// created again.
+    ///
+    /// On error the renderer is left as it was (still lost): try again
+    /// later, with every surface.
+    pub fn recover(
+        &mut self,
+        options: RendererOptions,
+        surfaces: &mut [&mut WindowSurface],
+    ) -> Result<(), RenderError> {
+        let first = surfaces.first().map(|s| &s.source);
+        let (mut renderer, mut surface) = Renderer::create(&options, |instance| match first {
+            Some(source) => Ok(Some(instance.create_surface(source())?)),
+            None => Ok(None),
+        })?;
+        renderer.carry_over(self);
+        for target in surfaces.iter_mut() {
+            let surface = match surface.take() {
+                Some(surface) => surface,
+                None => renderer.instance.create_surface((target.source)())?,
+            };
+            target.attach(&mut renderer, surface)?;
+        }
+        *self = renderer;
+        Ok(())
+    }
+
     /// Draws `scene` into the window and presents it.
     ///
     /// Reconfigures the surface first if it was resized or its options
@@ -405,6 +489,10 @@ impl Renderer {
                 wgpu::CurrentSurfaceTexture::Lost => {
                     surface.recreate(self)?;
                     continue;
+                }
+                // The device was lost while acquiring the frame.
+                wgpu::CurrentSurfaceTexture::Validation if self.is_device_lost() => {
+                    return Err(RenderError::DeviceLost);
                 }
                 wgpu::CurrentSurfaceTexture::Validation => {
                     return Err(RenderError::Surface(

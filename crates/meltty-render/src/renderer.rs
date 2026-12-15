@@ -290,6 +290,15 @@ impl Renderer {
         })
     }
 
+    /// Takes over the settings of `old`, the renderer this one replaces
+    /// after a device loss, and starts the glyph atlas after its
+    /// generations so glyph handles from `old` are invalid here.
+    pub(crate) fn carry_over(&mut self, old: &Renderer) {
+        self.text = old.text;
+        self.images.set_budget(old.images.budget());
+        self.atlas.follow(&old.atlas);
+    }
+
     /// The wgpu device, for callers that need to create their own GPU
     /// resources.
     pub fn device(&self) -> &wgpu::Device {
@@ -323,8 +332,9 @@ impl Renderer {
         self.health.last_error.lock().ok().and_then(|e| e.clone())
     }
 
-    /// Whether the device was lost. The renderer and every target must then
-    /// be recreated.
+    /// Whether the device was lost. [`Renderer::recover`] moves the
+    /// renderer and its window surfaces to a new device; offscreen targets
+    /// must be created again.
     pub fn is_device_lost(&self) -> bool {
         self.health.lost.load(Ordering::Relaxed)
     }
