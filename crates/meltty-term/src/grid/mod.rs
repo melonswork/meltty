@@ -16,6 +16,7 @@
 //! only operation that renumbers lines.
 
 mod multicell;
+mod reflow_multicell;
 mod resize;
 
 use std::collections::VecDeque;

@@ -739,3 +739,215 @@ fn history_limit_drops_the_top_of_characters() {
     assert_eq!((b.first_row, b.rows), (1, 2));
     check_blocks(&t);
 }
+
+// ----- resizing ---------------------------------------------------------------------
+
+fn resized(cols: u16, rows: u16, input: &str, new_cols: u16, new_rows: u16) -> Terminal {
+    let mut t = run(cols, rows, input);
+    t.resize(common::size(new_cols, new_rows));
+    check_blocks(&t);
+    t
+}
+
+/// Rows of the screen (as [`show`]) with a `/` after soft-wrapped ones.
+fn show_wrapped(t: &Terminal) -> Vec<String> {
+    t.grid()
+        .screen()
+        .map(|(_, row)| {
+            let mut s = show_row(row);
+            if row.is_wrapped() {
+                s.push('/');
+            }
+            s
+        })
+        .collect()
+}
+
+#[test]
+fn reflow_moves_characters_whole() {
+    // "abc" then a 2×2 X then "de", narrowed so that X wraps.
+    let input = format!("abc{}de\r\n\r\nnext", osc66("s=2", "X"));
+    let t = resized(10, 4, &input, 4, 6);
+    assert_eq!(show_wrapped(&t), ["abc/", "X+de", "++", "next/", "", ""]);
+    assert_eq!(
+        t.grid().screen_row(0).map(|r| r.text()),
+        Some("abc".into()),
+        "the cell left at the end is not text"
+    );
+    assert_eq!(cursor(&t), (0, 4));
+    // Narrower: the text after X wraps below its lower row.
+    let t = resized(10, 4, &input, 3, 7);
+    assert_eq!(
+        show_wrapped(&t),
+        ["abc/", "X+d/", "++e", "", "nex/", "t", ""]
+    );
+    // And back.
+    let mut t = resized(10, 4, &input, 4, 6);
+    t.resize(common::size(10, 6));
+    check_blocks(&t);
+    assert_eq!(show_wrapped(&t)[..4], ["abcX+de", "   ++", "next", ""]);
+}
+
+#[test]
+fn reflow_keeps_text_out_of_lower_rows() {
+    // Text next to the lower row stays beside it when widening.
+    let input = format!("{}\r\n\x1b[2Cyy", osc66("s=2", "X"));
+    let t = resized(4, 3, &input, 8, 3);
+    assert_eq!(show_wrapped(&t)[..2], ["X+", "++yy"]);
+    // Narrowing: the second line flows around the lower row.
+    let input = format!("{}ab\r\n\x1b[2Ccdef", osc66("s=2", "X"));
+    let t = resized(8, 3, &input, 4, 4);
+    assert_eq!(show_wrapped(&t)[..3], ["X+ab", "++cd/", "ef"]);
+}
+
+#[test]
+fn reflow_tracks_the_cursor_on_characters() {
+    // The cursor after a character at the right edge (pending wrap).
+    let input = format!("abc{}", osc66("s=2", "X"));
+    let t = resized(5, 3, &input, 8, 3);
+    assert_eq!(show(&t)[..2], ["abcX+", "   ++"]);
+    assert_eq!(cursor(&t), (5, 0));
+    // On the lower row.
+    let input = format!("ab{}\x1b[2;4H", osc66("s=2", "X"));
+    let t = resized(8, 3, &input, 3, 4);
+    assert_eq!(show(&t)[..3], ["ab", "X+", "++"]);
+    assert_eq!(cursor(&t), (1, 2));
+}
+
+#[test]
+fn reflow_drops_incomplete_and_too_wide_characters() {
+    // Scrolled off the bottom: its second row is gone.
+    let input = format!("\x1b[3;1H{}\x1b[1;1H\x1b[T", osc66("s=2", "X"));
+    let t = run(6, 4, &input);
+    assert_eq!(show(&t)[3], "X+");
+    let mut t = t;
+    t.resize(common::size(5, 4));
+    check_blocks(&t);
+    assert!(show(&t).iter().all(String::is_empty), "{:?}", show(&t));
+    // Too wide for the new width.
+    let t = resized(8, 3, &format!("{}z", osc66("w=4", "W")), 3, 3);
+    assert_eq!(show(&t)[0], "z");
+}
+
+#[test]
+fn reflow_keeps_characters_continuing_into_the_scrollback() {
+    let input = format!("{}\x1b[3;1H\n\n", osc66("s=3", "X"));
+    let t = resized(6, 3, &input, 4, 3);
+    assert_eq!(show(&t)[0], "+++");
+    let history = common::history(&t);
+    assert_eq!(history[history.len() - 2..], ["X", ""]);
+}
+
+#[test]
+fn reflow_copies_text_once() {
+    let input = format!("ab{}", osc66("w=2", "héllo"));
+    let t = resized(8, 2, &input, 3, 2);
+    assert_eq!(common::screen(&t), ["ab", "héllo"]);
+}
+
+#[test]
+fn resizing_without_reflow_erases_cut_characters() {
+    // The alternate screen is not reflowed.
+    let input = format!("\x1b[?1049h\x1b[1;4H{}", osc66("s=2", "X"));
+    let t = resized(6, 4, &input, 4, 4);
+    assert_eq!(show(&t)[..2], ["", ""]);
+    let t = resized(6, 4, &input, 5, 4);
+    assert_eq!(show(&t)[..2], ["   X+", "   ++"]);
+    // Cut at the bottom.
+    let input = format!("\x1b[?1049h\x1b[3;1H{}", osc66("s=2", "X"));
+    let t = resized(6, 4, &input, 6, 3);
+    assert_eq!(show(&t), ["", "", ""]);
+}
+
+#[test]
+fn resizing_many_times_keeps_characters_consistent() {
+    let mut rng = common::Rng(0x5eed);
+    let input = format!(
+        "{}text {}more text that wraps around{}\r\n{}end",
+        osc66("s=2", "Hi"),
+        osc66("s=3:w=2", "B"),
+        osc66("n=1:d=2:w=1", "x"),
+        osc66("s=2", "漢字")
+    );
+    let mut t = run(20, 8, &input);
+    for _ in 0..50 {
+        let cols = 1 + rng.below(30) as u16;
+        let rows = 1 + rng.below(12) as u16;
+        t.resize(common::size(cols, rows));
+        check_blocks(&t);
+    }
+}
+
+// ----- random input ---------------------------------------------------------------------
+
+/// One random piece of output exercising multicell characters.
+fn random_piece(rng: &mut common::Rng) -> String {
+    const META: &[&str] = &[
+        "",
+        "s=2",
+        "s=3",
+        "w=2",
+        "s=2:w=2",
+        "s=7",
+        "w=7",
+        "n=1:d=2",
+        "s=2:n=1:d=3:v=2:h=2",
+        "s=9",
+        "w=0",
+        "q=1",
+    ];
+    const TEXT: &[&str] = &["X", "ab", "漢", "e\u{301}", "❤\u{FE0F}", " ", "", "\u{301}"];
+    const CSI: &[&str] = &[
+        "J", "1J", "2J", "3J", "K", "1K", "2K", "X", "3X", "@", "2@", "P", "3P", "L", "2L", "M",
+        "2M", "S", "2S", "T", "2T", "H", "2;3H", "5;9H", "A", "B", "C", "4D", "2;5r", "r", "4h",
+        "4l", "?7l", "?7h", "?69h", "?69l", "2;6s", "?1049h", "?1049l", "6n", "b",
+    ];
+    let pick = |rng: &mut common::Rng, list: &[&str]| -> String {
+        list[rng.below(list.len() as u64) as usize].to_owned()
+    };
+    match rng.below(8) {
+        0..=2 => osc66(&pick(rng, META), &pick(rng, TEXT)),
+        3..=5 => format!("\x1b[{}", pick(rng, CSI)),
+        6 => pick(
+            rng,
+            &[
+                "\r", "\n", "\x1bM", "\x1bD", "\x1bE", "\x08", "\t", "\x1b#8",
+            ],
+        ),
+        _ => pick(rng, &["hello", "漢字", "a\u{301}", "x"]),
+    }
+}
+
+#[test]
+fn random_input_keeps_characters_whole() {
+    let mut rng = common::Rng(0x0066_7E57_51E5);
+    for _ in 0..60 {
+        let mut t = common::new_term_with(
+            1 + rng.below(24) as u16,
+            1 + rng.below(10) as u16,
+            meltty_term::TermConfig {
+                scrollback_lines: rng.below(20) as usize,
+                ..Default::default()
+            },
+        );
+        for _ in 0..150 {
+            let piece = random_piece(&mut rng);
+            t.advance(piece.as_bytes());
+            if rng.below(25) == 0 {
+                t.resize(common::size(rng.below(30) as u16, rng.below(12) as u16));
+            }
+            check_blocks(&t);
+        }
+    }
+}
+
+#[test]
+fn random_input_split_anywhere_gives_the_same_state() {
+    let mut rng = common::Rng(0x0066_5EED);
+    for _ in 0..20 {
+        let input: String = (0..60).map(|_| random_piece(&mut rng)).collect();
+        // `feed` compares whole, byte-by-byte and chunked processing.
+        let (t, _) = feed(12, 6, input.as_bytes());
+        check_blocks(&t);
+    }
+}

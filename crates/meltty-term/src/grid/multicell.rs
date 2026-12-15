@@ -237,6 +237,30 @@ impl Grid {
         }
         true
     }
+
+    /// After a resize without reflow: remove multicell characters cut by
+    /// the right edge and, if the height changed (`bottom`), those
+    /// extending below the last screen row, which now has other lines
+    /// below it or lost the rows that were.
+    pub(crate) fn nuke_cut_multicell(&mut self, bottom: bool) {
+        if !self.multicell {
+            return;
+        }
+        let cols = self.cols;
+        for index in 0..self.lines.len() {
+            let last = &self.lines[index].cells[cols - 1];
+            if last
+                .multicell()
+                .is_some_and(|m| usize::from(m.x) + 1 < m.cols())
+            {
+                self.nuke_index(index, cols - 1);
+            }
+        }
+        if bottom {
+            let last = self.rows - 1;
+            self.nuke_multicell_in(last, 0..cols, |m| usize::from(m.y) + 1 < m.rows());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -321,5 +345,22 @@ mod tests {
         put(&mut g, 0, 2, 'B', 2, 1);
         g.nuke_multicell(1, 0);
         assert_eq!(show(&g), ["    ", "    ", "B+  ", "++  "]);
+    }
+
+    #[test]
+    fn cut_characters_are_removed() {
+        let mut g = Grid::new(5, 3, 0);
+        put(&mut g, 3, 0, 'A', 2, 1);
+        put_row(&mut g, 0, 2, 'B', 2, 1, 0);
+        g.nuke_cut_multicell(false);
+        assert_eq!(show(&g)[2], "B+   ", "cut off at the bottom: kept");
+        g.nuke_cut_multicell(true);
+        assert_eq!(show(&g)[2], "     ", "extends below the screen");
+        g.row_mut(0).resize(4, &Cell::default());
+        g.row_mut(1).resize(4, &Cell::default());
+        g.row_mut(2).resize(4, &Cell::default());
+        g.cols = 4;
+        g.nuke_cut_multicell(false);
+        assert_eq!(show(&g), ["    ", "    ", "    "]);
     }
 }

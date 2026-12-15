@@ -21,6 +21,11 @@
 //!   and only scrolls if the cursor would fall off the bottom.
 //!
 //! The alternate screen is never reflowed: rows are truncated or padded.
+//!
+//! Grids holding multicell characters (kitty text sizing) are rewrapped
+//! by `reflow_multicell`, which keeps the characters whole. Without
+//! reflow, characters cut by the new right edge or the new bottom are
+//! erased.
 
 use std::collections::VecDeque;
 
@@ -57,7 +62,10 @@ impl Grid {
         if reflow && cols != self.cols {
             self.reflow(cols, rows, cursor);
         } else {
+            let rows_changed = rows != self.rows;
             self.resize_simple(cols, rows, reflow, cursor);
+            // Multicell characters cut by the new edges cannot be drawn.
+            self.nuke_cut_multicell(rows_changed);
         }
         let generation = self.generation;
         for row in &mut self.lines {
@@ -174,7 +182,11 @@ impl Grid {
             cursor: new_cursor,
             screen_top: new_screen_top,
             viewport_top: new_viewport_top,
-        } = rewrap_lines(lines, cols, &tracked);
+        } = if self.multicell {
+            super::reflow_multicell::rewrap_multicell(lines, cols, &tracked)
+        } else {
+            rewrap_lines(lines, cols, &tracked)
+        };
 
         let (cy, cx, pending) = new_cursor.unwrap_or((out.len().saturating_sub(1), 0, false));
         let len = out.len();
@@ -468,7 +480,12 @@ fn rewrap_line(
 
 /// The cursor on the cell at `(row, col)`; with a pending wrap it was
 /// past that cell.
-fn place_cursor(row: usize, col: usize, pending_wrap: bool, cols: usize) -> (usize, usize, bool) {
+pub(super) fn place_cursor(
+    row: usize,
+    col: usize,
+    pending_wrap: bool,
+    cols: usize,
+) -> (usize, usize, bool) {
     if !pending_wrap {
         (row, col.min(cols - 1), false)
     } else if col + 1 >= cols {
