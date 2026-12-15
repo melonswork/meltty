@@ -92,5 +92,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = "4.19.0"
+# The desktop's light or dark preference (the XDG settings portal); the
+# same D-Bus library notify-rust uses.
+zbus = { version = "6.6.0", default-features = false, features = ["proxy", "default-rt"] }
+futures-lite = "2.7.0"
 # Wayland clipboard (X11 works without it).
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }

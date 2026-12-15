@@ -191,7 +191,8 @@ main thread ── winit event loop (App)
   keeps them in `Config::theme_colors`; `Config::colors` is the pair's
   member for the current appearance, which the app sets
   (`Config::set_system_appearance`) when it starts, reloads and when the
-  system's appearance changes.
+  system's appearance changes (winit's `ThemeChanged` on macOS, the XDG
+  settings portal on Linux: `platform/appearance_linux.rs`).
 - Keybindings map key combos (`"cmd+shift+d"`, `"ctrl+shift+o"`) to actions
   or `{ send_text = "…" }`. Defaults are per platform (see ADR 0005);
   every default is rebindable or unbindable (`"none"`).

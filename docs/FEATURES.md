@@ -91,7 +91,7 @@ not done (with the reason).
 | Hotkey window (global show/hide) | [x] shows and hides meltty's windows (no separate drop-down window); macOS and X11, not Wayland, which gives apps no global hotkeys |
 | Triggers (regex on output → highlight / notify / bell) | [x] |
 | Minimum contrast | [x] |
-| Separate colours for light and dark mode | [x] `theme = { mode = "system", light = …, dark = … }`, switched live (macOS) |
+| Separate colours for light and dark mode | [x] `theme = { mode = "system", light = …, dark = … }`, switched live (macOS; Linux through the XDG settings portal) |
 | Confirm before closing a pane with a running process | [x] |
 | Profiles | [-] one config file; opinionated |
 | Accessibility (VoiceOver, screen readers) | [-] not in v1: everything is drawn with wgpu, so there is no accessibility tree (ADR 0001) |

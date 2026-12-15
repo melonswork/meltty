@@ -1345,6 +1345,7 @@ dependencies = [
  "arboard",
  "block2 0.6.2",
  "env_logger",
+ "futures-lite",
  "global-hotkey",
  "log",
  "meltty-config",
@@ -1366,6 +1367,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "winit",
+ "zbus",
 ]
 
 [[package]]

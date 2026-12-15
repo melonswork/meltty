@@ -75,6 +75,9 @@ pub enum UserEvent {
     Notification(Feedback),
     /// The global hotkey was pressed.
     Hotkey,
+    /// The desktop's light or dark appearance (where winit does not
+    /// report it).
+    Appearance(Appearance),
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -182,7 +185,14 @@ pub struct App {
     gpu_retry: Option<Instant>,
     /// Problems in the config file found at startup, for the first window.
     config_notice: Option<String>,
+    /// The desktop's light or dark appearance where winit does not report
+    /// it (Linux).
+    appearance_watcher: platform::AppearanceWatcher,
 }
+
+/// How long the first window waits for the desktop's appearance (Linux),
+/// so that it does not open in the wrong theme.
+const INITIAL_APPEARANCE_WAIT: Duration = Duration::from_millis(150);
 
 /// Run the GUI until the last window closes. `started` is when the
 /// process started, for the time-to-first-frame log line.
@@ -206,6 +216,12 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             .inspect_err(|e| log::warn!("not watching the config file: {e}"))
             .ok()
     });
+    let appearance_watcher = {
+        let proxy = event_loop.create_proxy();
+        platform::AppearanceWatcher::spawn(move |appearance| {
+            let _ = proxy.send_event(UserEvent::Appearance(appearance));
+        })
+    };
     let (settings, config_notice) = config::load_from(path);
     triggers::install(&settings.config);
     log::info!(
@@ -252,6 +268,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         gpu_failures: 0,
         gpu_retry: None,
         config_notice,
+        appearance_watcher,
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -679,8 +696,12 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         };
         // Before the first window, so that it opens in the right colours.
-        if let Some(theme) = event_loop.system_theme() {
-            self.shared.appearance = appearance::of_theme(theme);
+        let system = event_loop
+            .system_theme()
+            .map(appearance::of_theme)
+            .or_else(|| self.appearance_watcher.initial(INITIAL_APPEARANCE_WAIT));
+        if let Some(system) = system {
+            self.shared.appearance = system;
         }
         let appearance = self.shared.appearance;
         self.shared
@@ -728,6 +749,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Config(update) => self.reload_config(*update),
             UserEvent::Notification(feedback) => self.notification_feedback(feedback),
             UserEvent::Hotkey => self.hotkey_pressed(),
+            UserEvent::Appearance(appearance) => self.set_system_appearance(appearance),
             UserEvent::Request(request) => {
                 let window = self
                     .active_window
