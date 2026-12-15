@@ -126,6 +126,7 @@ them). An invalid regular expression is reported and the whole
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
 | `confirm_close` | bool | `true` | Ask before closing a window, tab or pane (or quitting) while a shell in it runs another program: a bar over the bottom of the focused pane names the programs; Enter or `y` closes, Escape or `n` keeps them. |
+| `undo_close_seconds` | integer, 0–3600 | `5` | How long a pane or tab closed with `close_pane`, `close_tab` or a middle click on the tab bar keeps running, hidden, so `undo_close` can bring it back where it was (with its scrollback and running programs). After that its programs are hung up (SIGHUP), as closing does at once with `0`. Panes whose program exits, and the last pane of a window (which closes the window), are not kept. At most 16 closes per window are kept; closing more ends the oldest. |
 
 ## `[tabs]`
 
@@ -517,6 +518,7 @@ bar).
 | `ctrl+shift+space` | `copy_mode` | |
 | `ctrl+shift+h` | `paste_history` | |
 | `ctrl+shift+d` | `toggle_timestamps` | |
+| `ctrl+alt+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom` |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
 | `alt+2` | `{ goto_tab = 2 }` | |
 | `alt+3` | `{ goto_tab = 3 }` | |
@@ -597,6 +599,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+shift+c` | `copy_mode` | |
 | `cmd+shift+h` | `paste_history` | |
 | `cmd+shift+e` | `toggle_timestamps` | iTerm2's Show Timestamps |
+| `cmd+z` | `undo_close` | iTerm2's Undo Close |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
@@ -615,6 +618,7 @@ unbound like the rest. Without inherited defaults
 | `close_pane` | Close the focused pane (its tab and window when it is the last one) |
 | `new_tab` | Open a new tab |
 | `close_tab` | Close the current tab and all its panes |
+| `undo_close` | Bring back the pane or tab closed last, within window.undo_close_seconds: a pane where it was in its tab (next to what is left of its neighbours if the tab changed since, in a tab of its own if the tab is gone), a tab where it was in the tab bar |
 | `new_window` | Open a new window |
 | `close_window` | Close the current window and all its tabs |
 | `quit` | Quit meltty |

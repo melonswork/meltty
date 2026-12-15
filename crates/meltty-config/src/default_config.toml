@@ -108,6 +108,10 @@
 # program.
 # confirm_close = true
 
+# Seconds a closed pane or tab keeps running, hidden, so undo_close can
+# bring it back, 0 to 3600; 0 ends its programs at once.
+# undo_close_seconds = 5
+
 
 # The tab bar.
 # [tabs]

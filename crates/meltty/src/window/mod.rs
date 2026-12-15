@@ -50,6 +50,7 @@ use crate::snapshot_mode::{unix_now, write_scene_png};
 use crate::tabs::ChromeColors;
 use crate::tabs::progress::animates;
 use crate::timestamps::TimeFormat;
+use crate::undo_close::ClosedPanes;
 
 mod appearance;
 mod bell;
@@ -70,6 +71,7 @@ mod reconfigure;
 mod select;
 mod shell;
 mod tab_bar;
+mod undo;
 
 use overlays::{OverlayKey, Overlays};
 use pointer::Pointer;
@@ -304,6 +306,8 @@ pub struct TermWindow {
     /// While timestamps are shown (`toggle_timestamps`), how they are
     /// written.
     timestamps: Option<TimeFormat>,
+    /// Panes and tabs the user closed, kept for `undo_close`.
+    closed: ClosedPanes<Pane>,
 }
 
 impl std::fmt::Debug for TermWindow {
@@ -432,6 +436,7 @@ impl TermWindow {
             flashes: HashMap::new(),
             last_bell: None,
             timestamps: None,
+            closed: ClosedPanes::default(),
         };
         this.spawn_pane(pane, launch, shared)?;
         this.window.request_redraw();
@@ -443,9 +448,10 @@ impl TermWindow {
         self.window.id()
     }
 
-    /// Whether `pane` is in this window (in any tab).
+    /// Whether `pane` is in this window (in any tab, or closed and kept
+    /// for `undo_close`).
     pub fn has_pane(&self, pane: PaneId) -> bool {
-        self.panes.contains_key(&pane)
+        self.panes.contains_key(&pane) || self.closed.contains(pane)
     }
 
     /// Frames drawn so far.
@@ -557,6 +563,11 @@ impl TermWindow {
 
     /// New output in `pane`.
     pub fn on_wake(&mut self, pane: PaneId) {
+        if let Some(closed) = self.closed.get(pane) {
+            // Not drawn: take the wake-up so the next one is sent.
+            closed.io().take_wake();
+            return;
+        }
         if pane == self.mux.focused_pane() || self.names_a_tab(pane) {
             // Output often means another program took over the terminal.
             self.title_check.request(Instant::now());
@@ -582,6 +593,10 @@ impl TermWindow {
 
     /// Terminal events of `pane` (other than replies).
     pub fn on_term_events(&mut self, id: PaneId, events: Vec<TermEvent>, shared: &mut Shared) {
+        if self.closed.contains(id) {
+            // A closed pane neither asks nor shows anything.
+            return;
+        }
         let focused = id == self.mux.focused_pane();
         for event in events {
             match event {
@@ -642,6 +657,9 @@ impl TermWindow {
     /// panes left and must close.
     pub fn on_pane_exited(&mut self, pane: PaneId, status: ExitStatus) -> bool {
         log::info!("{pane}: {status}");
+        if self.closed.exited(pane) {
+            return false;
+        }
         let last = self.close_pane(pane);
         self.sync_focus();
         // A question the pane showed went with it.
@@ -1120,6 +1138,7 @@ impl TermWindow {
         next = earliest(next, self.notice_deadline());
         next = earliest(next, self.progress_deadline(now));
         next = earliest(next, self.autoscroll_deadline());
+        next = earliest(next, self.closed.deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
             let interval = self.blink.interval?;
             let blink = *self.blink.next.get_or_insert(now + interval);
@@ -1149,6 +1168,7 @@ impl TermWindow {
         }
         self.progress_timer(now);
         self.autoscroll(now);
+        self.expire_closed(now);
         if self.sync_deadline.is_some_and(|d| d <= now) {
             self.sync_deadline = None;
             self.window.request_redraw();

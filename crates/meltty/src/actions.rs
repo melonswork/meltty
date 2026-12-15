@@ -96,6 +96,8 @@ pub enum Command {
     Minimize,
     /// Show or hide when each line was written.
     ToggleTimestamps,
+    /// Bring back the pane or tab closed last.
+    UndoClose,
     /// Something for the application.
     App(Request),
     /// Needs a terminal feature that does not exist yet (named here).
@@ -157,6 +159,7 @@ pub fn command(action: &Action) -> Command {
         Action::OpenConfigFile => C::App(Request::OpenConfigFile),
         Action::ToggleSecureInput => C::App(Request::ToggleSecureInput),
         Action::ToggleTimestamps => C::ToggleTimestamps,
+        Action::UndoClose => C::UndoClose,
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
@@ -217,6 +220,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::ToggleFullscreen => window.toggle_fullscreen(),
         Command::Minimize => window.minimize(),
         Command::ToggleTimestamps => window.toggle_timestamps(&shared.settings.config),
+        Command::UndoClose => window.undo_close(),
         Command::App(request) => return Some(request),
         Command::Unavailable(needs) => not_available_yet(action, needs),
     }
@@ -291,6 +295,7 @@ mod tests {
             (Action::SelectAll, Command::SelectAll),
             (Action::Minimize, Command::Minimize),
             (Action::ToggleTimestamps, Command::ToggleTimestamps),
+            (Action::UndoClose, Command::UndoClose),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),

@@ -43,7 +43,7 @@ reports an error. Made with `meltty --snapshot` by
   OSC 52 clipboard with a read policy, Option as Meta, minimum contrast,
   secure keyboard entry, timestamps (when each line was written), a
   global hotkey, fullscreen, transparency and blur, file drops, confirm
-  before closing a running program.
+  before closing a running program, undo close.
 - **Keys**: every shortcut can be rebound or removed, the application
   menu's too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.
@@ -170,6 +170,7 @@ removed in `[keybindings]`.
 | --- | --- | --- |
 | Split right / down | `cmd+d` / `cmd+shift+d` | `ctrl+shift+e` / `ctrl+shift+o` |
 | Close pane | `cmd+w` | `ctrl+shift+w` |
+| Bring back the pane or tab closed last | `cmd+z` | `ctrl+alt+z` |
 | Focus pane left/right/up/down | `cmd+alt+arrows` | `alt+arrows` |
 | Next / previous pane | `cmd+]` / `cmd+[` | `ctrl+shift+n` / `ctrl+shift+p`, `ctrl+tab` / `ctrl+shift+tab` |
 | Resize pane | `cmd+ctrl+arrows` | `ctrl+shift+arrows` |

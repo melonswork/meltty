@@ -66,19 +66,17 @@ impl TermWindow {
                 self.relayout();
             }
             Outcome::Close(panes) => {
-                for pane in panes {
-                    log::info!("{pane}: closed");
-                    if self.close_pane(pane) {
-                        return Some(Request::CloseWindow);
-                    }
+                if self.close_by_user(panes, &shared.settings.config) {
+                    return Some(Request::CloseWindow);
                 }
             }
         }
         None
     }
 
-    /// Remove `pane` (its PTY is hung up). Returns whether it was the
-    /// window's last pane: the window must close then.
+    /// Remove `pane` (its PTY is hung up now, see also
+    /// [`TermWindow::close_by_user`]). Returns whether it was the window's
+    /// last pane: the window must close then.
     pub fn close_pane(&mut self, pane: PaneId) -> bool {
         match self.mux.close_pane(pane) {
             Ok(PaneClosed::Window) => {

@@ -29,4 +29,5 @@ pub mod snapshot_mode;
 pub mod tabs;
 pub mod timestamps;
 pub mod triggers;
+pub mod undo_close;
 pub mod window;

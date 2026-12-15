@@ -264,6 +264,10 @@ pub struct WindowConfig {
     /// Ask before closing a window, tab or pane whose shell is running
     /// another program.
     pub confirm_close: bool,
+    /// Seconds a closed pane or tab stays alive, hidden, for
+    /// `undo_close`; 0 hangs up its programs at once.
+    #[serde(deserialize_with = "undo_close_seconds")]
+    pub undo_close_seconds: u32,
 }
 
 impl Default for WindowConfig {
@@ -277,6 +281,7 @@ impl Default for WindowConfig {
             lines: 30,
             startup_mode: StartupMode::Windowed,
             confirm_close: true,
+            undo_close_seconds: 5,
         }
     }
 }
@@ -1062,6 +1067,7 @@ ranged! {
     scrollback_lines: usize = int_in(0, 1_000_000);
     image_memory: u32 = int_in(0, 65_536);
     command_notify_ms: u64 = int_in(0, 86_400_000);
+    undo_close_seconds: u32 = int_in(0, 3600);
 }
 
 fn nonempty_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {

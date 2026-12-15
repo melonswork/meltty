@@ -229,7 +229,10 @@ integration tests can drive the painter and panes directly):
   the panes it owns (in every tab), its own `FontSystem` (scale and font
   zoom are per window), keyboard/IME state, cursor blink and redraw
   scheduling. `panes.rs` starts and closes panes and reports focus
-  changes, `pointer.rs` the mouse (wheel, reports, click focus, divider
+  changes, `undo.rs` closes panes and tabs the user closes into the
+  window's `undo_close::ClosedPanes` (alive, hidden, their events
+  dropped, hung up when `window.undo_close_seconds` is over) and puts
+  them back for `undo_close`, `pointer.rs` the mouse (wheel, reports, click focus, divider
   drags, pointer shape, resizing undecorated windows from their edges on
   Linux), `select.rs` mouse selection, copying and
   autoscroll, `links.rs` hovering and opening links, `reconfigure.rs`

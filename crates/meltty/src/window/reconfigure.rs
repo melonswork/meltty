@@ -42,6 +42,10 @@ impl TermWindow {
                     self.on_term_events(id, events, shared);
                 }
             }
+            for pane in self.closed.panes() {
+                events.clear();
+                pane.update(&mut events, |term| term.set_config(term_config.clone()));
+            }
         }
         let config = &shared.settings.config;
         if changes.blink {

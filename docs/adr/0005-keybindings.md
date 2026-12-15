@@ -53,6 +53,7 @@ the search bar.
 | ctrl+shift+space | copy mode (vi-style keyboard selection) |
 | ctrl+shift+h | paste history |
 | ctrl+shift+d | show or hide timestamps (iTerm2's cmd+shift+e is split right here) |
+| ctrl+alt+z | undo close (ctrl+shift+z is toggle zoom) |
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
 | ctrl+shift+, | open config file |
 
@@ -94,6 +95,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+shift+c | copy mode (vi-style keyboard selection, iTerm2) |
 | cmd+shift+h | paste history (iTerm2) |
 | cmd+shift+e | show or hide timestamps (iTerm2) |
+| cmd+z | undo close of a pane or tab (iTerm2) |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
 | cmd+shift+i | name the tab |
 | cmd+ctrl+f | fullscreen |
