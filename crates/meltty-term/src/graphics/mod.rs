@@ -8,8 +8,12 @@
 //! and charged to a per-terminal memory quota
 //! ([`TermConfig::image_memory_limit`](crate::TermConfig::image_memory_limit));
 //! when the quota is exceeded, images without visible placements go
-//! first, least recently used first. Like kitty, the primary and
-//! alternate screens have separate images.
+//! first, least recently used first. Image data still being received
+//! (chunked kitty transmissions, iTerm2 multipart files, the sixel
+//! canvas) is charged too, and evicts images to make room as it grows;
+//! decoders ask for room for the pixels before decoding them. So the
+//! quota bounds the memory images take, not only the images stored.
+//! Like kitty, the primary and alternate screens have separate images.
 //!
 //! Placements are anchored to absolute grid lines, so they scroll with
 //! the text into the scrollback and are dropped with it. The renderer
@@ -42,10 +46,10 @@ use std::time::Instant;
 
 use crate::row::Row;
 use placeholder::Run;
-use store::{ImageSet, MAX_IMAGES};
+use store::{Image, ImageSet, MAX_IMAGES};
 
-pub(crate) use deferred::Done;
 pub use deferred::{DecodedImage, ImageDecode};
+pub(crate) use deferred::{Done, ImageRoom};
 pub use placeholder::PLACEHOLDER;
 
 pub(crate) use decode::IndexedPalette;
@@ -115,7 +119,8 @@ pub struct ImageStats {
     pub images: usize,
     /// Their placements (virtual ones included).
     pub placements: usize,
-    /// Memory charged to the quota, in bytes.
+    /// Memory charged to the quota, in bytes: the images and the image
+    /// data still being received.
     pub bytes: usize,
 }
 
@@ -133,6 +138,11 @@ impl GraphicsError {
             code,
             msg: msg.into(),
         }
+    }
+
+    /// The memory quota cannot make room for an image's pixels.
+    pub fn no_room() -> GraphicsError {
+        GraphicsError::new("ENOSPC", "Image larger than the image memory left")
     }
 }
 
@@ -162,6 +172,10 @@ pub(crate) struct Graphics {
     limit: usize,
     /// Logical clock for least-recently-used eviction.
     clock: u64,
+    /// Bytes image data being received may still grow by without looking
+    /// at the quota again: what was free the last time, less what was
+    /// taken since. Storing images sets it to 0.
+    room: usize,
     /// A chunked transmission in progress.
     loading: Option<kitty::Loading>,
     /// A transmission the last command finished, to decode.
@@ -179,6 +193,8 @@ pub(crate) struct Graphics {
     /// placement index) by (image id, placement id), with placement id 0
     /// for an image's first one (reused).
     virtuals: HashMap<(u32, u32), (usize, usize)>,
+    /// Where relative placements are, worked out once per frame (reused).
+    resolver: Resolver,
     /// The sixel image being received.
     sixel: Option<Box<sixel::Decoder>>,
     /// Sixel modes and the shared colour registers.
@@ -194,6 +210,7 @@ impl Graphics {
             screens: Default::default(),
             limit,
             clock: 0,
+            room: 0,
             loading: None,
             decoding: None,
             payload: Vec::new(),
@@ -201,6 +218,7 @@ impl Graphics {
             runs: Vec::new(),
             shown_virtual: HashMap::new(),
             virtuals: HashMap::new(),
+            resolver: Resolver::default(),
             sixel: None,
             sixel_settings: sixel::Settings::default(),
             upload: None,
@@ -254,9 +272,43 @@ impl Graphics {
         self.clock
     }
 
-    /// Memory charged for all images.
+    /// Memory held by image data still being received.
+    fn receiving(&self) -> usize {
+        self.loading.as_ref().map_or(0, kitty::Loading::held)
+            + self.upload.as_ref().map_or(0, |upload| upload.held())
+            + self.sixel.as_ref().map_or(0, |decoder| decoder.held())
+    }
+
+    /// Memory charged for all images and the image data being received.
     fn used(&self) -> usize {
-        self.screens.iter().map(ImageSet::cost).sum()
+        self.screens.iter().map(ImageSet::cost).sum::<usize>() + self.receiving()
+    }
+
+    /// Make room within the limit for `n` more bytes of image data being
+    /// received, besides `held` bytes of it kept outside `self` for the
+    /// moment: evict images if needed, in the quota's order (`keep`
+    /// last). `false`, evicting nothing, if they do not fit even without
+    /// any image.
+    pub(crate) fn make_room(&mut self, n: usize, held: usize, keep: Option<u64>) -> bool {
+        if n <= self.room {
+            self.room -= n;
+            return true;
+        }
+        let kept = self
+            .screens
+            .iter()
+            .flat_map(|set| &set.images)
+            .find(|img| Some(img.key) == keep)
+            .map_or(0, Image::cost);
+        let wanted = held.saturating_add(n);
+        if self.receiving().saturating_add(kept).saturating_add(wanted) > self.limit {
+            return false;
+        }
+        self.evict(keep, wanted);
+        self.room = self
+            .limit
+            .saturating_sub(self.used().saturating_add(wanted));
+        true
     }
 
     /// Largest number of bytes a transmission may carry.
@@ -266,7 +318,8 @@ impl Graphics {
 
     // ----- sixel -------------------------------------------------------------------
 
-    /// A sixel image starts, with background mode `p2`.
+    /// A sixel image starts, with background mode `p2`. Its canvas is
+    /// charged to the quota as it grows.
     pub fn sixel_start(&mut self, p2: u16) {
         self.sixel = None;
         if !self.enabled() {
@@ -281,8 +334,9 @@ impl Graphics {
 
     /// More data of the sixel image being received, if any.
     pub fn sixel_feed(&mut self, data: &[u8]) {
-        if let Some(decoder) = &mut self.sixel {
-            decoder.feed(data);
+        if let Some(mut decoder) = self.sixel.take() {
+            decoder.feed(data, &mut |held, more| self.make_room(more, held, None));
+            self.sixel = Some(decoder);
         }
     }
 
@@ -290,7 +344,7 @@ impl Graphics {
     /// was drawn. The shared palette keeps its colour changes.
     pub fn sixel_finish(&mut self) -> Option<sixel::Image> {
         let mut decoder = self.sixel.take()?;
-        let image = decoder.finish();
+        let image = decoder.finish(&mut |held, more| self.make_room(more, held, None));
         if !self.sixel_settings.private_registers {
             self.sixel_settings.shared = decoder.palette().clone();
         }
@@ -317,14 +371,23 @@ impl Graphics {
     /// Move placements with a scroll of the screen's text.
     pub fn scroll(&mut self, screen: Screen, ev: &ScrollEvent, cell: CellSize) {
         let set = self.set_mut(screen);
+        let mut removed = Vec::new();
         for img in &mut set.images {
-            img.placements.retain_mut(|p| p.scroll(ev, cell));
+            img.placements.retain_mut(|p| {
+                let keep = p.scroll(ev, cell);
+                if !keep {
+                    removed.push(p.serial);
+                }
+                keep
+            });
         }
         // Anonymous images can no longer be referred to once their last
         // placement is gone.
         set.images
             .retain(|img| img.id != 0 || img.number != 0 || !img.placements.is_empty());
-        self.remove_orphans(screen);
+        // This runs for every scrolled line: only the children of what
+        // went away are looked at.
+        self.remove_children(screen, removed);
     }
 
     /// The lines the screen's placements are anchored to, for
@@ -360,18 +423,20 @@ impl Graphics {
     /// is the oldest line still stored).
     pub fn prune(&mut self, screen: Screen, first_line: i64, cell: CellSize) {
         let set = self.set_mut(screen);
-        let mut changed = false;
+        let mut removed = Vec::new();
         for img in &mut set.images {
             img.placements.retain(|p| {
                 let keep = p.is_virtual || p.line + p.height_in_rows(cell) > first_line;
-                changed |= !keep;
+                if !keep {
+                    removed.push(p.serial);
+                }
                 keep
             });
         }
-        if changed {
+        if !removed.is_empty() {
             set.images
                 .retain(|img| img.id != 0 || img.number != 0 || !img.placements.is_empty());
-            self.remove_orphans(screen);
+            self.remove_children(screen, removed);
         }
     }
 
@@ -395,8 +460,16 @@ impl Graphics {
     /// least recently used first. `keep` (the image just added) goes
     /// last.
     fn enforce_quota(&mut self, keep: Option<u64>) {
+        self.evict(keep, 0);
+    }
+
+    /// Evict images as [`enforce_quota`](Graphics::enforce_quota) does,
+    /// until `extra` more bytes fit as well.
+    fn evict(&mut self, keep: Option<u64>, extra: usize) {
+        self.room = 0;
         let over = |g: &Graphics| {
-            g.used() > g.limit || g.screens.iter().any(|s| s.images.len() > MAX_IMAGES)
+            g.used().saturating_add(extra) > g.limit
+                || g.screens.iter().any(|s| s.images.len() > MAX_IMAGES)
         };
         if !over(self) {
             return;
@@ -451,6 +524,7 @@ impl Graphics {
             runs,
             shown_virtual,
             virtuals,
+            resolver,
             ..
         } = self;
         let set = &screens[view.screen as usize];
@@ -494,13 +568,24 @@ impl Graphics {
         }
 
         let height = view.rows as f64 * f64::from(cell.h);
-        for img in &set.images {
-            for p in &img.placements {
+        let relative = set
+            .images
+            .iter()
+            .any(|img| img.placements.iter().any(|p| p.parent.is_some()));
+        if relative {
+            resolver.reset(set);
+        }
+        for (i, img) in set.images.iter().enumerate() {
+            for (j, p) in img.placements.iter().enumerate() {
                 if p.is_virtual {
                     continue;
                 }
-                let Some((line, col)) = resolve(set, p, shown_virtual, view.top) else {
-                    continue;
+                let (line, col) = match p.parent {
+                    None => (p.line, p.col),
+                    Some(_) => match resolver.resolve(set, (i, j), shown_virtual, view.top) {
+                        Some(cell) => cell,
+                        None => continue,
+                    },
                 };
                 let row = (line - view.top) as f64;
                 let r = p.dest(row, col as f64, cell);
@@ -593,31 +678,113 @@ fn index_virtuals(set: &ImageSet, out: &mut HashMap<(u32, u32), (usize, usize)>)
     }
 }
 
-/// The top-left cell (absolute line, column) of a placement, following
-/// relative placements to their root. A virtual root is where its
-/// placeholders are (`shown_virtual`, viewport rows below `top`). `None` if
-/// an ancestor is missing, or virtual and not shown.
-fn resolve(
-    set: &ImageSet,
-    p: &placement::Placement,
-    shown_virtual: &HashMap<(u64, u64), (i64, i64)>,
-    top: i64,
-) -> Option<(i64, i64)> {
-    let mut current = p;
-    let (mut dx, mut dy) = (0i64, 0i64);
-    for _ in 0..=put::PARENT_DEPTH_LIMIT {
-        let Some(parent) = current.parent else {
-            return Some((current.line + dy, current.col + dx));
-        };
-        dx += i64::from(parent.dx);
-        dy += i64::from(parent.dy);
-        current = set.placement(parent.image, parent.placement)?;
-        if current.is_virtual {
-            let &(row, col) = shown_virtual.get(&(parent.image, parent.placement))?;
-            return Some((top + row + dy, col + dx));
+/// Where a placement's top-left cell is: absolute line, column and the
+/// number of parent links to its root placement.
+#[derive(Debug, Clone, Copy)]
+struct Anchor {
+    line: i64,
+    col: i64,
+    depth: usize,
+}
+
+/// Resolves relative placements to cells, each at most once per frame,
+/// so long chains and many children of one parent cost no more than
+/// placements without parents.
+#[derive(Debug, Clone, Default)]
+struct Resolver {
+    /// Index in `anchors` of each image's first placement.
+    first: Vec<usize>,
+    /// Per placement: `None` until resolved, then where it is (`None`
+    /// if it cannot be drawn).
+    anchors: Vec<Option<Option<Anchor>>>,
+}
+
+impl Resolver {
+    /// Forget the last frame and make room for the placements of `set`.
+    fn reset(&mut self, set: &ImageSet) {
+        self.first.clear();
+        self.anchors.clear();
+        for img in &set.images {
+            self.first.push(self.anchors.len());
+            self.anchors
+                .resize(self.anchors.len() + img.placements.len(), None);
         }
     }
-    None
+
+    /// The top-left cell (absolute line, column) of placement `at`
+    /// (image and placement index in `set`), following relative
+    /// placements to their root. A virtual root is where its placeholders
+    /// are (`shown_virtual`, viewport rows below `top`). `None` if an
+    /// ancestor is missing, or virtual and not shown, or the chain has
+    /// more than [`put::PARENT_DEPTH_LIMIT`] links.
+    fn resolve(
+        &mut self,
+        set: &ImageSet,
+        at: (usize, usize),
+        shown_virtual: &HashMap<(u64, u64), (i64, i64)>,
+        top: i64,
+    ) -> Option<(i64, i64)> {
+        // The placements met on the way up whose cells are not known yet,
+        // with the offset from their parent.
+        let mut chain = [(0, 0, 0, 0); put::PARENT_DEPTH_LIMIT];
+        let mut len = 0;
+        let (mut i, mut j) = at;
+        let root = loop {
+            let slot = self.first[i] + j;
+            if let Some(known) = self.anchors[slot] {
+                break known;
+            }
+            let img = &set.images[i];
+            let p = &img.placements[j];
+            let parent = match p.parent {
+                _ if p.is_virtual => {
+                    let own = shown_virtual
+                        .get(&(img.key, p.serial))
+                        .map(|&(row, col)| Anchor {
+                            line: top + row,
+                            col,
+                            depth: 0,
+                        });
+                    self.anchors[slot] = Some(own);
+                    break own;
+                }
+                None => {
+                    let own = Some(Anchor {
+                        line: p.line,
+                        col: p.col,
+                        depth: 0,
+                    });
+                    self.anchors[slot] = Some(own);
+                    break own;
+                }
+                Some(parent) => parent,
+            };
+            if len == chain.len() {
+                // Too many links from `at`; the placements on the way are
+                // resolved when they are drawn themselves.
+                self.anchors[self.first[at.0] + at.1] = Some(None);
+                return None;
+            }
+            chain[len] = (i, j, parent.dx, parent.dy);
+            len += 1;
+            match set.locate(parent.image, parent.placement) {
+                Some(next) => (i, j) = next,
+                None => break None,
+            }
+        };
+        let mut anchor = root;
+        for &(i, j, dx, dy) in chain[..len].iter().rev() {
+            anchor = anchor.and_then(|a| {
+                (a.depth < put::PARENT_DEPTH_LIMIT).then(|| Anchor {
+                    line: a.line + i64::from(dy),
+                    col: a.col + i64::from(dx),
+                    depth: a.depth + 1,
+                })
+            });
+            self.anchors[self.first[i] + j] = Some(anchor);
+        }
+        anchor.map(|a| (a.line, a.col))
+    }
 }
 
 /// The part of `img` the placeholder cells of `run` show: the image is

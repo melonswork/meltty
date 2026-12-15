@@ -29,6 +29,18 @@ enum Job {
 /// [`Terminal::finish_image`](crate::Terminal::finish_image).
 pub struct DecodedImage(pub(crate) Done);
 
+/// Memory a decoder asks the image memory quota for before it allocates
+/// pixels (see [`Graphics::make_room`](super::Graphics::make_room)).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ImageRoom {
+    /// Bytes about to be allocated.
+    pub bytes: usize,
+    /// Bytes of the file being decoded, held outside the terminal.
+    pub held: usize,
+    /// The image a new animation frame is for, evicted last.
+    pub keep: Option<u64>,
+}
+
 /// What [`ImageDecode::decode`] produced.
 pub(crate) enum Done {
     /// An iTerm2 file and its image, `None` if it cannot be shown.
@@ -58,16 +70,30 @@ impl ImageDecode {
     /// by the terminal's image memory limit, like the rest of the
     /// terminal's image handling.
     pub fn decode(self) -> DecodedImage {
+        self.decode_with(&mut |_| true)
+    }
+
+    /// Decode the image, asking `room` for the memory of its pixels
+    /// before they are decoded: whether they may be (the memory quota
+    /// makes room for them first).
+    pub(crate) fn decode_with(self, room: &mut dyn FnMut(ImageRoom) -> bool) -> DecodedImage {
         DecodedImage(match self.0 {
             Job::Iterm {
                 args,
                 data,
                 max_bytes,
             } => {
-                let image = iterm::decode_file(&args, &data, max_bytes);
+                let held = data.capacity();
+                let image = iterm::decode_file(&args, &data, max_bytes, &mut |bytes| {
+                    room(ImageRoom {
+                        bytes,
+                        held,
+                        keep: None,
+                    })
+                });
                 Done::Iterm { args, image }
             }
-            Job::Kitty(job) => Done::Kitty(Box::new(job.run())),
+            Job::Kitty(job) => Done::Kitty(Box::new(job.run(room))),
         })
     }
 }

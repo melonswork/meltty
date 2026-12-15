@@ -174,12 +174,19 @@ impl Graphics {
             return Err(GraphicsError::new("ENOSPC", "Too many frames"));
         }
         let size = super::decode::rgba_len(iw, ih).unwrap_or(usize::MAX);
+        let full = || GraphicsError::new("ENOSPC", "Cache size exceeded cannot add new frames");
         if img.cost().saturating_add(size) > limit {
-            return Err(GraphicsError::new(
-                "ENOSPC",
-                "Cache size exceeded cannot add new frames",
-            ));
+            return Err(full());
         }
+        // Room for the new frame before it is made, next to the data.
+        if !self.make_room(size, data.capacity(), Some(key)) {
+            return Err(full());
+        }
+        let set = self.set_mut(screen);
+        let Some(i) = set.by_key(key) else {
+            return Err(GraphicsError::new("ENOENT", "Image is gone"));
+        };
+        let img = &mut set.images[i];
         let mut canvas = if cmd.cols != 0 {
             let base = cmd.cols as usize - 1;
             match img.frames().get(base) {

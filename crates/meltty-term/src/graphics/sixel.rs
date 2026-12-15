@@ -171,6 +171,11 @@ enum State {
 /// Most numeric parameters a command keeps (the colour introducer has 5).
 const MAX_PARAMS: usize = 5;
 
+/// Asked before the canvas allocation grows, with the bytes it holds and
+/// how many more it needs: whether it may take them (the memory quota
+/// makes room for them first).
+pub(crate) type Room<'a> = dyn FnMut(usize, usize) -> bool + 'a;
+
 /// The pixels drawn so far. Alpha 0 marks pixels no sixel has set.
 #[derive(Debug, Clone, Default)]
 struct Canvas {
@@ -194,9 +199,20 @@ impl Canvas {
             .is_some_and(|n| n <= self.max_bytes)
     }
 
+    /// Whether the allocation may become `w × h` pixels: within the
+    /// budget, and `room` grants what it needs more.
+    fn may_take(&self, w: u32, h: u32, room: &mut Room<'_>) -> bool {
+        let held = self.pixels.capacity();
+        self.fits(w, h) && {
+            let bytes = w as usize * h as usize * 4;
+            bytes <= held || room(held, bytes - held)
+        }
+    }
+
     /// Make room for `w × h` pixels (both at most [`MAX_SIZE`]), growing
-    /// geometrically when the budget allows. `false` if it does not fit.
-    fn reserve(&mut self, w: u32, h: u32, exact: bool) -> bool {
+    /// geometrically when the budget and `room` allow. `false` if it does
+    /// not fit.
+    fn reserve(&mut self, w: u32, h: u32, exact: bool, room: &mut Room<'_>) -> bool {
         if w <= self.stride && h <= self.rows {
             return true;
         }
@@ -210,14 +226,16 @@ impl Canvas {
             }
         };
         let (mut sw, mut sh) = (grow(self.stride, w, 64), grow(self.rows, h, 36));
-        if !self.fits(sw, sh) {
+        if !self.may_take(sw, sh, room) {
             (sw, sh) = (w.max(self.stride), h.max(self.rows));
-            if !self.fits(sw, sh) {
+            if !self.may_take(sw, sh, room) {
                 return false;
             }
         }
         if sw == self.stride {
-            self.pixels.resize(sw as usize * sh as usize * 4, 0);
+            let bytes = sw as usize * sh as usize * 4;
+            self.pixels.reserve_exact(bytes - self.pixels.len());
+            self.pixels.resize(bytes, 0);
         } else {
             let mut pixels = vec![0u8; sw as usize * sh as usize * 4];
             let old = self.stride as usize * 4;
@@ -235,6 +253,38 @@ impl Canvas {
         self.stride = sw;
         self.rows = sh;
         true
+    }
+
+    /// Take the pixels as a `w × h` image, pixels outside the allocation
+    /// unset. The allocation is reused when it is at least `w` wide (rows
+    /// then only move towards its start), so finishing an image does not
+    /// need memory for a second copy of it.
+    fn take(&mut self, w: u32, h: u32) -> Vec<u8> {
+        let stride = self.stride as usize * 4;
+        let (row, h) = (w as usize * 4, h as usize);
+        let rows = (self.rows as usize).min(h);
+        let mut pixels = std::mem::take(&mut self.pixels);
+        if stride == 0 {
+            return vec![0; h * row];
+        }
+        if row > stride {
+            // Declared wider than anything drawn (raster attributes after
+            // the first sixel): the rows spread out.
+            let mut out = vec![0; h * row];
+            for (src, dst) in pixels.chunks_exact(stride).zip(out.chunks_exact_mut(row)) {
+                dst[..stride].copy_from_slice(src);
+            }
+            return out;
+        }
+        if row < stride {
+            for y in 1..rows {
+                pixels.copy_within(y * stride..y * stride + row, y * row);
+            }
+        }
+        pixels.truncate(rows * row);
+        pixels.resize(h * row, 0);
+        pixels.shrink_to_fit();
+        pixels
     }
 
     /// Set pixels `x0..x1` of row `y` (inside the allocation) to `color`.
@@ -311,16 +361,22 @@ impl Decoder {
         }
     }
 
-    /// Decode a chunk of the DCS data.
-    pub fn feed(&mut self, data: &[u8]) {
+    /// Memory the image holds so far.
+    pub fn held(&self) -> usize {
+        self.canvas.pixels.capacity()
+    }
+
+    /// Decode a chunk of the DCS data. The canvas grows only as far as
+    /// `room` allows; pixels past that are dropped.
+    pub fn feed(&mut self, data: &[u8], room: &mut Room<'_>) {
         for &b in data {
-            self.byte(b);
+            self.byte(b, room);
         }
     }
 
-    fn byte(&mut self, b: u8) {
+    fn byte(&mut self, b: u8, room: &mut Room<'_>) {
         match self.state {
-            State::Ground => self.ground(b),
+            State::Ground => self.ground(b, room),
             State::Repeat => match b {
                 b'0'..=b'9' => {
                     self.count = self
@@ -330,14 +386,14 @@ impl Decoder {
                 }
                 b'?'..=b'~' => {
                     self.state = State::Ground;
-                    self.sixel(b - b'?', self.count.max(1));
+                    self.sixel(b - b'?', self.count.max(1), room);
                 }
                 // Controls and spaces are ignored anywhere.
                 0..=b' ' => {}
                 _ => {
                     // A repeat must be followed by a sixel: drop it.
                     self.state = State::Ground;
-                    self.ground(b);
+                    self.ground(b, room);
                 }
             },
             State::Color | State::Raster => match b {
@@ -358,18 +414,18 @@ impl Decoder {
                     if self.state == State::Color {
                         self.color_command();
                     } else {
-                        self.raster_command();
+                        self.raster_command(room);
                     }
                     self.state = State::Ground;
-                    self.ground(b);
+                    self.ground(b, room);
                 }
             },
         }
     }
 
-    fn ground(&mut self, b: u8) {
+    fn ground(&mut self, b: u8, room: &mut Room<'_>) {
         match b {
-            b'?'..=b'~' => self.sixel(b - b'?', 1),
+            b'?'..=b'~' => self.sixel(b - b'?', 1, room),
             b'!' => {
                 self.state = State::Repeat;
                 self.count = 0;
@@ -421,7 +477,7 @@ impl Decoder {
     }
 
     /// `"Pan;Pad;Ph;Pv`: pixel aspect ratio and image size.
-    fn raster_command(&mut self) {
+    fn raster_command(&mut self, room: &mut Room<'_>) {
         if !self.started {
             let (pan, pad) = (self.param(0).max(1), self.param(1).max(1));
             let aspect = pan.saturating_add(pad / 2) / pad;
@@ -436,13 +492,13 @@ impl Decoder {
             self.declared = (w, h);
             if !self.started {
                 // Allocate once for the whole image.
-                self.canvas.reserve(w, h, true);
+                self.canvas.reserve(w, h, true, room);
             }
         }
     }
 
     /// Draw the sixel `bits` `count` times at the current position.
-    fn sixel(&mut self, bits: u8, count: u32) {
+    fn sixel(&mut self, bits: u8, count: u32, room: &mut Room<'_>) {
         self.started = true;
         let x0 = self.x;
         let x1 = x0.saturating_add(count).min(MAX_SIZE);
@@ -458,7 +514,7 @@ impl Decoder {
             return;
         }
         let work = u64::from(x1 - x0) * u64::from(bits.count_ones() * self.aspect);
-        if self.work + work > MAX_WORK || !self.canvas.reserve(x1, bottom, false) {
+        if self.work + work > MAX_WORK || !self.canvas.reserve(x1, bottom, false, room) {
             return;
         }
         self.work += work;
@@ -482,12 +538,13 @@ impl Decoder {
     }
 
     /// Finish the image: `None` if nothing was drawn. Pixels no sixel set
-    /// get colour register 0 unless the background is transparent.
-    pub fn finish(&mut self) -> Option<Image> {
+    /// get colour register 0 unless the background is transparent. The
+    /// size declared with raster attributes is kept if `room` allows.
+    pub fn finish(&mut self, room: &mut Room<'_>) -> Option<Image> {
         // A command at the very end of the data.
         match self.state {
             State::Color => self.color_command(),
-            State::Raster => self.raster_command(),
+            State::Raster => self.raster_command(room),
             State::Ground | State::Repeat => {}
         }
         self.state = State::Ground;
@@ -496,24 +553,13 @@ impl Decoder {
             canvas.width.max(self.declared.0),
             canvas.height.max(self.declared.1),
         );
-        if !canvas.fits(w, h) {
+        if !canvas.may_take(w, h, room) {
             (w, h) = (canvas.width, canvas.height);
         }
         if w == 0 || h == 0 {
             return None;
         }
-        let mut rgba = vec![0u8; w as usize * h as usize * 4];
-        let copy = w.min(canvas.stride) as usize * 4;
-        if copy > 0 {
-            for (src, dst) in canvas
-                .pixels
-                .chunks_exact(canvas.stride as usize * 4)
-                .zip(rgba.chunks_exact_mut(w as usize * 4))
-            {
-                dst[..copy].copy_from_slice(&src[..copy]);
-            }
-        }
-        canvas.pixels = Vec::new();
+        let mut rgba = canvas.take(w, h);
         let opaque = if self.transparent {
             rgba.as_chunks::<4>().0.iter().all(|px| px[3] != 0)
         } else {
@@ -538,13 +584,18 @@ impl Decoder {
 mod tests {
     use super::*;
 
+    /// Room for any canvas the budget allows.
+    fn any(_held: usize, _more: usize) -> bool {
+        true
+    }
+
     const RED: [u8; 4] = [255, 0, 0, 255];
     const BLUE: [u8; 4] = [0, 0, 255, 255];
 
     fn decode_with(p2: u16, settings: &Settings, data: &[u8]) -> Option<Image> {
         let mut d = Decoder::new(p2, settings, 64 << 20);
-        d.feed(data);
-        d.finish()
+        d.feed(data, &mut any);
+        d.finish(&mut any)
     }
 
     fn decode(data: &[u8]) -> Option<Image> {
@@ -676,8 +727,8 @@ mod tests {
             ..Settings::default()
         };
         let mut d = Decoder::new(0, &settings, 1 << 20);
-        d.feed(b"#9;2;100;0;0~");
-        d.finish().unwrap();
+        d.feed(b"#9;2;100;0;0~", &mut any);
+        d.finish(&mut any).unwrap();
         settings.shared = d.palette().clone();
         let img = decode_with(0, &settings, b"#9~").unwrap();
         assert_eq!(px(&img, 0, 0), RED);
@@ -708,9 +759,9 @@ mod tests {
         let whole = decode(data).unwrap();
         for split in 0..data.len() {
             let mut d = Decoder::new(0, &Settings::default(), 1 << 20);
-            d.feed(&data[..split]);
-            d.feed(&data[split..]);
-            assert_eq!(d.finish().unwrap(), whole, "split at {split}");
+            d.feed(&data[..split], &mut any);
+            d.feed(&data[split..], &mut any);
+            assert_eq!(d.finish(&mut any).unwrap(), whole, "split at {split}");
         }
     }
 
@@ -735,8 +786,8 @@ mod tests {
                 })
                 .collect();
             let mut d = Decoder::new(0, &Settings::default(), 1 << 20);
-            d.feed(&data);
-            if let Some(img) = d.finish() {
+            d.feed(&data, &mut any);
+            if let Some(img) = d.finish(&mut any) {
                 assert_eq!(img.rgba.len(), img.width as usize * img.height as usize * 4);
             }
         }
@@ -760,35 +811,117 @@ mod tests {
             data.extend_from_slice(b"~-");
         }
         let mut d = Decoder::new(0, &Settings::default(), usize::MAX);
-        d.feed(&data);
-        let img = d.finish().unwrap();
+        d.feed(&data, &mut any);
+        let img = d.finish(&mut any).unwrap();
         assert_eq!((img.width, img.height), (1, MAX_SIZE));
+    }
+
+    /// `finish` lays the canvas out again in place: every pixel must end
+    /// up where copying them one by one puts it.
+    #[test]
+    fn finish_keeps_every_pixel_where_it_was() {
+        let cases: [&[u8]; 6] = [
+            // Grown in steps: allocated wider and taller than drawn.
+            b"#1!7~-#2!3~$#3!5F",
+            // Declared, then drawn less.
+            b"\"1;1;5;4#1!3~",
+            // Declared after drawing: wider and taller than allocated.
+            b"#1!3~-#2!2~\"1;1;100;20#3",
+            // Grown wider than the first allocation.
+            b"#1!70~-!2~$#2!80N",
+            // Exactly the declared size.
+            b"\"1;1;8;12#1!8~-#2!8~",
+            // Declared shorter than drawn.
+            b"\"1;1;4;3#1!4~-!4~",
+        ];
+        for data in cases {
+            // A transparent background leaves unset pixels as they are.
+            let mut d = Decoder::new(1, &Settings::default(), 64 << 20);
+            d.feed(data, &mut any);
+            let canvas = d.canvas.clone();
+            let img = d.finish(&mut any).unwrap();
+            for y in 0..img.height {
+                for x in 0..img.width {
+                    let want = if x < canvas.stride && y < canvas.rows {
+                        let i = (y * canvas.stride + x) as usize * 4;
+                        canvas.pixels[i..i + 4].try_into().unwrap()
+                    } else {
+                        [0; 4]
+                    };
+                    assert_eq!(px(&img, x, y), want, "{data:?} at {x},{y}");
+                }
+            }
+            assert_eq!(img.rgba.len(), img.rgba.capacity(), "{data:?}");
+        }
+    }
+
+    /// The canvas asks before it grows, for what it grows by, and stays
+    /// within what it is given.
+    #[test]
+    fn canvas_grows_only_into_the_room_given() {
+        use std::cell::Cell;
+        for budget in [0, 5_000, 50_000, 200_000] {
+            let given = Cell::new(0);
+            let mut room = |held: usize, more: usize| {
+                assert_eq!(held, given.get(), "holds what it was given");
+                let ok = given.get() + more <= budget;
+                if ok {
+                    given.set(given.get() + more);
+                }
+                ok
+            };
+            let mut d = Decoder::new(0, &Settings::default(), 64 << 20);
+            for _ in 0..40 {
+                d.feed(b"#1!150~-", &mut room);
+            }
+            d.feed(b"\"1;1;300;300", &mut room);
+            let img = d.finish(&mut room);
+            assert!(given.get() <= budget);
+            if let Some(img) = img {
+                assert!(img.rgba.capacity() <= given.get(), "budget {budget}");
+            }
+        }
+    }
+
+    /// The image keeps the canvas allocation: finishing a big sixel does
+    /// not briefly need twice its memory.
+    #[test]
+    fn finish_reuses_the_canvas_allocation() {
+        let mut d = Decoder::new(0, &Settings::default(), 64 << 20);
+        d.feed(b"\"1;1;100;60#1", &mut any);
+        for _ in 0..10 {
+            d.feed(b"!100~-", &mut any);
+        }
+        let canvas = d.canvas.pixels.as_ptr();
+        let img = d.finish(&mut any).unwrap();
+        assert_eq!((img.width, img.height), (100, 60));
+        assert_eq!(img.rgba.as_ptr(), canvas);
     }
 
     #[test]
     fn allocation_stays_within_the_budget() {
         let mut d = Decoder::new(0, &Settings::default(), 4000);
         // A declared size larger than the budget is ignored.
-        d.feed(b"\"1;1;1000;1000");
-        d.feed(b"!20~-!20~-!20~");
+        d.feed(b"\"1;1;1000;1000", &mut any);
+        d.feed(b"!20~-!20~-!20~", &mut any);
         assert!(d.canvas.pixels.len() <= 4000);
-        let img = d.finish().unwrap();
+        let img = d.finish(&mut any).unwrap();
         assert!(img.rgba.len() <= 4000);
         // Wider than the budget allows: dropped.
         let mut d = Decoder::new(0, &Settings::default(), 400);
-        d.feed(b"!200~");
-        assert!(d.finish().is_none());
+        d.feed(b"!200~", &mut any);
+        assert!(d.finish(&mut any).is_none());
     }
 
     #[test]
     fn pixel_writes_are_bounded() {
         let mut d = Decoder::new(0, &Settings::default(), 64 << 20);
-        d.feed(b"!100~");
+        d.feed(b"!100~", &mut any);
         assert_eq!(d.work, 600);
         // Out of work: further sixels are dropped.
         d.work = MAX_WORK - 10;
-        d.feed(b"-#1;2;100;0;0!100~");
-        let img = d.finish().unwrap();
+        d.feed(b"-#1;2;100;0;0!100~", &mut any);
+        let img = d.finish(&mut any).unwrap();
         assert_eq!((img.width, img.height), (100, 6));
     }
 }

@@ -34,8 +34,10 @@ pub(crate) fn char_width(c: char, clustering: bool) -> Option<usize> {
     c.width().map(|w| w.min(2))
 }
 
+/// `true` for regional indicators (flag halves), which pair up into
+/// clusters.
 #[inline]
-fn is_regional_indicator(c: char) -> bool {
+pub(crate) fn is_regional_indicator(c: char) -> bool {
     ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
 }
 

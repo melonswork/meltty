@@ -625,6 +625,69 @@ fn image_larger_than_the_quota_is_refused() {
     );
 }
 
+/// Data still being received counts against the quota: a chunked
+/// transmission evicts images as it grows, not only once it is decoded
+/// and stored next to them.
+#[test]
+fn quota_charges_transmissions_in_progress() {
+    let mut t = small_quota(2);
+    let limit = 2 * (800 + 1024);
+    put_rgb(&mut t, "i=1,q=2", 10, 20);
+    put_rgb(&mut t, "i=2,q=2", 10, 20);
+    let data = rgb(10, 20);
+    send(&mut t, "a=t,f=24,s=10,v=20,i=3,m=1,q=2", &data[..300]);
+    assert_eq!(count(&t).0, 1, "the least recently used went first");
+    assert!(t.image_stats().bytes <= limit);
+    send(&mut t, "m=0,q=2", &data[300..]);
+    assert_eq!(count(&t).0, 2);
+    assert!(t.image_stats().bytes <= limit);
+    assert!(!exists(&mut t, 1));
+    assert!(exists(&mut t, 2));
+    assert!(exists(&mut t, 3));
+}
+
+/// Image data being received cannot be evicted: a transmission that does
+/// not fit next to the data of others in progress fails.
+#[test]
+fn transmissions_in_progress_share_the_quota() {
+    let mut t = small_quota(2);
+    let limit = 2 * (800 + 1024);
+    let data = rgb(30, 30);
+    // An unfinished iTerm2 file holding 1203 × 3 bytes.
+    t.advance(b"\x1b]1337;MultipartFile=inline=1\x07");
+    t.advance(format!("\x1b]1337;FilePart={}\x07", "AAAA".repeat(1200)).as_bytes());
+    assert!(t.image_stats().bytes > 3000);
+    assert_eq!(
+        send(&mut t, "a=t,f=24,s=10,v=20,i=1,m=1", &data[..600]),
+        ans("i=1;ENOSPC:Image data larger than the image memory left")
+    );
+    assert!(t.image_stats().bytes <= limit);
+    assert_eq!(count(&t).0, 0);
+}
+
+/// Decoded pixels are made room for before they are decoded: an image
+/// that cannot fit next to the data being received is refused, not
+/// stored and evicted at once.
+#[test]
+fn pixels_that_cannot_fit_are_refused_before_decoding() {
+    let mut t = small_quota(2);
+    // An unfinished iTerm2 file holding 801 × 3 bytes of the 3648.
+    t.advance(b"\x1b]1337;MultipartFile=inline=1\x07");
+    t.advance(format!("\x1b]1337;FilePart={}\x07", "AAAA".repeat(800)).as_bytes());
+    // A small PNG of 20 × 20 px: 1600 bytes of pixels.
+    let data = png(20, 20, &[0; 20 * 20 * 4]);
+    assert!(data.len() < 200);
+    assert_eq!(
+        send(&mut t, "a=t,f=100,i=1", &data),
+        ans("i=1;ENOSPC:Image larger than the image memory left")
+    );
+    assert_eq!(count(&t).0, 0);
+    // Without the file it fits.
+    t.advance(b"\x1b]1337;MultipartFile=inline=1\x07");
+    assert_eq!(send(&mut t, "a=t,f=100,i=1", &data), ans("i=1;OK"));
+    assert_eq!(count(&t).0, 1);
+}
+
 #[test]
 fn lowering_the_limit_evicts() {
     let mut t = new_term(80, 24);
@@ -1240,6 +1303,142 @@ fn relative_chains_are_limited() {
     );
     assert_eq!(draws(&mut t).len(), 9);
     assert_eq!(draws(&mut t)[8].dst.x.max(draws(&mut t)[0].dst.x), 80.0);
+}
+
+#[test]
+fn chains_made_too_deep_by_moving_their_root_are_cut() {
+    let mut t = new_term(40, 10);
+    for id in 1..=10 {
+        transmit_cell(&mut t, id);
+    }
+    send(&mut t, "a=p,i=1,p=1,q=2", &[]);
+    for id in 2..=9 {
+        send(
+            &mut t,
+            &format!("a=p,i={id},p=1,P={},Q=1,H=1,q=2", id - 1),
+            &[],
+        );
+    }
+    t.advance(b"\x1b[5;1H");
+    send(&mut t, "a=p,i=10,p=1,C=1,q=2", &[]);
+    assert_eq!(draws(&mut t).len(), 10);
+    // Hang the chain below a later image's placement: the last link of
+    // the chain becomes the ninth, too many to draw.
+    assert_eq!(
+        send(&mut t, "a=p,i=1,p=1,P=10,Q=1,V=1", &[]),
+        ans("i=1,p=1;OK")
+    );
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 9);
+    let at: Vec<(f32, f32)> = d.iter().map(|d| (d.dst.x, d.dst.y)).collect();
+    for col in 0..8 {
+        let x = (col * CELL_W) as f32;
+        assert!(at.contains(&(x, 5.0 * CELL_H as f32)), "{col}: {at:?}");
+    }
+    assert!(at.contains(&(0.0, 4.0 * CELL_H as f32)), "{at:?}");
+}
+
+#[test]
+fn children_of_a_placement_scrolled_off_the_alternate_screen_go_with_it() {
+    let mut t = new_term(20, 5);
+    t.advance(b"\x1b[?1049h");
+    for id in 1..=3 {
+        transmit_cell(&mut t, id);
+    }
+    send(&mut t, "a=p,i=1,p=1,C=1,q=2", &[]);
+    // The children are anchored further down, so scrolling keeps them.
+    t.advance(b"\x1b[4;1H");
+    send(&mut t, "a=p,i=2,p=1,P=1,Q=1,V=3,q=2", &[]);
+    send(&mut t, "a=p,i=3,p=1,P=2,Q=1,H=1,q=2", &[]);
+    assert_eq!(draws(&mut t).len(), 3);
+    t.advance(b"\x1b[5;1H\n");
+    // The parent left the top: its children go, and their images.
+    assert_eq!(count(&t), (1, 0));
+    assert!(draws(&mut t).is_empty());
+}
+
+#[test]
+fn children_of_a_placement_dropped_from_the_scrollback_go_with_it() {
+    let config = TermConfig {
+        scrollback_lines: 2,
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(20, 5, config);
+    transmit_cell(&mut t, 1);
+    transmit_cell(&mut t, 2);
+    send(&mut t, "a=p,i=1,p=1,C=1,q=2", &[]);
+    t.advance(b"\x1b[5;1H");
+    send(&mut t, "a=p,i=2,p=1,P=1,Q=1,V=4,q=2", &[]);
+    t.advance(b"\n\n");
+    assert_eq!(count(&t), (2, 2));
+    // Line 0 leaves the scrollback, the child's line 4 is still stored.
+    t.advance(b"\n");
+    assert_eq!(count(&t), (1, 0));
+}
+
+#[test]
+fn children_of_a_placement_cleared_with_the_screen_go_with_it() {
+    let mut t = new_term(20, 5);
+    transmit_cell(&mut t, 1);
+    transmit_cell(&mut t, 2);
+    t.advance(b"\x1b[5;1H");
+    send(&mut t, "a=p,i=1,p=1,C=1,q=2", &[]);
+    t.advance(b"\x1b[1;1H");
+    send(&mut t, "a=p,i=2,p=1,P=1,Q=1,V=-4,q=2", &[]);
+    // The child's line goes into the scrollback, the parent stays.
+    t.advance(b"\x1b[5;1H\n");
+    assert_eq!(count(&t), (2, 2));
+    // ED 2 clears the parent; the child is anchored to the scrollback
+    // but goes with its parent.
+    t.advance(b"\x1b[2J");
+    assert_eq!(count(&t), (0, 0));
+}
+
+/// 16384 placements of one image, relative to each other in chains of 8
+/// (the most there may be).
+fn relative_placement_flood() -> Terminal {
+    let mut t = new_term(200, 50);
+    let mut input = gr("a=t,f=24,s=1,v=1,i=1,q=2", &[0; 3]);
+    for p in 1..=16384u32 {
+        let ctrl = if p % 8 == 1 {
+            format!("a=p,i=1,p={p},C=1,q=2")
+        } else {
+            format!("a=p,i=1,p={p},P=1,Q={},C=1,q=2", p - 1)
+        };
+        input.extend(format!("\x1b_G{ctrl}\x1b\\").bytes());
+    }
+    t.advance(&input);
+    assert_eq!(count(&t), (1, 16384));
+    t
+}
+
+/// Relative placements are resolved once per frame, so a flood of them
+/// draws about as fast as as many plain placements (it took seconds per
+/// frame).
+#[test]
+fn floods_of_relative_placements_draw_fast() {
+    let mut t = relative_placement_flood();
+    let start = Instant::now();
+    for _ in 0..5 {
+        assert_eq!(draws(&mut t).len(), 16384);
+    }
+    let elapsed = start.elapsed();
+    // About 0.1 s unoptimised; it took over ten.
+    assert!(elapsed.as_secs() < 5, "{elapsed:?}");
+}
+
+/// Scrolling only looks for orphans among the children of placements it
+/// removed, so a flood of relative placements scrolls about as fast as
+/// as many plain placements (each line rebuilt a set of them all).
+#[test]
+fn floods_of_relative_placements_scroll_fast() {
+    let mut t = relative_placement_flood();
+    let start = Instant::now();
+    t.advance(&[b'\n'; 1000]);
+    let elapsed = start.elapsed();
+    // About 1.5 s unoptimised; it took about 10.
+    assert!(elapsed.as_secs() < 5, "{elapsed:?}");
+    assert_eq!(count(&t), (1, 16384));
 }
 
 // ----- indexed colour ----------------------------------------------------------------------
@@ -1936,8 +2135,9 @@ fn deleting_frames() {
 
 #[test]
 fn frames_count_against_the_quota() {
+    // Three 2×1 frames, and the data of the next while it is composed.
     let config = TermConfig {
-        image_memory_limit: 3 * 8 + 1024 + 4,
+        image_memory_limit: 3 * 8 + 1024 + 8 + 4,
         ..TermConfig::default()
     };
     let mut t = new_term_with(20, 5, config);

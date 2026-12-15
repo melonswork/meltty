@@ -111,6 +111,8 @@ pub(crate) struct Image {
     pub transient: bool,
     /// Changes whenever the pixels shown change.
     pub version: u64,
+    /// In creation order, so sorted by serial (lookups rely on it): new
+    /// placements are appended, replaced ones keep their serial.
     pub placements: Vec<Placement>,
     pub animation: Animation,
     /// Placed at the cursor by an inline image protocol (sixel, iTerm2)
@@ -233,6 +235,16 @@ impl ImageSet {
     /// Index of the image `key`.
     pub fn by_key(&self, key: u64) -> Option<usize> {
         self.images.binary_search_by_key(&key, |img| img.key).ok()
+    }
+
+    /// Indices of image `key` and of its placement `serial`.
+    pub fn locate(&self, key: u64, serial: u64) -> Option<(usize, usize)> {
+        let i = self.by_key(key)?;
+        let placements = &self.images[i].placements;
+        let j = placements
+            .binary_search_by_key(&serial, |p| p.serial)
+            .ok()?;
+        Some((i, j))
     }
 
     /// The image addressed by id, else by number.

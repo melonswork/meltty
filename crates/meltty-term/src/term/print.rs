@@ -6,7 +6,7 @@
 //! character that does not fit in the last column wraps first, leaving a
 //! [`LEADING_WIDE_SPACER`](CellFlags::LEADING_WIDE_SPACER) behind.
 
-use super::{Terminal, grid_mut, wide_spacer};
+use super::{Pen, Terminal, grid_mut, wide_spacer};
 use crate::cell::{Cell, CellFlags, MAX_GRAPHEME_TAIL};
 use crate::modes::TermModes;
 use crate::row::RowFlags;
@@ -174,6 +174,20 @@ impl Terminal {
 
     /// Write `c` of `width` 1 or 2 at the cursor and advance.
     fn write_char(&mut self, c: char, width: usize) {
+        self.write_with(width, |pen| pen.cell(c));
+    }
+
+    /// Write `cell`, whose text is `width` 1 or 2 cells wide, at the
+    /// cursor and advance.
+    fn write_cell(&mut self, cell: Cell, width: usize) {
+        self.write_with(width, |_| cell);
+    }
+
+    /// Write the cell `make` makes with the pen, whose text is `width` 1
+    /// or 2 cells wide, at the cursor and advance. (Made where it is
+    /// stored: printing is a hot path.)
+    #[inline(always)]
+    fn write_with(&mut self, width: usize, make: impl FnOnce(&Pen) -> Cell) {
         let autowrap = self.modes.contains(TermModes::AUTOWRAP);
         if self.cursor.pending_wrap && autowrap {
             self.wrap_line();
@@ -195,7 +209,10 @@ impl Terminal {
                 spacer.flags = CellFlags::LEADING_WIDE_SPACER;
             }
             let row = grid_mut!(self).row_mut(y);
+            // A wide character may end here or, at a right margin short
+            // of the last column, start here.
             row.split_wide_at(x);
+            row.split_wide_at(x + 1);
             *row.cell_mut(x) = spacer;
             self.wrap_line();
             if multicell {
@@ -216,7 +233,8 @@ impl Terminal {
         }
         row.split_wide_at(x);
         row.split_wide_at(x + width);
-        let mut cell = pen.cell(c);
+        let mut cell = make(pen);
+        let c = cell.c;
         if width == 2 {
             cell.flags.insert(CellFlags::WIDE);
             *row.cell_mut(x + 1) = wide_spacer(&cell);
@@ -338,23 +356,130 @@ impl Terminal {
     }
 
     /// REP: print the last graphic character `n` more times.
+    ///
+    /// The first repetition is printed like any character (it may join
+    /// the cluster before it); the others only follow each other, so they
+    /// are written a row at a time: REP costs about the same for any
+    /// character, not a full `print_char` per repetition.
     pub(crate) fn repeat_last(&mut self, n: usize) {
         let Some(c) = self.last_char else {
             return;
         };
-        // `n` is at most 65535 (a CSI parameter), so the work is bounded.
-        if c.is_ascii() {
-            let chunk = [c as u8; 256];
-            let mut left = n;
-            while left > 0 {
-                let k = left.min(chunk.len());
-                self.print_ascii(&chunk[..k]);
-                left -= k;
-            }
+        if n == 0 {
+            return;
+        }
+        self.print_char(c);
+        let mut rest = n - 1;
+        // ASCII goes through the charsets like printed text (the first
+        // repetition took any single shift).
+        let c = if c.is_ascii() {
+            self.cursor.charsets.peek(c)
         } else {
-            for _ in 0..n {
+            c
+        };
+        let clustering = self.modes.contains(TermModes::GRAPHEME_CLUSTERING);
+        let Some(width @ 1..=2) = unicode::char_width(c, clustering) else {
+            return;
+        };
+        let mut cell = self.cursor.pen.cell(c);
+        if clustering && !c.is_ascii() && unicode::extends_cluster(c, "", c) {
+            if !unicode::is_regional_indicator(c) {
+                // Each one joins the cluster before it, which is full
+                // after at most this many: the rest change nothing.
+                for _ in 0..rest.min(MAX_GRAPHEME_TAIL) {
+                    self.print_char(c);
+                }
+                return;
+            }
+            // Regional indicators pair up into flags: complete a lone one
+            // before the cursor, then repeat whole flags.
+            if rest > 0 && self.lone_regional_indicator_before() {
+                self.print_char(c);
+                rest -= 1;
+            }
+            cell.extra_mut().grapheme_tail.push(c);
+            self.print_repeated(cell, width, rest / 2);
+            if rest % 2 == 1 {
                 self.print_char(c);
             }
+            return;
+        }
+        self.print_repeated(cell, width, rest);
+    }
+
+    /// `true` if the cluster before the cursor is a single regional
+    /// indicator, which the next one would join.
+    fn lone_regional_indicator_before(&self) -> bool {
+        self.prev_cell().is_some_and(|x| {
+            let cell = &self.grid().row(self.cursor.y).cells()[x];
+            unicode::is_regional_indicator(cell.c) && cell.grapheme_tail().is_empty()
+        })
+    }
+
+    /// Write `cell`, whose text is `width` 1 or 2 cells wide and does not
+    /// join a cluster with itself, `n` times as [`write_cell`] would one
+    /// after the other, but filling whole runs of each row at once.
+    ///
+    /// [`write_cell`]: Terminal::write_cell
+    fn print_repeated(&mut self, mut cell: Cell, width: usize, mut n: usize) {
+        let autowrap = self.modes.contains(TermModes::AUTOWRAP);
+        let insert = self.modes.contains(TermModes::INSERT);
+        let c = cell.c;
+        if width == 2 {
+            cell.flags.insert(CellFlags::WIDE);
+        }
+        let spacer = wide_spacer(&cell);
+        while n > 0 {
+            if self.cursor.pending_wrap {
+                if !autowrap {
+                    // Each one lands on the last column, or is dropped if
+                    // wide: the first one decides.
+                    self.write_cell(cell, width);
+                    return;
+                }
+                self.wrap_line();
+            }
+            let (x, y) = (self.cursor.x, self.cursor.y);
+            let limit = self.right_limit();
+            let k = n.min((limit - x) / width);
+            let end = x + k * width;
+            // Inserting shifts the rest of the row too.
+            let touched = if insert { limit } else { end };
+            if k == 0 || (self.multicell_active() && self.span_has_multicell(y, x..touched)) {
+                // A wide character in the last column (it wraps, or is
+                // dropped with the rest), or text over multicell
+                // characters: one at a time.
+                self.write_cell(cell.clone(), width);
+                n -= 1;
+                if k == 0 && !autowrap {
+                    return;
+                }
+                continue;
+            }
+            let pen = &self.cursor.pen;
+            let row = grid_mut!(self).row_mut(y);
+            if insert {
+                row.insert_cells(x, end - x, limit, &pen.blank());
+            }
+            row.split_wide_at(x);
+            row.split_wide_at(end);
+            let cells = row.cells_mut_range(x..end);
+            if width == 1 {
+                cells.fill(cell.clone());
+            } else {
+                for [head, tail] in cells.as_chunks_mut::<2>().0 {
+                    *head = cell.clone();
+                    *tail = spacer.clone();
+                }
+            }
+            n -= k;
+            if end >= limit {
+                self.cursor.x = limit - 1;
+                self.cursor.pending_wrap = true;
+            } else {
+                self.cursor.x = end;
+            }
+            self.last_char = Some(c);
         }
     }
 }
@@ -379,6 +504,90 @@ fn ascii_prefix_len(bytes: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::ascii_prefix_len;
+    use crate::config::TermConfig;
+    use crate::term::{TermSize, Terminal};
+
+    /// Everything printing can change, for comparisons.
+    fn state(t: &Terminal) -> String {
+        let c = &t.cursor;
+        let mut out = format!(
+            "cursor {} {} {} {:?}\n",
+            c.x, c.y, c.pending_wrap, t.last_char
+        );
+        for (line, row) in t.grid().lines() {
+            out += &format!("{line} {:?} {:?}\n", row.flags(), row.cells());
+        }
+        out
+    }
+
+    /// REP writes whole runs of a row at once; the result must be what
+    /// printing the character `n` times one at a time gives.
+    #[test]
+    fn rep_matches_printing_one_at_a_time() {
+        let setups = [
+            "",
+            "\x1b[1;15H",
+            "\x1b[1;20H",
+            "\x1b[5;1H",
+            "\x1b[?7l\x1b[1;15H",
+            "\x1b[?7l\x1b[1;20H",
+            "\x1b[1;1Habc\u{6f22}def\u{5b57}gh\x1b[4h\x1b[1;2H",
+            "\x1b[1;1Habc\u{6f22}def\x1b[4h\x1b[?7l\x1b[1;10H",
+            "\x1b[?69h\x1b[3;12s\x1b[1;10H",
+            "\x1b[?69h\x1b[3;12s\x1b[4h\x1b[1;5H",
+            "\x1b[?69h\x1b[3;12s\x1b[1;16H",
+            "\x1b[2;4r\x1b[4;1H",
+            "\x1b[?2027l",
+            "\x1b[2;1H\u{6f22}\u{5b57}\u{6f22}\u{5b57}\u{6f22}\u{5b57}\u{6f22}\x1b[2;2H",
+            "\x1b[1;7H\x1b]66;s=2;AB\x07\x1b[1;1H",
+            "\x1b[1;7H\x1b]66;s=2;AB\x07\x1b[4h\x1b[1;1H",
+            "\x1b[1;20H\u{1F1E6}",
+            "\x1b[1;19Hx",
+        ];
+        let chars = [
+            "a",
+            "\u{e9}",
+            "\u{6f22}",
+            "\u{1F1E6}",
+            "\u{1F3FB}",
+            "\u{1100}",
+            "\u{0903}",
+            "\x1b(0q",
+            "a\x1b(0",
+            "\x1b*0\x1bNq",
+            "a\x1b*0\x1bN",
+        ];
+        let counts = [0, 1, 2, 3, 5, 18, 19, 20, 21, 39, 40, 41, 81, 200];
+        let make = |input: &str| {
+            let config = TermConfig {
+                scrollback_lines: 8,
+                ..TermConfig::default()
+            };
+            let mut t = Terminal::new(TermSize::new(20, 5), config);
+            t.advance(input.as_bytes());
+            t
+        };
+        for setup in setups {
+            for ch in chars {
+                for n in counts {
+                    let input = format!("{setup}{ch}");
+                    let mut fast = make(&input);
+                    fast.repeat_last(n);
+                    let mut slow = make(&input);
+                    if let Some(c) = slow.last_char {
+                        for _ in 0..n {
+                            slow.print_char(c);
+                        }
+                    }
+                    assert_eq!(state(&fast), state(&slow), "{input:?} REP {n}");
+                    // What follows prints the same way too.
+                    fast.advance("Z\u{301}".as_bytes());
+                    slow.advance("Z\u{301}".as_bytes());
+                    assert_eq!(state(&fast), state(&slow), "{input:?} REP {n}, then Z");
+                }
+            }
+        }
+    }
 
     #[test]
     fn ascii_prefix() {

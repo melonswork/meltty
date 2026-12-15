@@ -509,6 +509,22 @@ fn wide_char_at_right_margin_wraps_without_leading_spacer() {
     );
 }
 
+/// A wide character wrapping at the right margin blanks the margin
+/// column; a wide character that started there must go whole, not leave
+/// its second half (past the margin) as a spacer without a wide cell.
+#[test]
+fn wide_char_wrapping_at_right_margin_clears_wide_char_under_it() {
+    let t = term(
+        20,
+        3,
+        "\x1b[1;9H漢\x1b[?69h\x1b[1;9s\x1b[1;9H字\x1b[1;11HZ".as_bytes(),
+    );
+    check_invariants(&t);
+    assert_eq!(screen(&t)[0], "          Z");
+    assert_eq!(screen(&t)[1], "字");
+    assert!(!cell(&t, 9, 0).flags.contains(CellFlags::WIDE_SPACER));
+}
+
 // ----- synchronized output, grapheme clustering, reports --------------------------------------
 
 #[test]

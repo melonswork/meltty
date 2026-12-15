@@ -164,7 +164,10 @@ impl Graphics {
         let serial = placement.serial;
         match existing {
             Some(j) => img.placements[j] = placement,
-            None => img.placements.push(placement),
+            None => {
+                debug_assert!(img.placements.last().is_none_or(|p| p.serial < serial));
+                img.placements.push(placement);
+            }
         }
         img.atime = clock;
         let id = img.id;
@@ -218,13 +221,57 @@ impl Graphics {
             set.images.retain(|img| !emptied.contains(&img.key));
         }
     }
+
+    /// Remove the relative placements whose parent is one of the
+    /// placements `removed` (their serials), down the chains, and the
+    /// images left without placements by that. Like
+    /// [`remove_orphans`](Graphics::remove_orphans), for when the removed
+    /// placements are known: it costs one pass over the placements per
+    /// level of children removed, without building a set of them all.
+    pub(crate) fn remove_children(&mut self, screen: Screen, mut removed: Vec<u64>) {
+        if removed.is_empty() {
+            return;
+        }
+        let set = self.set_mut(screen);
+        // Keys of the images emptied.
+        let mut emptied = Vec::new();
+        let mut gone = Vec::new();
+        while !removed.is_empty() {
+            // Serials are unique across images: they alone name a parent.
+            std::mem::swap(&mut gone, &mut removed);
+            gone.sort_unstable();
+            removed.clear();
+            for img in &mut set.images {
+                if img.placements.is_empty() {
+                    continue;
+                }
+                img.placements.retain(|p| {
+                    let orphan = p
+                        .parent
+                        .is_some_and(|parent| gone.binary_search(&parent.placement).is_ok());
+                    if orphan {
+                        removed.push(p.serial);
+                    }
+                    !orphan
+                });
+                if img.placements.is_empty() {
+                    emptied.push(img.key);
+                }
+            }
+        }
+        if !emptied.is_empty() {
+            emptied.sort_unstable();
+            set.images
+                .retain(|img| emptied.binary_search(&img.key).is_err());
+        }
+    }
 }
 
 impl ImageSet {
     /// The placement `serial` of image `key`.
     pub fn placement(&self, key: u64, serial: u64) -> Option<&Placement> {
-        let img = &self.images[self.by_key(key)?];
-        img.placements.iter().find(|p| p.serial == serial)
+        let (i, j) = self.locate(key, serial)?;
+        Some(&self.images[i].placements[j])
     }
 }
 

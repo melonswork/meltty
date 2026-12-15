@@ -1299,6 +1299,19 @@ fn osc_22_queries() {
 }
 
 #[test]
+fn osc_22_query_answers_at_most_64_names() {
+    // A megabyte of empty names must not turn into a megabyte reply.
+    let mut input = b"\x1b]22;?wait".to_vec();
+    input.extend(std::iter::repeat_n(b',', 1 << 20));
+    input.extend_from_slice(b"\x07");
+    let mut t = new_term(20, 4);
+    t.advance(&input);
+    let events: Vec<TermEvent> = t.drain_events().collect();
+    let expected = format!("\x1b]22;1{}\x07", ",0".repeat(63));
+    assert_eq!(replies(&events), expected);
+}
+
+#[test]
 fn osc_22_stacks_are_per_screen() {
     let mut t = term(20, 4, b"\x1b]22;wait\x07");
     t.drain_events().for_each(drop);

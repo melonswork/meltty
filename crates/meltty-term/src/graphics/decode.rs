@@ -22,6 +22,10 @@ pub(crate) enum Pixels {
     },
 }
 
+/// Asked for the bytes the pixels about to be decoded take, before they
+/// are: whether they may (the memory quota makes room for them first).
+pub(crate) type Room<'a> = dyn FnMut(usize) -> bool + 'a;
+
 /// Inflate zlib-compressed `data`, which must produce exactly `expected`
 /// bytes (more is an error too: the size is part of the command).
 pub(crate) fn inflate(data: &[u8], expected: usize) -> Result<Vec<u8>, GraphicsError> {
@@ -59,8 +63,13 @@ pub(crate) fn inflate_unknown(data: &[u8], limit: usize) -> Result<Vec<u8>, Grap
 }
 
 /// Decode a PNG into RGBA. `max_bytes` bounds the decoder's allocations
-/// (the decoded image included).
-pub(crate) fn png(data: &[u8], max_bytes: usize) -> Result<(u32, u32, Vec<u8>), GraphicsError> {
+/// (the decoded image included); `room` is asked for the buffers once the
+/// header gives their size.
+pub(crate) fn png(
+    data: &[u8],
+    max_bytes: usize,
+    room: &mut Room<'_>,
+) -> Result<(u32, u32, Vec<u8>), GraphicsError> {
     let bad = |msg: String| GraphicsError::new("EBADPNG", msg);
     let limits = png::Limits { bytes: max_bytes };
     let mut decoder = png::Decoder::new_with_limits(Cursor::new(data), limits);
@@ -83,6 +92,15 @@ pub(crate) fn png(data: &[u8], max_bytes: usize) -> Result<(u32, u32, Vec<u8>), 
         .ok_or_else(|| bad("PNG image too large".into()))?;
     if size.max(rgba_len) > max_bytes {
         return Err(GraphicsError::new("EFBIG", "Too much data"));
+    }
+    // The decoded pixels, and the RGBA copy unless they are RGBA already.
+    let rgba_already = reader.output_color_type().0 == png::ColorType::Rgba;
+    if !room(if rgba_already {
+        size
+    } else {
+        size.saturating_add(rgba_len)
+    }) {
+        return Err(GraphicsError::no_room());
     }
     let mut buf = vec![0; size];
     let info = reader
@@ -169,7 +187,7 @@ pub(crate) mod tests {
     #[test]
     fn png_round_trip() {
         let px: Vec<u8> = (0..2 * 3 * 4).map(|i| i as u8).collect();
-        let (w, h, rgba) = png(&encode_png(2, 3, &px), 1 << 20).unwrap();
+        let (w, h, rgba) = png(&encode_png(2, 3, &px), 1 << 20, &mut |_| true).unwrap();
         assert_eq!((w, h), (2, 3));
         assert_eq!(rgba, px);
     }
@@ -182,14 +200,14 @@ pub(crate) mod tests {
         let mut w = enc.write_header().unwrap();
         w.write_image_data(&[1, 2, 3]).unwrap();
         w.finish().unwrap();
-        assert_eq!(png(&out, 1 << 20).unwrap().2, [1, 2, 3, 255]);
+        assert_eq!(png(&out, 1 << 20, &mut |_| true).unwrap().2, [1, 2, 3, 255]);
     }
 
     #[test]
     fn truncated_png_is_an_error() {
         let data = encode_png(4, 4, &[7; 64]);
         for len in [0, 8, 20, data.len() / 2, data.len() - 13] {
-            let err = png(&data[..len], 1 << 20).unwrap_err();
+            let err = png(&data[..len], 1 << 20, &mut |_| true).unwrap_err();
             assert_eq!(err.code, "EBADPNG", "{len}");
         }
     }
@@ -197,7 +215,7 @@ pub(crate) mod tests {
     #[test]
     fn png_bigger_than_the_limit_is_refused() {
         let data = encode_png(64, 64, &[0; 64 * 64 * 4]);
-        assert!(png(&data, 1000).is_err());
+        assert!(png(&data, 1000, &mut |_| true).is_err());
     }
 
     #[test]
@@ -209,8 +227,23 @@ pub(crate) mod tests {
         // Fix the IHDR CRC so the decoder gets to the size check.
         let crc = crc32(&data[12..29]);
         data[29..33].copy_from_slice(&crc.to_be_bytes());
-        let err = png(&data, usize::MAX).unwrap_err();
+        let err = png(&data, usize::MAX, &mut |_| true).unwrap_err();
         assert_eq!(err.code, "EBADPNG");
+    }
+
+    /// The decoder asks for the memory of the pixels before decoding
+    /// them, and decodes nothing without it.
+    #[test]
+    fn png_asks_for_room_before_decoding() {
+        let data = encode_png(8, 4, &[9; 8 * 4 * 4]);
+        let mut asked = Vec::new();
+        let refused = png(&data, 1 << 20, &mut |n| {
+            asked.push(n);
+            false
+        });
+        assert_eq!(refused.unwrap_err().code, "ENOSPC");
+        assert_eq!(asked, [8 * 4 * 4]);
+        assert!(png(&data, 1 << 20, &mut |n| n == 8 * 4 * 4).is_ok());
     }
 
     fn crc32(data: &[u8]) -> u32 {

@@ -23,6 +23,7 @@ use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageRead
 
 use super::animation::MAX_FRAMES;
 use super::base64;
+use super::decode::Room;
 use super::placement::CellSize;
 use super::store::Frame;
 use super::{Graphics, GraphicsError, ImageDecode, InlineImage, MAX_DIMENSION};
@@ -307,25 +308,41 @@ impl Upload {
         })
     }
 
-    /// Append base64 `part`. `false` if it is not base64 or the file gets
-    /// too big.
-    fn push(&mut self, part: &[u8]) -> bool {
+    /// Memory the file holds so far.
+    pub fn held(&self) -> usize {
+        self.data.capacity()
+    }
+
+    /// The allocation the file needs to take base64 `part`: grown
+    /// geometrically, but not past the limit. `None` if it gets too big.
+    fn capacity_for(&self, part: &[u8]) -> Option<usize> {
         // Each 4 characters decode to at most 3 bytes, plus a group
         // carried over.
         let most = (part.len() / 4 + 1) * 3;
         let needed = self.data.len().saturating_add(most);
-        if needed > self.max.saturating_add(3) {
+        let max = self.max.saturating_add(3);
+        if needed > max {
             log::debug!(
                 "iTerm2 image {} ignored: more data than the image memory limit allows",
                 self.args.display_name()
             );
-            return false;
+            return None;
         }
-        if needed > self.data.capacity() {
-            // Grow geometrically, but not past the limit.
-            let target = needed
-                .max(self.data.capacity().saturating_mul(2))
-                .min(self.max.saturating_add(3));
+        let capacity = self.data.capacity();
+        Some(if needed > capacity {
+            needed.max(capacity.saturating_mul(2)).min(max)
+        } else {
+            capacity
+        })
+    }
+
+    /// Append base64 `part`. `false` if it is not base64 or the file gets
+    /// too big.
+    fn push(&mut self, part: &[u8]) -> bool {
+        let Some(target) = self.capacity_for(part) else {
+            return false;
+        };
+        if target > self.data.capacity() {
             self.data.reserve_exact(target - self.data.len());
         }
         if !self.base64.feed(part, &mut self.data) {
@@ -373,11 +390,29 @@ impl Graphics {
             return None;
         }
         let mut upload = Upload::new(args, self.max_data())?;
-        if !upload.push(&args_and_data[colon + 1..]) {
+        if !self.push_upload(&mut upload, &args_and_data[colon + 1..]) {
             return None;
         }
         let (args, data) = upload.finish()?;
         Some(self.iterm_decode(args, data))
+    }
+
+    /// Append base64 `part` to `upload` (not in `self`), making room for
+    /// it in the memory quota first. `false` if it does not fit or is not
+    /// base64.
+    fn push_upload(&mut self, upload: &mut Upload, part: &[u8]) -> bool {
+        let held = upload.held();
+        let Some(target) = upload.capacity_for(part) else {
+            return false;
+        };
+        if target > held && !self.make_room(target - held, held, None) {
+            log::debug!(
+                "iTerm2 image {} ignored: more data than the image memory left allows",
+                upload.args.display_name()
+            );
+            return false;
+        }
+        upload.push(part)
     }
 
     /// `MultipartFile=args`: a transfer in parts starts (replacing any
@@ -396,10 +431,10 @@ impl Graphics {
     /// `FilePart=base64`: more of the transfer. Without one (none
     /// started, or it failed) the data is dropped.
     pub(crate) fn iterm_upload_part(&mut self, data: &[u8]) {
-        if let Some(upload) = &mut self.upload
-            && !upload.push(data)
+        if let Some(mut upload) = self.upload.take()
+            && self.push_upload(&mut upload, data)
         {
-            self.upload = None;
+            self.upload = Some(upload);
         }
     }
 
@@ -419,10 +454,16 @@ impl Graphics {
 }
 
 /// Decode the file `data` sent with `args` for display, allocating at
-/// most about `max_bytes` for the pixels. `None` (logged) if it is not
+/// most about `max_bytes` for the pixels. `room` is asked for the pixels
+/// before they are decoded (see [`decode`]). `None` (logged) if it is not
 /// an image that can be shown.
-pub(crate) fn decode_file(args: &Args, data: &[u8], max_bytes: usize) -> Option<InlineImage> {
-    match decode(data, max_bytes) {
+pub(crate) fn decode_file(
+    args: &Args,
+    data: &[u8],
+    max_bytes: usize,
+    room: &mut Room<'_>,
+) -> Option<InlineImage> {
+    match decode(data, max_bytes, room) {
         Ok(image) => Some(image),
         Err(e) => {
             log::debug!("iTerm2 image {} ignored: {}", args.display_name(), e.msg);
@@ -447,36 +488,44 @@ fn bad(msg: impl std::fmt::Display) -> GraphicsError {
 }
 
 /// Decode an image file into RGBA frames, allocating at most about
-/// `max_bytes` for the pixels.
-pub(crate) fn decode(data: &[u8], max_bytes: usize) -> Result<InlineImage, GraphicsError> {
+/// `max_bytes` for the pixels. `room` is asked for the pixels of each
+/// frame before it is decoded.
+pub(crate) fn decode(
+    data: &[u8],
+    max_bytes: usize,
+    room: &mut Room<'_>,
+) -> Result<InlineImage, GraphicsError> {
     let format = image::guess_format(data).map_err(|_| bad("unknown image format"))?;
     let animation = match format {
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(data)).map_err(bad)?;
-            check_size(decoder.dimensions(), max_bytes)?;
+            let size = decoder.dimensions();
+            check_size(size, max_bytes)?;
             decoder.set_limits(limits(max_bytes)).map_err(bad)?;
             let loops = loop_count(decoder.loop_count());
-            animation(decoder.into_frames(), loops, max_bytes)
+            animation(decoder.into_frames(), size, loops, max_bytes, room)
         }
         ImageFormat::Png => {
             let decoder =
                 PngDecoder::with_limits(Cursor::new(data), limits(max_bytes)).map_err(bad)?;
-            check_size(decoder.dimensions(), max_bytes)?;
+            let size = decoder.dimensions();
+            check_size(size, max_bytes)?;
             if decoder.is_apng().unwrap_or(false) {
                 let decoder = decoder.apng().map_err(bad)?;
                 let loops = loop_count(decoder.loop_count());
-                animation(decoder.into_frames(), loops, max_bytes)
+                animation(decoder.into_frames(), size, loops, max_bytes, room)
             } else {
                 None
             }
         }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(data)).map_err(bad)?;
-            check_size(decoder.dimensions(), max_bytes)?;
+            let size = decoder.dimensions();
+            check_size(size, max_bytes)?;
             if decoder.has_animation() {
                 decoder.set_limits(limits(max_bytes)).map_err(bad)?;
                 let loops = loop_count(decoder.loop_count());
-                animation(decoder.into_frames(), loops, max_bytes)
+                animation(decoder.into_frames(), size, loops, max_bytes, room)
             } else {
                 None
             }
@@ -485,8 +534,13 @@ pub(crate) fn decode(data: &[u8], max_bytes: usize) -> Result<InlineImage, Graph
     };
     match animation {
         Some(image) => Ok(image),
-        None => still(data, format, max_bytes),
+        None => still(data, format, max_bytes, room),
     }
+}
+
+/// RGBA bytes of a `width × height` frame.
+fn frame_bytes((width, height): (u32, u32)) -> usize {
+    (width as usize * height as usize).saturating_mul(4)
 }
 
 /// Decoder limits for `max_bytes`.
@@ -525,11 +579,19 @@ fn loop_count(count: LoopCount) -> u32 {
 }
 
 /// A still image in `format`.
-fn still(data: &[u8], format: ImageFormat, max_bytes: usize) -> Result<InlineImage, GraphicsError> {
+fn still(
+    data: &[u8],
+    format: ImageFormat,
+    max_bytes: usize,
+    room: &mut Room<'_>,
+) -> Result<InlineImage, GraphicsError> {
     let mut reader = ImageReader::with_format(Cursor::new(data), format);
     reader.limits(limits(max_bytes));
     let mut decoder = reader.into_decoder().map_err(bad)?;
     check_size(decoder.dimensions(), max_bytes)?;
+    if !room(frame_bytes(decoder.dimensions())) {
+        return Err(GraphicsError::no_room());
+    }
     let orientation = decoder.orientation().ok();
     let mut image = DynamicImage::from_decoder(decoder).map_err(bad)?;
     if let Some(orientation) = orientation {
@@ -549,15 +611,25 @@ fn still(data: &[u8], format: ImageFormat, max_bytes: usize) -> Result<InlineIma
     })
 }
 
-/// The frames of an animation, as many as fit in the limits. `None` if
-/// not even the first frame decodes (the caller then tries a still
-/// image).
-fn animation(frames: image::Frames<'_>, loops: u32, max_bytes: usize) -> Option<InlineImage> {
+/// The frames of an animation of `size` (in pixels), as many as fit in
+/// the limits and the room `room` gives (asked before the first frame is
+/// decoded, and for each other before it is kept). `None` if not even
+/// the first frame decodes (the caller then tries a still image).
+fn animation(
+    frames: image::Frames<'_>,
+    size: (u32, u32),
+    loops: u32,
+    max_bytes: usize,
+    room: &mut Room<'_>,
+) -> Option<InlineImage> {
     let budget = max_bytes.min(MAX_ANIMATION_BYTES);
     let mut out: Vec<Frame> = Vec::new();
     let (mut width, mut height) = (0, 0);
     let mut used = 0usize;
     let mut opaque = true;
+    if !room(frame_bytes(size)) {
+        return None;
+    }
     for frame in frames {
         let frame = match frame {
             Ok(frame) => frame,
@@ -574,7 +646,9 @@ fn animation(frames: image::Frames<'_>, loops: u32, max_bytes: usize) -> Option<
             break;
         }
         used = used.saturating_add(buffer.as_raw().len());
-        if out.len() >= MAX_FRAMES || (used > budget && !out.is_empty()) {
+        if out.len() >= MAX_FRAMES
+            || (!out.is_empty() && (used > budget || !room(buffer.as_raw().len())))
+        {
             log::debug!(
                 "iTerm2 image: animation cut to {} frames, the most that fit",
                 out.len()
@@ -779,11 +853,59 @@ mod tests {
         assert!(!up.push(b"not base64!"));
     }
 
+    /// A `w × 2` GIF of `frames` frames.
+    fn gif(w: u32, frames: u8) -> Vec<u8> {
+        use image::codecs::gif::GifEncoder;
+        let mut out = Vec::new();
+        {
+            let mut enc = GifEncoder::new(&mut out);
+            for i in 0..frames {
+                let img = image::RgbaImage::from_pixel(w, 2, image::Rgba([i * 50, 0, 0, 255]));
+                let delay = image::Delay::from_numer_denom_ms(100, 1);
+                enc.encode_frame(image::Frame::from_parts(img, 0, 0, delay))
+                    .unwrap();
+            }
+        }
+        out
+    }
+
+    /// Decoding asks for the memory of the pixels before decoding them,
+    /// and decodes nothing without it.
+    #[test]
+    fn decoding_asks_for_room_for_the_pixels_first() {
+        let data = crate::graphics::decode::tests::encode_png(8, 4, &[9; 128]);
+        let mut asked = Vec::new();
+        let refused = decode(&data, 1 << 20, &mut |n| {
+            asked.push(n);
+            false
+        });
+        assert_eq!(refused.unwrap_err().code, "ENOSPC");
+        assert_eq!(asked, [128]);
+        let img = decode(&data, 1 << 20, &mut |n| n == 128).unwrap();
+        assert_eq!((img.width, img.height), (8, 4));
+        assert!(decode(&gif(4, 1), 1 << 20, &mut |_| false).is_err());
+    }
+
+    /// An animation keeps the frames the room given holds.
+    #[test]
+    fn animations_keep_the_frames_the_room_holds() {
+        let data = gif(4, 3);
+        let mut given = 0;
+        let img = decode(&data, 1 << 20, &mut |n| {
+            given += n;
+            given <= 2 * 4 * 2 * 4
+        })
+        .unwrap();
+        assert_eq!(img.frames.len(), 2);
+        let img = decode(&data, 1 << 20, &mut |_| true).unwrap();
+        assert_eq!(img.frames.len(), 3);
+    }
+
     #[test]
     fn decode_rejects_garbage() {
-        assert!(decode(b"", 1 << 20).is_err());
-        assert!(decode(b"GIF89a", 1 << 20).is_err());
-        assert!(decode(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 1 << 20).is_err());
-        assert!(decode(&[0xff; 100], 1 << 20).is_err());
+        assert!(decode(b"", 1 << 20, &mut |_| true).is_err());
+        assert!(decode(b"GIF89a", 1 << 20, &mut |_| true).is_err());
+        assert!(decode(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 1 << 20, &mut |_| true).is_err());
+        assert!(decode(&[0xff; 100], 1 << 20, &mut |_| true).is_err());
     }
 }
