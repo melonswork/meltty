@@ -271,6 +271,8 @@ integration tests can drive the painter and panes directly):
   search bar (query editing, incremental search and match counting with
   a time budget per frame), vi-style copy mode (motions on the grid) and
   the paste history; the window glue only applies what they decide.
+  `text_field.rs` is a one-line text field (caret, selection, input
+  method text, the platform's editing keys) for boxes meltty draws.
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the

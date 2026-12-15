@@ -29,6 +29,7 @@ pub mod session;
 pub mod shell_integration;
 pub mod snapshot_mode;
 pub mod tabs;
+pub mod text_field;
 pub mod timestamps;
 pub mod triggers;
 pub mod undo_close;
