@@ -33,8 +33,8 @@ use crate::snapshot_mode::write_scene_png;
 const TITLE: &str = "meltty Settings";
 /// The size it opens with, logical pixels.
 const SIZE: (f64, f64) = (980.0, 680.0);
-/// The smallest it gets.
-const MIN_SIZE: (f64, f64) = (640.0, 420.0);
+/// The smallest it gets, logical pixels.
+pub const MIN_SIZE: (f64, f64) = (640.0, 420.0);
 
 /// The settings window.
 pub struct SettingsWindow {

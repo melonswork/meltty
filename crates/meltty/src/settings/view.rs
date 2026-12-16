@@ -1752,7 +1752,17 @@ impl SettingsView {
         let query = self.search.text().trim().to_owned();
         let matching = rows::pages_matching(&query);
         let mut y = field.bottom() + p.px(14.0);
-        let item_h = p.px(ITEM_H);
+        // The footer (the file this window edits and the button that
+        // opens it) always shows: in a short window the page list gets
+        // tighter to leave it room, down to a line of text and a little.
+        let bh = p.px(CONTROL_H);
+        let path_h = p.px(6.0) + p.line(TextStyle::Small);
+        let footer_h = pad + path_h + bh + pad;
+        let pages = Page::ALL.len() as f32;
+        let room = (rect.bottom() - footer_h - y) / pages;
+        let most = p.px(ITEM_H);
+        let least = (p.line(TextStyle::Body) + p.px(6.0)).min(most);
+        let item_h = room.floor().clamp(least, most);
         let pages_focused = self.focus == Some(Target::Pages);
         for page in Page::ALL {
             let item = Rect::new(rect.x + pad / 2.0, y, rect.width - pad, item_h);
@@ -1785,23 +1795,23 @@ impl SettingsView {
             }
             y += item_h;
         }
-        let bh = p.px(CONTROL_H);
         let button = Rect::new(
             rect.x + pad,
             rect.bottom() - pad - bh,
             rect.width - 2.0 * pad,
             bh,
         );
-        if button.y > y + pad {
+        // Only a snapshot smaller than the window can get has no room.
+        if button.y >= y {
             let label = self.edit_label(p, button.width);
             p.button(button, &label, self.state(Target::EditFile), false)?;
             self.hit_add(Target::EditFile, button);
             self.focusable(Target::EditFile, button);
             // Above it, the file this window edits (`--config` may name
             // another than the usual one).
-            let top = button.y - p.px(6.0) - p.line(TextStyle::Small);
+            let top = button.y - path_h;
             if let Some(shown) = &self.file_shown
-                && top > y + pad
+                && top >= y
             {
                 let x = button.x + p.px(2.0);
                 let width = button.right() - x;
