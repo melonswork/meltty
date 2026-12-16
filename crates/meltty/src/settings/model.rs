@@ -8,12 +8,14 @@
 //! loaded the same way and handed to the application to apply, so the
 //! settings window never applies anything the file does not say.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use meltty_config::edit::{ConfigEditor, EditError, edit_config_file};
 use meltty_config::load::read_config_text;
-use meltty_config::options::{OptionInfo, OptionValues, same_value};
+use meltty_config::options::{
+    OptionInfo, OptionValues, default_differs_by_platform, options, same_value,
+};
 use meltty_config::{Action, Config, ConfigError, LoadedConfig, Platform, parse_for};
 use meltty_input::KeyCombo;
 
@@ -56,6 +58,10 @@ pub struct Model {
     problems: HashMap<String, String>,
     /// Edits the loader rejected, by option path.
     rejected: HashMap<&'static str, String>,
+    /// Options whose default differs by platform that the file sets (by
+    /// the path written): they stay written until reset, even at this
+    /// platform's default, for a file shared with the other platform.
+    kept: HashSet<&'static str>,
 }
 
 impl Model {
@@ -71,6 +77,7 @@ impl Model {
             file_problem: None,
             problems: HashMap::new(),
             rejected: HashMap::new(),
+            kept: HashSet::new(),
         };
         model.refresh(config);
         model
@@ -103,6 +110,7 @@ impl Model {
         self.default_config = defaults_for(config, self.platform);
         self.defaults = OptionValues::new(&self.default_config, self.platform);
         self.problems.clear();
+        self.kept.clear();
         self.file_problem = None;
         let Some(path) = &self.path else {
             return;
@@ -113,6 +121,14 @@ impl Model {
                     for d in loaded.diagnostics {
                         let message = strip_key(&d.key, &d.message);
                         self.problems.entry(d.key).or_insert(message);
+                    }
+                    if let Ok(editor) = ConfigEditor::parse(&text) {
+                        self.kept = options()
+                            .iter()
+                            .map(OptionInfo::write_path)
+                            .filter(|p| default_differs_by_platform(p))
+                            .filter(|p| editor.get(&p.split('.').collect::<Vec<_>>()).is_some())
+                            .collect();
                     }
                 }
                 Err(e) => self.file_problem = Some(problem(&e, path)),
@@ -132,9 +148,12 @@ impl Model {
         self.defaults.get(path)
     }
 
-    /// Whether the option differs from its default.
+    /// Whether the option differs from its default, or is one the file
+    /// keeps although it is this platform's default (see
+    /// [`default_differs_by_platform`]): either way ↺ removes it.
     pub fn is_modified(&self, option: &OptionInfo) -> bool {
         !same_value(self.value(option.path), self.default(option.path))
+            || self.kept.contains(option.write_path())
     }
 
     /// What is wrong with the option's value: an edit that was not
@@ -262,7 +281,15 @@ impl Model {
                 if *path == INHERIT_KEY && editor.get(&["keybindings", INHERIT_KEY]).is_some() {
                     editor.remove(&["keybindings", INHERIT_KEY]);
                 }
-                editor.set_option(&keys, value.as_ref(), self.default(path));
+                // A value set back to the default is removed, except one
+                // whose default differs by platform that the file already
+                // sets: on the other platform it is not the default.
+                let default = if self.kept.contains(path) {
+                    None
+                } else {
+                    self.default(path)
+                };
+                editor.set_option(&keys, value.as_ref(), default);
             }
             Change::Bind(combo, action) => {
                 editor.set_binding(*combo, action.as_ref(), self.platform)
@@ -387,6 +414,37 @@ mod tests {
         assert_eq!(loaded.config.window.opacity, 1.0);
         let text = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
         assert_eq!(text, "# mine\n");
+    }
+
+    #[test]
+    fn values_whose_default_differs_by_platform_stay_once_written() {
+        // A file shared with a Mac: 11 is Linux's default, not the Mac's.
+        let (dir, mut m) = model(Some("[font]\nsize = 13.0\n"));
+        let file = || fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
+        let size = option("font.size").unwrap();
+        let linux_default = toml::Value::Float(11.0);
+        assert!(m.is_modified(size));
+        let loaded = m.commit(set("font.size", linux_default.clone())).unwrap();
+        m.refresh(&loaded.unwrap().config);
+        assert_eq!(file(), "[font]\nsize = 11.0\n", "kept at the default");
+        assert!(m.is_modified(size), "↺ still removes it");
+        let reset = Change::Option {
+            path: "font.size",
+            value: None,
+        };
+        let loaded = m.commit(reset).unwrap();
+        m.refresh(&loaded.unwrap().config);
+        assert_eq!(file(), "");
+        assert!(!m.is_modified(size));
+        // Not in the file: the default is not written.
+        assert_eq!(m.commit(set("font.size", linux_default)), Ok(None));
+        assert_eq!(file(), "");
+        // Other options go back to their default as before.
+        let (dir, mut m) = model(Some("[window]\nopacity = 0.5\n"));
+        m.commit(set("window.opacity", toml::Value::Float(1.0)))
+            .unwrap();
+        let text = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
+        assert_eq!(text, "");
     }
 
     #[test]

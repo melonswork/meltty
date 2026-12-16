@@ -94,6 +94,12 @@ a dotfiles repository or synchronized between machines:
   show stay as written. A value set back to its default
   is removed instead of written, so the file only holds what differs
   from the defaults.
+- Six options have a default of their own on each platform:
+  `font.family`, `font.size`, `window.decorations`,
+  `tabs.show_shortcuts`, `mouse.copy_on_select` and
+  `mouse.url_modifier`. Once the file sets one, it stays written even
+  at this platform's default, which is not the other platform's; its ↺
+  button removes it.
 - Keybindings go to the table of this platform (`[keybindings.macos]` or
   `[keybindings.linux]`), so a file shared by a Mac and a Linux machine
   keeps the other's keys.

@@ -10,6 +10,7 @@
 //! ranges and choices in sync with the schema's.
 
 use std::fmt;
+use std::sync::OnceLock;
 
 use crate::platform::Platform;
 use crate::schema::{Config, modifiers_to_string};
@@ -304,6 +305,26 @@ impl OptionValues {
         }
         Some(value)
     }
+}
+
+/// Whether the default of the option written at `path` differs between
+/// macOS and Linux (`font.family`, `font.size`, `window.decorations` …).
+/// A file shared by both keeps such a value even where it equals this
+/// platform's default: the other platform's default is not the same.
+pub fn default_differs_by_platform(path: &str) -> bool {
+    static PATHS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    PATHS
+        .get_or_init(|| {
+            // Modifiers named alike, so they compare by value.
+            let [a, b] =
+                Platform::ALL.map(|p| OptionValues::new(&Config::default_for(p), Platform::Linux));
+            OPTIONS
+                .iter()
+                .map(OptionInfo::write_path)
+                .filter(|path| !same_value(a.get(path), b.get(path)))
+                .collect()
+        })
+        .contains(&path)
 }
 
 /// Whether two option values are the same, comparing floats at the
@@ -716,6 +737,26 @@ mod tests {
             Some(&toml::Value::Float(6.0))
         );
         assert_eq!(values.get("nope.nothing"), None);
+    }
+
+    #[test]
+    fn some_defaults_differ_by_platform() {
+        let differ: Vec<&str> = OPTIONS
+            .iter()
+            .map(OptionInfo::write_path)
+            .filter(|p| default_differs_by_platform(p))
+            .collect();
+        assert_eq!(
+            differ,
+            [
+                "font.family",
+                "font.size",
+                "window.decorations",
+                "tabs.show_shortcuts",
+                "mouse.copy_on_select",
+                "mouse.url_modifier"
+            ]
+        );
     }
 
     #[test]
