@@ -701,6 +701,30 @@ fn a_conflicting_combo_is_shown_and_taken_from_the_other_action() {
 }
 
 #[test]
+fn the_hotkey_recorder_clears_the_hotkey_and_takes_bound_combos() {
+    let Some(mut h) = Harness::new(Some("hotkey = \"ctrl+grave\"\n"), Page::Keyboard) else {
+        return;
+    };
+    let hotkey = row("hotkey");
+    h.reveal(Target::Control(hotkey));
+    // ⌫ clears, Enter saves that: no hotkey, the default.
+    h.click(Target::Control(hotkey));
+    h.key("backspace");
+    h.key("enter");
+    assert_eq!(h.file(), "");
+    assert_eq!(h.applied(), 1);
+    // A combo bound to an action is named on the row, and Enter takes it.
+    let new_tab = match Platform::current() {
+        Platform::MacOs => "cmd+t",
+        Platform::Linux => "ctrl+shift+t",
+    };
+    h.click(Target::Control(hotkey));
+    h.key(new_tab);
+    h.key("enter");
+    assert_eq!(h.file(), format!("hotkey = \"{new_tab}\"\n"));
+}
+
+#[test]
 fn escape_cancels_recording() {
     let Some(mut h) = Harness::new(None, Page::Keybindings) else {
         return;

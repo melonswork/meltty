@@ -76,7 +76,9 @@ from its default, and its ↺ button gives the default back. The
 Keybindings page lists every action with its keys on this platform: click
 a key or + and press the new combo (Enter saves, Escape cancels; a combo
 bound to another action is named and taken from it on Enter), × removes
-one, ↺ restores the action's defaults. Options whose value is a table
+one, ↺ restores the action's defaults. The global hotkey is recorded
+the same way; Backspace and then Enter clear it, and a combo bound to an
+action is named, as the hotkey would take it from that action. Options whose value is a table
 (`terminal.env`, `[[triggers]]`) have an "Edit in meltty.toml" button,
 as does the sidebar. Tab and Shift+Tab move between the controls, arrows
 change the page or step a number, Enter and Space press, typing

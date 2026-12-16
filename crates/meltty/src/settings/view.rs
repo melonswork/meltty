@@ -890,8 +890,7 @@ impl SettingsView {
                     OptionKind::Theme => self.open_popup(i, PopupKind::Theme),
                     OptionKind::FontFamily { .. } => self.open_popup(i, PopupKind::Font),
                     OptionKind::KeyCombo => {
-                        self.recording =
-                            Some(Recording::Hotkey(i, Recorder::new(Action::Quit, None)));
+                        self.recording = Some(Recording::Hotkey(i, Recorder::hotkey()));
                     }
                     _ => {}
                 }
@@ -1195,14 +1194,14 @@ impl SettingsView {
                         self.commit(&options()[i], Some(toml::Value::String(value)), out);
                     }
                     Recording::Binding(_, r) => {
-                        let Some(combo) = r.combo else {
+                        let (Some(combo), Some(action)) = (r.combo, r.action) else {
                             return;
                         };
                         let mut changes = Vec::new();
                         if let Some(old) = r.replacing.filter(|old| *old != combo) {
                             changes.push(Change::Bind(old, None));
                         }
-                        changes.push(Change::Bind(combo, Some(r.action)));
+                        changes.push(Change::Bind(combo, Some(action)));
                         self.commit_changes(changes, out);
                     }
                 }
@@ -1872,10 +1871,19 @@ impl SettingsView {
             .get(&i)
             .cloned()
             .or_else(|| self.model.problem(option).map(str::to_owned));
+        // Under the description: the error, else while the hotkey is
+        // recorded what the keys do or what the combo is bound to.
+        let note = match (&error, &self.recording) {
+            (Some(error), _) => Some((error.clone(), true)),
+            (None, Some(Recording::Hotkey(r, rec))) if *r == i => {
+                Some(rec.help(&self.model.config().keybindings, platform))
+            }
+            _ => None,
+        };
         let title_h = p.line(TextStyle::Body);
         let small_h = p.line(TextStyle::Small);
         let mut text_h = title_h + p.px(2.0) + small_h * lines.len() as f32;
-        if error.is_some() {
+        if note.is_some() {
             text_h += small_h + p.px(2.0);
         }
         let h = (text_h + 2.0 * p.px(ROW_PAD_Y)).max(p.px(ROW_MIN_H));
@@ -1921,13 +1929,14 @@ impl SettingsView {
             p.text(x0, y, line, opts)?;
             y += small_h;
         }
-        if let Some(error) = &error {
+        if let Some((note, warning)) = &note {
             y += p.px(2.0);
+            let color = if *warning { pal.error } else { pal.dim };
             p.text(
                 x0,
                 y,
-                error,
-                TextOpts::new(TextStyle::Small, pal.error).max_width(text_w),
+                note,
+                TextOpts::new(TextStyle::Small, color).max_width(text_w),
             )?;
         }
         if modified && option.kind != OptionKind::Table {
@@ -2015,31 +2024,26 @@ impl SettingsView {
                     _ => None,
                 };
                 let label = match &recording {
-                    Some(rec) => rec
-                        .combo
-                        .map(|c| shortcut_label(&c, platform))
-                        .unwrap_or_else(|| "Press keys…".to_owned()),
+                    Some(rec) => match rec.combo {
+                        Some(c) => shortcut_label(&c, platform),
+                        None if rec.cleared => "None".to_owned(),
+                        None => "Press keys…".to_owned(),
+                    },
                     None if text.is_empty() => "None".to_owned(),
                     None => text,
                 };
                 let mut s = state;
                 s.active |= recording.is_some();
+                // The row says what the combo is bound to.
+                s.error |= recording
+                    .as_ref()
+                    .is_some_and(|rec| rec.conflict(&self.model.config().keybindings).is_some());
                 p.dropdown(
                     rect,
                     &label,
                     recording.is_none() && value_is_empty(value.as_ref()),
                     s,
                 )?;
-                if recording.is_some() {
-                    let hint = "Enter saves · Esc cancels · ⌫ clears";
-                    let w = p.width(hint, TextStyle::Small);
-                    p.text(
-                        rect.right() - w,
-                        rect.bottom() + p.px(2.0),
-                        hint,
-                        TextOpts::new(TextStyle::Small, pal.dim),
-                    )?;
-                }
                 self.hit_add(Target::Control(i), rect);
             }
             OptionKind::Table => {
@@ -2249,19 +2253,9 @@ impl SettingsView {
         let title_h = p.line(TextStyle::Body);
         let small_h = p.line(TextStyle::Small);
         let mut h = (title_h + small_h + p.px(2.0) + 2.0 * p.px(9.0)).max(p.px(48.0));
-        let help = recording.as_ref().map(|rec| {
-            let mut text = "Press the keys · Enter saves · Esc cancels".to_owned();
-            if let Some(why) = rec.refused {
-                text = why.to_owned();
-            } else if let Some(other) = rec.conflict(keybindings) {
-                let combo = rec
-                    .combo
-                    .map(|c| shortcut_label(&c, platform))
-                    .unwrap_or_default();
-                text = format!("{combo} is bound to {} · Enter takes it", other);
-            }
-            text
-        });
+        let help = recording
+            .as_ref()
+            .map(|rec| rec.help(keybindings, platform));
         if help.is_some() {
             h += small_h + p.px(4.0);
         }
@@ -2390,17 +2384,9 @@ impl SettingsView {
             p.icon_button(reset, "↺", self.state(Target::KeymapReset(r)), pal.dim)?;
             self.hit_add(Target::KeymapReset(r), reset);
         }
-        if let Some(help) = help {
+        if let Some((help, warning)) = help {
             let y = top + h - p.px(9.0) - small_h;
-            let refused = recording.as_ref().is_some_and(|rec| rec.refused.is_some());
-            let conflict = recording
-                .as_ref()
-                .is_some_and(|rec| rec.conflict(keybindings).is_some());
-            let color = if refused || conflict {
-                pal.error
-            } else {
-                pal.dim
-            };
+            let color = if warning { pal.error } else { pal.dim };
             p.text(
                 keys_x,
                 y,

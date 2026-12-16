@@ -89,15 +89,18 @@ pub fn rows(config: &Config, platform: Platform) -> Vec<KeymapRow> {
     out
 }
 
-/// A combo being recorded for an action.
+/// A combo being recorded for an action or the global hotkey.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recorder {
-    /// The action it will be bound to.
-    pub action: Action,
+    /// The action it will be bound to; `None`: the global hotkey, which
+    /// runs no action of meltty's and can be cleared.
+    pub action: Option<Action>,
     /// The combo it replaces (editing a binding), if any.
     pub replacing: Option<KeyCombo>,
     /// The combo pressed so far.
     pub combo: Option<KeyCombo>,
+    /// Backspace cleared the combo: Enter saves no hotkey.
+    pub cleared: bool,
     /// Why the last key was not taken.
     pub refused: Option<&'static str>,
 }
@@ -119,18 +122,27 @@ impl Recorder {
     /// Record a combo for `action`, replacing `replacing`.
     pub fn new(action: Action, replacing: Option<KeyCombo>) -> Recorder {
         Recorder {
-            action,
+            action: Some(action),
             replacing,
             combo: None,
+            cleared: false,
             refused: None,
         }
     }
 
-    /// Handle a key: plain Enter saves (once a combo was pressed), plain
-    /// Escape cancels, plain Backspace clears; any other key with a
-    /// modifier, and keys such as F1 or the arrows on their own, become
-    /// the combo. Typing keys without a modifier are refused: bound, they
-    /// could no longer be typed.
+    /// Record the global hotkey.
+    pub fn hotkey() -> Recorder {
+        Recorder {
+            action: None,
+            ..Recorder::new(Action::Quit, None)
+        }
+    }
+
+    /// Handle a key: plain Enter saves (once a combo was pressed, or the
+    /// hotkey's was cleared), plain Escape cancels, plain Backspace
+    /// clears; any other key with a modifier, and keys such as F1 or the
+    /// arrows on their own, become the combo. Typing keys without a
+    /// modifier are refused: bound, they could no longer be typed.
     pub fn key(&mut self, key: &KeyEvent) -> RecordKey {
         if key.state == KeyState::Release || is_modifier_key(key.key) {
             return RecordKey::Ignored;
@@ -139,7 +151,8 @@ impl Recorder {
         let plain = mods.is_empty();
         match key.key {
             Key::Named(NamedKey::Enter) if plain => {
-                return if self.combo.is_some() {
+                let clear = self.cleared && self.action.is_none();
+                return if self.combo.is_some() || clear {
                     RecordKey::Save
                 } else {
                     RecordKey::Ignored
@@ -148,6 +161,7 @@ impl Recorder {
             Key::Named(NamedKey::Escape) if plain => return RecordKey::Cancel,
             Key::Named(NamedKey::Backspace) if plain => {
                 self.combo = None;
+                self.cleared = true;
                 self.refused = None;
                 return RecordKey::Captured;
             }
@@ -160,18 +174,46 @@ impl Recorder {
             return RecordKey::Ignored;
         }
         self.combo = Some(combo);
+        self.cleared = false;
         self.refused = None;
         RecordKey::Captured
     }
 
-    /// The other action `keybindings` binds the recorded combo to, which
-    /// saving takes it from.
+    /// The other action `keybindings` binds the recorded combo to: saving
+    /// a binding takes the combo from it, saving the hotkey shadows it
+    /// (a global hotkey takes its keys before any app sees them).
     pub fn conflict<'a>(&self, keybindings: &'a Keybindings) -> Option<&'a Action> {
         let combo = self.combo?;
         keybindings
             .get(&combo)
             .map(|b| &b.action)
-            .filter(|a| **a != self.action)
+            .filter(|a| Some(*a) != self.action.as_ref())
+    }
+
+    /// The line shown while recording: what the keys do, why a key was
+    /// refused or what the combo is bound to now; with whether it is a
+    /// warning.
+    pub fn help(&self, keybindings: &Keybindings, platform: Platform) -> (String, bool) {
+        if let Some(why) = self.refused {
+            return (why.to_owned(), true);
+        }
+        if let (Some(other), Some(combo)) = (self.conflict(keybindings), self.combo) {
+            let combo = shortcut_label(&combo, platform);
+            let then = if self.action.is_some() {
+                "Enter takes it"
+            } else {
+                "the hotkey takes it"
+            };
+            return (format!("{combo} is bound to {other} · {then}"), true);
+        }
+        let text = if self.action.is_some() {
+            "Press the keys · Enter saves · Esc cancels"
+        } else if self.cleared {
+            "No hotkey · Enter saves · Esc cancels"
+        } else {
+            "Enter saves · Esc cancels · ⌫ clears"
+        };
+        (text.to_owned(), false)
     }
 }
 
@@ -286,11 +328,55 @@ mod tests {
     }
 
     #[test]
+    fn the_hotkey_can_be_cleared() {
+        let mut r = Recorder::hotkey();
+        assert_eq!(r.key(&press("enter")), RecordKey::Ignored, "not yet");
+        r.key(&press("ctrl+grave"));
+        assert_eq!(r.key(&press("backspace")), RecordKey::Captured);
+        assert_eq!(r.key(&press("enter")), RecordKey::Save, "no hotkey");
+        assert_eq!(r.combo, None);
+        // Pressing a combo again takes back the clearing.
+        r.key(&press("backspace"));
+        r.key(&press("ctrl+f12"));
+        assert!(!r.cleared);
+        // A binding has nothing to save without a combo.
+        let mut b = Recorder::new(Action::NewTab, None);
+        b.key(&press("cmd+shift+x"));
+        b.key(&press("backspace"));
+        assert_eq!(b.key(&press("enter")), RecordKey::Ignored);
+    }
+
+    #[test]
+    fn the_hotkey_conflicts_with_every_bound_action() {
+        let table = Keybindings::defaults(Platform::MacOs);
+        let mut r = Recorder::hotkey();
+        r.key(&press("cmd+q"));
+        assert_eq!(r.conflict(&table), Some(&Action::Quit));
+        let (text, warning) = r.help(&table, Platform::MacOs);
+        assert_eq!(text, "⌘Q is bound to quit · the hotkey takes it");
+        assert!(warning);
+        r.key(&press("cmd+ctrl+alt+shift+j"));
+        assert_eq!(r.conflict(&table), None);
+        assert_eq!(
+            r.help(&table, Platform::MacOs),
+            ("Enter saves · Esc cancels · ⌫ clears".to_owned(), false)
+        );
+        r.key(&press("backspace"));
+        assert!(r.help(&table, Platform::MacOs).0.starts_with("No hotkey"));
+        r.key(&press("j"));
+        assert!(r.help(&table, Platform::MacOs).1, "refused");
+    }
+
+    #[test]
     fn conflicts_name_the_other_action() {
         let table = Keybindings::defaults(Platform::MacOs);
         let mut r = Recorder::new(Action::SplitRight, None);
         r.key(&press("cmd+t"));
         assert_eq!(r.conflict(&table), Some(&Action::NewTab));
+        assert_eq!(
+            r.help(&table, Platform::MacOs).0,
+            "⌘T is bound to new_tab · Enter takes it"
+        );
         r.key(&press("cmd+d"));
         assert_eq!(r.conflict(&table), None, "already this action's");
         r.key(&press("cmd+ctrl+alt+shift+j"));
