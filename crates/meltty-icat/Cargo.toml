@@ -15,8 +15,9 @@ workspace = true
 [dependencies]
 libc = "0.2.191"
 thiserror.workspace = true
+miniz_oxide = "0.8.9"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
 
 [dev-dependencies]
-# The queries are answered by meltty's own terminal in tests.
+# Tests feed the queries and the output to meltty's own terminal.
 meltty-term.workspace = true

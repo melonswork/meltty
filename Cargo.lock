@@ -1758,6 +1758,7 @@ dependencies = [
  "image",
  "libc",
  "meltty-term",
+ "miniz_oxide 0.8.9",
  "thiserror 2.0.21",
 ]
 
