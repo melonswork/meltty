@@ -68,12 +68,30 @@ pub enum EditError {
 #[derive(Debug, Clone)]
 pub struct ConfigEditor {
     doc: DocumentMut,
+    /// The file's lines end in `\r\n`, which `toml_edit` turns into
+    /// `\n`: written back as they were.
+    crlf: bool,
+    /// The file starts with a byte order mark, which `toml_edit` drops.
+    bom: bool,
 }
 
 impl ConfigEditor {
     /// An editor for the text of a config file. Text that is not valid
     /// TOML is a [`ConfigError::Syntax`] with the error's location.
     pub fn parse(src: &str) -> Result<ConfigEditor, ConfigError> {
+        let (bom, src) = match src.strip_prefix('\u{feff}') {
+            Some(rest) => (true, rest),
+            None => (false, src),
+        };
+        // As the first line ends; the edited text ends all lines so.
+        let crlf = src.find('\n').is_some_and(|n| src[..n].ends_with('\r'));
+        let lf;
+        let src = if src.contains("\r\n") {
+            lf = src.replace("\r\n", "\n");
+            lf.as_str()
+        } else {
+            src
+        };
         let mut doc: DocumentMut = src.parse().map_err(|e: toml_edit::TomlError| {
             let span = e.span();
             ConfigError::Syntax {
@@ -96,7 +114,7 @@ impl ConfigEditor {
             doc.set_trailing("");
             doc.decor_mut().set_prefix(comments);
         }
-        Ok(ConfigEditor { doc })
+        Ok(ConfigEditor { doc, crlf, bom })
     }
 
     /// An editor for a config file that does not exist yet: just
@@ -104,12 +122,24 @@ impl ConfigEditor {
     pub fn new_file() -> ConfigEditor {
         let mut doc = DocumentMut::new();
         doc.decor_mut().set_prefix(NEW_FILE_HEADER);
-        ConfigEditor { doc }
+        ConfigEditor {
+            doc,
+            crlf: false,
+            bom: false,
+        }
     }
 
-    /// The edited text.
+    /// The edited text, with the file's line endings and byte order
+    /// mark.
     pub fn text(&self) -> String {
-        self.doc.to_string()
+        let mut text = self.doc.to_string();
+        if self.crlf {
+            text = text.replace('\n', "\r\n");
+        }
+        if self.bom {
+            text.insert(0, '\u{feff}');
+        }
+        text
     }
 
     /// The value at `path` as written in the file, if any.
@@ -1080,6 +1110,24 @@ size = 13.0
     }
 
     #[test]
+    fn line_endings_and_the_byte_order_mark_are_kept() {
+        let src = "\u{feff}# crlf\r\n[window]\r\ncolumns = 100\r\n";
+        let out = edited(src, |e| e.set(&["window", "opacity"], &float(0.5)));
+        assert_eq!(
+            out,
+            "\u{feff}# crlf\r\n[window]\r\ncolumns = 100\r\nopacity = 0.5\r\n"
+        );
+        // Unchanged is unchanged, byte for byte.
+        assert_eq!(edited(src, |_| {}), src);
+        // Errors are found where they are.
+        let err = ConfigEditor::parse("\u{feff}[window]\r\nopacity = = 1\r\n").unwrap_err();
+        let ConfigError::Syntax { diagnostic, .. } = err else {
+            panic!("{err:?}");
+        };
+        assert_eq!(diagnostic.location.map(|l| l.line), Some(2));
+    }
+
+    #[test]
     fn comment_only_files_get_new_settings_below() {
         let src = "# everything commented out\n# [window]\n# opacity = 1.0\n";
         let out = edited(src, |e| e.set(&["window", "opacity"], &float(0.5)));
@@ -1340,6 +1388,22 @@ size = 13.0
         assert_eq!(p, path);
         assert_eq!(diagnostic.location.map(|l| l.line), Some(1));
         assert_eq!(fs::read_to_string(&path).unwrap(), src);
+    }
+
+    #[test]
+    fn a_crlf_file_with_nothing_to_change_is_not_written() {
+        let dir = temp();
+        let path = dir.path().join("meltty.toml");
+        let src = "[window]\r\nopacity = 0.5\r\n";
+        fs::write(&path, src).unwrap();
+        // The text read back with the same line endings: equal, so
+        // nothing is written.
+        let text = edit_config_file(&path, |e| e.set(&["window", "opacity"], &float(0.5))).unwrap();
+        assert_eq!(text, src);
+        let text =
+            edit_config_file(&path, |e| e.set(&["window", "opacity"], &float(0.75))).unwrap();
+        assert_eq!(text, "[window]\r\nopacity = 0.75\r\n");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 
     #[cfg(unix)]
