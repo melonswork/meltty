@@ -14,7 +14,9 @@
 //! - outside the window: a window of its own where it was dropped.
 //!
 //! A tab left without panes closes. Only panes that have somewhere to go
-//! are picked up: not the window's only pane.
+//! are picked up: not the window's only pane. A zoomed tab is unzoomed
+//! when the drag starts, so its other panes can take the pane; a drag
+//! that is cancelled (or dropped where nothing takes it) zooms it again.
 //!
 //! With `panes.handles = "corner"` a handle shows in the corner of the
 //! pane under the pointer (see [`crate::pane_title`]); a press on it
@@ -22,7 +24,7 @@
 
 use meltty_config::PaneHandles;
 use meltty_input::{Key, KeyState, NamedKey};
-use meltty_mux::{Direction, DropZone, Layout, MuxError, Point, Rect};
+use meltty_mux::{Direction, DropZone, Layout, MuxError, Point, Rect, Tab};
 use winit::window::CursorIcon;
 
 use super::TermWindow;
@@ -73,6 +75,9 @@ pub(super) struct PaneDrag {
     drop: Option<Landing>,
     /// A frame has been asked for since it started moving.
     drawn: bool,
+    /// Its tab was zoomed: the drag ended the zoom, and a cancelled drag
+    /// zooms it again.
+    unzoomed: bool,
 }
 
 impl PaneDrag {
@@ -85,7 +90,13 @@ impl PaneDrag {
             moving: false,
             drop: None,
             drawn: false,
+            unzoomed: false,
         }
+    }
+
+    /// It is being dragged and no frame has shown that yet.
+    fn starting(&self) -> bool {
+        self.moving && !self.drawn
     }
 
     /// The pointer moved to `point`. Returns whether the pane is being
@@ -188,6 +199,21 @@ pub(super) fn target(drops: &Drops<'_>, dragged: PaneId, point: Point) -> Option
         target: DropTarget::Pane(pane, zone),
         preview: Some(layout::tile_in(rect, area, drops.bounds)),
     })
+}
+
+/// End the zoom of `tab` as one of its panes is dragged, so the others
+/// show and can take it. Returns whether it was zoomed.
+fn unzoom_for_drag(tab: &mut Tab<PaneId>) -> bool {
+    let zoomed = tab.zoomed().is_some();
+    tab.unzoom();
+    zoomed
+}
+
+/// Zoom `pane` again after a drag that ended its tab's zoom was
+/// cancelled, if it is still the tab's focused pane. Returns whether it
+/// did.
+fn rezoom(tab: &mut Tab<PaneId>, pane: PaneId) -> bool {
+    tab.contains(pane) && tab.focused() == pane && tab.zoomed().is_none() && tab.toggle_zoom()
 }
 
 impl TermWindow {
@@ -312,6 +338,10 @@ impl TermWindow {
             self.pointer.pane_drag = Some(drag);
             return true;
         }
+        if drag.starting() && unzoom_for_drag(self.mux.active_tab_mut()) {
+            drag.unzoomed = true;
+            self.relayout();
+        }
         let config = &shared.settings.config;
         let params = self.layout_params(config);
         let layout = self.mux.active_tab().layout(&params);
@@ -350,7 +380,15 @@ impl TermWindow {
             self.window.request_redraw();
             self.set_pointer_icon(CursorIcon::Default);
         }
+        self.zoom_back(&drag);
         true
+    }
+
+    /// A drag that ended its tab's zoom was cancelled: zoom it again.
+    fn zoom_back(&mut self, drag: &PaneDrag) {
+        if drag.unzoomed && rezoom(self.mux.active_tab_mut(), drag.pane) {
+            self.relayout();
+        }
     }
 
     /// Escape puts a held pane back; the pane's program does not get it.
@@ -375,7 +413,11 @@ impl TermWindow {
         }
         self.window.request_redraw();
         self.set_pointer_icon(CursorIcon::Default);
-        let drop = drag.drop?;
+        let Some(drop) = drag.drop else {
+            // Nothing takes it there: as if cancelled.
+            self.zoom_back(&drag);
+            return Some(None);
+        };
         Some(self.drop_pane(drag.pane, drop.target, drag.at))
     }
 
@@ -602,6 +644,43 @@ mod tests {
         assert!(drag.land(over_right));
         assert!(!drag.land(over_right));
         assert!(drag.land(None), "back over itself");
+    }
+
+    #[test]
+    fn a_zoomed_tab_unzooms_so_its_other_panes_take_the_pane() {
+        let w = world();
+        let (left, right) = (PaneId::next(), PaneId::next());
+        let mut tab = Tab::new(left);
+        tab.split(left, Direction::Right, right).unwrap();
+        tab.focus(left).unwrap();
+        assert!(tab.toggle_zoom());
+        let params = LayoutParams::new(AREA);
+        let zoomed = tab.layout(&params);
+        let over_right = |layout: &Layout<PaneId>| {
+            let d = Drops {
+                layout,
+                ..drops(&w)
+            };
+            landing(&d, left, 310, 190)
+        };
+        assert_eq!(over_right(&zoomed), None, "only the zoomed pane shows");
+        assert!(unzoom_for_drag(&mut tab));
+        assert_eq!(tab.zoomed(), None);
+        assert_eq!(
+            over_right(&tab.layout(&params)),
+            Some(DropTarget::Pane(right, DropZone::Swap))
+        );
+        // Cancelled: zoomed again.
+        assert!(rezoom(&mut tab, left));
+        assert_eq!(tab.zoomed(), Some(left));
+        // An unzoomed tab stays so; a pane that lost the focus is not
+        // zoomed, nor is one that left the tab.
+        tab.unzoom();
+        assert!(!unzoom_for_drag(&mut tab));
+        tab.focus(right).unwrap();
+        assert!(!rezoom(&mut tab, left));
+        assert!(!rezoom(&mut tab, PaneId::next()));
+        assert_eq!(tab.zoomed(), None);
     }
 
     #[test]

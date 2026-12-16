@@ -724,8 +724,10 @@ shows where it lands:
 | Outside the window | into a window of its own, where it was dropped |
 
 The window padding counts as the edge of the pane next to it; a divider
-or the pane itself takes nothing. Escape (or dropping where nothing
-takes it) puts the pane back. A tab whose last pane leaves closes; the
+or the pane itself takes nothing. Dragging a zoomed pane ends the zoom,
+so the tab's other panes show and take it. Escape (or dropping where
+nothing takes it) puts the pane back, zoomed again if it was. A tab
+whose last pane leaves closes; the
 moved pane gets the focus. A window's only pane cannot be picked up.
 The keyboard does the same with `swap_pane_*`, `rotate_panes`,
 `move_pane_to_new_tab` and `move_pane_to_new_window`.
