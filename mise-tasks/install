@@ -4,9 +4,13 @@ set -euo pipefail
 
 case "$(uname -s)" in
   Darwin)
-    # Build meltty.app, then swap it in for the installed copy.
+    # Build meltty.app, then swap it in for the installed copy. It is
+    # where cargo builds (CARGO_TARGET_DIR, build.target-dir), as in
+    # mise-tasks/bundle.
     mise-tasks/bundle
-    exec packaging/macos/install-app target/release/meltty.app
+    target=$(cargo metadata --no-deps --format-version 1 \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+    exec packaging/macos/install-app "$target/release/meltty.app"
     ;;
   Linux) ;;
   *)

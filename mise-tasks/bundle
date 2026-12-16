@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build target/release/meltty.app (macOS app bundle)"
+#MISE description="Build meltty.app (macOS app bundle) where cargo builds: target/release/meltty.app, or CARGO_TARGET_DIR/release"
 set -euo pipefail
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -9,8 +9,10 @@ fi
 
 cargo build --release -p meltty
 
-version=$(cargo metadata --no-deps --format-version 1 \
-  | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "meltty"))')
-app=target/release/meltty.app
-packaging/macos/make-app target/release/meltty "$version" "$app"
+# Where cargo put it: CARGO_TARGET_DIR or build.target-dir move target/.
+metadata=$(cargo metadata --no-deps --format-version 1)
+version=$(python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "meltty"))' <<<"$metadata")
+target=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<<"$metadata")
+app=$target/release/meltty.app
+packaging/macos/make-app "$target/release/meltty" "$version" "$app"
 echo "built $app"
