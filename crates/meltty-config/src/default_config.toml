@@ -349,6 +349,13 @@
 # where the search goes.
 # search_url = "https://www.google.com/search?q={query}"
 
+# Items of your own, at most 32: a program run on what was clicked, never
+# through a shell, with {url} {path} {line} {column} {hash} {selection}
+# {cwd} {command} in its arguments. Write them as [[context_menu.actions]]
+# tables at the end of the file (see docs/CONFIG.md), or inline here.
+# actions = []
+# e.g. actions = [{ title = "Blame", on = "file", run = ["tig", "blame", "{path}"] }]
+
 
 # Options that only apply on macOS.
 # [macos]

@@ -57,7 +57,7 @@ impl ButtonsExtent {
 }
 
 /// Start `command` and wait for it on a thread, so it leaves no zombie.
-fn spawn_reaped(command: &mut Command) -> std::io::Result<()> {
+pub(crate) fn spawn_reaped(command: &mut Command) -> std::io::Result<()> {
     let mut child = command.spawn()?;
     std::thread::Builder::new()
         .name("meltty-open".into())

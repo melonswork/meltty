@@ -7,9 +7,11 @@
 //! and the wheel until it closes (Escape, a click outside, the window
 //! losing the focus or changing size).
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
-use meltty_config::{Config, Platform};
+use meltty_config::{Config, Platform, RunIn};
 use meltty_input::{Key, KeyState, Modifiers, NamedKey};
 
 use super::TermWindow;
@@ -181,6 +183,7 @@ impl TermWindow {
             terminal,
             search_url: &config.context_menu.search_url,
             editor: editor.as_deref(),
+            actions: &config.context_menu.actions,
         };
         Some(context::context_menu(&target, &env))
     }
@@ -352,6 +355,28 @@ impl TermWindow {
                 };
                 return self.split_with(launch, shared).0;
             }
+            C::Run(argv, cwd, run_in) => {
+                let cwd = cwd.filter(|dir| dir.is_dir());
+                match run_in {
+                    RunIn::Background => run_in_background(&argv, cwd.as_deref()),
+                    RunIn::Split => {
+                        let launch = PaneLaunch {
+                            command: Some(argv),
+                            cwd,
+                        };
+                        return self.split_with(launch, shared).0;
+                    }
+                    RunIn::Tab => {
+                        let launch = PaneLaunch {
+                            command: Some(argv),
+                            cwd,
+                        };
+                        return self
+                            .run_layout_with(LayoutCommand::NewTab, Some(launch), shared)
+                            .0;
+                    }
+                }
+            }
             C::SplitHere(dir) => return self.split_with(shell_in(Some(dir)), shared).0,
             C::TabHere(dir) => {
                 return self
@@ -492,6 +517,27 @@ fn editor() -> Option<String> {
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())
         .find(|v| !v.trim().is_empty())
+}
+
+/// Run `argv` without a terminal in `cwd`, its output dropped, never
+/// through a shell.
+fn run_in_background(argv: &[OsString], cwd: Option<&Path>) {
+    let Some((program, args)) = argv.split_first() else {
+        return;
+    };
+    let mut command = std::process::Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    log::debug!("context menu: running {argv:?}");
+    if let Err(e) = platform::spawn_reaped(&mut command) {
+        log::warn!("cannot run {program:?}: {e}");
+    }
 }
 
 fn open(target: &links::Target) {

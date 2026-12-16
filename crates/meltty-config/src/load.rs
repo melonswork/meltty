@@ -1169,6 +1169,75 @@ mod tests {
     }
 
     #[test]
+    fn context_menu_actions_are_tables_with_defaults() {
+        use crate::schema::{ContextOn, RunIn};
+        let loaded = ok(concat!(
+            "[context_menu]\nsearch_url = \"https://duckduckgo.com/?q={query}\"\n",
+            "[[context_menu.actions]]\ntitle = \"Blame\"\non = \"file\"\n",
+            "run = [\"tig\", \"blame\", \"+{line}\", \"{path}\"]\nin = \"split\"\n",
+            "[[context_menu.actions]]\ntitle = \"Say\"\non = \"selection\"\n",
+            "run = [\"say\", \"{selection}\", \"{}\"]\n",
+        ));
+        assert_eq!(loaded.diagnostics, []);
+        let menu = &loaded.config.context_menu;
+        assert_eq!(menu.search_url, "https://duckduckgo.com/?q={query}");
+        let [blame, say] = menu.actions.as_slice() else {
+            panic!("{:?}", menu.actions)
+        };
+        assert_eq!(
+            (blame.title.as_str(), blame.on, blame.run_in),
+            ("Blame", ContextOn::File, RunIn::Split)
+        );
+        assert_eq!(blame.run, ["tig", "blame", "+{line}", "{path}"]);
+        assert_eq!(
+            (say.on, say.run_in),
+            (ContextOn::Selection, RunIn::Background)
+        );
+    }
+
+    #[test]
+    fn invalid_context_menu_actions_are_dropped() {
+        let bad = [
+            ("title = \"\"\non = \"file\"\nrun = [\"x\"]", "title"),
+            ("title = \"A\"\non = \"file\"\nrun = []", "`run` needs"),
+            (
+                "title = \"A\"\non = \"file\"\nrun = [\"x\", \"{pth}\"]",
+                "{pth}",
+            ),
+            ("title = \"A\"\non = \"elsewhere\"\nrun = [\"x\"]", "on"),
+            (
+                "title = \"A\"\non = \"file\"\nrun = [\"x\"]\nin = \"window\"",
+                "in",
+            ),
+        ];
+        for (table, says) in bad {
+            let loaded = ok(&format!("[[context_menu.actions]]\n{table}\n"));
+            assert!(loaded.config.context_menu.actions.is_empty(), "{table}");
+            assert!(loaded.has_errors(), "{table}");
+            let text = messages(&loaded).join("\n");
+            assert!(text.contains(says), "{table}: {text}");
+        }
+        let many = "[[context_menu.actions]]\ntitle = \"A\"\non = \"always\"\nrun = [\"x\"]\n"
+            .repeat(crate::schema::MAX_CONTEXT_ACTIONS + 1);
+        assert!(ok(&many).config.context_menu.actions.is_empty());
+        for url in ["ftp://x/{query}", "https://x/?q=", "https://x/ {query}"] {
+            let loaded = ok(&format!("[context_menu]\nsearch_url = \"{url}\"\n"));
+            assert!(loaded.has_errors(), "{url}");
+            assert_eq!(
+                loaded.config.context_menu.search_url,
+                crate::schema::DEFAULT_SEARCH_URL
+            );
+        }
+    }
+
+    #[test]
+    fn placeholders_are_lowercase_words_in_braces() {
+        use crate::schema::placeholders;
+        let found: Vec<_> = placeholders("+{line}:{column} {} { x } {Path} {a").collect();
+        assert_eq!(found, ["line", "column"]);
+    }
+
+    #[test]
     fn invalid_value_falls_back_alone_and_is_located() {
         let loaded = ok("[window]\ncolumns = 120\nopacity = 1.5\ndecorations = \"none\"\n");
         assert_eq!(loaded.config.window.opacity, 1.0);

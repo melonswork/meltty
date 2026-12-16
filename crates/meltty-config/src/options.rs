@@ -641,6 +641,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("mouse.word_separators", Mouse, "Mouse", "Word separators", "Characters that end a word for double-click selection, besides spaces.", text(false, "Only spaces")),
     row("mouse.scroll_multiplier", Mouse, "Mouse", "Scroll speed", "A multiplier for wheel and trackpad scrolling.", float(0.01, 100.0, 0.1)),
     row("context_menu.search_url", Mouse, "Context menu", "Web search", "The context menu's Search the Web: a URL with {query} where the selection goes.", text(false, "")),
+    row("context_menu.actions", Mouse, "Context menu", "Actions", "Items of your own that run a program on what was clicked, never through a shell.", OptionKind::Table),
     // Keyboard
     row("macos.option_as_alt", Keyboard, "Keyboard", "Option as Alt", "Which Option keys send Alt instead of typing characters (macOS only).", Pick(OPTION_AS_ALT)),
     row("hotkey", Keyboard, "Keyboard", "Global hotkey", "Shows and hides meltty from any app (macOS and X11).", OptionKind::KeyCombo),

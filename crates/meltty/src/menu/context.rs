@@ -22,11 +22,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use meltty_config::{Action, Platform};
+use meltty_config::schema::CONTEXT_PLACEHOLDERS;
+use meltty_config::{Action, ContextAction, ContextOn, Platform, RunIn};
 use meltty_term::{CommandInfo, Point, Terminal};
 
 use super::modes::{TermState, terminal_state_menu};
-use super::{Entry, Item, Keys, Menu, MenuCommand, Submenu, shorten, shorten_middle};
+use super::{Entry, Item, Keys, MAX_TITLE, Menu, MenuCommand, Submenu, shorten, shorten_middle};
 use crate::input::smart;
 use crate::links::{self, Target as LinkTarget};
 
@@ -339,6 +340,9 @@ pub enum ContextCommand {
     SearchWeb(String),
     /// Paste text from the paste history.
     Paste(Arc<str>),
+    /// A `[[context_menu.actions]]` program, its placeholders filled in,
+    /// in a directory, run where it says.
+    Run(Vec<OsString>, Option<PathBuf>, RunIn),
 }
 
 /// What the menu needs besides the target.
@@ -360,6 +364,8 @@ pub struct Env<'a> {
     pub search_url: &'a str,
     /// `$VISUAL`, else `$EDITOR`, if set.
     pub editor: Option<&'a str>,
+    /// `[[context_menu.actions]]`.
+    pub actions: &'a [ContextAction],
 }
 
 fn item(title: impl Into<String>, command: ContextCommand) -> Item {
@@ -423,6 +429,7 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
         // Find in All Panes goes here once that action exists.
         menu.section(items);
     }
+    menu.section(custom_items(target, env.actions));
     let mut clipboard = vec![env.keys.item(Action::Paste)];
     if !env.history.is_empty() {
         let mut history = Menu::new();
@@ -516,6 +523,79 @@ pub fn format_duration(d: Duration) -> String {
         format!("{} min {} s", s / 60, s % 60)
     } else {
         format!("{} h {} min", s / 3600, (s % 3600) / 60)
+    }
+}
+
+/// The `[[context_menu.actions]]` offered on `target`: those whose `on`
+/// it is, with a value for every placeholder they use.
+fn custom_items(target: &Target, actions: &[ContextAction]) -> Vec<Item> {
+    actions
+        .iter()
+        .filter(|action| is_on(action.on, target) && action.check().is_ok())
+        .filter_map(|action| {
+            let argv = action
+                .run
+                .iter()
+                .map(|arg| fill(arg, target))
+                .collect::<Option<Vec<_>>>()?;
+            let command = ContextCommand::Run(argv, target.cwd.clone(), action.run_in);
+            Some(item(shorten(&action.title, MAX_TITLE), command))
+        })
+        .collect()
+}
+
+/// Whether `target` is something `on` names.
+fn is_on(on: ContextOn, target: &Target) -> bool {
+    match on {
+        ContextOn::Link => target.link.is_some(),
+        ContextOn::Path => target.path.is_some(),
+        ContextOn::File => target.path.as_ref().is_some_and(|p| !p.dir),
+        ContextOn::Directory => target.path.as_ref().is_some_and(|p| p.dir),
+        ContextOn::Hash => target.hash.is_some(),
+        ContextOn::Selection => target.selection.is_some(),
+        ContextOn::Command => target.command.as_ref().is_some_and(|c| c.text.is_some()),
+        ContextOn::Always => true,
+    }
+}
+
+/// `arg` with its placeholders replaced by their values at `target`,
+/// still one argument (nothing is split or quoted: no shell sees it);
+/// `None` when a placeholder it uses has no value there. Braces that are
+/// not a placeholder stay as they are.
+pub fn fill(arg: &str, target: &Target) -> Option<OsString> {
+    let mut out = OsString::new();
+    let mut rest = arg;
+    while let Some(open) = rest.find('{') {
+        out.push(&rest[..open]);
+        let after = &rest[open + 1..];
+        match after.split_once('}') {
+            Some((name, tail)) if CONTEXT_PLACEHOLDERS.contains(&name) => {
+                out.push(placeholder(name, target)?);
+                rest = tail;
+            }
+            _ => {
+                out.push("{");
+                rest = after;
+            }
+        }
+    }
+    out.push(rest);
+    Some(out)
+}
+
+/// What placeholder `name` stands for at `target`.
+fn placeholder(name: &str, target: &Target) -> Option<OsString> {
+    let text = |s: &str| Some(OsString::from(s));
+    match name {
+        "url" => text(&target.link.as_ref()?.uri),
+        "path" => Some(target.path.as_ref()?.path.clone().into_os_string()),
+        "line" => text(&target.path.as_ref()?.line?.to_string()),
+        "column" => text(&target.path.as_ref()?.column?.to_string()),
+        "hash" => text(target.hash.as_ref()?),
+        "selection" => text(target.selection.as_ref()?),
+        "cwd" => Some(target.cwd.clone()?.into_os_string()),
+        "command" => text(target.command.as_ref()?.text.as_ref()?),
+        _ => None,
     }
 }
 
@@ -688,6 +768,7 @@ mod tests {
             terminal: TermState::default(),
             search_url: "https://www.google.com/search?q={query}",
             editor: Some("nvim"),
+            actions: &[],
         }
     }
 
@@ -1131,5 +1212,134 @@ mod tests {
         assert_eq!((image.width, image.height), (2, 2));
         s.pixel = (300.0, 100.0);
         assert_eq!(detect(&mut t, s, None, None, |_| true).image, None);
+    }
+
+    fn action(title: &str, on: ContextOn, run: &[&str], run_in: RunIn) -> ContextAction {
+        ContextAction {
+            title: title.into(),
+            on,
+            run: run.iter().map(|&a| a.to_owned()).collect(),
+            run_in,
+        }
+    }
+
+    #[test]
+    fn placeholders_fill_one_argument_each_and_no_shell() {
+        let target = Target {
+            path: Some(PathHit {
+                path: "/src/my file.rs".into(),
+                dir: false,
+                runs: false,
+                line: Some(12),
+                column: None,
+            }),
+            selection: Some("a; rm -rf ~ $(x) `y`".into()),
+            cwd: Some("/src".into()),
+            ..Target::default()
+        };
+        assert_eq!(fill("{path}", &target), Some("/src/my file.rs".into()));
+        assert_eq!(fill("+{line}", &target), Some("+12".into()));
+        assert_eq!(
+            fill("--at={path}:{line}", &target),
+            Some("--at=/src/my file.rs:12".into())
+        );
+        // Shell syntax in a value is text in one argument.
+        assert_eq!(
+            fill("{selection}", &target),
+            Some("a; rm -rf ~ $(x) `y`".into())
+        );
+        // Not placeholders: kept.
+        assert_eq!(fill("{} {x} {", &target), Some("{} {x} {".into()));
+        // No value here: the action is not offered.
+        assert_eq!(fill("{column}", &target), None);
+        assert_eq!(fill("{url}", &target), None);
+        assert_eq!(fill("{cwd}", &target), Some("/src".into()));
+    }
+
+    #[test]
+    fn custom_actions_on_what_they_name() {
+        let table = Keybindings::defaults(Platform::Linux);
+        let actions = [
+            action(
+                "Blame",
+                ContextOn::File,
+                &["tig", "blame", "+{line}", "{path}"],
+                RunIn::Split,
+            ),
+            action("List", ContextOn::Directory, &["ls", "{path}"], RunIn::Tab),
+            action(
+                "Speak",
+                ContextOn::Selection,
+                &["say", "{selection}"],
+                RunIn::Background,
+            ),
+            action(
+                "At column",
+                ContextOn::File,
+                &["x", "{column}"],
+                RunIn::Background,
+            ),
+            action(
+                "Here",
+                ContextOn::Always,
+                &["open", "{cwd}"],
+                RunIn::Background,
+            ),
+            action("", ContextOn::Always, &["x"], RunIn::Background),
+        ];
+        let mut env = env(&table);
+        env.actions = &actions;
+        let file = Target {
+            path: Some(PathHit {
+                path: "/src/main.rs".into(),
+                dir: false,
+                runs: false,
+                line: Some(3),
+                column: None,
+            }),
+            cwd: Some("/src".into()),
+            ..Target::default()
+        };
+        let menu = context_menu(&file, &env);
+        let titles: Vec<_> = menu.entries().iter().map(|e| e.title.clone()).collect();
+        assert!(titles.contains(&"Blame".to_owned()), "{titles:?}");
+        assert!(titles.contains(&"Here".to_owned()));
+        // No column, not a directory or selection, no title: not offered.
+        for absent in ["At column", "List", "Speak", ""] {
+            assert!(!titles.contains(&absent.to_owned()), "{absent}");
+        }
+        let blame = menu
+            .entries()
+            .into_iter()
+            .find(|e| e.title == "Blame")
+            .unwrap();
+        assert_eq!(
+            blame.command,
+            MenuCommand::Context(ContextCommand::Run(
+                ["tig", "blame", "+3", "/src/main.rs"]
+                    .map(OsString::from)
+                    .to_vec(),
+                Some("/src".into()),
+                RunIn::Split
+            ))
+        );
+        // Their section comes after the file's.
+        let outline = menu.outline();
+        let copy_path = outline.iter().position(|l| l == "Copy Path").unwrap();
+        let blame_at = outline.iter().position(|l| l == "Blame").unwrap();
+        assert_eq!(outline[copy_path + 1], "---");
+        assert_eq!(blame_at, copy_path + 2);
+        // Nothing hit: only the actions for everywhere.
+        let nothing = context_menu(&Target::default(), &env).outline();
+        assert!(!nothing.contains(&"Here".to_owned()), "no cwd: no value");
+        let here = Target {
+            cwd: Some("/tmp".into()),
+            ..Target::default()
+        };
+        assert!(
+            context_menu(&here, &env)
+                .outline()
+                .contains(&"Here".to_owned())
+        );
     }
 }

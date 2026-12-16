@@ -661,6 +661,7 @@ open with their default application; files that would run something
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `search_url` | string | `"https://www.google.com/search?q={query}"` | The context menu's Search the Web: an `http` or `https` URL with `{query}` where the selected text goes (percent-encoded), such as `"https://duckduckgo.com/?q={query}"`. |
+| `actions` | array of tables | `[]` | Items of your own that run a program on what was clicked; see [Context menu actions](#context-menu-actions). |
 
 A right click on a pane opens a menu about what is under the pointer,
 not a list of everything there is. When the program in the pane reports
@@ -705,6 +706,47 @@ show the keys bound to their action.
 meltty draws the menu in the theme's colours: arrows, Enter, Escape,
 Left and Right (submenus) and first letters move through it, a click
 outside closes it.
+
+### Context menu actions
+
+Each `[[context_menu.actions]]` table (write them at the end of the
+file, after the other sections) adds an item that runs a program on what
+was clicked. Its section comes after the items for the thing hit.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `title` | string | required | The item's title, one line of at most 80 characters. |
+| `on` | `"link"`, `"path"`, `"file"`, `"directory"`, `"hash"`, `"selection"`, `"command"`, `"always"` | required | What it is offered on: a link, a file or directory that exists (`path`), only a file, only a directory, a git commit hash, the selection, a command block (with shell integration), or everywhere. |
+| `run` | array of strings | required | The program and its arguments, at most 64. It runs directly, never through a shell. |
+| `in` | `"background"`, `"split"`, `"tab"` | `"background"` | `background`: without a terminal, its output dropped. `split`: in a new split of the pane, which closes when the program ends. `tab`: in a new tab. |
+
+An argument of `run` may hold placeholders, each replaced by its value
+inside that one argument, whatever the value holds (spaces, quotes or
+`;` stay text): `{url}` (the link), `{path}` (the file or directory, as
+an absolute path), `{line}` and `{column}` (from `file:LINE:COLUMN`),
+`{hash}`, `{selection}`, `{cwd}` (the pane's directory) and `{command}`
+(the command line of the block). An item is offered only where every
+placeholder it uses has a value, so an action on `"always"` that uses
+`{selection}` shows up only with a selection. Other braces (`{}`) are
+kept; an unknown placeholder such as `{pth}` is an error. The program
+runs in the pane's directory.
+
+```toml
+[[context_menu.actions]]
+title = "Blame"
+on = "file"
+run = ["tig", "blame", "+{line}", "{path}"]
+in = "split"
+
+[[context_menu.actions]]
+title = "Open in Finder"
+on = "always"
+run = ["open", "{cwd}"]
+```
+
+An invalid action (no title, an empty `run`, an unknown `on`, `in` or
+placeholder, more than 32 actions) is reported and the whole list is
+ignored. The settings window shows the list as "Edit in meltty.toml".
 
 ## `[macos]`
 

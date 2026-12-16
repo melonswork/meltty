@@ -1049,6 +1049,33 @@ pub const DEFAULT_SEARCH_URL: &str = "https://www.google.com/search?q={query}";
 /// Longest `context_menu.search_url`, in bytes.
 pub const MAX_SEARCH_URL: usize = 2048;
 
+/// Most `[[context_menu.actions]]`.
+pub const MAX_CONTEXT_ACTIONS: usize = 32;
+
+/// Longest title of a context menu action, in characters.
+pub const MAX_CONTEXT_ACTION_TITLE: usize = 80;
+
+/// Most arguments of a context menu action's `run`, the program
+/// included.
+pub const MAX_CONTEXT_ACTION_ARGS: usize = 64;
+
+/// Longest argument of a context menu action's `run`, in bytes (before
+/// the placeholders are filled in).
+pub const MAX_CONTEXT_ACTION_ARG: usize = 4096;
+
+/// The placeholders a context menu action's `run` may hold, each
+/// replaced inside its argument by what was clicked.
+pub const CONTEXT_PLACEHOLDERS: &[&str] = &[
+    "url",
+    "path",
+    "line",
+    "column",
+    "hash",
+    "selection",
+    "cwd",
+    "command",
+];
+
 /// `[context_menu]`: what the menu on a right click offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextMenuConfig {
@@ -1056,14 +1083,137 @@ pub struct ContextMenuConfig {
     /// `{query}` where the search goes.
     #[serde(deserialize_with = "search_url")]
     pub search_url: String,
+    /// Items of the user's own: a program to run on what was clicked.
+    #[serde(deserialize_with = "context_actions")]
+    pub actions: Vec<ContextAction>,
 }
 
 impl Default for ContextMenuConfig {
     fn default() -> ContextMenuConfig {
         ContextMenuConfig {
             search_url: DEFAULT_SEARCH_URL.to_owned(),
+            actions: Vec::new(),
         }
     }
+}
+
+/// `[[context_menu.actions]]`: an item of the context menu that runs a
+/// program, never through a shell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextAction {
+    /// The item's title.
+    pub title: String,
+    /// What it is offered on.
+    pub on: ContextOn,
+    /// The program and its arguments; a placeholder (`{path}`) in an
+    /// argument is replaced by its value, the argument staying one.
+    pub run: Vec<String>,
+    /// Where the program runs.
+    #[serde(rename = "in", default)]
+    pub run_in: RunIn,
+}
+
+/// What a context menu action is offered on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ContextOn {
+    /// A link (an OSC 8 hyperlink or a URL in the text).
+    Link,
+    /// A file or directory that exists.
+    Path,
+    /// A file that exists.
+    File,
+    /// A directory that exists.
+    Directory,
+    /// A git commit hash, in a git work tree.
+    Hash,
+    /// The selection.
+    Selection,
+    /// A command block (shell integration).
+    Command,
+    /// Everywhere.
+    Always,
+}
+
+/// Where a context menu action's program runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunIn {
+    /// Without a terminal; its output is dropped.
+    #[default]
+    Background,
+    /// In a new split of the pane (it closes when the program ends).
+    Split,
+    /// In a new tab.
+    Tab,
+}
+
+fn context_actions<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ContextAction>, D::Error> {
+    let actions = Vec::<ContextAction>::deserialize(d)?;
+    if actions.len() > MAX_CONTEXT_ACTIONS {
+        return Err(de::Error::custom(format_args!(
+            "{} actions, at most {MAX_CONTEXT_ACTIONS} are allowed",
+            actions.len()
+        )));
+    }
+    for action in &actions {
+        action.check().map_err(de::Error::custom)?;
+    }
+    Ok(actions)
+}
+
+impl ContextAction {
+    /// Why the action cannot be offered, if it cannot.
+    pub fn check(&self) -> Result<(), String> {
+        let title = self.title.trim();
+        if title.is_empty() || title.chars().any(char::is_control) {
+            return Err("an action needs a `title` of one line".to_owned());
+        }
+        if title.chars().count() > MAX_CONTEXT_ACTION_TITLE {
+            return Err(format!(
+                "title {title:?} is longer than {MAX_CONTEXT_ACTION_TITLE} characters"
+            ));
+        }
+        let Some(program) = self.run.first() else {
+            return Err(format!("{title:?}: `run` needs the program to run"));
+        };
+        if program.trim().is_empty() {
+            return Err(format!("{title:?}: `run` starts with an empty program"));
+        }
+        if self.run.len() > MAX_CONTEXT_ACTION_ARGS {
+            return Err(format!(
+                "{title:?}: `run` has {} arguments, at most {MAX_CONTEXT_ACTION_ARGS} are allowed",
+                self.run.len()
+            ));
+        }
+        for arg in &self.run {
+            if arg.len() > MAX_CONTEXT_ACTION_ARG || arg.contains('\0') {
+                return Err(format!(
+                    "{title:?}: an argument is longer than {MAX_CONTEXT_ACTION_ARG} bytes or holds a NUL"
+                ));
+            }
+            if let Some(unknown) = placeholders(arg).find(|p| !CONTEXT_PLACEHOLDERS.contains(p)) {
+                return Err(format!(
+                    "{title:?}: unknown placeholder {{{unknown}}} (known: {})",
+                    CONTEXT_PLACEHOLDERS
+                        .iter()
+                        .map(|p| format!("{{{p}}}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The placeholders in `arg`: the names in `{name}` where the name is a
+/// word of lowercase letters (so `{}` and `{ a }` stay text).
+pub fn placeholders(arg: &str) -> impl Iterator<Item = &str> {
+    arg.split('{').skip(1).filter_map(|rest| {
+        let (name, _) = rest.split_once('}')?;
+        (!name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase())).then_some(name)
+    })
 }
 
 fn search_url<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
