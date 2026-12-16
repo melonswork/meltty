@@ -4,14 +4,18 @@
 //! The directory and its parents (at most [`MAX_DEPTH`]) are looked at for
 //! `.git`: a directory, or a file pointing to one (`gitdir: …`, as linked
 //! worktrees and submodules have). Its `HEAD` names the branch
-//! (`ref: refs/heads/main`) or, detached, a commit. Files are read up to
-//! [`MAX_FILE`] bytes; anything unexpected is no branch. This touches the
-//! file system, so it runs off the window's thread.
+//! (`ref: refs/heads/main`) or, detached, a commit. Only regular files
+//! are read, opened without waiting (a FIFO named `.git` or `HEAD`, which
+//! the directory a shell reports can hold, would wait for a writer
+//! forever), up to [`MAX_FILE`] bytes; anything unexpected is no branch.
+//! This touches the file system, so it runs off the window's thread.
 
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+use crate::state_file::open_regular;
 
 /// Most directories looked at, the starting one and its parents.
 pub const MAX_DEPTH: usize = 64;
@@ -43,7 +47,11 @@ fn git_dir(dir: &Path) -> Option<PathBuf> {
         if meta.is_dir() {
             return Some(dot_git);
         }
-        // A linked worktree's or a submodule's `.git` file.
+        // A linked worktree's or a submodule's `.git` file; nothing else
+        // (a FIFO, a socket, a device) is a repository.
+        if !meta.is_file() {
+            return None;
+        }
         let text = read_capped(&dot_git)?;
         let target = text.trim().strip_prefix("gitdir:")?.trim();
         return (!target.is_empty()).then(|| dir.join(target));
@@ -51,10 +59,10 @@ fn git_dir(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// The text of the file at `path`, if it is UTF-8 and at most
-/// [`MAX_FILE`] bytes.
+/// The text of the file at `path`, if it is a regular file of UTF-8 and
+/// at most [`MAX_FILE`] bytes.
 fn read_capped(path: &Path) -> Option<String> {
-    let file = File::open(path).ok()?;
+    let file = open_regular(path).ok()?;
     let mut bytes = Vec::new();
     file.take(MAX_FILE + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > MAX_FILE {
@@ -198,6 +206,43 @@ mod tests {
         // Other refs show as they are.
         write(&repo.join(".git/HEAD"), "ref: refs/remotes/origin/main");
         assert_eq!(branch(&repo).as_deref(), Some("refs/remotes/origin/main"));
+    }
+
+    /// Make a FIFO at `path`.
+    fn mkfifo(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let status = std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    /// [`branch`] of `dir`, failing the test instead of hanging it when
+    /// the lookup waits.
+    fn branch_in_time(dir: &Path) -> Option<String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = dir.to_owned();
+        std::thread::spawn(move || tx.send(branch(&dir)));
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the lookup waits")
+    }
+
+    #[test]
+    fn fifos_are_never_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        // A FIFO for a worktree's `.git` file.
+        let fifo_git = dir.path().join("fifo-git");
+        mkfifo(&fifo_git.join(".git"));
+        assert_eq!(branch_in_time(&fifo_git), None);
+        // A FIFO for `HEAD`.
+        let fifo_head = dir.path().join("fifo-head");
+        mkfifo(&fifo_head.join(".git/HEAD"));
+        assert_eq!(branch_in_time(&fifo_head.join("src")), None);
+        // A `.git` file pointing to a directory whose `HEAD` is one.
+        let linked = dir.path().join("linked");
+        write(&linked.join(".git"), "gitdir: ../fifo-head/.git\n");
+        assert_eq!(branch_in_time(&linked), None);
     }
 
     #[test]
