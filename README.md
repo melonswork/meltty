@@ -118,12 +118,16 @@ mise run bench            # parser and renderer benchmarks
 meltty [-e COMMAND [ARGS...]] [-d DIR] [--config PATH] [--no-restore]
 meltty --print-default-config
 meltty --snapshot OUT.png [--size COLSxROWS] (--input FILE | -e COMMAND ...)
+meltty --settings-snapshot OUT.png [--size WxH] [--settings-page NAME] [--steps STEPS]
 ```
 
 Started without `-e`, `-d` or `--no-restore`, meltty opens the windows,
 tabs and splits that were open when it quit, with fresh shells in the
 same directories (`window.restore_session`; nothing else is saved).
 `--snapshot` renders headlessly into a PNG (see `meltty --help`).
+`--settings-snapshot` does the same for the settings window, after
+playing `--steps` (clicks, keys and typing, as in `MELTTY_DEBUG_ACTIONS`)
+against it; changes they make are written to the `--config` file.
 
 ### Testing on Linux from any machine
 

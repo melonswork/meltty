@@ -58,6 +58,9 @@ not done (with the reason).
      reset per option, a keybinding editor that records combos and
      shows conflicts; it edits the file in place (comments and order
      kept, defaults removed), so the file stays the one thing to sync
+   - [x] `meltty --settings-snapshot OUT.png` draws the settings window
+     headlessly, on any page (`--settings-page`), after scripted clicks,
+     keys and typing (`--steps`), which write to the `--config` file
 
 ## iTerm2 feature parity
 
