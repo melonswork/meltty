@@ -1132,9 +1132,8 @@ impl TermWindow {
     }
 
     /// Paste `text` into the focused pane (or its overlay), bracketed
-    /// when the program asked for it. Without bracketed paste, text that
-    /// could run commands or act as keys waits for a yes first
-    /// (`terminal.confirm_paste`).
+    /// when the program asked for it. Text that could run commands or act
+    /// as keys waits for a yes first, as `terminal.confirm_paste` says.
     pub(crate) fn paste_text(&mut self, text: &str, shared: &Shared) {
         if self.question_text(text.lines().next().unwrap_or_default()) || self.overlay_paste(text) {
             return;
@@ -1142,10 +1141,9 @@ impl TermWindow {
         let Some(bracketed) = self.focused_bracketed_paste() else {
             return;
         };
-        if shared.settings.config.terminal.confirm_paste
-            && let Some(danger) = meltty_input::paste_danger(text, bracketed)
-        {
-            self.ask_before_paste(text, danger);
+        let confirm = shared.settings.config.terminal.confirm_paste;
+        if let Some(danger) = confirm.danger(text, bracketed) {
+            self.ask_before_paste(text, danger, bracketed);
             return;
         }
         self.write_typed(Typed::Paste(text));

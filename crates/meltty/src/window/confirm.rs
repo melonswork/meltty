@@ -3,8 +3,8 @@
 //! key swallowed while it shows. Asked before closing panes, tabs and
 //! windows (or quitting) while programs run in them
 //! (`window.confirm_close`), before a program reads the clipboard (see
-//! `osc52.rs`) and before a paste that could run commands
-//! (`terminal.confirm_paste`).
+//! `osc52.rs`) and before a paste that could run commands, as
+//! `terminal.confirm_paste` says.
 //!
 //! The bar also asks for a tab's name (`rename_tab`): typing, input
 //! method text and pastes go into it, Backspace deletes, Enter sets the
@@ -143,21 +143,25 @@ fn program_list(names: &[String]) -> String {
     }
 }
 
-/// The question to ask before pasting `text`, which has `danger`.
-fn paste_question(text: &str, danger: PasteDanger) -> String {
+/// The question to ask before pasting `text`, which has `danger`, into
+/// a program that turned bracketed paste on (`bracketed`: it decides
+/// what a line break does) or not.
+fn paste_question(text: &str, danger: PasteDanger, bracketed: bool) -> String {
     let what = match danger {
         PasteDanger::ControlCharacter => {
-            "Paste text with control characters? They may act as keys".to_owned()
+            "Paste text with control characters? They may act as keys.".to_owned()
         }
         PasteDanger::Newline => {
             let lines = text.lines().filter(|l| !l.trim().is_empty()).count();
-            match lines {
-                0 | 1 => "Paste a line ending in a line break? It may run".to_owned(),
-                n => format!("Paste {n} lines? They may run as commands"),
+            match (lines, bracketed) {
+                (0 | 1, false) => "Paste a line ending in a line break? It may run.".to_owned(),
+                (n, false) => format!("Paste {n} lines? They may run as commands."),
+                (0 | 1, true) => "Paste a line ending in a line break?".to_owned(),
+                (n, true) => format!("Paste {n} lines?"),
             }
         }
     };
-    format!("{what}.  Enter: yes  Esc: no")
+    format!("{what}  Enter: yes  Esc: no")
 }
 
 /// The question to ask before closing what runs `busy`: `what` is
@@ -260,9 +264,11 @@ impl TermWindow {
     }
 
     /// Ask before pasting `text`, which has `danger`, into the focused
-    /// pane.
-    pub(super) fn ask_before_paste(&mut self, text: &str, danger: PasteDanger) {
-        self.ask(paste_question(text, danger), OnYes::Paste(text.to_owned()));
+    /// pane, whose program turned bracketed paste on (`bracketed`) or
+    /// not.
+    pub(super) fn ask_before_paste(&mut self, text: &str, danger: PasteDanger, bracketed: bool) {
+        let question = paste_question(text, danger, bracketed);
+        self.ask(question, OnYes::Paste(text.to_owned()));
     }
 
     /// Ask whether the program in `pane` may read the clipboard.
@@ -513,16 +519,22 @@ mod tests {
     #[test]
     fn paste_questions_say_what_could_happen() {
         assert_eq!(
-            paste_question("rm -rf build\n", PasteDanger::Newline),
+            paste_question("rm -rf build\n", PasteDanger::Newline, false),
             "Paste a line ending in a line break? It may run.  Enter: yes  Esc: no"
         );
         assert!(
-            paste_question("make\nmake install\n\n", PasteDanger::Newline)
+            paste_question("make\nmake install\n\n", PasteDanger::Newline, false)
                 .starts_with("Paste 2 lines? They may run as commands.")
         );
         assert!(
-            paste_question("a\x1b[31m", PasteDanger::ControlCharacter)
+            paste_question("a\x1b[31m", PasteDanger::ControlCharacter, false)
                 .starts_with("Paste text with control characters?")
+        );
+        // With bracketed paste (confirm_paste = "always") the program
+        // decides what a line break does.
+        assert_eq!(
+            paste_question("make\nmake install\n", PasteDanger::Newline, true),
+            "Paste 2 lines?  Enter: yes  Esc: no"
         );
     }
 

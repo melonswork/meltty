@@ -91,7 +91,7 @@ not done (with the reason).
 | Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
 | Option-click moves the cursor | [x] on the cursor's line (a shell prompt), with arrow keys like iTerm2 |
 | Copy on select, paste history | [x] |
-| Warn before pasting line breaks or control characters | [x] `terminal.confirm_paste`, unless the program uses bracketed paste |
+| Warn before pasting line breaks or control characters | [x] `terminal.confirm_paste`: `"auto"` unless the program uses bracketed paste, `"always"` before any line break, or `"never"` |
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] zsh, bash 4.4+ and fish, loaded without editing startup files |
