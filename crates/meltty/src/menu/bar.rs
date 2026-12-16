@@ -102,11 +102,13 @@ pub const VIEW: &[Node] = &[
     N(A::CommandPalette),
     N(A::ContextMenu),
     S,
+    N(A::ToggleZoom),
+    N(A::ToggleFullscreen),
+    S,
     N(A::IncreaseFontSize),
     N(A::DecreaseFontSize),
     N(A::ResetFontSize),
     S,
-    N(A::ToggleFullscreen),
     N(A::ToggleTimestamps),
     N(A::CopyMode),
     S,
@@ -128,7 +130,6 @@ pub const SCROLL: &[Node] = &[
 
 /// Pane: the focused pane.
 pub const PANE: &[Node] = &[
-    N(A::ToggleZoom),
     N(A::ToggleBroadcastInput),
     S,
     Node::Submenu("Focus", FOCUS),

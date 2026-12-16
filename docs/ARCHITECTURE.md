@@ -462,7 +462,7 @@ icon.
 - Debugging the GUI: `MELTTY_DEBUG_FRAME_PNG=/path.png` writes every drawn
   frame to that file; `MELTTY_DEBUG_ACTIONS="split_right,sleep=200,
   send_text=ls\r,move=400x300,press=left,release=left,wheel=-3,
-  key=enter,type=hello,drop=/tmp/f,menu=Pane/Zoom Pane,quit"`
+  key=enter,type=hello,drop=/tmp/f,menu=View/Zoom Pane,quit"`
   (`script.rs`) runs actions, simulated mouse, keyboard and file drop
   input and menu bar items in the window, which then opens without
   taking the keyboard focus. `MELTTY_DRAWN_MENU=1` shows meltty's drawn

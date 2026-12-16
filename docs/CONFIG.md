@@ -767,8 +767,8 @@ one tree with the context menu (ADR 0008):
 | meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
 | Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
-| View | Command Palette, Show Context Menu, Increase, Decrease and Reset Font Size, Full Screen, Timestamps, Copy Mode, Select Theme…, Scroll ▸ |
-| Pane | Zoom Pane, Broadcast Input, Focus ▸, Resize ▸, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
+| View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Select Theme…, Scroll ▸ |
+| Pane | Broadcast Input, Focus ▸, Resize ▸, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
 
