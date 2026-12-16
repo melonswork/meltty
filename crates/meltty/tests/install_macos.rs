@@ -286,8 +286,31 @@ fn a_file_of_the_users_in_bindir_is_left_alone() {
         std::fs::read_to_string(&link).expect("own meltty"),
         "#!/bin/sh\necho mine\n"
     );
-    // A link of the user's to something else stays too.
+    // The hint replaces the file with the link.
+    let hint = stdout
+        .split("(ln -sf ")
+        .nth(1)
+        .and_then(|rest| rest.split(" replaces it)").next())
+        .expect("a hint");
+    let hint = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!("ln -sf {hint}"))
+        .status()
+        .expect("ln");
+    assert!(hint.success());
+    assert_eq!(std::fs::read_link(&link).expect("a link"), s.exe());
+    // A directory gets no hint: `ln -sf` would link inside it.
     std::fs::remove_file(&link).expect("rm");
+    std::fs::create_dir(&link).expect("mkdir");
+    let stdout = s.install(&built);
+    assert!(
+        stdout.contains(&format!("left {} alone: it is a directory", link.display())),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("ln -sf"), "{stdout}");
+    assert_eq!(std::fs::read_dir(&link).expect("dir").count(), 0);
+    std::fs::remove_dir(&link).expect("rmdir");
+    // A link of the user's to something else stays too.
     std::os::unix::fs::symlink("/usr/bin/true", &link).expect("symlink");
     let stdout = s.install(&built);
     assert!(stdout.contains("left"), "{stdout}");

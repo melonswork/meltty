@@ -146,8 +146,11 @@ elif [[ -L $link ]]; then
   else
     echo "install: cannot link $link to $target" >&2
   fi
+elif [[ -d $link ]]; then
+  # `ln -sf` would make the link inside it.
+  echo "left $link alone: it is a directory"
 elif [[ -e $link ]]; then
-  echo "left $link alone: it is not a link (ln -sf '$target' '$link' replaces it)"
+  echo "left $link alone: it is not a link (ln -sf $(printf '%q %q' "$target" "$link") replaces it)"
 elif mkdir -p "$bindir" && ln -s "$target" "$link"; then
   echo "linked $link to $target"
 else
