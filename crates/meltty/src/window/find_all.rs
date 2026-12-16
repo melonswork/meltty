@@ -21,11 +21,11 @@ use meltty_mux::LayoutParams;
 use meltty_term::{Match, Scroll, SelectionType};
 
 use super::TermWindow;
-use super::find::copy_found;
 use super::overlays::OverlayKey;
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::command_palette::layout::PaletteLayout;
+use crate::find::copy_found;
 use crate::find_all::{self, Candidate, Choices, FindAll, FindAllKey, Found, Target};
 use crate::input::keyboard::Keystroke;
 use crate::paint::command_palette::{PaletteColors, PalettePaint};
@@ -284,7 +284,11 @@ impl TermWindow {
                 let selected = term.selection_text();
                 drop(term);
                 if let Some(selected) = selected {
-                    copy_found(shared, &selected);
+                    copy_found(
+                        &mut shared.clipboard,
+                        &shared.settings.config.find,
+                        &selected,
+                    );
                 }
             } else {
                 log::debug!("find in all panes: the match moved, {pane} only focused");

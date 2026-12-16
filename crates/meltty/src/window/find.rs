@@ -2,18 +2,18 @@
 //! selected text or the last query), keys, typing and pastes, growing
 //! the match by words, running the search a little every frame, and
 //! closing it with the current match selected and copied
-//! (`find.copy_on_find`). The bar itself is [`crate::find::FindBar`].
+//! (`find.copy_on_find`, [`crate::find::copy_found`]). The bar itself is
+//! [`crate::find::FindBar`].
 
 use std::time::Duration;
 
 use meltty_config::Action;
-use meltty_term::{Direction, Point, SelectionType};
+use meltty_term::{Direction, Point};
 
 use super::TermWindow;
 use super::overlays::OverlayKey;
 use crate::app::Shared;
-use crate::clipboard::Selection;
-use crate::find::{FindBar, FindKey};
+use crate::find::{FindBar, FindKey, copy_found};
 use crate::input::keyboard::Keystroke;
 use crate::paint::highlight::SearchMarks;
 use crate::paint::overlay::{FindView, Overlay};
@@ -118,9 +118,7 @@ impl TermWindow {
             if !self.copy_mode_found(find.pane, m, search, find.bar.direction())
                 && let Some(p) = self.panes.get(&find.pane)
             {
-                let mut term = p.term().lock();
-                term.select(SelectionType::Simple, m.start, m.end);
-                selected = term.selection_text();
+                selected = find.bar.select_shown(&mut p.term().lock());
             }
         }
         self.window.request_redraw();
@@ -152,7 +150,7 @@ impl TermWindow {
             FindKey::Close => {
                 // Copied once, as the search ends.
                 if let Some(text) = self.close_find(true) {
-                    copy_found(shared, &text);
+                    copy_found(&mut shared.clipboard, &shared.settings.config.find, &text);
                 }
             }
             FindKey::NotMine => {
@@ -235,14 +233,5 @@ pub(super) fn opposite(direction: Direction) -> Direction {
     match direction {
         Direction::Forward => Direction::Backward,
         Direction::Backward => Direction::Forward,
-    }
-}
-
-/// Copy `text`, the match a search ended on, to the clipboard (and the
-/// paste history) and the primary selection, if `find.copy_on_find`.
-pub(super) fn copy_found(shared: &mut Shared, text: &str) {
-    if shared.settings.config.find.copy_on_find && !text.is_empty() {
-        shared.clipboard.set_text(Selection::Clipboard, text);
-        shared.clipboard.set_text(Selection::Primary, text);
     }
 }
