@@ -453,7 +453,12 @@ icon.
 
 `mise run release` builds `target/release/meltty`. On macOS `mise run
 bundle` wraps it in `target/release/meltty.app`, which the notification
-centre needs. On Linux `mise run install` builds it and installs the
+centre needs. macOS finds a program's bundle from the path it was
+started by, without resolving links, so a meltty started through a link
+to `meltty.app/Contents/MacOS/meltty` (from a shell, as `meltty`) runs
+that binary again by its own path before it opens a window
+(`platform::run_from_bundle`); otherwise it would have no icon in the
+Dock and no notification centre. On Linux `mise run install` builds it and installs the
 binary, `meltty.desktop` and the icons (`packaging/linux`,
 `packaging/icon`) under `PREFIX` (default `~/.local`; `DESTDIR` for
 packages). The desktop entry gives meltty its name and icon in

@@ -1,5 +1,5 @@
 //! macOS: Option as Alt, transparent and unified title bars, `open`, the
-//! Dock tile.
+//! Dock tile, running from the app bundle.
 
 mod dock;
 mod titlebar;
@@ -7,6 +7,7 @@ mod titlebar;
 pub use dock::Dock;
 pub use titlebar::TitleButtons;
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -272,6 +273,52 @@ pub fn reveal_path(path: &Path) -> std::io::Result<()> {
     super::spawn_reaped(Command::new("open").arg("-R").arg("--").arg(path))
 }
 
+/// Started through a link to the binary of an app bundle (the
+/// `~/.local/bin/meltty` that `mise run install` makes, to
+/// `meltty.app/Contents/MacOS/meltty`), run that binary by its own path
+/// instead: macOS finds a program's bundle, which gives it its name and
+/// icon in the Dock and the identity notifications need, from the path it
+/// was started by, without resolving links. Returns when there is nothing
+/// to do, or when that fails (logged).
+pub fn run_from_bundle() {
+    let Some(binary) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| bundle_binary(&exe))
+    else {
+        return;
+    };
+    log::debug!(
+        "running {} by its own path, in its app bundle",
+        binary.display()
+    );
+    let error = Command::new(&binary)
+        .args(std::env::args_os().skip(1))
+        .exec();
+    log::warn!(
+        "cannot run {}: {error}; going on outside the app bundle",
+        binary.display()
+    );
+}
+
+/// The binary of an app bundle that `exe`, a path outside a bundle, leads
+/// to through links; `None` when `exe` is in a bundle already (macOS then
+/// finds it) or does not lead into one.
+fn bundle_binary(exe: &Path) -> Option<PathBuf> {
+    let in_bundle = |path: &Path| {
+        let macos = path.parent();
+        let contents = macos.and_then(Path::parent);
+        let app = contents.and_then(Path::parent);
+        macos.and_then(Path::file_name) == Some("MacOS".as_ref())
+            && contents.and_then(Path::file_name) == Some("Contents".as_ref())
+            && app.and_then(Path::extension) == Some("app".as_ref())
+    };
+    if in_bundle(exe) {
+        return None;
+    }
+    let real = exe.canonicalize().ok()?;
+    in_bundle(&real).then_some(real)
+}
+
 /// The primary selection: macOS has none, so it is not kept.
 pub fn set_primary_selection(_clipboard: &mut arboard::Clipboard, _text: &str) {}
 
@@ -298,5 +345,49 @@ mod tests {
         );
         assert_eq!(double_click_action(Some("None"), true), TitleClick::Nothing);
         assert_eq!(double_click_action(None, true), TitleClick::Minimize);
+    }
+
+    #[test]
+    fn a_link_to_a_bundled_binary_runs_it_by_its_own_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let macos = root.join("Applications/meltty.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        let binary = macos.join("meltty");
+        std::fs::write(&binary, "").unwrap();
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // `~/.local/bin/meltty`, absolute or relative, and through a
+        // second link.
+        let link = bin.join("meltty");
+        std::os::unix::fs::symlink(&binary, &link).unwrap();
+        assert_eq!(bundle_binary(&link), Some(binary.clone()));
+        let relative = bin.join("relative");
+        std::os::unix::fs::symlink(
+            "../Applications/meltty.app/Contents/MacOS/meltty",
+            &relative,
+        )
+        .unwrap();
+        assert_eq!(bundle_binary(&relative), Some(binary.clone()));
+        let chained = bin.join("chained");
+        std::os::unix::fs::symlink(&link, &chained).unwrap();
+        assert_eq!(bundle_binary(&chained), Some(binary.clone()));
+        // Started in the bundle (by Launch Services, or through a linked
+        // directory): macOS finds it.
+        assert_eq!(bundle_binary(&binary), None);
+        let apps = root.join("apps");
+        std::os::unix::fs::symlink(root.join("Applications"), &apps).unwrap();
+        assert_eq!(
+            bundle_binary(&apps.join("meltty.app/Contents/MacOS/meltty")),
+            None
+        );
+        // Builds outside a bundle and links to them stay as they are.
+        let build = root.join("target/release");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(build.join("meltty"), "").unwrap();
+        std::os::unix::fs::symlink(build.join("meltty"), bin.join("dev")).unwrap();
+        assert_eq!(bundle_binary(&build.join("meltty")), None);
+        assert_eq!(bundle_binary(&bin.join("dev")), None);
+        assert_eq!(bundle_binary(&bin.join("missing")), None);
     }
 }

@@ -12,7 +12,7 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
-use meltty_app::{app, cli, config, settings, snapshot_mode};
+use meltty_app::{app, cli, config, platform, settings, snapshot_mode};
 
 fn main() -> ExitCode {
     let started = Instant::now();
@@ -59,6 +59,9 @@ fn main() -> ExitCode {
             }
         };
     }
+    // Through a link to meltty.app's binary, the windows would open
+    // without the bundle (no icon in the Dock, no notification centre).
+    platform::run_from_bundle();
     match app::run(&cli, started) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
