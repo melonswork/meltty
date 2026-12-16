@@ -14,6 +14,7 @@ use meltty_input::KeyCombo;
 use crate::command_palette::{key_chips, shown_shortcut};
 
 pub mod bar;
+pub mod drawn;
 pub mod modes;
 
 /// The longest title an item shows, in characters; longer ones end in

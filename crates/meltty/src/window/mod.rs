@@ -1416,6 +1416,7 @@ impl TermWindow {
                 now: unix_now(),
             }),
             palette: palette.as_ref(),
+            menu: None,
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);

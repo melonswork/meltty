@@ -22,6 +22,7 @@ pub mod decor;
 pub mod fonts;
 pub mod highlight;
 pub mod images;
+pub mod menu;
 pub mod overlay;
 pub mod snapshot;
 pub mod tab_bar;
@@ -133,6 +134,9 @@ pub struct FrameParams<'a> {
     pub timestamps: Option<timestamps::Timestamps<'a>>,
     /// The command palette, over everything else.
     pub palette: Option<&'a command_palette::PalettePaint<'a>>,
+    /// An open menu meltty draws (context menu, menu button), over
+    /// everything else too.
+    pub menu: Option<&'a menu::MenuPaint<'a>>,
 }
 
 /// What building the last frame cost.
@@ -349,6 +353,10 @@ impl Painter {
             // A layer of its own: over the chrome and every pane's boxes.
             let mut layer = self.scene.layer(None);
             command_palette::paint_palette(&mut layer, &mut painter, palette, &mut self.glyphs)?;
+        }
+        if let Some(menu) = params.menu {
+            let mut layer = self.scene.layer(None);
+            menu::paint_menu(&mut layer, &mut painter, menu, &mut self.glyphs)?;
         }
         Ok(())
     }
