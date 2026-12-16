@@ -66,19 +66,25 @@ The full checklist, with what is deliberately left out, is in
 
 ## Viewing images
 
-The `meltty` binary is also an image viewer, so there is nothing else to
-install:
+meltty comes with an image viewer, so there is nothing else to install.
+In a meltty window:
 
 ```sh
-meltty icat photo.png              # as wide as the window at most, centred
-meltty icat --align left *.jpg     # several, one below the other
-meltty icat --place 40x10@0x0 a.gif  # in a box of 40x10 cells; GIFs play
-curl -s https://example.com/a.png | meltty icat
-meltty imgcat -W 50% photo.jpg     # iTerm2 imgcat's options
+icat photo.png                     # as wide as the window at most, centred
+icat --align left *.jpg            # several, one below the other
+icat --place 40x10@0x0 a.gif       # in a box of 40x10 cells; GIFs play
+curl -s https://example.com/a.png | icat
+imgcat -W 50% photo.jpg            # iTerm2 imgcat's options
 ```
 
-`meltty icat` takes the options of kitty's `icat` and `meltty imgcat`
-those of iTerm2's `imgcat` (`meltty icat --help`). PNG, JPEG, GIF, WebP,
+`icat` and `imgcat` are links to the `meltty` binary in a directory of
+meltty's own (`meltty.app/Contents/Resources/bin`, `PREFIX/lib/meltty/bin`,
+or `target/*/meltty-bin` in a checkout), which meltty appends to the
+`PATH` of the programs it runs: an `icat` or `imgcat` of your own earlier
+in `PATH` (kitty's, iTerm2's, The Sleuth Kit's) still wins, and nothing
+lands in your `bin`. Elsewhere, `meltty icat` and `meltty imgcat` do the
+same. `icat` takes the options of kitty's `icat` and `imgcat` those of
+iTerm2's `imgcat` (`icat --help`). PNG, JPEG, GIF, WebP,
 BMP and TIFF; images are never scaled up unless asked (`--scale-up`). It
 asks the terminal what it supports and shows images with the kitty
 graphics protocol, by file or shared memory when the terminal is on the

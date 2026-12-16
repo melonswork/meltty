@@ -4,7 +4,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::JoinHandle;
@@ -104,7 +104,10 @@ fn finish(mut child: Child, limit: Duration) -> (i32, Vec<u8>, String) {
     };
     let stdout = stdout.join().expect("stdout");
     let stderr = String::from_utf8_lossy(&stderr.join().expect("stderr")).into_owned();
-    (status.code().unwrap_or(-1), stdout, stderr)
+    let code = status.code().unwrap_or_else(|| {
+        panic!("killed by signal {:?}: {stderr}", status.signal());
+    });
+    (code, stdout, stderr)
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -325,5 +328,122 @@ fn silent_terminal_is_waited_for_briefly() {
     // Tried anyway, in the escape codes: meltty shows it.
     assert!(!seen.contains(",t=f,"));
     assert_eq!(draws(&mut term).len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The `meltty` binary installed under `prefix` as `mise run install`
+/// does: `bin/meltty` (a hard link to the build, or a copy) and the
+/// links `lib/meltty/bin/{icat,imgcat}`. Returns the binary and the links'
+/// directory.
+fn install(prefix: &Path) -> (PathBuf, PathBuf) {
+    let bin = prefix.join("bin");
+    let links = prefix.join("lib/meltty/bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    std::fs::create_dir_all(&links).expect("lib/meltty/bin");
+    let exe = bin.join("meltty");
+    if std::fs::hard_link(env!("CARGO_BIN_EXE_meltty"), &exe).is_err() {
+        std::fs::copy(env!("CARGO_BIN_EXE_meltty"), &exe).expect("copy of meltty");
+    }
+    for name in ["icat", "imgcat"] {
+        std::os::unix::fs::symlink("../../../bin/meltty", links.join(name)).expect("symlink");
+    }
+    (exe, links.canonicalize().expect("links"))
+}
+
+/// Run `meltty --snapshot` with `PATH` set to `path`; `None` (skip) on
+/// machines without a GPU.
+fn snapshot(exe: &Path, path: &str, out: &Path, args: &[&str]) -> Option<()> {
+    let missing = out.with_file_name("missing.toml");
+    let output = Command::new(exe)
+        .arg("--config")
+        .arg(&missing)
+        .arg("--snapshot")
+        .arg(out)
+        .args(args)
+        .env("PATH", path)
+        .env("RUST_LOG", "warn")
+        .env_remove("TMUX")
+        .output()
+        .expect("running meltty");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() && stderr.contains("adapter") {
+        eprintln!("skipping: {stderr}");
+        return None;
+    }
+    assert!(output.status.success(), "meltty failed: {stderr}");
+    Some(())
+}
+
+#[test]
+fn programs_in_meltty_find_the_viewer_after_their_own() {
+    let dir = scratch("path");
+    let (exe, links) = install(&dir.join("prefix"));
+    let report = dir.join("report");
+    let script = format!(
+        "{{ command -v icat; command -v imgcat; printf '%s\\n' \"$PATH\"; }} > '{}'",
+        report.display()
+    );
+    let run = |path: &str| {
+        let _ = std::fs::remove_file(&report);
+        let args = ["--size", "20x4", "-e", "/bin/sh", "-c", &script];
+        snapshot(&exe, path, &dir.join("out.png"), &args)?;
+        let text = std::fs::read_to_string(&report).expect("report");
+        Some(text.lines().map(str::to_owned).collect::<Vec<_>>())
+    };
+    let Some(lines) = run("/usr/bin:/bin") else {
+        return;
+    };
+    let icat = links.join("icat").display().to_string();
+    let imgcat = links.join("imgcat").display().to_string();
+    assert_eq!(lines[0], icat);
+    assert_eq!(lines[1], imgcat);
+    assert_eq!(
+        lines[2],
+        format!("/usr/bin:/bin:{}", links.display()),
+        "appended"
+    );
+    // A program of the user's own with the same name wins.
+    let own = dir.join("own");
+    std::fs::create_dir_all(&own).expect("own bin");
+    std::fs::write(own.join("icat"), "#!/bin/sh\n").expect("own icat");
+    std::fs::set_permissions(
+        own.join("icat"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    let lines = run(&format!("{}:/usr/bin:/bin", own.display())).expect("snapshot");
+    assert_eq!(lines[0], own.join("icat").display().to_string());
+    assert_eq!(lines[1], imgcat);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snapshot_of_icat_by_name() {
+    let dir = scratch("snapshot");
+    let (exe, _) = install(&dir.join("prefix"));
+    let image = dir.join("photo.png");
+    png_file(&image, 160, 80);
+    let out = dir.join("out.png");
+    let args = [
+        "--size",
+        "40x10",
+        "-e",
+        "icat",
+        "--align=left",
+        image.to_str().expect("UTF-8"),
+    ];
+    if snapshot(&exe, "/usr/bin:/bin", &out, &args).is_none() {
+        return;
+    }
+    let decoder = png::Decoder::new(std::io::BufReader::new(File::open(&out).expect("png")));
+    let mut reader = decoder.read_info().expect("png header");
+    let mut pixels = vec![0; reader.output_buffer_size().expect("png size")];
+    let info = reader.next_frame(&mut pixels).expect("png data");
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    // The gradient's blue is 80 everywhere: count those pixels.
+    let (px, _) = pixels[..info.buffer_size()].as_chunks::<4>();
+    let shown = px.iter().filter(|p| p[2] == 80 && p[3] == 255).count();
+    // Drawn pixel for pixel: the terminal's pixels are the device's.
+    assert!(shown >= 160 * 80 * 9 / 10, "{shown} image pixels");
     let _ = std::fs::remove_dir_all(&dir);
 }

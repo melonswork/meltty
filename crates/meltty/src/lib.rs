@@ -6,6 +6,7 @@
 
 pub mod actions;
 pub mod app;
+pub mod bin_dir;
 pub mod cli;
 pub mod clipboard;
 pub mod config;

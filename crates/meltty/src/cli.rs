@@ -20,6 +20,8 @@ usage: meltty [OPTIONS] [-e COMMAND [ARGS...]]
        meltty imgcat [OPTIONS] IMAGE...   The same, with iTerm2 imgcat's
                                           options
 
+In meltty's shells `icat` and `imgcat` run these too (`icat --help`).
+
 Options:
   -e, --command COMMAND [ARGS...]  Run COMMAND instead of the shell (takes
                                    all remaining arguments)

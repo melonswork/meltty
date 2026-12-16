@@ -364,6 +364,9 @@ icon.
   shown for which pane) over a platform backend
   (`platform/notify_{macos,linux}.rs`: notification centre or
   `osascript`, D-Bus); clicks and closes come back as user events.
+- `bin_dir.rs`: finds the directory of the `icat` and `imgcat` links
+  next to the running binary (below), which `pane.rs` appends to every
+  child's `PATH` (`SpawnOptions::path_append`).
 - `shell_integration.rs`: writes the scripts of `shell-integration/`
   (built into the binary) to the cache directory and changes a shell's
   spawn options so it loads them (zsh `ZDOTDIR`, bash `--posix` + `ENV`,
@@ -423,7 +426,10 @@ a shared `bin` (The Sleuth Kit installs an `icat` of its own):
 | Linux install (`mise run install`) | `PREFIX/lib/meltty/bin/{icat,imgcat}` → `../../../bin/meltty` |
 | a checkout (`mise run build`, `release`, `run`, `run:release`, or `mise run links`) | `target/{debug,release}/meltty-bin/{icat,imgcat}` → `../meltty` |
 
-A package should keep these paths relative to the binary.
+meltty appends the first of these directories found relative to its
+own binary (links resolved) to the `PATH` of every program it runs, after
+the user's directories, and nothing when there is none (a plain `cargo
+build`). A package should keep these paths relative to the binary.
 
 On Linux meltty loads these libraries when it starts (desktop installs
 have them): libxkbcommon; libX11, libXcursor, libXrandr, libXi and
