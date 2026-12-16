@@ -7,7 +7,9 @@
 //! and `<>"{}|\^` and backticks, and lose trailing punctuation (`.,;:!?'`)
 //! and closing brackets that have no opening partner in the URL, so
 //! `(see https://example.com/a_(b).)` yields `https://example.com/a_(b)`.
+//! [`find_urls`] finds every URL of a text by the same rules.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -92,18 +94,16 @@ impl Terminal {
         let mut text = LineText::default();
         text.fill(grid, first, last);
         let offset = text.offset_of(p)?;
-        for m in URL.find_iter(&text.text) {
-            if m.start() > offset {
+        for range in find_urls(&text.text) {
+            if range.start > offset {
                 break;
             }
-            let url = trim_url(m.as_str());
-            let end = m.start() + url.len();
-            if offset < end {
-                let range = text.match_points(grid, m.start()..end)?;
+            if offset < range.end {
+                let cells = text.match_points(grid, range.clone())?;
                 return Some(UrlMatch {
-                    url: url.to_owned(),
-                    start: range.start,
-                    end: range.end,
+                    url: text.text[range].to_owned(),
+                    start: cells.start,
+                    end: cells.end,
                 });
             }
         }
@@ -121,6 +121,14 @@ impl Terminal {
         }
         self.url_at(p).map(Link::Url)
     }
+}
+
+/// The byte ranges of the URLs in `text`, in order (see the [module
+/// docs](self)): the same URLs a click finds with
+/// [`Terminal::url_at`].
+pub fn find_urls(text: &str) -> impl Iterator<Item = Range<usize>> {
+    URL.find_iter(text)
+        .map(|m| m.start()..m.start() + trim_url(m.as_str()).len())
 }
 
 /// `url` without trailing punctuation and unbalanced closing brackets.
@@ -158,6 +166,15 @@ mod tests {
         assert_eq!(trim_url("https://a.b/[x]],"), "https://a.b/[x]");
         assert_eq!(trim_url("https://a.b/?q=1&r=2"), "https://a.b/?q=1&r=2");
         assert_eq!(trim_url("https://a.b/it's'"), "https://a.b/it's");
+    }
+
+    #[test]
+    fn every_url_of_a_text() {
+        let text = "a https://a.b/c, (see http://x.y/z_(1).) mailto: ftp://f.g/h.";
+        let urls: Vec<&str> = find_urls(text).map(|r| &text[r]).collect();
+        assert_eq!(urls, ["https://a.b/c", "http://x.y/z_(1)", "ftp://f.g/h"]);
+        assert_eq!(find_urls("no links here").count(), 0);
+        assert_eq!(find_urls("").count(), 0);
     }
 
     #[test]
