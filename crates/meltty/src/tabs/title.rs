@@ -40,6 +40,29 @@ pub fn tab_title<'a>(
     }
 }
 
+/// What a pane's title bar says: the title its program set, else the
+/// foreground program and the last component of its directory
+/// (`vim — src`, `~` for `home`), else whichever of them there is, else
+/// [`FALLBACK`].
+pub fn pane_title<'a>(
+    title: Option<&'a str>,
+    process: Option<&'a str>,
+    cwd: Option<&'a Path>,
+    home: Option<&Path>,
+) -> Cow<'a, str> {
+    let present = |s: Option<&'a str>| s.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(title) = present(title) {
+        return Cow::Borrowed(title);
+    }
+    match (present(process), cwd) {
+        (Some(process), Some(_)) => {
+            let dir = tab_title(None, None, cwd, home);
+            Cow::Owned(format!("{process} — {dir}"))
+        }
+        (process, cwd) => tab_title(None, process, cwd, home),
+    }
+}
+
 /// Width of a grapheme in cells, as the tab bar draws it (1 or 2).
 pub fn grapheme_cells(grapheme: &str) -> usize {
     grapheme.width().clamp(1, 2)
@@ -202,6 +225,22 @@ pub fn key_name(key: Key, platform: Platform) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pane_titles_name_the_program_and_where_it_runs() {
+        let home = Path::new("/home/me");
+        let src = Some(Path::new("/home/me/src"));
+        let title = |t, p, cwd| pane_title(t, p, cwd, Some(home)).into_owned();
+        assert_eq!(
+            title(Some("vim: main.rs"), Some("vim"), src),
+            "vim: main.rs"
+        );
+        assert_eq!(title(Some("  "), Some("vim"), src), "vim — src");
+        assert_eq!(title(None, Some("zsh"), Some(home)), "zsh — ~");
+        assert_eq!(title(None, Some("zsh"), None), "zsh");
+        assert_eq!(title(None, None, src), "src");
+        assert_eq!(title(None, None, None), FALLBACK);
+    }
 
     fn combo(text: &str) -> KeyCombo {
         text.parse().expect("a valid combo")

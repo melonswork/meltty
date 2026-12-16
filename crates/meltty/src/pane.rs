@@ -248,13 +248,17 @@ impl Pane {
         (!platform::is_session_helper(&name)).then_some(name)
     }
 
-    /// The title to show for this pane: the one the program set, else the
-    /// foreground program's name.
+    /// The title to show for this pane: its name (`rename_pane`), else
+    /// the one the program set, else the foreground program's name.
     pub fn display_title(&self) -> Option<&str> {
-        self.title
-            .as_deref()
-            .filter(|t| !t.trim().is_empty())
-            .or(self.process_name.as_deref())
+        self.named_title().or(self.process_name.as_deref())
+    }
+
+    /// The pane's name (`rename_pane`), else the title its program set.
+    pub fn named_title(&self) -> Option<&str> {
+        let present = |t: &&str| !t.trim().is_empty();
+        let name = self.chrome.name.as_deref().filter(present);
+        name.or_else(|| self.title.as_deref().filter(present))
     }
 
     /// Send input to the program. Never blocks.

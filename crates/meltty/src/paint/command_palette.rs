@@ -335,9 +335,10 @@ fn paint_row(
     let right = l.text_x + l.cols as f32 * cw;
     // The chips, right to left, or the colours; none if they would leave
     // the title too little room.
-    let extra_width: f32 = match row.swatch {
-        Some(_) => swatch_size(l).0 + gap,
-        None => row
+    let extra_width: f32 = match (row.swatch, row.color) {
+        (Some(_), _) => swatch_size(l).0 + gap,
+        (None, Some(_)) => chip_size(l).0 + gap,
+        (None, None) => row
             .keys
             .iter()
             .map(|k| cells(k) as f32 * cw + 2.0 * pad + gap)
@@ -350,9 +351,18 @@ fn paint_row(
     } else {
         l.cols
     };
-    let show_chips = show_extra && row.swatch.is_none();
+    let show_chips = show_extra && row.swatch.is_none() && row.color.is_none();
     if show_extra && let Some(colors) = row.swatch {
         paint_swatch(layer, l, (right, r.y + r.height / 2.0), colors);
+    }
+    if show_extra && let Some(color) = row.color {
+        paint_color_chip(
+            layer,
+            l,
+            (right, r.y + r.height / 2.0),
+            color,
+            shades.border,
+        );
     }
     let chips_width = extra_width;
     if show_chips {
@@ -432,6 +442,37 @@ fn paint_swatch(
         let square = Rect::new(x, rect.y + pad, dot, dot);
         layer.background_quad(Quad::new(square, rgb(*color)).with_corner_radius(l.px(2.0)));
     }
+}
+
+/// The size of a colour's chip: as high as a theme's colour strip.
+fn chip_size(l: &PaletteLayout) -> (f32, f32) {
+    let (_, height) = swatch_size(l);
+    (2.0 * height, height)
+}
+
+/// A colour to pick (`pane_color`): a rounded box of it, bordered with
+/// the palette's border colour so a colour close to the palette's still
+/// shows. Its right edge at `right`, centred on `middle`.
+fn paint_color_chip(
+    layer: &mut Layer<'_>,
+    l: &PaletteLayout,
+    (right, middle): (f32, f32),
+    color: meltty_config::Rgb,
+    border: Rgb,
+) {
+    let (width, height) = chip_size(l);
+    let rect = Rect::new(
+        right - width,
+        (middle - height / 2.0).round(),
+        width,
+        height,
+    );
+    let thickness = l.px(1.0).max(1.0);
+    layer.background_quad(
+        Quad::new(rect, rgb(term_rgb(color)))
+            .with_border(thickness, rgb(border))
+            .with_corner_radius(l.px(4.0)),
+    );
 }
 
 /// A thin bar at the right of the list when there are more lines than

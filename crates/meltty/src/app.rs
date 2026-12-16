@@ -40,7 +40,7 @@ use crate::passwords::{self, worker};
 use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
-use crate::session::{self, Session, SessionFile, WindowSetup};
+use crate::session::{self, Frame, Session, SessionFile, WindowSetup};
 use crate::settings::view::Effect;
 use crate::settings::window::SettingsWindow;
 use crate::tabs::ChromeColors;
@@ -368,12 +368,50 @@ impl App {
         &mut self,
         event_loop: &ActiveEventLoop,
         setup: WindowSetup,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<WindowId> {
         let window = TermWindow::open(event_loop, &mut self.shared, setup)?;
-        self.active_window = Some(window.id());
-        self.order.push(window.id());
-        self.windows.insert(window.id(), window);
-        Ok(())
+        let id = window.id();
+        self.active_window = Some(id);
+        self.order.push(id);
+        self.windows.insert(id, window);
+        Ok(id)
+    }
+
+    /// Move `pane` out of window `from` into a new window at `at` (see
+    /// `window/move_pane.rs`). Nothing changes when it is that window's
+    /// only pane or the new window does not open.
+    fn move_pane_to_new_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        from: WindowId,
+        pane: PaneId,
+        at: Option<(i32, i32)>,
+    ) {
+        if !self
+            .windows
+            .get(&from)
+            .is_some_and(|w| w.can_give_pane(pane))
+        {
+            return;
+        }
+        let frame = at.map(|position| Frame {
+            position: Some(position),
+            ..Frame::default()
+        });
+        let to = match self.open_window(event_loop, WindowSetup::for_pane(pane, frame)) {
+            Ok(id) => id,
+            Err(e) => {
+                log::error!("cannot open a window for {pane}: {e:#}");
+                return;
+            }
+        };
+        let moved = self.windows.get_mut(&from).and_then(|w| w.take_pane(pane));
+        match (moved, self.windows.get_mut(&to)) {
+            (Some(moved), Some(window)) => window.adopt_pane(moved, &self.shared),
+            // Invariant: checked above; an empty window would only show
+            // nothing.
+            _ => self.close_window(event_loop, to),
+        }
     }
 
     /// Close window `id`; meltty quits with its last window. The session
@@ -416,7 +454,7 @@ impl App {
                 continue;
             };
             match self.open_window(event_loop, setup) {
-                Ok(()) => opened += 1,
+                Ok(_) => opened += 1,
                 Err(e) => log::error!("session: cannot open a saved window: {e:#}"),
             }
         }
@@ -615,6 +653,9 @@ impl App {
             Request::SaveTheme(name) => self.save_palette_theme(&name),
             Request::JumpToSession => self.jump_to_session(window),
             Request::FocusPane(pane) => self.focus_pane(pane),
+            Request::MovePaneToNewWindow { pane, at } => {
+                self.move_pane_to_new_window(event_loop, window, pane, at);
+            }
             Request::ReloadConfig => match self.shared.settings.path.clone() {
                 Some(path) => self.reload_config(meltty_config::load(&path)),
                 None => log::warn!("no config file location (no home directory)"),
@@ -775,6 +816,10 @@ impl App {
                 }
                 Step::Type(text) => {
                     window.simulate_text(text);
+                    None
+                }
+                Step::Modifiers(mods) => {
+                    window.simulate_modifiers(mods, &self.shared);
                     None
                 }
                 Step::Drop(path) => {

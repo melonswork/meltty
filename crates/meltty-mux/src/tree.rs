@@ -180,6 +180,30 @@ impl<P: Copy + Eq> Node<P> {
         }
     }
 
+    /// Turns the subtree a quarter turn (see [`Tab::rotate`]): every
+    /// split lays out along the other axis, and swaps its children (and
+    /// their shares) where the turn takes the first one to the far side:
+    /// stacked panes turning clockwise (the top one goes right) and panes
+    /// side by side turning counterclockwise (the left one goes down).
+    ///
+    /// [`Tab::rotate`]: crate::Tab::rotate
+    pub fn rotate(&mut self, clockwise: bool) {
+        let Node::Split(split) = self else {
+            return;
+        };
+        let reverse = match split.axis {
+            Axis::Horizontal => !clockwise,
+            Axis::Vertical => clockwise,
+        };
+        split.axis = split.axis.perpendicular();
+        if reverse {
+            std::mem::swap(&mut split.first, &mut split.second);
+            split.ratio = 1.0 - split.ratio;
+        }
+        split.first.rotate(clockwise);
+        split.second.rotate(clockwise);
+    }
+
     /// Removes the leaf `pane`, replacing its parent split with the
     /// sibling. Returns whether it was found. Must not be called on a
     /// lone leaf (the tree cannot become empty).
@@ -345,5 +369,27 @@ mod tests {
         assert!(found);
         assert_eq!(leaves(&tree), [1, 2, 4, 3]);
         assert!(!tree.split_leaf(9, &mut |_| unreachable!()));
+    }
+
+    #[test]
+    fn rotate_flips_axes_and_reverses_where_the_turn_says() {
+        let axis = |node: &Node<u32>| match node {
+            Node::Split(split) => Some((split.axis, split.ratio)),
+            Node::Leaf(_) => None,
+        };
+        let mut tree = sample();
+        tree.rotate(true);
+        // 1 over (3 | 2).
+        assert_eq!(leaves(&tree), [1, 3, 2]);
+        assert_eq!(axis(&tree), Some((Axis::Vertical, 0.5)));
+        tree.rotate(false);
+        assert_eq!(leaves(&tree), [1, 2, 3]);
+        assert_eq!(axis(&tree), Some((Axis::Horizontal, 0.5)));
+        tree.rotate(false);
+        // (2 | 3) over 1.
+        assert_eq!(leaves(&tree), [2, 3, 1]);
+        let mut leaf = Node::Leaf(1);
+        leaf.rotate(true);
+        assert_eq!(leaves(&leaf), [1]);
     }
 }

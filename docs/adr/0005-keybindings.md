@@ -43,6 +43,7 @@ the search bar.
 | alt+arrows | focus pane in that direction (Terminator) |
 | super+t | toggle broadcast input to all panes in tab (Terminator's group all in tab) |
 | ctrl+alt+a | name the tab (Terminator's edit tab title) |
+| ctrl+alt+shift+x | name the pane (Terminator's edit terminal title, ctrl+alt+x, with shift) |
 | ctrl+shift+a | select all (GNOME Terminal) |
 | shift+insert | paste the primary selection (xterm, VTE) |
 | ctrl+shift+k | clear scrollback |
@@ -62,10 +63,19 @@ the search bar.
 | ctrl+shift+, | open config file |
 
 Terminator's super+shift+t (ungroup) is not bound: broadcast is one
-toggle, so super+t stops it again. Programs get ctrl+alt+letter as ESC
+toggle, so super+t stops it again. Neither are its super+r and
+shift+super+r (rotate): the user did not ask for Super there, KDE
+Plasma's Spectacle starts and stops a screen recording on Meta+R, and
+the ctrl+alt+shift+r twin is GNOME's key for its screencast UI, so
+rotating the layout has no Linux key; the command palette has it.
+Swapping panes by direction has no Linux key either: Terminator has
+none, and GNOME takes the combos it would get (ctrl+alt+shift+arrows
+and super+shift+arrows move windows between workspaces); the command
+palette has it. Programs get ctrl+alt+letter as ESC
 and the control character (Emacs's C-M-f is forward-sexp in `emacs
 -nw`), so new keys do not take them: undo close and the password
-manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f): the usual
+manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f), and so does
+naming the pane (Terminator's ctrl+alt+x): the usual
 encoding sends those as the same bytes as without shift, so programs
 hardly ever bind them, and C-M-f typed without shift still reaches the
 program. The command palette is on super+p, Super standing in for
@@ -75,14 +85,19 @@ and take it before meltty sees it, ctrl+shift+p is Terminator's previous
 pane and ctrl+p reaches programs. Jumping to a session follows the
 same pattern (super+e, and ctrl+alt+shift+e because KDE Plasma and
 Ubuntu open the file manager with super+e).
-ctrl+alt+a is Terminator's and stays. Prompt jumps sit on alt+shift+arrows,
+ctrl+alt+a is Terminator's and stays. Picking a pane's colour
+(`pane_color`) has no key on either platform: it is rare, and the
+command palette has it. Prompt jumps sit on alt+shift+arrows,
 next to the alt+arrows pane focus, because Terminator's ctrl+shift+arrows
 resize panes.
 
 ## macOS only: natural text editing + iTerm2 conventions
 
 On macOS alt+arrows belong to text navigation, so pane focus moves to
-cmd+alt+arrows (iTerm2).
+cmd+alt+arrows (iTerm2), and swapping panes to the same with shift.
+Rotating the layout has no key there (Terminator's super+r would be
+cmd+r, which other terminals use for other things); the command
+palette has it.
 
 | Keys | Action |
 | --- | --- |
@@ -101,6 +116,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+1 … cmd+9 | go to tab n |
 | cmd+shift+enter | toggle zoom |
 | cmd+ctrl+arrows | resize pane |
+| cmd+alt+shift+arrows | swap the focused pane with its neighbour that way (the focus keys with shift) |
 | cmd+f, cmd+g, cmd+shift+g | find, next, previous |
 | cmd+k | clear scrollback |
 | cmd+up / cmd+down | scroll a line (iTerm2) |
@@ -118,6 +134,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+e | jump to session: any pane of any window, the one focused before first |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
 | cmd+shift+i | name the tab |
+| cmd+i | name the pane (iTerm2's Edit Session) |
 | cmd+ctrl+f | fullscreen |
 | cmd+m | minimize the window |
 | cmd+, | settings window (the macOS convention) |

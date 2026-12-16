@@ -132,8 +132,13 @@ fn documented_defaults_match_the_code() {
                 Some(want) if !want.contains('|') => want,
                 _ => continue,
             };
-            if path == "mouse.url_modifier" {
-                let mods = Config::default_for(platform).mouse.url_modifier;
+            let mouse = Config::default_for(platform).mouse;
+            let mods = match path.as_str() {
+                "mouse.url_modifier" => Some(mouse.url_modifier),
+                "mouse.move_pane_modifiers" => Some(mouse.move_pane_modifiers),
+                _ => None,
+            };
+            if let Some(mods) = mods {
                 want = toml_string(&modifiers_to_string(mods, platform));
             }
             let row = row(&body, key).unwrap_or_else(|| panic!("no row for `{path}`"));

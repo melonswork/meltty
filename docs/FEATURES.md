@@ -42,6 +42,27 @@ not done (with the reason).
      commands are ignored, so programs detect the feature as missing
 6. **Pane splits with Terminator shortcuts**
    - [x] split right/down, close, directional focus, resize, zoom, tabs — ADR 0005
+   - [x] swap panes by direction, rotate a tab's layout (Terminator's
+     rotate; no default key, as the desktops record the screen on its
+     super+r), move a pane into a tab
+     or a window of its own (still running)
+   - [x] Terminator-style title bars on panes (`panes.handles =
+     "title_bars"`): title or program and directory, bell mark, drag
+     handle; the grid shrinks to make room
+   - [x] name a pane (`rename_pane`, cmd+i / ctrl+alt+shift+x, or a
+     double click on its title bar): over its program's title, kept in
+     the session
+   - [x] colour a pane (`pane_color`: a list of the theme's colours, or
+     the program's OSC 6): its title bar or handle and its tab take it,
+     kept in the session
+   - [x] drag a pane by the handle in its corner (shown on hover) or its
+     title bar, or with cmd+alt+shift (macOS) / ctrl+alt+shift (Linux)
+     from anywhere: onto another pane's edge or middle, a tab, "+" or the
+     empty tab bar or title row, or out of the window, with a preview of
+     where it lands; title bars and
+     handles in Terminator's colours
+     (`[colors.pane_title]`: focused red, broadcast receivers blue, muted
+     into the theme by default)
    - [x] Terminator's keys on both platforms (ctrl+shift+o/e/w/t/x/z …), its
      alt+arrows focus and super+t broadcast on Linux; macOS uses iTerm2's
      cmd+d / cmd+shift+d / cmd+alt+arrows instead
@@ -100,7 +121,7 @@ not done (with the reason).
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it cannot raise the window |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [x] |
-| Tab colors (OSC 6 tab color escape) | [x] |
+| Tab colors (OSC 6 tab color escape) | [x] (per pane: its title bar or handle too) |
 | Name a tab (Terminator's edit tab title) | [x] |
 | Tab shortcuts shown on the tabs (⌘1 …) | [x] `tabs.show_shortcuts`, on by default on macOS |
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [x] |

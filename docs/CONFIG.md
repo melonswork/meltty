@@ -172,10 +172,10 @@ a dotfiles repository or synchronized between machines:
   show stay as written. A value set back to its default
   is removed instead of written, so the file only holds what differs
   from the defaults.
-- Six options have a default of their own on each platform:
+- Seven options have a default of their own on each platform:
   `font.family`, `font.size`, `window.decorations`,
-  `tabs.show_shortcuts`, `mouse.copy_on_select` and
-  `mouse.url_modifier`. Once the file sets one, it stays written even
+  `tabs.show_shortcuts`, `mouse.copy_on_select`, `mouse.url_modifier`
+  and `mouse.move_pane_modifiers`. Once the file sets one, it stays written even
   at this platform's default, which is not the other platform's; its ↺
   button removes it.
 - Keybindings go to the table of this platform (`[keybindings.macos]` or
@@ -312,7 +312,8 @@ opens them again when it starts without `-e`/`--command`,
 `-d`/`--working-directory` or `--no-restore`: the same windows (where they
 were and how big, maximized or fullscreen), tabs (with the names given
 with `rename_tab`), splits and focus, with a fresh login shell in each
-pane, started in the directory the pane was in (as OSC 7 reported it,
+pane (with the name given with `rename_pane` and its colour), started in
+the directory the pane was in (as OSC 7 reported it,
 else its program's). Scrollback, command lines and the programs that ran
 are never saved, and nothing but the shell is started again.
 
@@ -344,6 +345,9 @@ else the last part of the directory the shell reported (OSC 7). A name
 given with `rename_tab` comes first, in the tab bar and the window title:
 type it in the bar over the bottom of the pane, Enter sets it, Escape
 keeps the old one, and an empty name goes back to the automatic title.
+A pane can be named too (`rename_pane`, or a double click on its title
+bar): the name takes the place of its program's title in its title bar,
+and in the tab's and window's while it has the focus.
 Long titles end with `…`. Tabs share the width equally; when they would get
 narrower than 10 cells, the bar shows as many as fit around the active
 tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
@@ -356,9 +360,14 @@ colour) or the bell (in `colors.progress.paused`).
 Programs can colour their tab like in iTerm2, with `OSC 6 ; 1 ; bg ;
 red|green|blue ; brightness ; N ST` (one component at a time, `* ;
 default` to remove it) or `OSC 1337 ; SetColors=tab=RRGGBB ST`. The
-active tab is filled with the colour, other tabs with a faded version;
-the title is drawn in whichever of `active_foreground` and the bar's
-`background` reads better on it.
+colour belongs to the pane that sent it: the tab has it while that pane
+has the focus, and the pane's title bar or handle has it (see
+[`[colors.pane_title]`](#colorspane_title)). `pane_color` picks one
+from a list instead (none, or the theme's red, orange, yellow, green,
+blue, purple, pink or grey); whichever came last stays, and it is kept
+in the session. The active tab is filled with the colour, other tabs
+with a faded version; the title is drawn in whichever of
+`active_foreground` and the bar's `background` reads better on it.
 
 Progress (OSC 9;4) is a thin bar under the tab's title, in
 `[colors.progress]`: filled to the percentage, a whole bar for an error
@@ -379,6 +388,7 @@ the progress of all windows the same way, combined into one bar
 | `dim_inactive` | float, 0–1 | `0.2` | How much panes without focus are dimmed: 0 not at all, 1 black. |
 | `focus_follows_mouse` | bool | `false` | Focus the pane under the mouse pointer without clicking. |
 | `cwd` | `"inherit"`, `"home"` | `"inherit"` | Working directory of new panes, tabs and windows (`new_window`). `inherit`: the focused pane's directory (reported by the shell with OSC 7, else its foreground process's directory). `home`: `terminal.working_directory`, else the home directory. |
+| `handles` | `"corner"`, `"title_bars"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `title_bars`: a bar on top of every pane of a tab with several, as Terminator has (a lone pane or a zoomed one has none): the pane's title (the one its program set, else the program in it and its directory), a dot after the bell rang in it until it gets the focus, in the colours of `[colors.pane_title]`; a click focuses the pane, a drag moves it, a double click names it (`rename_pane`). The bars are a line of the terminal font high and the terminals get the rows they leave. `none`: only `mouse.move_pane_modifiers` drags panes. |
 
 ## `[colors]`
 
@@ -441,6 +451,43 @@ program reports with OSC 9;4.
 | `normal` | `"#62a8f5"` | Normal and indeterminate progress. |
 | `error` | `"#ec6a72"` | Error state. |
 | `paused` | `"#e5c07b"` | Paused (warning) state. Also the outline around panes that receive broadcast input (`toggle_broadcast_input`) and the bell mark on background tabs. |
+
+### `[colors.pane_title]`
+
+Pane title bars and handles (`panes.handles`), with the meaning
+Terminator gives its title bar colours:
+the focused pane ("transmit", red in Terminator), panes that get its
+input while it is broadcast (`toggle_broadcast_input`, "receive", blue)
+and the rest. The defaults mix the theme's red and blue into its
+background, so every theme gets muted ones; the other panes take the tab
+bar's colours. A pane with a colour of its own (`pane_color`, or its
+program's OSC 6) has that instead, faded into these while it does not
+have the focus, its title in the terminal's text or background colour,
+whichever reads better.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `active_foreground` | `"#d5d9e0"` | The focused pane's title. |
+| `active_background` | `"#563137"` | The focused pane's title bar or handle. |
+| `receiving_foreground` | `"#d5d9e0"` | The titles of panes that get broadcast input. |
+| `receiving_background` | `"#2d435e"` | The title bars or handles of panes that get broadcast input. |
+| `inactive_foreground` | `"#8a92a3"` | The titles of the other panes. |
+| `inactive_background` | `"#0f1014"` | The title bars or handles of the other panes. |
+
+Terminator's own colours, for the nostalgia:
+
+```toml
+[panes]
+handles = "title_bars"
+
+[colors.pane_title]
+active_foreground = "#ffffff"
+active_background = "#c80003"
+receiving_foreground = "#ffffff"
+receiving_background = "#0076c9"
+inactive_foreground = "#000000"
+inactive_background = "#c0bebf"
+```
 
 ### Themes
 
@@ -689,6 +736,7 @@ To use the integration elsewhere (over ssh, or with `-e`), source
 | `hide_while_typing` | bool | `true` | Hide the mouse pointer while typing; it comes back when moved. |
 | `copy_on_select` | bool | `true` (macOS), `false` (Linux) | Copy selected text to the clipboard as soon as it is selected. On Linux the primary selection is always set (paste it with a middle click or `paste_selection`). |
 | `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks, detected URLs and names of files that exist) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
+| `move_pane_modifiers` | modifiers | `"cmd+alt+shift"` (macOS), `"ctrl+alt+shift"` (Linux) | Modifiers to hold while dragging anywhere in a pane to move it (see [Moving panes](#moving-panes)): names joined by `+`, or `"none"` to turn that off. |
 | `word_separators` | string | ``",│`\|:\"'()[]{}<>"`` | Characters that end a word for double-click selection, besides whitespace. |
 | `scroll_multiplier` | float, 0.01–100 | `1.0` | Multiplier for mouse wheel and trackpad scrolling. |
 
@@ -715,6 +763,34 @@ mouse (unless `url_modifier` is `"none"`). Only `http`, `https`, `ftp`,
 `~/notes.txt`) are found relative to the pane's working directory and
 open with their default application; files that would run something
 (executables, scripts, app bundles) are shown in the file manager instead.
+
+### Moving panes
+
+Drag the handle that shows in the top-right corner of the pane under
+the pointer, or its title bar (`panes.handles`), or hold
+`move_pane_modifiers`
+(Command-Option-Shift on macOS, Ctrl-Alt-Shift on Linux, where Alt- and
+Super-drags move windows) and drag the pane from anywhere, to move it;
+the program in it keeps running. The pane dims and a translucent box
+shows where it lands:
+
+| Dropped on | The pane goes |
+| --- | --- |
+| The outer quarter of another pane | next to that pane on that side, which gives up half its room |
+| The middle of another pane | where that pane was, and that pane where it was (they swap) |
+| Another tab in the tab bar or title row | into that tab, right of its focused pane |
+| Its own tab | into a tab of its own, right of it |
+| "+", or the tab bar or title row where it has no tab (all of the title row while it shows the window title) | into a tab of its own, at the end |
+| Outside the window | into a window of its own, where it was dropped |
+
+The window padding counts as the edge of the pane next to it; a divider
+or the pane itself takes nothing. Dragging a zoomed pane ends the zoom,
+so the tab's other panes show and take it. Escape (or dropping where
+nothing takes it) puts the pane back, zoomed again if it was. A tab
+whose last pane leaves closes; the
+moved pane gets the focus. A window's only pane cannot be picked up.
+The keyboard does the same with `swap_pane_*`, `rotate_panes`,
+`move_pane_to_new_tab` and `move_pane_to_new_window`.
 
 ## `[macos]`
 
@@ -856,7 +932,10 @@ Terminator's pane focus and the rest of its shortcuts, and keys for
 what macOS has on Command. `quit` has no default (closing the last
 window quits; `ctrl+shift+q` closes a window, as in Terminator), nor do
 `find_next` and `find_previous` (Enter and Shift+Enter in the search
-bar).
+bar), nor `rotate_panes` and `rotate_panes_back`: Terminator's
+`super+r` starts a screen recording in KDE Plasma (Spectacle), and
+`ctrl+alt+shift+r` opens GNOME's screencast UI; the command palette
+has them.
 
 | Keys | Action | |
 | --- | --- | --- |
@@ -866,6 +945,7 @@ bar).
 | `alt+down` | `focus_pane_down` | |
 | `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
 | `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
+| `ctrl+alt+shift+x` | `rename_pane` | Terminator's "edit terminal title" (`ctrl+alt+x`) with shift: `ctrl+alt+x` reaches programs (`ESC ^X`) |
 | `ctrl+shift+a` | `select_all` | |
 | `shift+insert` | `paste_selection` | The primary selection, as in xterm and VTE |
 | `ctrl+shift+k` | `clear_scrollback` | |
@@ -946,6 +1026,10 @@ unbound like the rest. Without inherited defaults
 | `cmd+ctrl+right` | `resize_pane_right` | |
 | `cmd+ctrl+up` | `resize_pane_up` | |
 | `cmd+ctrl+down` | `resize_pane_down` | |
+| `cmd+alt+shift+left` | `swap_pane_left` | Cmd+Alt+arrows with Shift: move the focused pane that way |
+| `cmd+alt+shift+right` | `swap_pane_right` | |
+| `cmd+alt+shift+up` | `swap_pane_up` | |
+| `cmd+alt+shift+down` | `swap_pane_down` | |
 | `cmd+f` | `find` | |
 | `cmd+g` | `find_next` | |
 | `cmd+shift+g` | `find_previous` | |
@@ -971,6 +1055,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+e` | `jump_to_session` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+shift+i` | `rename_tab` | |
+| `cmd+i` | `rename_pane` | iTerm2's "Edit Session" |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+m` | `minimize` | |
 | `cmd+,` | `open_settings` | The application menu's Settings… |
@@ -1006,11 +1091,21 @@ unbound like the rest. Without inherited defaults
 | `resize_pane_down` | Move the focused pane's nearest horizontal divider down |
 | `toggle_zoom` | Maximize the focused pane within its tab, or restore the layout |
 | `equalize_panes` | Give all panes in the tab equal space |
+| `swap_pane_left` | Swap the focused pane with the pane to the left (the focus moves with it) |
+| `swap_pane_right` | Swap the focused pane with the pane to the right |
+| `swap_pane_up` | Swap the focused pane with the pane above |
+| `swap_pane_down` | Swap the focused pane with the pane below |
+| `rotate_panes` | Turn the tab's layout a quarter turn clockwise: panes side by side end up stacked (Terminator's rotate), each keeping its share of the space |
+| `rotate_panes_back` | Turn the tab's layout a quarter turn counterclockwise |
+| `move_pane_to_new_tab` | Move the focused pane into a new tab of its own, right of the current one |
+| `move_pane_to_new_window` | Move the focused pane into a new window of its own; it keeps running, with its scrollback |
 | `next_tab` | Go to the next tab |
 | `previous_tab` | Go to the previous tab |
 | `move_tab_left` | Move the current tab one position left |
 | `move_tab_right` | Move the current tab one position right |
 | `rename_tab` | Name the current tab (an empty name goes back to the automatic title) |
+| `rename_pane` | Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title) |
+| `pane_color` | Pick a colour for the focused pane from a list: its title bar or handle has it, and its tab while it has the focus |
 | `copy` | Copy the selection to the clipboard |
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
@@ -1294,6 +1389,7 @@ have no store at all.
 | `font.size` | `13.0` | `11.0` |
 | `mouse.copy_on_select` | `true` | `false` (the primary selection is always set) |
 | `mouse.url_modifier` | `"cmd"` | `"ctrl"` |
+| `mouse.move_pane_modifiers` | `"cmd+alt+shift"` | `"ctrl+alt+shift"` |
 | `window.decorations` | `"unified"` | `"full"` |
 | `window.blur` | supported | ignored |
 | `window.decorations = "transparent"` | transparent title bar, full-size content | same as `"full"` |

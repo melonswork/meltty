@@ -25,7 +25,7 @@ pub mod title;
 use std::path::PathBuf;
 
 use meltty_config::Config;
-use meltty_term::{Progress, Rgb};
+use meltty_term::{Progress, Rgb, TermEvent};
 
 use crate::config::term_rgb;
 
@@ -41,12 +41,22 @@ pub struct PaneChrome {
     /// it was not the shell: when that job leaves the foreground the
     /// progress goes (see [`PaneChrome::progress_owner_gone`]).
     pub progress_job: Option<u32>,
-    /// The tab colour its program set (OSC 6, OSC 1337 `SetColors=tab`).
+    /// The name given with `rename_pane`: shown instead of its program's
+    /// title (in its title bar, and the tab's and window's while it has
+    /// the focus).
+    pub name: Option<String>,
+    /// The pane's colour: picked with `pane_color` or set by its program
+    /// (OSC 6, OSC 1337 `SetColors=tab`), whichever came last. Its title
+    /// bar or handle has it, and its tab while it is the tab's focused
+    /// pane.
     pub tab_color: Option<Rgb>,
     /// It printed something while its tab was in the background.
     pub activity: bool,
     /// The bell rang while its tab was in the background.
     pub bell: bool,
+    /// The bell rang while it was not the focused pane of its tab: its
+    /// title bar marks it until it gets the focus.
+    pub title_bell: bool,
 }
 
 /// A mark on a background tab: something happened there since it was
@@ -60,6 +70,26 @@ pub enum Mark {
 }
 
 impl PaneChrome {
+    /// Name the pane; a blank name goes back to its program's title.
+    pub fn set_name(&mut self, name: &str) {
+        let name = name.trim();
+        self.name = (!name.is_empty()).then(|| name.to_owned());
+    }
+
+    /// Take the colour the pane's program set ([`TermEvent::TabColorChanged`]:
+    /// OSC 6, OSC 1337 `SetColors=tab`) as the pane's colour, in place of
+    /// one picked before. Returns whether `event` was that; other events
+    /// change nothing.
+    pub fn take_color(&mut self, event: &TermEvent) -> bool {
+        match event {
+            TermEvent::TabColorChanged(color) => {
+                self.tab_color = *color;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The mark this pane puts on its tab.
     pub fn mark(&self) -> Option<Mark> {
         if self.bell {
@@ -178,7 +208,7 @@ fn luminance(c: Rgb) -> f32 {
 }
 
 /// The candidate with the most contrast against `fill`.
-fn readable_on(fill: Rgb, candidates: [Rgb; 2]) -> Rgb {
+pub(crate) fn readable_on(fill: Rgb, candidates: [Rgb; 2]) -> Rgb {
     let contrast = |c: Rgb| {
         let (a, b) = (luminance(fill), luminance(c));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
@@ -209,6 +239,15 @@ pub struct TabView<'a> {
 mod tests {
     use super::*;
     use meltty_term::ProgressState;
+
+    #[test]
+    fn a_blank_pane_name_goes_back_to_the_title() {
+        let mut chrome = PaneChrome::default();
+        chrome.set_name("  logs ");
+        assert_eq!(chrome.name.as_deref(), Some("logs"));
+        chrome.set_name(" \t");
+        assert_eq!(chrome.name, None);
+    }
 
     #[test]
     fn progress_goes_when_its_job_leaves_the_foreground() {

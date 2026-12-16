@@ -11,14 +11,15 @@
 //! lay panes out the same way, and the commands are tested without a
 //! window system.
 
-use meltty_config::Config;
 use meltty_config::schema::TabBarPosition;
+use meltty_config::{Config, PaneHandles};
 use meltty_font::CellMetrics;
 use meltty_mux::{Axis, Direction, LayoutParams, PaneLayout, Size, Tab};
 use meltty_render::Rect;
 use meltty_term::TermSize;
 
 use crate::pane::PaneId;
+use crate::pane_title;
 use crate::tabs::row;
 
 /// A window's tabs and splits, keyed by pane.
@@ -233,6 +234,10 @@ pub fn layout_params(
         min_pane: Size::new(metrics.cell_width * 2, metrics.cell_height),
         cell: Some(Size::new(metrics.cell_width, metrics.cell_height)),
         padding: 0,
+        title_bar: match config.panes.handles {
+            PaneHandles::TitleBars => pane_title::bar_height(metrics.cell_height),
+            PaneHandles::Corner | PaneHandles::None => 0,
+        },
     }
 }
 
@@ -265,6 +270,31 @@ pub fn tile(r: meltty_mux::Rect, area: meltty_mux::Rect, width: u32, height: u32
 /// A pane's tile, extended over the window padding up to `bounds` where
 /// it touches the edge of the pane area (see [`pane_bounds`]).
 pub fn tile_in(r: meltty_mux::Rect, area: meltty_mux::Rect, bounds: meltty_mux::Rect) -> Rect {
+    rect(tile_rect(r, area, bounds))
+}
+
+/// The dividers of `layout` (laid out in `area`), extended over the
+/// window padding up to `bounds` as the pane tiles on either side are,
+/// so title bars and pane backgrounds that reach into the padding stay
+/// apart there too.
+pub fn dividers(
+    layout: &meltty_mux::Layout<PaneId>,
+    area: meltty_mux::Rect,
+    bounds: meltty_mux::Rect,
+) -> Vec<Rect> {
+    layout
+        .dividers
+        .iter()
+        .map(|d| tile_in(d.rect, area, bounds))
+        .collect()
+}
+
+/// [`tile_in`] in whole pixels.
+pub fn tile_rect(
+    r: meltty_mux::Rect,
+    area: meltty_mux::Rect,
+    bounds: meltty_mux::Rect,
+) -> meltty_mux::Rect {
     let left = if r.x <= area.x { bounds.x } else { r.x };
     let top = if r.y <= area.y { bounds.y } else { r.y };
     let right = if r.right() >= area.right() {
@@ -277,12 +307,8 @@ pub fn tile_in(r: meltty_mux::Rect, area: meltty_mux::Rect, bounds: meltty_mux::
     } else {
         r.bottom()
     };
-    Rect::new(
-        left as f32,
-        top as f32,
-        (right - left).max(0) as f32,
-        (bottom - top).max(0) as f32,
-    )
+    let extent = |from: i32, to: i32| u32::try_from(to - from).unwrap_or(0);
+    meltty_mux::Rect::new(left, top, extent(left, right), extent(top, bottom))
 }
 
 /// A change to a window's tabs and splits. Commands act on the focused
@@ -311,6 +337,18 @@ pub enum LayoutCommand {
     ToggleZoom,
     /// Give all panes of the tab equal space.
     Equalize,
+    /// Swap the focused pane with its neighbour in a direction; the
+    /// focus moves with it.
+    Swap(Direction),
+    /// Turn the active tab's layout a quarter turn (Terminator's rotate).
+    Rotate {
+        /// Clockwise: panes side by side end up stacked, the left one on
+        /// top.
+        clockwise: bool,
+    },
+    /// Move the focused pane into a tab of its own, right of the active
+    /// one.
+    MovePaneToNewTab,
     /// Send input to every pane of the tab, or only the focused one.
     ToggleBroadcast,
     /// Activate the next tab (wrapping).
@@ -408,6 +446,18 @@ pub fn apply(mux: &mut Mux, command: LayoutCommand, params: &LayoutParams) -> Ou
             mux.active_tab_mut().equalize();
             Outcome::Changed
         }
+        LayoutCommand::Swap(direction) => changed(
+            mux.active_tab_mut()
+                .swap_direction(direction, params)
+                .is_some(),
+        ),
+        LayoutCommand::Rotate { clockwise } => changed(mux.active_tab_mut().rotate(clockwise)),
+        LayoutCommand::MovePaneToNewTab => {
+            if mux.active_tab().len() < 2 {
+                return Outcome::Unchanged;
+            }
+            changed(mux.move_pane_to_new_tab(focused, mux.active() + 1).is_ok())
+        }
         LayoutCommand::ToggleBroadcast => {
             let on = mux.active_tab_mut().toggle_broadcast();
             log::info!("broadcast input {}", if on { "on" } else { "off" });
@@ -490,6 +540,42 @@ mod tests {
             meltty_mux::Rect::new(0, 0, 1000, 800),
             "the panes reach under a transparent title bar"
         );
+    }
+
+    #[test]
+    fn title_bars_take_their_height_from_the_terminals() {
+        let metrics = test_metrics();
+        let mut config = Config::default();
+        config.window.padding.x = 0.0;
+        config.window.padding.y = 0.0;
+        let size = (1000, 800);
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::None, 0);
+        let plain = layout_params(&config, &metrics, size, 2.0, &chrome);
+        assert_eq!(plain.title_bar, 0, "corner handles take no room");
+        config.panes.handles = PaneHandles::TitleBars;
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
+        assert_eq!(p.title_bar, pane_title::bar_height(20));
+        assert_eq!(p.title_bar, 24, "a line and a little");
+        let mut mux = Mux::new(Tab::new(PaneId::next()));
+        let top = mux.focused_pane();
+        let Outcome::Spawn(bottom) = apply(&mut mux, LayoutCommand::Split(Direction::Down), &p)
+        else {
+            panic!("split");
+        };
+        let layout = mux.active_tab().layout(&p);
+        let (top, bottom) = (layout.pane(top).unwrap(), layout.pane(bottom).unwrap());
+        assert_eq!(top.title_bar.map(|b| b.height), Some(24));
+        assert_eq!(top.content.y, 24, "the grid starts under the bar");
+        // 800 px less two bars and a 2 px divider, in rows of 20 px: the
+        // terminals (and their PTYs) get the rows the bars leave.
+        let rows = top.rows + bottom.rows;
+        assert_eq!(u32::from(rows), (800 - 2 * 24 - 2) / 20);
+        assert_eq!(term_size(top, &metrics).rows, top.rows);
+        // A lone pane has none.
+        let lone = Mux::new(Tab::new(PaneId::next()));
+        let layout = lone.active_tab().layout(&p);
+        assert_eq!(layout.panes[0].title_bar, None);
+        assert_eq!(layout.panes[0].rows, 40);
     }
 
     #[test]
@@ -782,6 +868,51 @@ mod tests {
     }
 
     #[test]
+    fn swap_and_rotate_rearrange_the_active_tab() {
+        let p = params();
+        let first = PaneId::next();
+        let mut mux = Mux::new(Tab::new(first));
+        let right = spawned(apply(&mut mux, LayoutCommand::Split(Direction::Right), &p));
+        let swap = |mux: &mut Mux, d| apply(mux, LayoutCommand::Swap(d), &p);
+        assert_eq!(swap(&mut mux, Direction::Right), Outcome::Unchanged);
+        assert_eq!(swap(&mut mux, Direction::Left), Outcome::Changed);
+        assert_eq!(mux.active_tab().panes(), [right, first]);
+        assert_eq!(mux.focused_pane(), right);
+        let rotate = |mux: &mut Mux, clockwise| apply(mux, LayoutCommand::Rotate { clockwise }, &p);
+        assert_eq!(rotate(&mut mux, true), Outcome::Changed);
+        let layout = mux.active_tab().layout(&p);
+        // Side by side turned into stacked, the left one on top.
+        assert_eq!(layout.pane(right).unwrap().rect.y, 0);
+        assert!(layout.pane(first).unwrap().rect.y > 0);
+        assert_eq!(layout.pane(first).unwrap().rect.x, 0);
+        assert_eq!(rotate(&mut mux, false), Outcome::Changed);
+        assert_eq!(mux.active_tab().panes(), [right, first]);
+        let mut single = Mux::new(Tab::new(PaneId::next()));
+        assert_eq!(rotate(&mut single, true), Outcome::Unchanged);
+        assert_eq!(swap(&mut single, Direction::Up), Outcome::Unchanged);
+    }
+
+    #[test]
+    fn move_pane_to_new_tab_goes_right_of_the_active_tab() {
+        let p = params();
+        let first = PaneId::next();
+        let mut mux = Mux::new(Tab::new(first));
+        let last = spawned(apply(&mut mux, LayoutCommand::NewTab, &p));
+        mux.select(0).unwrap();
+        let right = spawned(apply(&mut mux, LayoutCommand::Split(Direction::Right), &p));
+        let outcome = apply(&mut mux, LayoutCommand::MovePaneToNewTab, &p);
+        assert_eq!(outcome, Outcome::Changed);
+        let order: Vec<_> = mux.tabs().iter().map(Tab::panes).collect();
+        assert_eq!(order, [vec![first], vec![right], vec![last]]);
+        assert_eq!(mux.active(), 1);
+        assert_eq!(mux.focused_pane(), right);
+        // A pane alone in its tab stays.
+        let outcome = apply(&mut mux, LayoutCommand::MovePaneToNewTab, &p);
+        assert_eq!(outcome, Outcome::Unchanged);
+        assert_eq!(mux.len(), 3);
+    }
+
+    #[test]
     fn a_single_tab_does_not_switch() {
         let p = params();
         let mut mux = Mux::new(Tab::new(PaneId::next()));
@@ -799,6 +930,35 @@ mod tests {
                 "{command:?}"
             );
         }
+    }
+
+    #[test]
+    fn dividers_reach_over_the_padding_like_the_panes() {
+        // A pane right of another, and one under the right one, in a
+        // 400×300 area with 10 px of padding under a 30 px tab bar.
+        let area = meltty_mux::Rect::new(10, 40, 400, 300);
+        let bounds = meltty_mux::Rect::new(0, 30, 420, 320);
+        let (left, right, below) = (PaneId::next(), PaneId::next(), PaneId::next());
+        let mut tab = Tab::new(left);
+        tab.split(left, Direction::Right, right).unwrap();
+        tab.split(right, Direction::Down, below).unwrap();
+        let params = LayoutParams {
+            divider: 2,
+            ..LayoutParams::new(area)
+        };
+        let layout = tab.layout(&params);
+        let lines = dividers(&layout, area, bounds);
+        let [vertical, horizontal] = [Axis::Horizontal, Axis::Vertical].map(|axis| {
+            let i = layout.dividers.iter().position(|d| d.axis == axis).unwrap();
+            (layout.dividers[i].rect, lines[i])
+        });
+        let (laid, drawn) = vertical;
+        assert_eq!((drawn.x, drawn.width), (laid.x as f32, 2.0));
+        assert_eq!((drawn.y, drawn.height), (30.0, 320.0), "top to bottom");
+        let (laid, drawn) = horizontal;
+        assert_eq!((drawn.y, drawn.height), (laid.y as f32, 2.0));
+        assert_eq!(drawn.x, laid.x as f32, "from the other divider");
+        assert_eq!(drawn.x + drawn.width, 420.0, "to the window's edge");
     }
 
     #[test]

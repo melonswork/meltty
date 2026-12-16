@@ -52,6 +52,13 @@ pub fn default_config_toml_for(platform: Platform) -> String {
             &toml_string(&modifiers_to_string(defaults.mouse.url_modifier, platform)),
         )
         .replace(
+            "@MOVE_PANE_MODIFIERS@",
+            &toml_string(&modifiers_to_string(
+                defaults.mouse.move_pane_modifiers,
+                platform,
+            )),
+        )
+        .replace(
             "@SHOW_SHORTCUTS@",
             &defaults.tabs.show_shortcuts.to_string(),
         )
@@ -369,6 +376,7 @@ mod tests {
         assert!(mac.contains("# family = \"Menlo\"\n"));
         assert!(mac.contains("# size = 13.0\n"));
         assert!(mac.contains("# url_modifier = \"cmd\"\n"));
+        assert!(mac.contains("# move_pane_modifiers = \"cmd+alt+shift\"\n"));
         assert!(mac.contains("# copy_on_select = true\n"));
         assert!(mac.contains("# \"cmd+d\" = \"split_right\"\n"));
         assert!(mac.contains("# \"cmd+1\" = { goto_tab = 1 }\n"));
@@ -378,6 +386,7 @@ mod tests {
         let linux = default_config_toml_for(Platform::Linux);
         assert!(linux.contains("# family = \"monospace\"\n"));
         assert!(linux.contains("# url_modifier = \"ctrl\"\n"));
+        assert!(linux.contains("# move_pane_modifiers = \"ctrl+alt+shift\"\n"));
         assert!(linux.contains("# \"alt+left\" = \"focus_pane_left\"\n"));
         assert!(!linux.lines().any(|l| l.starts_with("# \"cmd+")));
         assert_eq!(

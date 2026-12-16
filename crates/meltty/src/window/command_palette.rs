@@ -11,6 +11,10 @@
 //! `enter` asks it to write the theme to the config file
 //! ([`Request::SaveTheme`]).
 //!
+//! `pane_color` opens it on colours for the focused pane
+//! ([`crate::pane_title::color_choices`]); `enter` gives the pane the
+//! chosen one.
+//!
 //! While it is open it takes the keys, input method text and pastes
 //! before anything else, and nothing typed reaches a program: keys it
 //! does not use go to the keybindings only (closing it first), and text
@@ -30,9 +34,11 @@ use crate::command_palette::layout::PaletteLayout;
 use crate::command_palette::{
     Command, CommandPalette, Entry, Mode, PaletteKey, Section, Situation, is_useful, shortcut_chips,
 };
+use crate::config;
 use crate::input::keyboard::Keystroke;
 use crate::paint::command_palette::{PaletteColors, PalettePaint};
 use crate::pane::PaneId;
+use crate::pane_title;
 use crate::settings::themes;
 use crate::settings::window::SystemClipboard;
 
@@ -118,6 +124,37 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
+    /// Open the palette on colours for the focused pane (`pane_color`),
+    /// its colour chosen, or close it. Like the command palette it
+    /// replaces the paste history and the password manager.
+    pub fn pane_color(&mut self, shared: &mut Shared) {
+        let open = self.overlays.palette.take();
+        if open.is_some_and(|p| p.palette.mode() == Mode::Colors) || !self.palette_fits(shared) {
+            self.window.request_redraw();
+            return;
+        }
+        self.close_history();
+        self.close_passwords();
+        let pane = self.mux.focused_pane();
+        let current = self
+            .panes
+            .get(&pane)
+            .and_then(|p| p.chrome.tab_color)
+            .map(|c| meltty_config::Rgb::new(c.r, c.g, c.b));
+        let entries = pane_title::color_choices(&shared.settings.config.colors)
+            .into_iter()
+            .map(|(title, color)| Entry::color(title, color))
+            .collect();
+        let mac = Platform::current() == Platform::MacOs;
+        self.overlays.palette = Some(Palette {
+            pane,
+            palette: CommandPalette::colors(entries, current, mac),
+            layout: None,
+            pressed: None,
+        });
+        self.window.request_redraw();
+    }
+
     /// The theme the open theme list has chosen, for the application to
     /// show in every window; `None` when no theme list is open, nothing
     /// in it matches or the theme in effect is chosen.
@@ -196,7 +233,8 @@ impl TermWindow {
                         Action::Paste
                         | Action::PasteSelection
                         | Action::CommandPalette
-                        | Action::SelectTheme,
+                        | Action::SelectTheme
+                        | Action::PaneColor,
                     ) => {
                         return OverlayKey::BindingsOnly;
                     }
@@ -231,6 +269,10 @@ impl TermWindow {
                 Action::GotoTab(u16::try_from(index + 1).ok()?)
             }
             Command::Theme(name) => return Some(Request::SaveTheme(name)),
+            Command::PaneColor(color) => {
+                self.set_pane_color(open.pane, color.map(config::term_rgb));
+                return None;
+            }
         };
         log::debug!("command palette → {action}");
         self.perform(&action, shared)

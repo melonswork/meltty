@@ -256,8 +256,12 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+right", FocusPaneRight),
         ("alt+up", FocusPaneUp),
         ("alt+down", FocusPaneDown),
+        // Not Terminator's super+r and shift+super+r for rotate_panes:
+        // KDE Plasma's Spectacle records the screen on Meta+R, and GNOME
+        // opens its screencast UI on their ctrl+alt+shift+r twin.
         ("super+t", ToggleBroadcastInput),
         ("ctrl+alt+a", RenameTab),
+        ("ctrl+alt+shift+x", RenamePane),
         ("ctrl+shift+a", SelectAll),
         ("shift+insert", PasteSelection),
         ("ctrl+shift+k", ClearScrollback),
@@ -339,6 +343,10 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+ctrl+right", ResizePaneRight),
         ("cmd+ctrl+up", ResizePaneUp),
         ("cmd+ctrl+down", ResizePaneDown),
+        ("cmd+alt+shift+left", SwapPaneLeft),
+        ("cmd+alt+shift+right", SwapPaneRight),
+        ("cmd+alt+shift+up", SwapPaneUp),
+        ("cmd+alt+shift+down", SwapPaneDown),
         ("cmd+f", Find),
         ("cmd+g", FindNext),
         ("cmd+shift+g", FindPrevious),
@@ -364,6 +372,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+e", JumpToSession),
         ("cmd+alt+i", ToggleBroadcastInput),
         ("cmd+shift+i", RenameTab),
+        ("cmd+i", RenamePane),
         ("cmd+ctrl+f", ToggleFullscreen),
         ("cmd+m", Minimize),
         ("cmd+,", OpenSettings),
@@ -465,6 +474,7 @@ mod tests {
             ("alt+down", FocusPaneDown),
             ("super+t", ToggleBroadcastInput),
             ("ctrl+alt+a", RenameTab),
+            ("ctrl+alt+shift+x", RenamePane),
             ("ctrl+shift+r", ResetTerminal),
             ("ctrl+shift+a", SelectAll),
             ("shift+insert", PasteSelection),
@@ -491,11 +501,14 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 67);
+        assert_eq!(t.len(), 68);
         // Super is left to the desktop but for Terminator's broadcast
         // toggle, the palette and jumping to a session, Super standing in
         // for macOS's Command (GNOME and KDE Plasma take super+p, KDE and
         // Ubuntu super+e; the ctrl+alt+shift keys are there for them).
+        for keys in ["super+r", "shift+super+r", "ctrl+alt+shift+r"] {
+            assert_eq!(get(keys), None, "{keys}: the desktops record the screen");
+        }
         let super_combos: HashSet<_> = t
             .iter()
             .filter(|b| b.combo.mods.contains(Modifiers::SUPER))
@@ -520,8 +533,15 @@ mod tests {
                     // Text editing keys, line scrolling (the
                     // ctrl+shift+up/down of other terminals resize panes
                     // in Terminator), the search bar's own Enter and
-                    // Shift+Enter, and macOS app conventions.
+                    // Shift+Enter, and macOS app conventions. Swapping
+                    // panes has no Linux key: GNOME moves windows
+                    // between workspaces with ctrl+alt+shift+arrows and
+                    // super+shift+arrows, Terminator has none.
                     Action::SendText(_)
+                        | Action::SwapPaneLeft
+                        | Action::SwapPaneRight
+                        | Action::SwapPaneUp
+                        | Action::SwapPaneDown
                         | Action::ScrollLineUp
                         | Action::ScrollLineDown
                         | Action::FindNext
@@ -572,6 +592,10 @@ mod tests {
             ("cmd+ctrl+right", ResizePaneRight),
             ("cmd+ctrl+up", ResizePaneUp),
             ("cmd+ctrl+down", ResizePaneDown),
+            ("cmd+alt+shift+left", SwapPaneLeft),
+            ("cmd+alt+shift+right", SwapPaneRight),
+            ("cmd+alt+shift+up", SwapPaneUp),
+            ("cmd+alt+shift+down", SwapPaneDown),
             ("cmd+f", Find),
             ("cmd+g", FindNext),
             ("cmd+shift+g", FindPrevious),
@@ -597,6 +621,7 @@ mod tests {
             ("cmd+e", JumpToSession),
             ("cmd+alt+i", ToggleBroadcastInput),
             ("cmd+shift+i", RenameTab),
+            ("cmd+i", RenamePane),
             ("cmd+ctrl+f", ToggleFullscreen),
             ("cmd+m", Minimize),
             ("cmd+,", OpenSettings),
@@ -615,7 +640,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 69);
+        assert_eq!(t.len(), 32 + 74);
     }
 
     #[test]

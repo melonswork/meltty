@@ -48,6 +48,15 @@ pub enum Request {
     /// Go to this pane: its window to the front, its tab, the pane
     /// focused.
     FocusPane(PaneId),
+    /// Move `pane` out of the window the request came from into a new
+    /// window of its own, with its top-left corner at `at` (physical
+    /// pixels on the desktop; `None`: where new windows go).
+    MovePaneToNewWindow {
+        /// The pane to move.
+        pane: PaneId,
+        /// Where the new window goes.
+        at: Option<(i32, i32)>,
+    },
 }
 
 /// Font zoom steps.
@@ -89,6 +98,10 @@ pub enum Command {
     ClearPasteHistory,
     /// Ask for a name for the current tab.
     RenameTab,
+    /// Ask for a name for the focused pane.
+    RenamePane,
+    /// Open the palette on colours for the focused pane.
+    PaneColor,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
@@ -117,6 +130,8 @@ pub enum Command {
     CommandPalette,
     /// Open or close the command palette's theme list.
     SelectTheme,
+    /// Move the focused pane into a new window.
+    MovePaneToNewWindow,
     /// Something for the application.
     App(Request),
     /// Needs a terminal feature that does not exist yet (named here).
@@ -150,6 +165,14 @@ pub fn command(action: &Action) -> Command {
         Action::ResizePaneDown => C::Layout(L::Resize(Direction::Down)),
         Action::ToggleZoom => C::Layout(L::ToggleZoom),
         Action::EqualizePanes => C::Layout(L::Equalize),
+        Action::SwapPaneLeft => C::Layout(L::Swap(Direction::Left)),
+        Action::SwapPaneRight => C::Layout(L::Swap(Direction::Right)),
+        Action::SwapPaneUp => C::Layout(L::Swap(Direction::Up)),
+        Action::SwapPaneDown => C::Layout(L::Swap(Direction::Down)),
+        Action::RotatePanes => C::Layout(L::Rotate { clockwise: true }),
+        Action::RotatePanesBack => C::Layout(L::Rotate { clockwise: false }),
+        Action::MovePaneToNewTab => C::Layout(L::MovePaneToNewTab),
+        Action::MovePaneToNewWindow => C::MovePaneToNewWindow,
         Action::ToggleBroadcastInput => C::Layout(L::ToggleBroadcast),
         Action::NextTab => C::Layout(L::NextTab),
         Action::PreviousTab => C::Layout(L::PreviousTab),
@@ -196,6 +219,8 @@ pub fn command(action: &Action) -> Command {
         Action::PasteHistory => C::PasteHistory,
         Action::ClearPasteHistory => C::ClearPasteHistory,
         Action::RenameTab => C::RenameTab,
+        Action::RenamePane => C::RenamePane,
+        Action::PaneColor => C::PaneColor,
     }
 }
 
@@ -223,6 +248,8 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::PasteHistory => window.paste_history(shared),
         Command::ClearPasteHistory => window.clear_paste_history(shared),
         Command::RenameTab => window.rename_tab(),
+        Command::RenamePane => window.rename_pane(),
+        Command::PaneColor => window.pane_color(shared),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
         Command::SetMark => window.update_focused(shared, |term| term.set_mark()),
@@ -250,6 +277,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::PasswordManager => window.password_manager(shared),
         Command::CommandPalette => window.command_palette(shared),
         Command::SelectTheme => window.select_theme(shared),
+        Command::MovePaneToNewWindow => return window.move_focused_to_new_window(),
         Command::App(request) => return Some(request),
         Command::Unavailable(needs) => not_available_yet(action, needs),
     }
@@ -296,6 +324,12 @@ mod tests {
             ),
             (Action::ToggleZoom, LayoutCommand::ToggleZoom),
             (Action::ToggleBroadcastInput, LayoutCommand::ToggleBroadcast),
+            (Action::SwapPaneUp, LayoutCommand::Swap(Direction::Up)),
+            (
+                Action::RotatePanesBack,
+                LayoutCommand::Rotate { clockwise: false },
+            ),
+            (Action::MovePaneToNewTab, LayoutCommand::MovePaneToNewTab),
             (Action::GotoTab(4), LayoutCommand::GotoTab(4)),
             (Action::CloseTab, LayoutCommand::CloseTab),
         ];
@@ -336,6 +370,9 @@ mod tests {
             (Action::PasteHistory, Command::PasteHistory),
             (Action::ClearPasteHistory, Command::ClearPasteHistory),
             (Action::RenameTab, Command::RenameTab),
+            (Action::RenamePane, Command::RenamePane),
+            (Action::PaneColor, Command::PaneColor),
+            (Action::MovePaneToNewWindow, Command::MovePaneToNewWindow),
             (
                 Action::FindNext,
                 Command::FindNext(SearchDirection::Backward),

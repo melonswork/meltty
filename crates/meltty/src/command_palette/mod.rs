@@ -11,6 +11,10 @@
 //! shows the configuration as it is, and Enter on it only closes the
 //! list.
 //!
+//! It also picks a colour for the focused pane (`pane_color`,
+//! [`CommandPalette::colors`]): a short list in a fixed order, each with
+//! a chip of its colour, the pane's colour chosen at first.
+//!
 //! The window builds the [`Entry`]s when the palette opens: each action's
 //! title, the keys bound to it (as chips) and the tabs to go to. The
 //! query is matched fuzzily ([`fuzzy`]) against each entry's title, each
@@ -55,6 +59,12 @@ pub const THEME_PLACEHOLDER: &str = "Select a theme…";
 /// Shown instead of themes when none matches.
 pub const NO_THEMES: &str = "No matching themes";
 
+/// The query field's placeholder while picking a pane's colour.
+pub const COLOR_PLACEHOLDER: &str = "Pick a colour for the pane…";
+
+/// Shown instead of colours when none matches.
+pub const NO_COLORS: &str = "No matching colours";
+
 /// How much less a match in an entry's keywords scores than one in its
 /// title, and one in its config name.
 const KEYWORD_PENALTY: i32 = 20;
@@ -74,6 +84,9 @@ pub enum Command {
     /// Make this theme (a built-in theme's or a theme file's name) the
     /// one in effect.
     Theme(String),
+    /// Give the pane the palette opened on this colour (`None`: its
+    /// own colour goes).
+    PaneColor(Option<Rgb>),
 }
 
 /// The header a theme is listed under.
@@ -107,6 +120,8 @@ pub struct Entry {
     /// A theme's colours, drawn at the right: background, foreground,
     /// then red, green, yellow, blue, magenta and cyan.
     pub swatch: Option<[Rgb; 8]>,
+    /// A colour to pick, drawn at the right as a chip.
+    pub color: Option<Rgb>,
     /// The header it is listed under, if the list has headers.
     pub section: Option<Section>,
     /// Search words besides the title, each matched on its own: an
@@ -126,6 +141,7 @@ impl Entry {
             command: Command::Action(action),
             keys,
             swatch: None,
+            color: None,
             section: None,
         }
     }
@@ -144,6 +160,7 @@ impl Entry {
             title: full,
             keys,
             swatch: None,
+            color: None,
             section: None,
             keywords: Vec::new(),
             name: "",
@@ -163,8 +180,24 @@ impl Entry {
             title: name.to_owned(),
             keys: Vec::new(),
             swatch: Some(colors),
+            color: None,
             section: Some(section),
             keywords,
+            name: "",
+        }
+    }
+
+    /// Giving the pane `color` (`None`: no colour of its own), titled
+    /// `title`.
+    pub fn color(title: &str, color: Option<Rgb>) -> Entry {
+        Entry {
+            command: Command::PaneColor(color),
+            title: title.to_owned(),
+            keys: Vec::new(),
+            swatch: None,
+            color,
+            section: None,
+            keywords: color.map(|c| c.to_string()).into_iter().collect(),
             name: "",
         }
     }
@@ -257,8 +290,16 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         | A::ResizePaneDown
         | A::ToggleZoom
         | A::EqualizePanes
+        | A::SwapPaneLeft
+        | A::SwapPaneRight
+        | A::SwapPaneUp
+        | A::SwapPaneDown
+        | A::RotatePanes
+        | A::RotatePanesBack
+        | A::MovePaneToNewTab
         | A::ToggleBroadcastInput => panes,
         A::NextTab | A::PreviousTab => tabs,
+        A::MovePaneToNewWindow => panes || tabs,
         A::MoveTabLeft => tabs && s.active_tab > 0,
         A::MoveTabRight => tabs && s.active_tab + 1 < s.tabs,
         A::GotoTab(n) => tabs && usize::from(*n) != s.active_tab + 1,
@@ -329,6 +370,8 @@ pub enum Mode {
     Commands,
     /// Themes, under a Light and a Dark header.
     Themes,
+    /// Colours for a pane, in the order given.
+    Colors,
 }
 
 /// A row as drawn.
@@ -342,6 +385,8 @@ pub struct RowView<'a> {
     pub keys: &'a [String],
     /// A theme's colours, at the right.
     pub swatch: Option<&'a [Rgb; 8]>,
+    /// A colour's chip, at the right.
+    pub color: Option<Rgb>,
     /// A header over the rows under it, not a command.
     pub header: bool,
 }
@@ -444,6 +489,23 @@ impl CommandPalette {
             // In the middle of the rows, with themes around it.
             palette.selected = line;
             palette.first = line.saturating_sub(palette.shown / 2);
+            palette.keep_in_view();
+        }
+        palette
+    }
+
+    /// A colour picker over `entries` ([`Entry::color`]), in the order
+    /// given, the one giving `current` chosen (the first if none does).
+    pub fn colors(entries: Vec<Entry>, current: Option<Rgb>, mac: bool) -> CommandPalette {
+        let recency = vec![usize::MAX; entries.len()];
+        let mut palette = CommandPalette::with(Mode::Colors, entries, recency, mac);
+        let chosen = Command::PaneColor(current);
+        let line = palette.lines.iter().position(|line| match *line {
+            Line::Item(m) => palette.entries[palette.matches[m].entry].command == chosen,
+            Line::Header(_) => false,
+        });
+        if let Some(line) = line {
+            palette.selected = line;
             palette.keep_in_view();
         }
         palette
@@ -585,6 +647,15 @@ impl CommandPalette {
                     .then_with(|| recency[a.entry].cmp(&recency[b.entry]))
                     .then_with(|| keys[a.entry].len().cmp(&keys[b.entry].len()))
                     .then_with(|| alphabetical(a, b))
+            }),
+            // Colours stay in the order given, the best match first.
+            (Mode::Colors, empty) => self.matches.sort_by(|a, b| {
+                let by_score = if empty {
+                    std::cmp::Ordering::Equal
+                } else {
+                    b.score.cmp(&a.score)
+                };
+                by_score.then_with(|| a.entry.cmp(&b.entry))
             }),
             // Themes stay in their sections, in the order given; a query
             // puts the best first in each (the shorter of equals: "nord"
@@ -871,6 +942,7 @@ impl CommandPalette {
                     marks: &[],
                     keys: &[],
                     swatch: None,
+                    color: None,
                     header: true,
                 },
                 Line::Item(m) => {
@@ -881,6 +953,7 @@ impl CommandPalette {
                         marks: &self.marks[m.marks.clone()],
                         keys: &entry.keys,
                         swatch: entry.swatch.as_ref(),
+                        color: entry.color,
                         header: false,
                     }
                 }
@@ -894,6 +967,7 @@ impl CommandPalette {
         let (placeholder, no_matches) = match self.mode {
             Mode::Commands => (PLACEHOLDER, NO_MATCHES),
             Mode::Themes => (THEME_PLACEHOLDER, NO_THEMES),
+            Mode::Colors => (COLOR_PLACEHOLDER, NO_COLORS),
         };
         PaletteView {
             query: self.query.text(),
@@ -965,8 +1039,9 @@ mod tests {
             "Toggle Copy Mode"
         );
         assert_eq!(typed("zoom").selected().unwrap().title, "Toggle Pane Zoom");
+        // "pwd" finds Move Pane to New Window first (P, W at word starts).
         assert_eq!(
-            typed("pwd").selected().unwrap().title,
+            typed("passwd").selected().unwrap().title,
             "Open Password Manager"
         );
         assert!(typed("xyzzy").is_empty());
@@ -1496,6 +1571,37 @@ mod tests {
         let p = themes(Some("Not Built In"));
         assert_eq!(p.selected().unwrap().title, "One Light");
         assert_eq!(p.view().selected, Some(1));
+    }
+
+    #[test]
+    fn pane_colours_stay_in_their_order_with_the_current_one_chosen() {
+        let red = Rgb::new(0xc8, 0, 3);
+        let entries = || {
+            vec![
+                Entry::color("None", None),
+                Entry::color("Red", Some(red)),
+                Entry::color("Orange", Some(Rgb::new(0xe0, 0x80, 0))),
+                Entry::color("Green", Some(Rgb::new(0, 0xa0, 0))),
+            ]
+        };
+        let p = CommandPalette::colors(entries(), Some(red), true);
+        assert_eq!(p.mode(), Mode::Colors);
+        assert_eq!(rows(&p), ["None", "Red", "Orange", "Green"]);
+        assert_eq!(p.selected().unwrap().command, Command::PaneColor(Some(red)));
+        let view = p.view();
+        assert_eq!(view.placeholder, COLOR_PLACEHOLDER);
+        assert_eq!(view.rows[1].color, Some(red));
+        assert_eq!(view.rows[0].color, None);
+        // A colour of its own not in the list (OSC 6): the first.
+        let p = CommandPalette::colors(entries(), Some(Rgb::new(1, 2, 3)), true);
+        assert_eq!(p.selected().unwrap().title, "None");
+        // A query finds by name, and by hex.
+        let mut p = CommandPalette::colors(entries(), None, true);
+        p.insert("gre");
+        assert_eq!(p.selected().unwrap().title, "Green");
+        let mut p = CommandPalette::colors(entries(), None, true);
+        p.insert("#c80003");
+        assert_eq!(p.selected().unwrap().title, "Red");
     }
 
     #[test]

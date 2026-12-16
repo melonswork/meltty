@@ -1,9 +1,12 @@
 //! The mouse in a window: wheel scrolling, mouse reports to programs,
 //! focusing panes by clicking (or hovering), dragging dividers, selecting
-//! text (carried out in `select.rs`) and opening links (`links.rs`).
+//! text (carried out in `select.rs`), opening links (`links.rs`) and
+//! moving panes (`pane_drag.rs`).
 //!
 //! The decisions are pure functions in [`crate::input::mouse`]; this file
 //! tracks the pointer and carries them out.
+
+use std::time::Instant;
 
 use meltty_input::{
     Modifiers, MouseAction, MouseButton, MouseEvent, MouseModes, encode_alternate_scroll,
@@ -13,10 +16,12 @@ use meltty_mux::{DividerDrag, Point, Size};
 use meltty_term::Scroll;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseScrollDelta, TouchPhase};
+use winit::keyboard::ModifiersState;
 use winit::window::{CursorIcon, ResizeDirection};
 
 use super::TermWindow;
 use super::links::Hover;
+use super::pane_drag::PaneDrag;
 use super::select::{Autoscroll, Selecting};
 use super::tab_bar::BarInput;
 use crate::actions::Request;
@@ -29,7 +34,9 @@ use crate::input::mouse::{
 };
 use crate::input::selection::ClickCounter;
 use crate::pane::PaneId;
+use crate::platform;
 use crate::script::MouseStep;
+use crate::tabs::row::RowClicks;
 
 /// Most wheel steps reported to a program for one event, so a flick on a
 /// trackpad does not flood it.
@@ -70,6 +77,12 @@ pub(super) struct Pointer {
     /// A left press on a link: its pane and cell. Releasing it on the
     /// same cell opens the link.
     link_press: Option<(PaneId, u32, u32)>,
+    /// A pane picked up to move it somewhere else.
+    pub(super) pane_drag: Option<PaneDrag>,
+    /// The pane whose corner the pointer is in: its handle shows.
+    pub(super) corner: Option<PaneId>,
+    /// Tells double clicks on title bars (which rename their panes).
+    pub(super) bar_clicks: RowClicks,
 }
 
 impl Pointer {
@@ -97,6 +110,9 @@ impl TermWindow {
             self.pointer.hidden = false;
             self.window.set_cursor_visible(true);
         }
+        if self.drag_pane(point, shared) {
+            return;
+        }
         let config = &shared.settings.config;
         let params = self.layout_params(config);
         if let Some(drag) = self.pointer.drag {
@@ -118,6 +134,8 @@ impl TermWindow {
         let cell = self.cell_size();
         let hit = hit_test(&layout, point, cell);
         self.set_icon_and_hover(hit, shared);
+        let idle = self.pointer.held.is_empty();
+        self.hover_corner(&layout, params.area, point, idle, shared);
         if let Hit::Pane(pane, _) = hit
             && config.panes.focus_follows_mouse
             && self.pointer.held.is_empty()
@@ -141,6 +159,9 @@ impl TermWindow {
     pub(super) fn cursor_left(&mut self) {
         self.pointer.pos = None;
         self.pointer.last_motion = None;
+        if self.pointer.corner.take().is_some() {
+            self.window.request_redraw();
+        }
         self.clear_hover();
         self.palette_pointer_left();
         self.sessions_pointer_left();
@@ -226,6 +247,28 @@ impl TermWindow {
             }
             return;
         }
+        let bar = (button == MouseButton::Left)
+            .then(|| self.title_bar_at(point, shared))
+            .flatten();
+        if button == MouseButton::Left
+            && let Some(pane) = bar.or_else(|| self.handle_at(point, shared))
+        {
+            let _ = self.mux.focus_pane(pane);
+            let interval = platform::double_click_interval();
+            if bar.is_some()
+                && self
+                    .pointer
+                    .bar_clicks
+                    .press(Instant::now(), point, interval)
+            {
+                self.rename_pane();
+                return;
+            }
+            // A title bar with nowhere to go still only focuses.
+            if self.begin_pane_drag(pane, point) || bar.is_some() {
+                return;
+            }
+        }
         if button == MouseButton::Left
             && let Some(drag) = self
                 .mux
@@ -243,10 +286,16 @@ impl TermWindow {
         if pane != self.mux.focused_pane() {
             let _ = self.mux.focus_pane(pane);
         }
+        let mods = self.mouse_mods();
+        if button == MouseButton::Left
+            && self.moves_panes(mods, shared)
+            && self.begin_pane_drag(pane, point)
+        {
+            return;
+        }
         let Some(modes) = self.panes.get(&pane).map(|p| p.mouse_modes) else {
             return;
         };
-        let mods = self.mouse_mods();
         let mut report = reports(&modes, mods.contains(Modifiers::SHIFT));
         if button == MouseButton::Left {
             // A click on a link is meltty's, not the program's.
@@ -433,7 +482,7 @@ impl TermWindow {
         self.set_pointer_icon(icon);
     }
 
-    fn set_pointer_icon(&mut self, icon: CursorIcon) {
+    pub(super) fn set_pointer_icon(&mut self, icon: CursorIcon) {
         if icon != self.pointer.icon {
             self.pointer.icon = icon;
             self.window.set_cursor(icon);
@@ -443,7 +492,9 @@ impl TermWindow {
     /// Set the pointer shape again for what is under it now (a program
     /// changed its mouse modes, Shift was pressed).
     pub(super) fn refresh_pointer(&mut self, shared: &Shared) {
-        let (Some(point), None) = (self.pointer.pos, self.pointer.drag) else {
+        let (Some(point), None, None) =
+            (self.pointer.pos, self.pointer.drag, self.pointer.pane_drag)
+        else {
             return;
         };
         let layout = self
@@ -490,6 +541,18 @@ impl TermWindow {
         request
     }
 
+    /// Simulated modifier keys from `MELTTY_DEBUG_ACTIONS` (`mods=`), held
+    /// until the next `mods=` step.
+    pub fn simulate_modifiers(&mut self, mods: Modifiers, shared: &Shared) {
+        let mut state = ModifiersState::empty();
+        state.set(ModifiersState::SHIFT, mods.contains(Modifiers::SHIFT));
+        state.set(ModifiersState::CONTROL, mods.contains(Modifiers::CTRL));
+        state.set(ModifiersState::ALT, mods.contains(Modifiers::ALT));
+        state.set(ModifiersState::SUPER, mods.contains(Modifiers::SUPER));
+        self.modifiers = state.into();
+        self.refresh_pointer(shared);
+    }
+
     /// The pointer moved: panes, dividers, then a tab being dragged and
     /// the buttons of a unified title row.
     pub(super) fn pointer_moved(&mut self, position: PhysicalPosition<f64>, shared: &Shared) {
@@ -498,14 +561,24 @@ impl TermWindow {
         self.hover_title_row(&shared.settings.config);
     }
 
-    /// A mouse button: the edges of an undecorated window first, then a
-    /// unified title row, the tab bar, then the panes.
+    /// A mouse button: a pane being moved first, the edges of an
+    /// undecorated window, then a unified title row, the tab bar, then
+    /// the panes.
     pub(super) fn mouse_button(
         &mut self,
         state: ElementState,
         button: winit::event::MouseButton,
         shared: &mut Shared,
     ) -> Option<Request> {
+        if state == ElementState::Released
+            && button == winit::event::MouseButton::Left
+            && let Some(request) = self.end_pane_drag()
+        {
+            // Released where the pointer may not be in the window.
+            self.pointer.held.set(MouseButton::Left, false);
+            self.refresh_pointer(shared);
+            return request;
+        }
         if state == ElementState::Pressed
             && button == winit::event::MouseButton::Left
             && self.pointer.held.is_empty()

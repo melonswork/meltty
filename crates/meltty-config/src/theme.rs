@@ -27,7 +27,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::color::Rgb;
-use crate::schema::{AnsiColors, Colors, ProgressColors, SearchColors, TabBarColors};
+use crate::schema::{
+    AnsiColors, Colors, PaneTitleColors, ProgressColors, SearchColors, TabBarColors,
+};
 
 pub(crate) use setting::KEYS as SETTING_KEYS;
 pub use setting::{ThemeColors, ThemeMode, ThemeSetting};
@@ -307,6 +309,12 @@ impl Palette {
             },
             c,
         );
+        let tab_bar = TabBarColors {
+            background: tab_background,
+            foreground: tab_foreground,
+            active_background: background,
+            active_foreground: foreground,
+        };
         Colors {
             foreground,
             background,
@@ -320,12 +328,7 @@ impl Palette {
             bright,
             indexed: BTreeMap::new(),
             divider: background.mix(foreground, 0.2),
-            tab_bar: TabBarColors {
-                background: tab_background,
-                foreground: tab_foreground,
-                active_background: background,
-                active_foreground: foreground,
-            },
+            tab_bar,
             search: SearchColors {
                 match_foreground: readable_on(match_background, &[background, foreground]),
                 match_background,
@@ -337,8 +340,35 @@ impl Palette {
                 error: normal.red,
                 paused: normal.yellow,
             },
+            pane_title: pane_title(background, foreground, &normal, &tab_bar),
             minimum_contrast: 1.0,
         }
+    }
+}
+
+/// How much of the theme's red (focused) or blue (receiving) tints the
+/// pane title bars.
+const TITLE_TINT: f32 = 0.3;
+
+/// Pane title bar colours with Terminator's meaning, muted into the
+/// theme: its red mixed into the background for the focused pane, its
+/// blue for panes that get broadcast input, the tab bar's colours for
+/// the rest.
+fn pane_title(
+    background: Rgb,
+    foreground: Rgb,
+    normal: &AnsiColors,
+    tab_bar: &TabBarColors,
+) -> PaneTitleColors {
+    let active = background.mix(normal.red, TITLE_TINT);
+    let receiving = background.mix(normal.blue, TITLE_TINT);
+    PaneTitleColors {
+        active_foreground: readable_on(active, &[foreground, background]),
+        active_background: active,
+        receiving_foreground: readable_on(receiving, &[foreground, background]),
+        receiving_background: receiving,
+        inactive_foreground: tab_bar.foreground,
+        inactive_background: tab_bar.background,
     }
 }
 
@@ -366,6 +396,12 @@ fn meltty_dark() -> Colors {
     let bright = ansi([
         0x6b7385, 0xf58b92, 0xb4dc98, 0xf2d59a, 0x8ec2fa, 0xdcb1f5, 0x86dde2, 0xf3f5f8,
     ]);
+    let tab_bar = TabBarColors {
+        background: c(0x0f1014),
+        foreground: c(0x8a92a3),
+        active_background: background,
+        active_foreground: foreground,
+    };
     Colors {
         foreground,
         background,
@@ -377,12 +413,7 @@ fn meltty_dark() -> Colors {
         bright,
         indexed: BTreeMap::new(),
         divider: c(0x353a45),
-        tab_bar: TabBarColors {
-            background: c(0x0f1014),
-            foreground: c(0x8a92a3),
-            active_background: background,
-            active_foreground: foreground,
-        },
+        tab_bar,
         search: SearchColors {
             match_foreground: background,
             match_background: normal.yellow,
@@ -394,6 +425,7 @@ fn meltty_dark() -> Colors {
             error: normal.red,
             paused: normal.yellow,
         },
+        pane_title: pane_title(background, foreground, &normal, &tab_bar),
         minimum_contrast: 1.0,
     }
 }
@@ -408,6 +440,12 @@ fn meltty_light() -> Colors {
     let bright = ansi([
         0x5f6673, 0xd03b47, 0x3b8a2a, 0x946b00, 0x2f6bd6, 0x9b3fba, 0x168390, 0xe7e9ec,
     ]);
+    let tab_bar = TabBarColors {
+        background: c(0xebecee),
+        foreground: c(0x5d6470),
+        active_background: background,
+        active_foreground: foreground,
+    };
     Colors {
         foreground,
         background,
@@ -419,12 +457,7 @@ fn meltty_light() -> Colors {
         bright,
         indexed: BTreeMap::new(),
         divider: c(0xd5d8dd),
-        tab_bar: TabBarColors {
-            background: c(0xebecee),
-            foreground: c(0x5d6470),
-            active_background: background,
-            active_foreground: foreground,
-        },
+        tab_bar,
         search: SearchColors {
             match_foreground: foreground,
             match_background: c(0xf5d76e),
@@ -436,6 +469,7 @@ fn meltty_light() -> Colors {
             error: normal.red,
             paused: normal.yellow,
         },
+        pane_title: pane_title(background, foreground, &normal, &tab_bar),
         minimum_contrast: 1.0,
     }
 }

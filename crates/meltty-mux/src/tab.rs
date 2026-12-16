@@ -1,6 +1,7 @@
 //! A tab: a split tree of panes with focus.
 
 mod navigate;
+mod rearrange;
 mod reopen;
 mod resize;
 mod shape;
@@ -489,6 +490,20 @@ mod tests {
         assert!(!tab.toggle_zoom());
         assert_eq!(tab.zoomed(), None);
         assert_eq!(tab.layout(&p).panes.len(), 3);
+    }
+
+    #[test]
+    fn a_zoomed_pane_has_no_title_bar() {
+        let p = LayoutParams {
+            title_bar: 10,
+            ..params(201, 101)
+        };
+        let mut tab = three();
+        assert!(tab.layout(&p).panes.iter().all(|l| l.title_bar.is_some()));
+        tab.toggle_zoom();
+        let layout = tab.layout(&p);
+        assert_eq!(layout.panes[0].title_bar, None);
+        assert_eq!(layout.panes[0].content, p.area);
     }
 
     #[test]

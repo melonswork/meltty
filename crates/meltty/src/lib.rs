@@ -21,6 +21,7 @@ pub mod links;
 pub mod notify;
 pub mod paint;
 pub mod pane;
+pub mod pane_title;
 pub mod passwords;
 pub mod paste_history;
 pub mod paste_preview;

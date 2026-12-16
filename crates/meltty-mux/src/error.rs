@@ -16,4 +16,7 @@ pub enum MuxError {
     /// The tab index is out of range.
     #[error("no such tab")]
     NoSuchTab,
+    /// A pane was to be moved next to itself.
+    #[error("a pane cannot move next to itself")]
+    SamePane,
 }

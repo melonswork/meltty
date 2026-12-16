@@ -17,6 +17,8 @@
 //!   questions such as "Quit meltty?": only real keys answer those, and a
 //!   scripted key goes past them to the pane), and `type=TEXT` types
 //!   text as an input method commits it (escapes as in `send_text`);
+//! - `mods=MODIFIERS` holds modifiers for the mouse steps that follow, as
+//!   if those keys were down (`mods=cmd+alt+shift`, `mods=none` lets go);
 //! - `drop=PATH` drops a file on the window, as from a file manager;
 //! - `appearance=light|dark` acts as if the system's appearance changed
 //!   to it (a theme with `mode = "system"` follows).
@@ -53,6 +55,8 @@ pub enum Step {
     Key(KeyCombo),
     /// Type text, as an input method commits it.
     Type(String),
+    /// Hold these modifiers from now on (none: let go).
+    Modifiers(Modifiers),
     /// Drop a file on the window.
     Drop(PathBuf),
     /// Pretend the system appearance changed.
@@ -153,6 +157,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                     .map_err(|e| format!("bad key {combo:?}: {e}"))?,
             ),
             Some(("type", text)) => Step::Type(unescape(text)),
+            Some(("mods", mods)) => Step::Modifiers(modifiers(mods)?),
             Some(("drop", path)) => Step::Drop(PathBuf::from(unescape(path))),
             Some(("appearance", a)) => Step::Appearance(match a.trim() {
                 "light" => Appearance::Light,
@@ -210,6 +215,19 @@ pub fn key_event(combo: KeyCombo) -> KeyEvent {
         mods: combo.mods,
         ..KeyEvent::default()
     }
+}
+
+/// Modifiers written as in key combos (`cmd+alt`), or `none`.
+fn modifiers(text: &str) -> Result<Modifiers, String> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("none") {
+        return Ok(Modifiers::empty());
+    }
+    // The combo parser reads the names; the key is a stand-in.
+    format!("{text}+a")
+        .parse::<KeyCombo>()
+        .map(|combo| combo.mods)
+        .map_err(|e| format!("bad modifiers {text:?}: {e}"))
 }
 
 fn mouse_button(name: &str) -> Result<winit::event::MouseButton, String> {
@@ -278,6 +296,14 @@ mod tests {
                 Step::Appearance(Appearance::Light),
             ]
         );
+        assert_eq!(
+            parse("mods=ctrl+alt+shift,mods=none").unwrap(),
+            [
+                Step::Modifiers(Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT),
+                Step::Modifiers(Modifiers::empty()),
+            ]
+        );
+        assert!(parse("mods=elbow").is_err());
         assert!(parse("appearance=dusk").is_err());
         assert!(parse("key=shift+nope").is_err());
         assert!(parse("move=10").is_err());

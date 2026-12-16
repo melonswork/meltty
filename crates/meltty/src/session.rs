@@ -1,7 +1,7 @@
 //! Session restoration: the windows (frame, tabs with their names, split
-//! layout, focus) and each pane's working directory are saved to a state
-//! file, and a launch without `-e`/`-d` opens them again with fresh
-//! shells in the saved directories (`window.restore_session`).
+//! layout, focus) and each pane's working directory, name and colour are
+//! saved to a state file, and a launch without `-e`/`-d` opens them again with
+//! fresh shells in the saved directories (`window.restore_session`).
 //!
 //! Only the layout and directories are saved: never scrollback, command
 //! lines or what programs ran, and nothing is run again. The file is
@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use meltty_mux::{Axis, SplitTree, Tab, TabId};
+use meltty_term::Rgb;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::Mux;
@@ -134,6 +135,12 @@ pub enum Layout {
         /// Absolute, as text (a directory that is not UTF-8 is not saved).
         #[serde(default)]
         cwd: Option<String>,
+        /// The name given with `rename_pane`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Its colour (`pane_color`, OSC 6), `#rrggbb`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
     },
     /// Two parts side by side or stacked.
     Split {
@@ -270,37 +277,56 @@ impl Frame {
     }
 }
 
+/// What the session keeps of a pane.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SavedPane {
+    /// Its shell's working directory.
+    pub cwd: Option<PathBuf>,
+    /// The name given with `rename_pane`.
+    pub name: Option<String>,
+    /// Its colour (`pane_color`, OSC 6).
+    pub color: Option<Rgb>,
+}
+
 impl Layout {
-    /// The layout of a tab's `tree`, each pane with the working directory
-    /// `cwd` gives for it.
-    pub fn from_tree<P>(tree: SplitTree<P>, cwd: &mut dyn FnMut(P) -> Option<PathBuf>) -> Layout {
+    /// The layout of a tab's `tree`, each pane as `saved` says.
+    pub fn from_tree<P>(tree: SplitTree<P>, saved: &mut dyn FnMut(P) -> SavedPane) -> Layout {
         match tree {
-            SplitTree::Pane(pane) => Layout::Pane {
-                cwd: cwd(pane)
-                    .filter(|dir| dir.is_absolute())
-                    .and_then(|dir| dir.to_str().map(str::to_owned)),
-            },
+            SplitTree::Pane(pane) => {
+                let SavedPane { cwd, name, color } = saved(pane);
+                Layout::Pane {
+                    cwd: cwd
+                        .filter(|dir| dir.is_absolute())
+                        .and_then(|dir| dir.to_str().map(str::to_owned)),
+                    name,
+                    color: color.map(|c| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)),
+                }
+            }
             SplitTree::Split {
                 axis,
                 ratio,
                 first,
                 second,
             } => {
-                let first = Layout::from_tree(*first, cwd);
+                let first = Layout::from_tree(*first, saved);
                 Layout::Split {
                     axis: axis.into(),
                     ratio,
                     first: Box::new(first),
-                    second: Box::new(Layout::from_tree(*second, cwd)),
+                    second: Box::new(Layout::from_tree(*second, saved)),
                 }
             }
         }
     }
 
-    /// The split tree to rebuild, with each pane's working directory.
-    pub fn to_tree(&self) -> SplitTree<Option<PathBuf>> {
+    /// The split tree to rebuild, with what was saved of each pane.
+    pub fn to_tree(&self) -> SplitTree<SavedPane> {
         match self {
-            Layout::Pane { cwd } => SplitTree::Pane(cwd.as_ref().map(PathBuf::from)),
+            Layout::Pane { cwd, name, color } => SplitTree::Pane(SavedPane {
+                cwd: cwd.as_ref().map(PathBuf::from),
+                name: name.clone(),
+                color: color.as_deref().and_then(parse_color),
+            }),
             Layout::Split {
                 axis,
                 ratio,
@@ -322,7 +348,11 @@ impl Layout {
 
     fn sanitize(&mut self) {
         match self {
-            Layout::Pane { cwd } => *cwd = cwd.take().filter(|dir| usable_dir(dir)),
+            Layout::Pane { cwd, name, color } => {
+                *cwd = cwd.take().filter(|dir| usable_dir(dir));
+                *name = name.take().and_then(|name| clean_name(&name));
+                *color = color.take().filter(|c| parse_color(c).is_some());
+            }
             Layout::Split {
                 ratio,
                 first,
@@ -350,8 +380,14 @@ fn usable_dir(dir: &str) -> bool {
         && Path::new(dir).is_dir()
 }
 
-/// A tab name as shown: no control characters, at most [`MAX_NAME`]
-/// characters, `None` if blank.
+/// A saved colour: `#rrggbb` (or any form the config file takes).
+fn parse_color(text: &str) -> Option<Rgb> {
+    let c = text.parse::<meltty_config::Rgb>().ok()?;
+    Some(Rgb::new(c.r, c.g, c.b))
+}
+
+/// A tab or pane name as shown: no control characters, at most
+/// [`MAX_NAME`] characters, `None` if blank.
 fn clean_name(name: &str) -> Option<String> {
     let name: String = name
         .chars()
@@ -372,6 +408,10 @@ pub struct WindowSetup {
     pub launches: Vec<(PaneId, PaneLaunch)>,
     /// Names given to tabs.
     pub names: Vec<(TabId, String)>,
+    /// Names given to panes.
+    pub pane_names: Vec<(PaneId, String)>,
+    /// Colours given to panes.
+    pub pane_colors: Vec<(PaneId, Rgb)>,
     /// Where the window goes (`None`: where new windows go).
     pub frame: Option<Frame>,
 }
@@ -384,21 +424,49 @@ impl WindowSetup {
             mux: Mux::new(Tab::new(pane)),
             launches: vec![(pane, launch)],
             names: Vec::new(),
+            pane_names: Vec::new(),
+            pane_colors: Vec::new(),
             frame: None,
+        }
+    }
+
+    /// A window for the running pane `pane`, moved out of another one
+    /// ([`TermWindow::take_pane`]): nothing to start, at `frame` (`None`:
+    /// where new windows go).
+    ///
+    /// [`TermWindow::take_pane`]: crate::window::TermWindow::take_pane
+    pub fn for_pane(pane: PaneId, frame: Option<Frame>) -> WindowSetup {
+        WindowSetup {
+            mux: Mux::new(Tab::new(pane)),
+            launches: Vec::new(),
+            names: Vec::new(),
+            pane_names: Vec::new(),
+            pane_colors: Vec::new(),
+            frame,
         }
     }
 
     /// A saved window again: its tabs with their splits, names and focus,
     /// a fresh shell in each pane in its saved directory (the configured
-    /// one when it was not saved). `None` if it has no tabs.
+    /// one when it was not saved), with its saved name and colour. `None`
+    /// if it has no tabs.
     pub fn restore(state: &WindowState) -> Option<WindowSetup> {
         let mut mux: Option<Mux> = None;
         let mut launches = Vec::new();
         let mut names = Vec::new();
+        let mut pane_names = Vec::new();
+        let mut pane_colors = Vec::new();
         for saved in &state.tabs {
-            let tree = saved.layout.to_tree().map(&mut |cwd| {
+            let tree = saved.layout.to_tree().map(&mut |saved: SavedPane| {
                 let pane = PaneId::next();
+                let cwd = saved.cwd;
                 launches.push((pane, PaneLaunch { command: None, cwd }));
+                if let Some(name) = saved.name {
+                    pane_names.push((pane, name));
+                }
+                if let Some(color) = saved.color {
+                    pane_colors.push((pane, color));
+                }
                 pane
             });
             let panes: Vec<PaneId> = tree.panes().into_iter().copied().collect();
@@ -422,6 +490,8 @@ impl WindowSetup {
             mux,
             launches,
             names,
+            pane_names,
+            pane_colors,
             frame: Some(state.frame),
         })
     }
@@ -642,6 +712,16 @@ mod tests {
     fn pane(cwd: Option<&Path>) -> Layout {
         Layout::Pane {
             cwd: cwd.map(|p| p.to_str().unwrap().to_owned()),
+            name: None,
+            color: None,
+        }
+    }
+
+    fn named(cwd: Option<&Path>, name: &str) -> Layout {
+        Layout::Pane {
+            cwd: cwd.map(|p| p.to_str().unwrap().to_owned()),
+            name: Some(name.into()),
+            color: Some("#c80003".into()),
         }
     }
 
@@ -669,7 +749,12 @@ mod tests {
                         SavedAxis::Horizontal,
                         0.3,
                         pane(Some(dir)),
-                        split(SavedAxis::Vertical, 0.5, pane(None), pane(Some(dir))),
+                        split(
+                            SavedAxis::Vertical,
+                            0.5,
+                            named(None, "logs"),
+                            pane(Some(dir)),
+                        ),
                     ),
                     focused: 2,
                 },
@@ -711,12 +796,17 @@ mod tests {
         let layout = sample(&dir).windows[0].tabs[0].layout.clone();
         let tree = layout.to_tree();
         assert_eq!(tree.panes().len(), 3);
-        assert_eq!(*tree.panes()[0], Some(dir.clone()));
-        assert_eq!(*tree.panes()[1], None);
-        let back = Layout::from_tree(tree, &mut |cwd| cwd);
+        assert_eq!(tree.panes()[0].cwd, Some(dir.clone()));
+        assert_eq!(tree.panes()[1].cwd, None);
+        assert_eq!(tree.panes()[1].name.as_deref(), Some("logs"));
+        assert_eq!(tree.panes()[1].color, Some(Rgb::new(0xc8, 0, 3)));
+        let back = Layout::from_tree(tree, &mut |saved| saved);
         assert_eq!(back, layout);
         // Relative directories are not saved.
-        let relative = Layout::from_tree(SplitTree::Pane(()), &mut |()| Some("src".into()));
+        let relative = Layout::from_tree(SplitTree::Pane(()), &mut |()| SavedPane {
+            cwd: Some("src".into()),
+            ..SavedPane::default()
+        });
         assert_eq!(relative, pane(None));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -805,15 +895,21 @@ mod tests {
             f64::NAN,
             Layout::Pane {
                 cwd: Some("relative/dir".into()),
+                name: Some("\u{1b}[2J  ".into()),
+                color: Some("not a colour".into()),
             },
             split(
                 SavedAxis::Vertical,
                 -7.0,
                 Layout::Pane {
                     cwd: Some(file.to_str().unwrap().into()),
+                    name: Some(" \t ".into()),
+                    color: Some("#00ff00".into()),
                 },
                 Layout::Pane {
                     cwd: Some("/no/such/dir\0".into()),
+                    name: Some("n".repeat(MAX_NAME + 5)),
+                    color: Some("#".repeat(10_000)),
                 },
             ),
         );
@@ -858,7 +954,15 @@ mod tests {
             Some(MAX_NAME)
         );
         let tree = tab.layout.to_tree();
-        assert!(tree.panes().iter().all(|cwd| cwd.is_none()));
+        assert!(tree.panes().iter().all(|saved| saved.cwd.is_none()));
+        let names: Vec<_> = tree.panes().iter().map(|p| p.name.clone()).collect();
+        assert_eq!(
+            names,
+            [Some("[2J".to_owned()), None, Some("n".repeat(MAX_NAME))],
+            "pane names are cleaned like tab names"
+        );
+        let colors: Vec<_> = tree.panes().iter().map(|p| p.color).collect();
+        assert_eq!(colors, [None, Some(Rgb::new(0, 0xff, 0)), None]);
         let SplitTree::Split { ratio, second, .. } = tree else {
             panic!("a split");
         };
@@ -932,6 +1036,22 @@ mod tests {
     }
 
     #[test]
+    fn a_window_for_a_moved_pane_starts_nothing() {
+        let pane = PaneId::next();
+        let frame = Frame {
+            position: Some((40, 60)),
+            ..Frame::default()
+        };
+        let setup = WindowSetup::for_pane(pane, Some(frame));
+        assert_eq!(setup.mux.panes(), [pane]);
+        assert!(setup.launches.is_empty());
+        assert!(setup.names.is_empty());
+        assert!(setup.pane_names.is_empty());
+        assert!(setup.pane_colors.is_empty());
+        assert_eq!(setup.frame, Some(frame));
+    }
+
+    #[test]
     fn saved_windows_are_set_up_again() {
         let dir = temp_dir("setup");
         let session = sample(&dir);
@@ -951,13 +1071,25 @@ mod tests {
         assert!(launches.iter().all(|(_, l)| l.command.is_none()));
         assert_eq!(launches[0].1.cwd.as_deref(), Some(dir.as_path()));
         assert_eq!(launches[1].1.cwd, None);
+        assert_eq!(setup.pane_names, [(panes[1], "logs".to_owned())]);
+        assert_eq!(setup.pane_colors, [(panes[1], Rgb::new(0xc8, 0, 3))]);
         // The tab rebuilt has the saved shape.
-        let layout = Layout::from_tree(first.split_tree(), &mut |id| {
-            setup
+        let layout = Layout::from_tree(first.split_tree(), &mut |id| SavedPane {
+            cwd: setup
                 .launches
                 .iter()
                 .find(|(pane, _)| *pane == id)
-                .and_then(|(_, l)| l.cwd.clone())
+                .and_then(|(_, l)| l.cwd.clone()),
+            name: setup
+                .pane_names
+                .iter()
+                .find(|(pane, _)| *pane == id)
+                .map(|(_, name)| name.clone()),
+            color: setup
+                .pane_colors
+                .iter()
+                .find(|(pane, _)| *pane == id)
+                .map(|(_, color)| *color),
         });
         assert_eq!(layout, session.windows[0].tabs[0].layout);
         // A window without tabs is nothing to open.

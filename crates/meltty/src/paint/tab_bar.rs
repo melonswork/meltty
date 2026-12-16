@@ -14,6 +14,9 @@
 //! tab's progress (OSC 9;4) is a thin bar under its title; without a tab
 //! bar, a pane's progress is a thin bar along its top edge.
 //!
+//! Pane title bars (`panes.handles = "title_bars"`) are painted the
+//! same way, one per pane, in the colours of the pane's state.
+//!
 //! A unified title row is painted like the bar, with its tabs or, without
 //! them, the window title centred (on the active tab's colour, with its
 //! progress under it); then "+" and the window buttons meltty draws (on
@@ -79,6 +82,24 @@ pub struct PaneBar {
     pub rect: Rect,
     /// What it shows.
     pub progress: Progress,
+}
+
+/// A pane's title bar (`panes.handles = "title_bars"`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TitleBarPaint<'a> {
+    /// What is painted: the bar, out over the window padding it touches.
+    pub rect: Rect,
+    /// The bar as laid out: the title is centred in it.
+    pub bar: Rect,
+    /// The title.
+    pub title: &'a str,
+    /// The bar's colour.
+    pub background: Rgb,
+    /// The title's colour.
+    pub foreground: Rgb,
+    /// The bell rang in the pane since it last had the focus: a dot of
+    /// this colour before the title.
+    pub bell: Option<Rgb>,
 }
 
 /// The window chrome of a frame.
@@ -376,6 +397,40 @@ fn paint_button_icon(layer: &mut Layer<'_>, button: RowButton, square: Rect, ink
             }
         }
     }
+}
+
+/// Draw pane title bars: each title centred and ellipsized on its bar,
+/// with a dot before it when the bell rang.
+pub fn paint_title_bars(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    bars: &[TitleBarPaint<'_>],
+    scratch: &mut Scratch,
+) -> Result<(), AtlasReset> {
+    let m = painter.metrics();
+    let (cw, ch) = (m.cell_width as f32, m.cell_height as f32);
+    for bar in bars {
+        layer.background(bar.rect, rgb(bar.background));
+        let room = ((bar.bar.width - 2.0 * cw) / cw).floor().max(0.0) as usize;
+        let cells = ellipsize(bar.title, room, &mut scratch.title);
+        let x = (bar.bar.x + (bar.bar.width - cells as f32 * cw) / 2.0).round();
+        let y = (bar.bar.y + (bar.bar.height - ch) / 2.0).round();
+        title_glyphs(painter, &scratch.title, bar.foreground, &mut scratch.glyphs)?;
+        for g in &scratch.glyphs {
+            layer.glyph(x + g.x, y + g.y, g.glyph, g.color);
+        }
+        if let Some(color) = bar.bell {
+            let size = (ch * 0.3).round().max(4.0);
+            let dot = Rect::new(
+                (x - 0.75 * cw - size / 2.0).round().max(bar.bar.x + 1.0),
+                (bar.bar.y + (bar.bar.height - size) / 2.0).round(),
+                size,
+                size,
+            );
+            layer.overlay_quad(Quad::new(dot, rgb(color)).with_corner_radius(size / 2.0));
+        }
+    }
+    Ok(())
 }
 
 /// The glyphs of `title` on consecutive cells from column 0.

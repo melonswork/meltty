@@ -21,8 +21,12 @@ reports an error. Made with `meltty --snapshot` by
   quads, its own VT parser with a fast path for plain text, and no drawing
   at all while nothing changes.
 - **Splits and tabs**: split right or down, focus by direction, resize
-  with keys or by dragging a divider, zoom a pane, equalize, broadcast
-  input to every pane of a tab, several windows. New panes start in the
+  with keys or by dragging a divider, zoom a pane, equalize, swap panes,
+  rotate the layout as Terminator does, move a pane into a tab or a
+  window of its own (with keys, or by dragging it by the handle in its
+  corner, by a Terminator-style title bar or with cmd+alt+shift /
+  ctrl+alt+shift held), broadcast input
+  to every pane of a tab, several windows. New panes start in the
   focused pane's directory.
 - **Minimal chrome**: no toolbars or scrollbars, a tab bar only once there
   are two tabs, thin dividers, dimmed inactive panes; a title bar unified
@@ -51,7 +55,8 @@ reports an error. Made with `meltty --snapshot` by
   window by typing,
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long
-  command ends), marks, triggers, notifications, tab colours, tab names,
+  command ends), marks, triggers, notifications, tab and pane colours,
+  tab and pane names,
   each tab's shortcut on it, OSC 52 clipboard with a read policy, Option
   as Meta, minimum contrast, secure keyboard entry, timestamps (when each
   line was written), a global hotkey, fullscreen, transparency and blur,
@@ -311,12 +316,14 @@ removed in `[keybindings]`.
 | Next / previous pane | `cmd+]` / `cmd+[` | `ctrl+shift+n` / `ctrl+shift+p`, `ctrl+tab` / `ctrl+shift+tab` |
 | Resize pane | `cmd+ctrl+arrows` | `ctrl+shift+arrows` |
 | Zoom pane | `cmd+shift+enter` | `ctrl+shift+x`, `ctrl+shift+z` |
+| Swap pane left/right/up/down | `cmd+alt+shift+arrows` | |
 | Broadcast input to the tab | `cmd+alt+i` | `super+t` |
 | New tab / window | `cmd+t` / `cmd+n` | `ctrl+shift+t` / `ctrl+shift+i` |
 | Next / previous tab | `cmd+shift+]` / `cmd+shift+[` | `ctrl+pagedown` / `ctrl+pageup` |
 | Go to tab 1–9 | `cmd+1` … `cmd+9` | `alt+1` … `alt+9` |
 | Move tab right / left | `ctrl+shift+pagedown` / `ctrl+shift+pageup` | same |
 | Name the tab | `cmd+shift+i` | `ctrl+alt+a` |
+| Name the pane | `cmd+i` | `ctrl+alt+shift+x` |
 | Close window | `ctrl+shift+q` | `ctrl+shift+q` |
 | Copy / paste | `cmd+c` / `cmd+v` | `ctrl+shift+c` / `ctrl+shift+v` |
 | Select all | `cmd+a` | `ctrl+shift+a` |

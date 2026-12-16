@@ -295,10 +295,14 @@ impl OptionValues {
         table.insert("theme".to_owned(), toml::Value::Table(theme));
         // Modifiers serialize with Linux names; show this platform's.
         if let Some(toml::Value::Table(mouse)) = table.get_mut("mouse") {
-            mouse.insert(
-                "url_modifier".to_owned(),
-                toml::Value::String(modifiers_to_string(config.mouse.url_modifier, platform)),
-            );
+            let mods = [
+                ("url_modifier", config.mouse.url_modifier),
+                ("move_pane_modifiers", config.mouse.move_pane_modifiers),
+            ];
+            for (key, mods) in mods {
+                let value = toml::Value::String(modifiers_to_string(mods, platform));
+                mouse.insert(key.to_owned(), value);
+            }
         }
         OptionValues { table, platform }
     }
@@ -468,6 +472,12 @@ const PANE_CWD: &[Choice] = &[
     choice("home", "The home directory"),
 ];
 
+const PANE_HANDLES: &[Choice] = &[
+    choice("corner", "A handle in the corner"),
+    choice("title_bars", "Title bars"),
+    choice("none", "None"),
+];
+
 const OSC52: &[Choice] = &[
     choice("copy", "Copy only"),
     choice("copy-paste", "Copy and paste (asks first)"),
@@ -548,6 +558,7 @@ const BRIGHT: &str = "Bright ANSI colours";
 const TAB_BAR: &str = "Tab bar";
 const SEARCH: &str = "Search";
 const PROGRESS: &str = "Progress";
+const PANE_TITLE: &str = "Pane titles";
 
 // One row per line reads as a table.
 #[rustfmt::skip]
@@ -609,6 +620,12 @@ const OPTIONS: &[OptionInfo] = &[
     row("colors.progress.normal", Colors, PROGRESS, "Progress", "Normal and indeterminate progress bars.", COLOR),
     row("colors.progress.error", Colors, PROGRESS, "Error", "Progress in the error state.", COLOR),
     row("colors.progress.paused", Colors, PROGRESS, "Paused", "Paused progress, the outline of broadcast panes and the bell mark on tabs.", COLOR),
+    row("colors.pane_title.active_foreground", Colors, PANE_TITLE, "Focused text", "The focused pane's title (Terminator's transmit).", COLOR),
+    row("colors.pane_title.active_background", Colors, PANE_TITLE, "Focused", "The focused pane's title bar or handle.", COLOR),
+    row("colors.pane_title.receiving_foreground", Colors, PANE_TITLE, "Receiving text", "The titles of panes that get broadcast input.", COLOR),
+    row("colors.pane_title.receiving_background", Colors, PANE_TITLE, "Receiving", "The title bars or handles of panes that get broadcast input.", COLOR),
+    row("colors.pane_title.inactive_foreground", Colors, PANE_TITLE, "Other text", "The titles of the other panes.", COLOR),
+    row("colors.pane_title.inactive_background", Colors, PANE_TITLE, "Other", "The title bars or handles of the other panes.", COLOR),
     // Window
     row("window.padding.x", Window, "Layout", "Horizontal padding", "Space left and right of the text, in points.", OptionKind::Padding(Axis::X)),
     row("window.padding.y", Window, "Layout", "Vertical padding", "Space above and below the text, in points.", OptionKind::Padding(Axis::Y)),
@@ -631,6 +648,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("panes.dim_inactive", Panes, "Panes", "Dim inactive panes", "0 not at all, 1 black.", float(0.0, 1.0, 0.05)),
     row("panes.focus_follows_mouse", Panes, "Panes", "Focus follows mouse", "Focus the pane under the pointer without clicking.", Bool),
     row("panes.cwd", Panes, "Panes", "Working directory", "Where new panes, tabs and windows start.", Pick(PANE_CWD)),
+    row("panes.handles", Panes, "Panes", "Handles", "What a pane is grabbed by to drag it somewhere else.", Pick(PANE_HANDLES)),
     // Terminal
     row("terminal.shell", Terminal, "Shell", "Shell", "The program to run; unset: your login shell.", text(true, "Login shell")),
     row("terminal.shell_args", Terminal, "Shell", "Arguments", "Arguments for the shell above, comma-separated; quote one with a comma: \"a,b\".", OptionKind::List { placeholder: "None" }),
@@ -644,6 +662,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("mouse.hide_while_typing", Mouse, "Mouse", "Hide while typing", "Hide the pointer while typing; it comes back when moved.", Bool),
     row("mouse.copy_on_select", Mouse, "Mouse", "Copy on select", "Copy selected text to the clipboard right away.", Bool),
     row("mouse.url_modifier", Mouse, "Mouse", "Open links with", "Modifiers to hold when clicking a link, joined by +; none: a plain click.", OptionKind::Modifiers),
+    row("mouse.move_pane_modifiers", Mouse, "Mouse", "Move panes with", "Modifiers to hold while dragging a pane to move it, joined by +; none: off.", OptionKind::Modifiers),
     row("mouse.word_separators", Mouse, "Mouse", "Word separators", "Characters that end a word for double-click selection, besides spaces.", text(false, "Only spaces")),
     row("mouse.scroll_multiplier", Mouse, "Mouse", "Scroll speed", "A multiplier for wheel and trackpad scrolling.", float(0.01, 100.0, 0.1)),
     // Keyboard
@@ -837,7 +856,8 @@ mod tests {
                 "window.decorations",
                 "tabs.show_shortcuts",
                 "mouse.copy_on_select",
-                "mouse.url_modifier"
+                "mouse.url_modifier",
+                "mouse.move_pane_modifiers"
             ]
         );
     }

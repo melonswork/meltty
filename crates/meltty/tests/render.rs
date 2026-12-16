@@ -554,6 +554,9 @@ fn ime_preedit_is_drawn_at_the_cursor() {
         decor: Default::default(),
         timestamps: None,
         palette: None,
+        title_bars: &[],
+        corner_handle: None,
+        pane_drag: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -616,6 +619,9 @@ fn broadcast_input_outlines_the_panes() {
         decor: Default::default(),
         timestamps: None,
         palette: None,
+        title_bars: &[],
+        corner_handle: None,
+        pane_drag: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -629,6 +635,124 @@ fn broadcast_input_outlines_the_panes() {
     assert_eq!(px(width / 2, 0), outline, "top edge");
     assert_eq!(px(width / 2, height - 1), outline, "bottom edge");
     assert_eq!(px(5, height - 5), background, "inside");
+}
+
+#[test]
+fn title_bars_keep_their_colours_over_dimmed_panes() {
+    use meltty_app::paint::tab_bar::TitleBarPaint;
+    use meltty_app::paint::{FrameParams, Painter, PanePaint};
+    use meltty_app::pane_title::{TitleColors, TitleState};
+    use meltty_app::snapshot_mode::render_scene;
+
+    let Some(mut renderer) = renderer_with_atlas(1024) else {
+        return;
+    };
+    let config = LoadedConfig::defaults(Platform::current()).config;
+    let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+    let m = *fonts.metrics();
+    let term = || {
+        FairMutex::new(Terminal::new(
+            TermSize::new(20, 2),
+            config::term_config(&config),
+        ))
+    };
+    let (left, right) = (term(), term());
+    let (mut left_render, mut right_render) = (PaneRender::default(), PaneRender::default());
+    meltty_app::paint::update_snapshot(&left, &mut left_render);
+    meltty_app::paint::update_snapshot(&right, &mut right_render);
+    let bar_height = meltty_app::pane_title::bar_height(m.cell_height) as f32;
+    let pane_width = (20 * m.cell_width) as f32;
+    let height = bar_height + (2 * m.cell_height) as f32;
+    let (width, height_px) = (2 * 20 * m.cell_width, height as u32);
+    let tile = |x: f32| meltty_render::Rect::new(x, 0.0, pane_width, height);
+    let mut panes = [
+        PanePaint {
+            render: &mut left_render,
+            tile: tile(0.0),
+            origin: (0.0, bar_height),
+            focused: true,
+            active: true,
+            preedit: None,
+        },
+        PanePaint {
+            render: &mut right_render,
+            tile: tile(pane_width),
+            origin: (pane_width, bar_height),
+            focused: false,
+            active: false,
+            preedit: None,
+        },
+    ];
+    let colors = TitleColors::new(&config);
+    let red = Rgb::new(0xc8, 0, 3);
+    let (active_bg, active_fg) = colors.tinted(TitleState::Active, Some(red));
+    let (inactive_bg, inactive_fg) = colors.of(TitleState::Inactive);
+    let bell = Rgb::new(0xe5, 0xc0, 0x7b);
+    let bar = |x: f32| meltty_render::Rect::new(x, 0.0, pane_width, bar_height);
+    let bars = [
+        TitleBarPaint {
+            rect: bar(0.0),
+            bar: bar(0.0),
+            title: "vim",
+            background: active_bg,
+            foreground: active_fg,
+            bell: None,
+        },
+        TitleBarPaint {
+            rect: bar(pane_width),
+            bar: bar(pane_width),
+            title: "make",
+            background: inactive_bg,
+            foreground: inactive_fg,
+            bell: Some(bell),
+        },
+    ];
+    let background = config::term_rgb(config.colors.background);
+    let params = FrameParams {
+        background,
+        opacity: 1.0,
+        blink_on: true,
+        unfocused_cursor: config.cursor.unfocused,
+        dim_inactive: 0.5,
+        dividers: &[],
+        divider_color: background,
+        ligatures: false,
+        broadcast: None,
+        chrome: None,
+        decor: Default::default(),
+        timestamps: None,
+        palette: None,
+        title_bars: &bars,
+        corner_handle: None,
+        pane_drag: None,
+    };
+    let mut painter = Painter::new();
+    painter.build(&mut renderer, &mut fonts, &mut panes, &params);
+    let image = render_scene(&mut renderer, painter.scene(), width, height_px).expect("render");
+    let px = |x: u32, y: u32| {
+        let [r, g, b, _] = image.pixel(x, y).expect("pixel");
+        Rgb::new(r, g, b)
+    };
+    let right_x = 20 * m.cell_width;
+    assert_eq!(px(2, 2), red, "the focused pane's own colour");
+    assert_eq!(px(right_x + 2, 2), inactive_bg, "not dimmed with its pane");
+    assert_ne!(
+        px(right_x + 2, height_px - 2),
+        background,
+        "the pane under it is dimmed"
+    );
+    // The titles are centred in their bars, the bell dot before one.
+    let ink = |x0: u32, x1: u32, color: Rgb| {
+        (x0..x1).any(|x| (0..bar_height as u32).any(|y| distance(px(x, y), color) < 40))
+    };
+    let middle = 10 * m.cell_width;
+    assert!(ink(
+        middle - m.cell_width * 2,
+        middle + m.cell_width * 2,
+        active_fg
+    ));
+    assert!(!ink(0, 4 * m.cell_width, active_fg), "nothing at the left");
+    assert!(ink(right_x + 4 * m.cell_width, right_x + middle, bell));
 }
 
 #[test]
@@ -708,6 +832,9 @@ fn render_tab_bar(
         decor: Default::default(),
         timestamps: None,
         palette: None,
+        title_bars: &[],
+        corner_handle: None,
+        pane_drag: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);
@@ -1076,6 +1203,9 @@ fn render_row(case: &RowCase<'_>, cols: u32) -> Option<RowShot> {
         decor: Default::default(),
         timestamps: None,
         palette: None,
+        title_bars: &[],
+        corner_handle: None,
+        pane_drag: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);
@@ -1360,6 +1490,9 @@ fn the_command_palette_marks_matches_and_shows_keys() {
         decor: Default::default(),
         timestamps: None,
         palette: Some(Popup::Palette(&paint)),
+        title_bars: &[],
+        corner_handle: None,
+        pane_drag: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);
@@ -1467,6 +1600,9 @@ fn the_theme_list_shows_headers_and_each_themes_colours() {
         decor: Default::default(),
         timestamps: None,
         palette: Some(Popup::Palette(&paint)),
+        title_bars: &[],
+        corner_handle: None,
+        pane_drag: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);
@@ -1615,6 +1751,9 @@ fn the_session_picker_shows_two_lines_a_pane_badges_and_a_preview() {
             decor: Default::default(),
             timestamps: None,
             palette: Some(Popup::Sessions(&paint)),
+            title_bars: &[],
+            corner_handle: None,
+            pane_drag: None,
         };
         let mut painter = Painter::new();
         painter.build(&mut renderer, &mut fonts, &mut [], &params);

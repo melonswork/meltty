@@ -36,15 +36,16 @@ use crate::io::{MAX_PARSE_CHUNK, Notify};
 use crate::layout::{self, ChromeLayout, Mux, Outcome, TopChrome};
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
-use crate::paint::tab_bar::{ChromePaint, PaneBar, TabBarPaint};
+use crate::paint::tab_bar::{ChromePaint, PaneBar, TabBarPaint, TitleBarPaint};
 use crate::paint::timestamps::Timestamps;
 use crate::paint::{
     FrameParams, FrameStats, Painter, PanePaint, PaneRender, images, update_snapshot,
 };
 use crate::pane::{Pane, PaneId, PaneLaunch};
+use crate::pane_title::{TitleColors, TitleState};
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::progress;
-use crate::tabs::title::{tab_shortcuts, tab_title};
+use crate::tabs::title::{pane_title, tab_shortcuts, tab_title};
 use crate::tabs::{ChromeColors, TabView};
 use crate::timestamps::TimeFormat;
 
@@ -279,6 +280,40 @@ fn run_layout(
             })
         })
         .collect();
+    // Pane title bars (`panes.handles = "title_bars"`).
+    let bar_titles: Vec<(Rect, Rect, String, TitleState, Option<Rgb>)> = layout
+        .panes
+        .iter()
+        .filter_map(|place| {
+            let bar = place.title_bar?;
+            let term = terms.get(&place.pane)?.lock();
+            let cwd = term.working_directory().map(|wd| wd.path.as_path());
+            let title = pane_title(term.title(), program.as_deref(), cwd, None).into_owned();
+            let state = TitleState::of(place.pane == focused, tab.is_broadcasting());
+            Some((
+                layout::tile_in(bar, params.area, bounds),
+                layout::rect(bar),
+                title,
+                state,
+                term.tab_color(),
+            ))
+        })
+        .collect();
+    let title_colors = TitleColors::new(config);
+    let title_bars: Vec<TitleBarPaint<'_>> = bar_titles
+        .iter()
+        .map(|(rect, bar, title, state, color)| {
+            let (background, foreground) = title_colors.tinted(*state, *color);
+            TitleBarPaint {
+                rect: *rect,
+                bar: *bar,
+                title,
+                background,
+                foreground,
+                bell: None,
+            }
+        })
+        .collect();
     let chrome = ChromePaint {
         row: None,
         tab_bar: bar.as_ref().map(|layout| TabBarPaint {
@@ -311,11 +346,7 @@ fn run_layout(
             preedit: None,
         })
         .collect();
-    let dividers: Vec<Rect> = layout
-        .dividers
-        .iter()
-        .map(|d| layout::rect(d.rect))
-        .collect();
+    let dividers = layout::dividers(&layout, params.area, bounds);
     let frame = FrameParams {
         background: config::term_rgb(config.colors.background),
         opacity: 1.0,
@@ -334,6 +365,9 @@ fn run_layout(
             now: unix_now(),
         }),
         palette: None,
+        title_bars: &title_bars,
+        corner_handle: None,
+        pane_drag: None,
     };
     let mut painter = Painter::new();
     painter.build(renderer, fonts, &mut paints, &frame);
@@ -435,6 +469,9 @@ pub fn render_terminal_with(
         decor: DecorParams::new(config),
         timestamps,
         palette: None,
+        title_bars: &[],
+        corner_handle: None,
+        pane_drag: None,
     };
     let mut panes = [PanePaint {
         render,

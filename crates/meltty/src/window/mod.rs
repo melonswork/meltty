@@ -17,7 +17,7 @@ use meltty_input::{KeyEvent, KeyState};
 use meltty_mux::LayoutParams;
 use meltty_pty::ExitStatus;
 use meltty_render::{
-    FrameStatus, Rect, RenderError, Renderer, RendererOptions, SurfaceOptions, WindowSurface,
+    FrameStatus, RenderError, Renderer, RendererOptions, SurfaceOptions, WindowSurface,
 };
 use meltty_term::{Attention, Scroll, TermEvent, TermModes, TermSize};
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -43,6 +43,7 @@ use crate::paint::tab_bar::{ChromePaint, RowPaint, TabBarPaint};
 use crate::paint::timestamps::Timestamps;
 use crate::paint::{FrameParams, Painter, PanePaint, Popup, images};
 use crate::pane::{Pane, PaneId};
+use crate::pane_title::TitleColors;
 use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::secure_input;
@@ -62,10 +63,12 @@ mod events;
 mod find;
 mod history;
 mod links;
+mod move_pane;
 mod notice;
 mod notifications;
 mod osc52;
 mod overlays;
+mod pane_drag;
 mod panes;
 mod passwords;
 mod pointer;
@@ -76,6 +79,7 @@ mod session;
 mod sessions;
 mod shell;
 mod tab_bar;
+mod title_bars;
 mod title_row;
 mod undo;
 
@@ -343,6 +347,8 @@ impl TermWindow {
             mux,
             launches,
             names,
+            pane_names,
+            pane_colors,
             frame,
         } = setup;
         let config = &shared.settings.config;
@@ -509,6 +515,16 @@ impl TermWindow {
                 }
             }
         }
+        for (pane, name) in pane_names {
+            if let Some(pane) = this.panes.get_mut(&pane) {
+                pane.chrome.set_name(&name);
+            }
+        }
+        for (pane, color) in pane_colors {
+            if let Some(pane) = this.panes.get_mut(&pane) {
+                pane.chrome.tab_color = Some(color);
+            }
+        }
         this.relayout();
         Ok(this)
     }
@@ -638,7 +654,8 @@ impl TermWindow {
             closed.io().take_wake();
             return;
         }
-        if pane == self.mux.focused_pane() || self.names_a_tab(pane) {
+        let titled = self.tab_bar.pane_titles && self.mux.active_tab().contains(pane);
+        if pane == self.mux.focused_pane() || self.names_a_tab(pane) || titled {
             // Output often means another program took over the terminal.
             self.title_check.request(Instant::now());
         }
@@ -702,11 +719,13 @@ impl TermWindow {
                     self.refresh_pointer(shared);
                 }
                 TermEvent::ProgressChanged(progress) => self.on_progress(id, progress),
-                TermEvent::TabColorChanged(color) => {
+                event @ TermEvent::TabColorChanged(_) => {
                     if let Some(pane) = self.panes.get_mut(&id) {
-                        pane.chrome.tab_color = color;
+                        pane.chrome.take_color(&event);
                     }
-                    if self.names_a_tab(id) {
+                    // Its tab, title bar or handle may show it.
+                    self.layout_changed = true;
+                    if self.names_a_tab(id) || self.visible(id) {
                         self.window.request_redraw();
                     }
                 }
@@ -929,6 +948,12 @@ impl TermWindow {
         physical: Option<PhysicalKey>,
         shared: &mut Shared,
     ) -> Option<Request> {
+        if self.pane_drag_key(stroke) {
+            if let Some(physical) = physical {
+                self.swallowed.swallow(physical);
+            }
+            return None;
+        }
         let palette = self.palette_has_keyboard() || self.sessions_has_keyboard();
         match self.overlay_key(stroke, shared) {
             OverlayKey::Handled(request) => {
@@ -1344,6 +1369,12 @@ impl TermWindow {
             Vec::new()
         };
         let phase = self.progress_phase(Instant::now());
+        let pane_drag = self.pane_drag_paint(&layout, params.area, bounds, config);
+        let corner_handle = self.corner_handle_paint(&layout, params.area, bounds, config);
+        let bar_texts = self.title_bar_texts(&layout, params.area, bounds);
+        self.tab_bar.pane_titles = !bar_texts.is_empty();
+        let paused = config::term_rgb(config.colors.progress.paused);
+        let title_bars = title_bars::paints(&bar_texts, &TitleColors::new(config), paused);
         let mut paints = Vec::with_capacity(layout.panes.len());
         for pane in self.panes.values_mut() {
             let Some(place) = layout.pane(pane.id()) else {
@@ -1369,11 +1400,7 @@ impl TermWindow {
                 preedit: pane.preedit.as_ref(),
             });
         }
-        let dividers: Vec<Rect> = layout
-            .dividers
-            .iter()
-            .map(|d| layout::rect(d.rect))
-            .collect();
+        let dividers = layout::dividers(&layout, params.area, bounds);
         let views = self.tab_bar.views(self.mux.active());
         let animating = bar.as_ref().is_some_and(|b| {
             b.shown()
@@ -1431,6 +1458,9 @@ impl TermWindow {
                 .as_ref()
                 .map(Popup::Palette)
                 .or(sessions.as_ref().map(Popup::Sessions)),
+            title_bars: &title_bars,
+            corner_handle,
+            pane_drag,
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);

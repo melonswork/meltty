@@ -222,9 +222,19 @@ main thread ── winit event loop (App)
 ## Multiplexing (meltty-mux)
 
 - A window has tabs; a tab has a binary split tree of panes with ratios.
+  A layout of several panes can give each a title bar across its top
+  (`LayoutParams::title_bar`), which counts like padding for the cell
+  grid.
 - Operations: split (right/down), close, directional focus by geometry,
   next/previous, resize by keyboard or mouse drag on dividers, zoom (maximize
-  one pane, Terminator's "toggle zoom"), equalize, broadcast input, and
+  one pane, Terminator's "toggle zoom"), equalize, broadcast input,
+  moving a pane next to another one in any tab of the window or into a
+  tab of its own (`Window::move_pane`, `Window::move_pane_to_new_tab`;
+  a tab left empty closes; the binary moves a running pane into a new
+  window, `window/move_pane.rs`), rotating a tab's layout a quarter turn
+  (`Tab::rotate`, Terminator's rotate), where a pane dragged over
+  another one lands (`Layout::drop_target`: an edge quarter puts it on
+  that side, the middle swaps the two), and
   reopening a closed pane where it was (`Tab::place_of` before the close,
   `Tab::reopen` after: next to what is left of its sibling subtree), and
   saving a layout as plain data and rebuilding it (`SplitTree`, for
@@ -277,7 +287,12 @@ icon.
   them back for `undo_close`, `pointer.rs` the mouse (wheel, reports, click focus, divider
   drags, pointer shape, resizing undecorated windows from their edges on
   Linux), `select.rs` mouse selection, copying and
-  autoscroll, `links.rs` hovering and opening links, `reconfigure.rs`
+  autoscroll, `links.rs` hovering and opening links, `pane_drag.rs`
+  moving a pane by dragging it (the handle in its corner, whose
+  geometry and colours are in `pane_title.rs`; where it lands, the
+  preview, the drop), `title_bars.rs` pane title bars (what they say,
+  a press on one),
+  `reconfigure.rs`
   applies a reloaded config, `tab_bar.rs` decides where the tab bar goes,
   keeps tab titles fresh (and the names `rename_tab` gives, which
   `confirm.rs` asks for in its question bar) and handles clicks and drags
@@ -464,9 +479,10 @@ icon.
 - Debugging the GUI: `MELTTY_DEBUG_FRAME_PNG=/path.png` writes every drawn
   frame to that file; `MELTTY_DEBUG_ACTIONS="split_right,sleep=200,
   send_text=ls\r,move=400x300,press=left,release=left,wheel=-3,
-  key=enter,type=hello,drop=/tmp/f,quit"` (`script.rs`) runs actions and
-  simulated mouse, keyboard and file drop input in the window, which then
-  opens without taking the keyboard focus.
+  key=enter,type=hello,mods=cmd+alt+shift,drop=/tmp/f,quit"`
+  (`script.rs`) runs actions and simulated mouse, keyboard (`mods=` holds
+  modifiers for the mouse steps after it) and file drop input in the
+  window, which then opens without taking the keyboard focus.
 
 ## Building and installing
 

@@ -135,6 +135,12 @@ pub struct FrameParams<'a> {
     /// The command palette or the jump-to-session picker, over
     /// everything else.
     pub palette: Option<Popup<'a>>,
+    /// Pane title bars, under the broadcast outlines.
+    pub title_bars: &'a [tab_bar::TitleBarPaint<'a>],
+    /// The grab handle in a pane's corner, while the pointer is near it.
+    pub corner_handle: Option<ui::CornerHandlePaint>,
+    /// A pane being dragged somewhere else, over the chrome.
+    pub pane_drag: Option<ui::PaneDragPaint>,
 }
 
 /// A box over everything else in a window.
@@ -356,16 +362,26 @@ impl Painter {
         let mut ui = self.scene.ui_layer();
         ui::paint_dividers(&mut ui, params.dividers, params.divider_color);
         let outline = metrics.box_thickness.max(1) as f32;
-        for pane in panes.iter() {
-            if !pane.active {
-                ui::paint_dim(&mut ui, pane.tile, params.dim_inactive);
-            }
-            if let Some(color) = params.broadcast {
+        for pane in panes.iter().filter(|p| !p.active) {
+            ui::paint_dim(&mut ui, pane.tile, params.dim_inactive);
+        }
+        // A layer of its own over the dimming: title bars keep their
+        // colours.
+        let mut ui = self.scene.layer(None);
+        tab_bar::paint_title_bars(&mut ui, &mut painter, params.title_bars, &mut self.chrome)?;
+        if let Some(color) = params.broadcast {
+            for pane in panes.iter() {
                 ui::paint_outline(&mut ui, pane.tile, color, outline);
             }
         }
         if let Some(chrome) = params.chrome {
             tab_bar::paint_chrome(&mut ui, &mut painter, chrome, &mut self.chrome)?;
+        }
+        if let Some(handle) = &params.corner_handle {
+            ui::paint_corner_handle(&mut ui, handle, outline);
+        }
+        if let Some(drag) = &params.pane_drag {
+            ui::paint_pane_drag(&mut ui, drag, outline * 2.0);
         }
         if let Some(popup) = params.palette {
             // A layer of its own: over the chrome and every pane's boxes.
