@@ -154,8 +154,13 @@ impl Clipboard {
 
     /// Put `text` on the clipboard with its colours: `html` (and `rtf`
     /// where the platform's clipboard takes it) for applications that
-    /// read them, `text` for the others and the paste history.
+    /// read them, `text` for the others and the paste history. The
+    /// memory clipboard keeps the plain text only.
     pub fn set_styled(&mut self, text: &str, html: &str, rtf: &str) {
+        if matches!(self.inner, Backend::Memory { .. }) {
+            self.set_text(Selection::Clipboard, text);
+            return;
+        }
         self.history.record(text);
         let Some(clipboard) = self.open() else {
             return;
@@ -228,6 +233,14 @@ mod tests {
         assert_eq!(c.text(Selection::Primary).as_deref(), Some("selected"));
         assert_eq!(c.history().len(), 1, "only copies go in the history");
         assert!(format!("{c:?}").contains("memory"));
+    }
+
+    #[test]
+    fn the_memory_clipboard_keeps_the_text_of_a_styled_copy() {
+        let mut c = Clipboard::in_memory();
+        c.set_styled("red", "<b>red</b>", "{\\rtf1 red}");
+        assert_eq!(c.text(Selection::Clipboard).as_deref(), Some("red"));
+        assert_eq!(c.history().len(), 1);
     }
 
     #[test]
