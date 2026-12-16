@@ -146,9 +146,9 @@ pub struct FindAll {
     lines: Vec<Line>,
     /// The header of each pane, by index in the search.
     headers: Vec<String>,
-    /// What [`lines`](Self::lines) were built from: hits kept, matches
-    /// counted.
-    built_for: (usize, usize),
+    /// What [`lines`](Self::lines) and the count were built from: hits
+    /// kept, matches counted, whether the search was done.
+    built_for: Option<(usize, usize, bool)>,
     /// The chosen line.
     selected: usize,
     /// The choice was made with the keys or the mouse (else the first
@@ -182,7 +182,7 @@ impl FindAll {
             edited: None,
             lines: Vec::new(),
             headers: Vec::new(),
-            built_for: (usize::MAX, usize::MAX),
+            built_for: None,
             selected: 0,
             chosen: false,
             first: 0,
@@ -264,7 +264,7 @@ impl FindAll {
         };
         self.search.restart(regex);
         self.lines.clear();
-        self.built_for = (usize::MAX, usize::MAX);
+        self.built_for = None;
         self.selected = 0;
         self.chosen = false;
         self.first = 0;
@@ -298,11 +298,15 @@ impl FindAll {
     /// Bring the lines, the headers and the count up to date with the
     /// search.
     fn refresh(&mut self) {
-        let key = (self.search.kept(), self.search.total());
-        if key == self.built_for {
+        let key = (
+            self.search.kept(),
+            self.search.total(),
+            self.search.is_done(),
+        );
+        if self.built_for == Some(key) {
             return;
         }
-        self.built_for = key;
+        self.built_for = Some(key);
         let panes = self.search.panes();
         self.headers.resize_with(panes.len(), String::new);
         self.lines.clear();
@@ -787,6 +791,23 @@ mod tests {
         );
         assert_eq!(f.view().status, "2 matches");
         assert_eq!(f.view().selected, Some(1), "the first match");
+    }
+
+    #[test]
+    fn the_count_says_when_the_last_pane_had_no_match() {
+        let panes = vec![
+            candidate("first", "error here\r\n", true),
+            candidate("last", "nothing\r\n", true),
+        ];
+        let choices = Choices {
+            query: "error".into(),
+            ..Choices::default()
+        };
+        let mut f = FindAll::new(panes, choices, false);
+        // A slice a frame: the last one finds nothing.
+        while f.step(Instant::now(), Duration::ZERO) {}
+        assert!(f.search().is_done());
+        assert_eq!(f.view().status, "1 match");
     }
 
     #[test]
