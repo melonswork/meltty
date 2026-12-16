@@ -10,10 +10,13 @@
 //!
 //! The window builds the [`Entry`]s when the palette opens: each action's
 //! title, the keys bound to it (as chips) and the tabs to go to. The
-//! query is matched fuzzily ([`fuzzy`]) against each entry's title, then
-//! its search keywords and its config name; the best matches come first,
-//! their matched characters marked. With an empty query the recently run
-//! commands come first, most recent on top, then the rest alphabetically.
+//! query is matched fuzzily ([`fuzzy`]) against each entry's title, each
+//! of its search keywords and its config name, one at a time (the
+//! letters of a match never run from one into the next); a query of
+//! several words also matches when each word is found in one of them
+//! ("split vertical"). The best matches come first, their characters in
+//! the title marked. With an empty query the recently run commands come
+//! first, most recent on top, then the rest alphabetically.
 //!
 //! The query is the settings window's [`TextField`] (copy, cut and paste
 //! with the platform's keys); the list moves with up and down (`ctrl+p`,
@@ -53,6 +56,10 @@ pub const NO_THEMES: &str = "No matching themes";
 /// title, and one in its config name.
 const KEYWORD_PENALTY: i32 = 20;
 const NAME_PENALTY: i32 = 8;
+
+/// Most words of a query matched one by one; a query of more words only
+/// matches as a whole.
+const MAX_WORDS: usize = 8;
 
 /// What an entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,8 +106,9 @@ pub struct Entry {
     pub swatch: Option<[Rgb; 8]>,
     /// The header it is listed under, if the list has headers.
     pub section: Option<Section>,
-    /// The title and the search keywords, for matching.
-    search: String,
+    /// Search words besides the title, each matched on its own: an
+    /// action's keywords, a theme's family and appearance.
+    keywords: Vec<String>,
     /// The action's config name, also matched (empty for tabs).
     name: &'static str,
 }
@@ -108,20 +116,14 @@ pub struct Entry {
 impl Entry {
     /// `action` under its title, run by `keys`.
     pub fn action(action: Action, keys: Vec<String>) -> Entry {
-        let title = action.title().to_owned();
-        let mut search = title.clone();
-        for keyword in action.keywords() {
-            search.push(' ');
-            search.push_str(keyword);
-        }
         Entry {
             name: action.name(),
+            title: action.title().to_owned(),
+            keywords: action.keywords().iter().map(|&k| k.to_owned()).collect(),
             command: Command::Action(action),
-            title,
             keys,
             swatch: None,
             section: None,
-            search,
         }
     }
 
@@ -136,11 +138,11 @@ impl Entry {
         );
         Entry {
             command: Command::Tab(tab),
-            search: full.clone(),
             title: full,
             keys,
             swatch: None,
             section: None,
+            keywords: Vec::new(),
             name: "",
         }
     }
@@ -148,18 +150,18 @@ impl Entry {
     /// The theme `name` of `family` (empty for theme files), under
     /// `section`, in `colors` (see [`Entry::swatch`]).
     pub fn theme(name: &str, family: &str, section: Section, colors: [Rgb; 8]) -> Entry {
-        let mut search = String::from(name);
-        for word in [family, section.title()] {
-            search.push(' ');
-            search.push_str(word);
-        }
+        let keywords = [family, section.title()]
+            .into_iter()
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect();
         Entry {
             command: Command::Theme(name.to_owned()),
             title: name.to_owned(),
             keys: Vec::new(),
             swatch: Some(colors),
             section: Some(section),
-            search,
+            keywords,
             name: "",
         }
     }
@@ -373,20 +375,23 @@ pub struct PaletteView<'a> {
 pub struct CommandPalette {
     mode: Mode,
     entries: Vec<Entry>,
-    /// Characters in each entry's title.
-    title_chars: Vec<usize>,
     /// Each entry's title in lower case, for sorting.
     sort_keys: Vec<String>,
     /// How recently each entry ran: 0 most recently, `usize::MAX` not
     /// recently.
     recency: Vec<usize>,
     query: TextField,
+    /// The whole query.
     matcher: Matcher,
+    /// Each word of a query of several (up to [`MAX_WORDS`]), else none.
+    words: Vec<Matcher>,
     /// The entries the query matches, best first.
     matches: Vec<Match>,
     /// The marked characters of all matches.
     marks: Vec<usize>,
     scratch: Vec<usize>,
+    /// The title characters the words of the query matched.
+    word_marks: Vec<usize>,
     /// The list: the matches in order, with headers between sections.
     lines: Vec<Line>,
     /// The chosen line (a match, unless there is none).
@@ -440,19 +445,19 @@ impl CommandPalette {
     }
 
     fn with(mode: Mode, entries: Vec<Entry>, recency: Vec<usize>, mac: bool) -> CommandPalette {
-        let title_chars = entries.iter().map(|e| e.title.chars().count()).collect();
         let sort_keys = entries.iter().map(|e| e.title.to_lowercase()).collect();
         let mut palette = CommandPalette {
             mode,
             entries,
-            title_chars,
             sort_keys,
             recency,
             query: TextField::default(),
             matcher: Matcher::new(),
+            words: Vec::new(),
             matches: Vec::new(),
             marks: Vec::new(),
             scratch: Vec::new(),
+            word_marks: Vec::new(),
             lines: Vec::new(),
             selected: 0,
             first: 0,
@@ -512,7 +517,15 @@ impl CommandPalette {
 
     /// Match the entries against the query again and choose the best.
     fn refilter(&mut self) {
-        self.matcher.set_query(self.query.text());
+        let query = self.query.text();
+        self.matcher.set_query(query);
+        let words = query.split_whitespace().count();
+        let several = (2..=MAX_WORDS).contains(&words);
+        self.words
+            .resize_with(if several { words } else { 0 }, Matcher::new);
+        for (matcher, word) in self.words.iter_mut().zip(query.split_whitespace()) {
+            matcher.set_query(word);
+        }
         self.matches.clear();
         self.marks.clear();
         for i in 0..self.entries.len() {
@@ -593,45 +606,65 @@ impl CommandPalette {
         self.keep_in_view();
     }
 
-    /// The best score of entry `i` (its title, its keywords, its name),
-    /// with the title characters matched appended to `marks`: those of
-    /// the title's own match if it has one, else those a match in the
-    /// keywords has in the title.
+    /// The best score of entry `i`, with the title characters to mark
+    /// appended to `marks`. The query is matched against the title, each
+    /// keyword and the name on its own, so its letters never run from one
+    /// into the next; a match outside the title scores less. A query of
+    /// several words also matches word by word, each word in the field
+    /// that suits it best ("split vertical": the title, then a keyword).
+    /// The marks are those of the whole query in the title, else those of
+    /// the words found there.
     fn score(&mut self, i: usize) -> Option<i32> {
         let entry = &self.entries[i];
-        let title_chars = self.title_chars[i];
         let mut best = self.matcher.score(&entry.title, &mut self.scratch);
         let title_matched = best.is_some();
         if title_matched {
             self.marks.extend_from_slice(&self.scratch);
         }
-        if entry.search.len() > entry.title.len()
-            && let Some(s) = self.matcher.score(&entry.search, &mut self.scratch)
-            && best.is_none_or(|b| s - KEYWORD_PENALTY > b)
-        {
-            best = Some(s - KEYWORD_PENALTY);
-            if !title_matched {
-                // Words of the query found in the title, not single
-                // letters that happen to be there.
-                let positions = &self.scratch;
-                let in_run = |i: usize| {
-                    let p = positions[i];
-                    let next = positions.get(i + 1) == Some(&(p + 1));
-                    let prev = i > 0 && positions[i - 1] + 1 == p;
-                    p < title_chars && (next || prev)
-                };
-                let marks = (0..positions.len())
-                    .filter(|&i| in_run(i))
-                    .map(|i| positions[i]);
-                self.marks.extend(marks);
+        // The keywords as if they followed the title, the name alone.
+        let others = entry
+            .keywords
+            .iter()
+            .map(|k| (k.as_str(), true, KEYWORD_PENALTY))
+            .chain((!entry.name.is_empty()).then_some((entry.name, false, NAME_PENALTY)));
+        let field_score = |m: &mut Matcher, field: &str, inner: bool, scratch: &mut Vec<usize>| {
+            if inner {
+                m.score_inner(field, scratch)
+            } else {
+                m.score(field, scratch)
+            }
+        };
+        for (field, inner, penalty) in others.clone() {
+            if let Some(s) = field_score(&mut self.matcher, field, inner, &mut self.scratch) {
+                best = best.max(Some(s - penalty));
             }
         }
-        if !entry.name.is_empty()
-            && let Some(s) = self.matcher.score(entry.name, &mut self.scratch)
-        {
-            best = Some(best.map_or(s - NAME_PENALTY, |b| b.max(s - NAME_PENALTY)));
+        if self.words.is_empty() {
+            return best;
         }
-        best
+        self.word_marks.clear();
+        let mut total = Some(0);
+        for word in &mut self.words {
+            let mut word_best = word.score(&entry.title, &mut self.scratch);
+            if word_best.is_some() {
+                self.word_marks.extend_from_slice(&self.scratch);
+            }
+            for (field, inner, penalty) in others.clone() {
+                if let Some(s) = field_score(word, field, inner, &mut self.scratch) {
+                    word_best = word_best.max(Some(s - penalty));
+                }
+            }
+            total = total.zip(word_best).map(|(t, w)| t + w);
+            if total.is_none() {
+                break;
+            }
+        }
+        if total.is_some() && !title_matched {
+            self.word_marks.sort_unstable();
+            self.word_marks.dedup();
+            self.marks.extend_from_slice(&self.word_marks);
+        }
+        best.max(total)
     }
 
     /// Handle a key; `raw` are the modifiers held. Copying, cutting and
@@ -930,20 +963,60 @@ mod tests {
         let row = p.view().rows[0];
         assert_eq!(row.title, "Split Pane Right");
         assert_eq!(row.marks, [0, 1, 11]);
-        // A keyword match marks only what it matched in the title.
+        // Words found in a keyword are not marked, those in the title
+        // are.
         let p = typed("split vertical");
+        assert_eq!(titles(&p), ["Split Pane Right"]);
+        assert_eq!(p.view().rows[0].marks, [0, 1, 2, 3, 4]);
+        let p = typed("closed tab");
         let row = p.view().rows[0];
-        assert_eq!(row.title, "Split Pane Right");
-        assert_eq!(row.marks, [0, 1, 2, 3, 4, 5]);
-        // Single letters a keyword match found in the title are not.
-        let p = typed("tab");
-        let row = p
-            .view()
-            .rows
-            .iter()
-            .find(|r| r.title == "Scroll to Top")
-            .copied();
-        assert_eq!(row.map(|r| r.marks), Some(&[] as &[usize]));
+        assert_eq!(row.title, "Undo Close");
+        assert_eq!(row.marks, &[] as &[usize], "the keyword \"closed tab\"");
+    }
+
+    #[test]
+    fn a_match_never_runs_from_the_title_into_a_keyword() {
+        // Each of these was listed once by letters found partly in the
+        // title and partly in the keywords (or across keywords).
+        for (query, unrelated) in [
+            ("split", "Close Pane"),
+            ("split", "Select Theme…"),
+            ("close", "Select Theme…"),
+            ("close", "Open Config File"),
+            ("close", "Show Command Palette"),
+            ("copy", "Toggle Broadcast Input"),
+            ("copy", "Toggle Secure Keyboard Entry"),
+            ("undo", "Open Config File"),
+            ("undo", "Toggle Secure Keyboard Entry"),
+            ("dark", "Open Password Manager"),
+            ("dark", "Reset and Clear Terminal"),
+            ("tab", "Scroll to Top"),
+            ("tab", "Split Pane Down"),
+            ("tab", "Set Mark"),
+            ("evil", "Toggle Copy Mode"),
+            ("evil", "Split Pane Right"),
+        ] {
+            assert!(
+                !titles(&typed(query)).contains(&unrelated),
+                "{query:?} lists {unrelated}"
+            );
+        }
+        // What a title, a keyword or the name holds on its own still
+        // matches, the title first.
+        assert_eq!(
+            titles(&typed("split")),
+            ["Split Pane Down", "Split Pane Right"]
+        );
+        assert_eq!(typed("dark").selected().unwrap().title, "Select Theme…");
+        assert_eq!(
+            titles(&typed("zoom"))[0],
+            "Toggle Pane Zoom",
+            "before the keyword \"zoom\" of Reset Font Size"
+        );
+        assert!(titles(&typed("zoom")).contains(&"Reset Font Size"));
+        // Every word of a query is looked for on its own.
+        assert_eq!(titles(&typed("clear screen"))[0], "Clear Scrollback");
+        assert!(typed("split nothing").is_empty());
     }
 
     #[test]

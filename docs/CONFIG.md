@@ -1021,7 +1021,10 @@ the list: the letters of the query must appear in the title in that
 order ("spr" finds Split Pane Right, "nt" New Tab), and the best
 matches come first, word starts and letters next to each other
 counting most; an action's config name (`split_right`) and a few search
-words (Split Pane Right is also "vertical") match too. The keys bound
+words (Split Pane Right is also "vertical") match too, each on its own
+(a match never takes letters from two of them), and the words of a
+query of several may each be found in a different one ("split
+vertical"). The keys bound
 to each command in `[keybindings]` show at the right. With nothing
 typed, the commands run last come first, then the rest
 alphabetically. Commands that could do nothing right now are left out:

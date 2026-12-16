@@ -14,6 +14,11 @@
 //! "Toggle Pane Zoom". A space in the query also matches
 //! `_` and `-`, so "split right" finds `split_right`.
 //!
+//! A search word that goes with a title ([`Matcher::score_inner`]) is
+//! scored as if it followed the title: its start is a word start, not
+//! the start of the text, so "zoom" finds the title "Toggle Pane Zoom"
+//! before a command that only has "zoom" among its search words.
+//!
 //! The best alignment is found by dynamic programming over query × text
 //! (the gap costs kept linear by running maxima), in buffers the
 //! [`Matcher`] keeps between calls. Queries and texts are cut at
@@ -93,13 +98,25 @@ impl Matcher {
     /// subsequence of it. The character indexes of the best alignment
     /// replace `positions`.
     pub fn score(&mut self, text: &str, positions: &mut Vec<usize>) -> Option<i32> {
+        self.score_text(text, false, positions)
+    }
+
+    /// Score `text` as a part of a longer text, after a space (a search
+    /// word of a title): its first character has a word start's bonus,
+    /// not the text's, characters before the match cost the most they
+    /// can, and starting with the query earns nothing extra.
+    pub fn score_inner(&mut self, text: &str, positions: &mut Vec<usize>) -> Option<i32> {
+        self.score_text(text, true, positions)
+    }
+
+    fn score_text(&mut self, text: &str, inner: bool, positions: &mut Vec<usize>) -> Option<i32> {
         positions.clear();
         if self.query.is_empty() {
             return Some(0);
         }
         self.text.clear();
         self.bonus.clear();
-        let mut prev: Option<char> = None;
+        let mut prev: Option<char> = inner.then_some(' ');
         for c in text.chars().take(MAX_TEXT) {
             self.bonus.push(bonus(prev, c));
             self.text.push(normalise(c));
@@ -117,7 +134,8 @@ impl Matcher {
         self.from.resize(n * m, 0);
         for j in 0..m {
             if self.text[j] == self.query[0] {
-                let leading = (j as i32).min(MAX_LEADING) * LEADING;
+                let before = if inner { MAX_LEADING } else { j as i32 };
+                let leading = before.min(MAX_LEADING) * LEADING;
                 self.scores[j] = MATCH + self.bonus[j] * FIRST_MULTIPLIER + leading;
                 self.runs[j] = self.bonus[j];
             }
@@ -179,7 +197,7 @@ impl Matcher {
             positions[i] = j;
             j = usize::from(self.from[i * m + j]);
         }
-        let prefix = self.text.len() >= n && self.text[..n] == self.query[..];
+        let prefix = !inner && self.text.len() >= n && self.text[..n] == self.query[..];
         let contiguous = positions[n - 1] - positions[0] == n - 1;
         let bonus =
             if prefix { BONUS_PREFIX } else { 0 } + if contiguous { BONUS_CONTIGUOUS } else { 0 };
@@ -305,6 +323,22 @@ mod tests {
         let (prefix, _) = score("new", "New Tab").unwrap();
         let (inside, _) = score("new", "Open New Tab").unwrap();
         assert!(prefix > inside + BONUS_PREFIX / 2, "{prefix} {inside}");
+    }
+
+    #[test]
+    fn a_search_word_scores_as_if_it_followed_a_title() {
+        let mut m = Matcher::new();
+        m.set_query("zoom");
+        let mut positions = Vec::new();
+        let alone = m.score("zoom", &mut positions).unwrap();
+        let inner = m.score_inner("zoom", &mut positions).unwrap();
+        assert_eq!(positions, [0, 1, 2, 3]);
+        let in_title = m.score("Toggle Pane Zoom", &mut positions).unwrap();
+        assert!(alone > in_title, "{alone} {in_title}");
+        assert_eq!(inner, in_title, "a word start past the leading cap");
+        let long = m.score("Reset Font Size actual size zoom", &mut positions);
+        assert_eq!(Some(inner), long, "as in a longer text");
+        assert!(m.score_inner("in", &mut positions).is_none());
     }
 
     #[test]
