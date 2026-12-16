@@ -562,6 +562,69 @@ fn command_text_prefers_the_command_line_the_shell_sent() {
 }
 
 #[test]
+fn command_text_on_screen_is_what_was_typed_never_what_was_sent() {
+    // The shell's own command line, shown as typed.
+    let input = "\x1b]133;A\x07$ \x1b]133;B\x07cargo test\r\n\
+                 \x1b]133;C;cmdline_url=cargo%20test\x07ok\r\n\x1b]133;D;0\x07";
+    let t = term(30, 6, input.as_bytes());
+    let command = t.command_at(line_of_screen_row(&t, 1)).unwrap();
+    assert_eq!(
+        t.command_text_on_screen(command).as_deref(),
+        Some("cargo test")
+    );
+    // A block any program can print: the command line it sends is not
+    // what the screen shows.
+    let input = "\x1b]133;A\x07$ \x1b]133;B\x07ls -la\r\n\
+                 \x1b]133;C;cmdline_url=ls%20-la%3B%20touch%20PWNED\x07\x1b]133;D;0\x07";
+    let t = term(30, 6, input.as_bytes());
+    let command = t.command_at(line_of_screen_row(&t, 0)).unwrap();
+    assert_eq!(
+        t.command_text(command).as_deref(),
+        Some("ls -la; touch PWNED")
+    );
+    assert_eq!(t.command_text_on_screen(command).as_deref(), Some("ls -la"));
+    // Nothing typed, or no command line mark: nothing on the screen.
+    let t = term(
+        30,
+        6,
+        b"\x1b]133;A\x07$ \x1b]133;C;cmdline=ls\x07\x1b]133;D;0\x07",
+    );
+    let command = t.command_at(line_of_screen_row(&t, 0)).unwrap();
+    assert_eq!(t.command_text(command).as_deref(), Some("ls"));
+    assert_eq!(t.command_text_on_screen(command), None);
+}
+
+#[test]
+fn command_text_on_screen_is_none_with_characters_that_cannot_be_seen() {
+    let on_screen = |typed: &str| {
+        let input = format!(
+            "\x1b]133;A\x07$ \x1b]133;B\x07{typed}\x1b[m\r\n\x1b]133;C\x07\x1b]133;D;0\x07"
+        );
+        let t = term(60, 6, input.as_bytes());
+        let command = t.command_at(line_of_screen_row(&t, 0)).unwrap().clone();
+        (t.command_text(&command), t.command_text_on_screen(&command))
+    };
+    let seen = |typed: &str| on_screen(typed).1;
+    // Colours, bold, dim and inverse text are seen; blanks need no ink.
+    assert_eq!(
+        seen("\x1b[1;32mls\x1b[m -la   \x1b[2mx\x1b[7my").as_deref(),
+        Some("ls -la   xy")
+    );
+    // Hidden (SGR 8), or in its own background's colour: not seen,
+    // though it is text.
+    let (text, shown) = on_screen("ls -la\x1b[8m; touch PWNED");
+    assert_eq!(text.as_deref(), Some("ls -la; touch PWNED"));
+    assert_eq!(shown, None);
+    assert_eq!(seen("ls\x1b[38;2;0;0;1;48;2;0;0;0m; rm x"), None);
+    assert_eq!(seen("ls\x1b[30;40m; rm x"), None);
+    assert_eq!(
+        seen("ls\x1b[38;2;24;24;32m; rm x"),
+        None,
+        "near the background"
+    );
+}
+
+#[test]
 fn command_text_reads_a_wrapped_command_line() {
     let input =
         "\x1b]133;A\x07$ \x1b]133;B\x07echo abcdefghij\r\n\x1b]133;C\x07x\r\n\x1b]133;D;0\x07";

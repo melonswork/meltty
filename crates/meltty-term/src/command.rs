@@ -24,7 +24,9 @@
 
 use std::time::{Duration, Instant};
 
+use crate::color::Rgb;
 use crate::grid::Scroll;
+use crate::modes::TermModes;
 use crate::point::Point;
 use crate::row::RowFlags;
 use crate::search::Direction;
@@ -41,6 +43,17 @@ pub const MAX_FINISHED_COMMANDS: usize = 256;
 /// The most cells [`Terminal::command_text`] reads off the screen (it
 /// stops at the end of the row that reaches it).
 const MAX_TYPED_COMMAND: usize = 4096;
+
+/// The least difference between a character's colour and its
+/// background's (summed over red, green and blue) for
+/// [`Terminal::command_text_on_screen`] to count it as seen.
+const MIN_INK_CONTRAST: u32 = 32;
+
+/// How far apart `a` and `b` are: their channels' differences, summed.
+fn contrast(a: Rgb, b: Rgb) -> u32 {
+    let d = |x: u8, y: u8| u32::from(x.abs_diff(y));
+    d(a.r, b.r) + d(a.g, b.g) + d(a.b, b.b)
+}
 
 /// What the terminal knows about one shell command. Points are where
 /// the cursor was when each mark arrived; they are `None` when the mark
@@ -223,11 +236,33 @@ impl Terminal {
         {
             return Some(line.clone());
         }
+        self.typed_command(command).map(|(text, _)| text)
+    }
+
+    /// The command line of `command` as the screen shows it: the text
+    /// typed after its command line mark up to its output, trailing
+    /// blanks trimmed (a right prompt may follow it). Never the command
+    /// line the shell sent with its output mark, which is not shown
+    /// anywhere: any program can send one, or draw a whole command block.
+    /// `None` when the text is gone, empty, or has a character that
+    /// cannot be seen (hidden, or in about its background colour).
+    pub fn command_text_on_screen(&self, command: &CommandInfo) -> Option<String> {
+        let (text, legible) = self.typed_command(command)?;
+        legible.then_some(text)
+    }
+
+    /// The text typed after `command`'s command line mark up to its
+    /// output, or to the end of the first row that does not wrap,
+    /// trimmed; and whether every character of it can be seen.
+    fn typed_command(&self, command: &CommandInfo) -> Option<(String, bool)> {
         let start = command.input?;
         let grid = self.primary_grid();
         if start.line < grid.first_line() {
             return None;
         }
+        let palette = self.palette();
+        let reverse = self.modes().contains(TermModes::REVERSE_VIDEO);
+        let mut legible = true;
         // The command line ends where the output starts, or with the
         // first line that does not wrap.
         let mut text = String::new();
@@ -247,6 +282,10 @@ impl Terminal {
             };
             for cell in row.cells().get(from..to).unwrap_or_default() {
                 cell.push_text(&mut text);
+                if cell.c != ' ' && legible {
+                    let colors = palette.cell_colors(cell, reverse);
+                    legible = contrast(colors.fg, colors.bg) >= MIN_INK_CONTRAST;
+                }
                 cells += 1;
             }
             if cells >= MAX_TYPED_COMMAND || !row.flags().contains(RowFlags::WRAPPED) {
@@ -255,7 +294,7 @@ impl Terminal {
             line += 1;
         }
         let text = text.trim().to_owned();
-        (!text.is_empty()).then_some(text)
+        (!text.is_empty()).then_some((text, legible))
     }
 
     /// Select the [`last_command_output`](Terminal::last_command_output).
