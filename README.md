@@ -123,12 +123,16 @@ mise run bench            # parser and renderer benchmarks
 meltty [-e COMMAND [ARGS...]] [-d DIR] [--config PATH] [--no-restore]
 meltty --print-default-config
 meltty --snapshot OUT.png [--size COLSxROWS] (--input FILE | -e COMMAND ...)
+meltty --settings-snapshot OUT.png [--size WxH] [--settings-page NAME] [--steps STEPS]
 ```
 
 Started without `-e`, `-d` or `--no-restore`, meltty opens the windows,
 tabs and splits that were open when it quit, with fresh shells in the
 same directories (`window.restore_session`; nothing else is saved).
 `--snapshot` renders headlessly into a PNG (see `meltty --help`).
+`--settings-snapshot` does the same for the settings window, after
+playing `--steps` (clicks, keys and typing, as in `MELTTY_DEBUG_ACTIONS`)
+against it; changes they make are written to the `--config` file.
 
 ### Testing on Linux from any machine
 
@@ -181,9 +185,15 @@ is optional, and saving the file applies it to running windows. Mistakes
 never stop meltty: a bad value falls back to its default and the problem
 is shown at the bottom of the window.
 
-`cmd+,` (macOS) or `ctrl+shift+,` (Linux) opens the file, creating it
-with every option and its default commented out; `meltty
---print-default-config` prints the same.
+`cmd+,` (macOS, also the application menu's Settings…) or `ctrl+,`
+(Linux) opens the settings window, Zed-style: pages of every option
+with search, a reset button per option and a keybinding editor. The
+file stays the only storage: each change is written to it at once,
+changing only that key and keeping your comments, so the file can be
+synced between machines. `cmd+alt+,` (macOS) or `ctrl+shift+,` (Linux)
+opens the file itself in an editor, creating it with every option and
+its default commented out; `meltty --print-default-config` prints the
+same.
 
 ```toml
 theme = "Tokyo Night"            # top-level keys before the first [section]
@@ -257,7 +267,8 @@ removed in `[keybindings]`.
 | Font size bigger / smaller / reset | `cmd+=` / `cmd+-` / `cmd+0` | `ctrl+=` / `ctrl+-` / `ctrl+0` |
 | Reset terminal / reset and clear | `ctrl+shift+r` / `ctrl+shift+g` | `ctrl+shift+r` / `ctrl+shift+g` |
 | Fullscreen | `cmd+ctrl+f`, `f11` | `f11` |
-| Open the config file | `cmd+,` | `ctrl+shift+,` |
+| Open the settings window | `cmd+,` | `ctrl+,` |
+| Open the config file | `cmd+alt+,` | `ctrl+shift+,` |
 | Minimize, hide, hide others, quit | `cmd+m`, `cmd+h`, `cmd+alt+h`, `cmd+q` | (closing the last window quits) |
 
 On macOS the Terminator keys (`ctrl+shift+e`, `ctrl+shift+o`, …) work as
@@ -366,5 +377,5 @@ several busy panes shows the most urgent state.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates, threading,
   rendering, packaging.
 - [docs/adr/](docs/adr/): design decisions (no UI framework, own terminal
-  core, graphics protocols, fonts, keybindings).
+  core, graphics protocols, fonts, keybindings, the settings window).
 - [AGENTS.md](AGENTS.md): rules for working on the code.

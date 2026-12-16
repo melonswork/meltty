@@ -56,6 +56,7 @@ the search bar.
 | ctrl+alt+shift+z | undo close (ctrl+shift+z is toggle zoom) |
 | ctrl+alt+shift+f | password manager (iTerm2's cmd+alt+f) |
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
+| ctrl+, | settings window (Zed, VS Code) |
 | ctrl+shift+, | open config file |
 
 Terminator's super+shift+t (ungroup) is not bound: broadcast is one
@@ -108,12 +109,14 @@ cmd+alt+arrows (iTerm2).
 | cmd+shift+i | name the tab |
 | cmd+ctrl+f | fullscreen |
 | cmd+m | minimize the window |
-| cmd+, | open config file |
+| cmd+, | settings window (the macOS convention) |
+| cmd+alt+, | open config file |
 | cmd+h / cmd+alt+h | hide meltty / hide the other apps |
 | cmd+q | quit |
 
-The application menu's Hide, Hide Others and Quit items take their key
-equivalents from the Cmd combos bound to hide, hide_others and quit. The
+The application menu's Settings…, Hide, Hide Others and Quit items take
+their key equivalents from the Cmd combos bound to open_settings, hide,
+hide_others and quit. The
 menu sees keys before the window, so it must not keep a combo that the
 keybinding table binds differently or unbinds; a combo the table does
 not mention at all (no inherited defaults) stays the menu's.

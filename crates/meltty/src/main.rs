@@ -7,7 +7,7 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
-use meltty_app::{app, cli, config, snapshot_mode};
+use meltty_app::{app, cli, config, settings, snapshot_mode};
 
 fn main() -> ExitCode {
     let started = Instant::now();
@@ -31,6 +31,16 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     init_logging();
+    if let Some(args) = &cli.settings_snapshot {
+        let settings = config::load(cli.config.as_deref());
+        return match settings::snapshot::run(args, &settings) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                log::error!("settings snapshot failed: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(args) = &cli.snapshot {
         let settings = config::load(cli.config.as_deref());
         return match snapshot_mode::run(&cli, args, &settings) {

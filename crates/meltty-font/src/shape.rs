@@ -215,7 +215,12 @@ impl FontSystem {
         let px = self.pixel_size();
         let face = &self.faces[face_id.index()];
         let font: FontRef<'_> = face.font();
-        let space = face.space_glyph;
+        // Proportional text needs the advance of spaces too.
+        let space = if self.proportional {
+            0
+        } else {
+            face.space_glyph
+        };
         let features = self.spec.features.iter().map(|f| Setting {
             tag: tag_from_bytes(&f.tag),
             value: f.value,
@@ -356,6 +361,57 @@ mod tests {
         }
         assert!(fs.shape_run("", Style::Regular).is_empty());
         assert!(fs.shape_run("   ", Style::Regular).is_empty());
+    }
+
+    #[test]
+    fn proportional_runs_keep_spaces_and_lay_out_by_advances() {
+        let Some(mut fs) = system(&FontSpec::default(), 2.0) else {
+            return;
+        };
+        let grid = fs.shape_run("ab c", Style::Regular);
+        assert!(!fs.is_proportional());
+        fs.set_proportional(true);
+        assert!(fs.is_proportional());
+        let run = fs.shape_run("ab c", Style::Regular);
+        assert!(!std::sync::Arc::ptr_eq(&grid, &run), "the cache is cleared");
+        assert_eq!(clusters(&run), [0, 1, 2, 3], "the space is a glyph");
+        let width: f32 = run.iter().map(|g| g.advance).sum();
+        assert!(width > 0.0);
+        assert!(run.iter().all(|g| g.advance > 0.0));
+        // Glyph keys change with the mode, so bitmaps never mix.
+        let key = fs.glyph_key(run[0].glyph, 1, 1.0);
+        fs.set_proportional(false);
+        assert_ne!(fs.glyph_key(run[0].glyph, 1, 1.0), key);
+    }
+
+    #[test]
+    fn proportional_glyphs_are_not_fitted_into_cells() {
+        let Some(mut fs) = system(&FontSpec::default(), 2.0) else {
+            return;
+        };
+        fs.set_proportional(true);
+        // A fallback glyph (wider than a cell of the primary font) keeps
+        // its natural size instead of being shrunk into the cell.
+        let run = fs.shape_run("中", Style::Regular);
+        let Some(glyph) = run.first() else {
+            return;
+        };
+        if glyph.glyph.face().is_none() || glyph.glyph.face() == Some(fs.primary[0]) {
+            return;
+        }
+        let natural = fs
+            .rasterize(glyph.glyph, 1, 1.0)
+            .expect("a CJK glyph has pixels");
+        fs.set_proportional(false);
+        let fitted = fs
+            .rasterize(glyph.glyph, 1, 1.0)
+            .expect("a CJK glyph has pixels");
+        assert!(
+            natural.width > fitted.width,
+            "{} > {}",
+            natural.width,
+            fitted.width
+        );
     }
 
     #[test]

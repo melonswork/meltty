@@ -20,6 +20,20 @@ pub(super) const DEFAULT_FAMILIES: &[&str] = &[
 
 pub(super) const EMOJI_FAMILIES: &[&str] = &["Apple Color Emoji"];
 
+/// Families for user interface text (the settings window), in order: the
+/// system font (San Francisco, whose file names its family `.SF NS` or
+/// `System Font`), then Helvetica Neue.
+pub(super) const UI_FAMILIES: &[&str] = &[
+    "SF Pro Text",
+    "SF Pro",
+    "System Font",
+    ".SF NS",
+    ".SF NS Text",
+    "Helvetica Neue",
+    "Helvetica",
+    "Lucida Grande",
+];
+
 /// Monospace symbols first (Nerd Font icons, Menlo's wide Unicode
 /// coverage), then general symbols, then CJK in locale order, then the
 /// wide-coverage system fonts.

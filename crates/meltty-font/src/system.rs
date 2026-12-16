@@ -59,6 +59,9 @@ pub struct FontSystem {
     pub(crate) fallback: Fallback,
     pub(crate) shaping: Shaping,
     pub(crate) raster: Raster,
+    /// Glyphs are laid out by their advances, not on cells (see
+    /// [`FontSystem::set_proportional`]).
+    pub(crate) proportional: bool,
 }
 
 impl std::fmt::Debug for FontSystem {
@@ -105,6 +108,7 @@ impl FontSystem {
             fallback: Fallback::default(),
             shaping: Shaping::default(),
             raster: Raster::default(),
+            proportional: false,
         };
         system.load_primary()?;
         Ok(system)
@@ -131,6 +135,31 @@ impl FontSystem {
         self.shaping.clear();
         self.raster.config_changed();
         Ok(())
+    }
+
+    /// Lay text out by the glyphs' advances instead of on the cell grid,
+    /// for user interface text in a proportional font (the settings
+    /// window): every glyph is rasterized at its natural size and place
+    /// (fallback glyphs are not fitted into cells), and spaces come out of
+    /// [`shape_run`](Self::shape_run) as glyphs too, so the advance of
+    /// every cluster is known. Off by default.
+    ///
+    /// Glyphs are drawn at `pen + (x, -y)` and the pen moves on by each
+    /// glyph's [`advance`](crate::ShapedGlyph::advance). Changing the mode
+    /// gives every glyph a new key.
+    pub fn set_proportional(&mut self, proportional: bool) {
+        if self.proportional != proportional {
+            self.proportional = proportional;
+            self.shaping.clear();
+            self.raster.config_changed();
+        }
+    }
+
+    /// Whether text is laid out by advances ([`set_proportional`]).
+    ///
+    /// [`set_proportional`]: Self::set_proportional
+    pub fn is_proportional(&self) -> bool {
+        self.proportional
     }
 
     /// Cell metrics at the current size and scale factor.

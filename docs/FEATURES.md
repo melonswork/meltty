@@ -53,6 +53,14 @@ not done (with the reason).
      show in the window, not only on stderr
    - [x] commented example with every default (`meltty
      --print-default-config`, written by `open_config_file`)
+   - [x] settings window like Zed's (`open_settings`, `cmd+,` / `ctrl+,`,
+     the macOS menu's Settings…): every option on searchable pages, a
+     reset per option, a keybinding editor that records combos and
+     shows conflicts; it edits the file in place (comments and order
+     kept, defaults removed), so the file stays the one thing to sync
+   - [x] `meltty --settings-snapshot OUT.png` draws the settings window
+     headlessly, on any page (`--settings-page`), after scripted clicks,
+     keys and typing (`--steps`), which write to the `--config` file
 
 ## iTerm2 feature parity
 

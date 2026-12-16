@@ -31,6 +31,13 @@ pub fn window_attributes(attributes: WindowAttributes, _config: &Config) -> Wind
     WindowAttributesExtX11::with_name(attributes, APP_ID, APP_ID)
 }
 
+/// Window attributes of the settings window: meltty's application id, so
+/// the desktop groups it with the terminal windows.
+pub fn settings_window_attributes(attributes: WindowAttributes) -> WindowAttributes {
+    let attributes = WindowAttributesExtWayland::with_name(attributes, APP_ID, APP_ID);
+    WindowAttributesExtX11::with_name(attributes, APP_ID, APP_ID)
+}
+
 /// Give the first window the startup notification token meltty was
 /// started with (`XDG_ACTIVATION_TOKEN` on Wayland, `DESKTOP_STARTUP_ID`
 /// on X11), so it gets the focus and the launcher stops showing that it
@@ -211,6 +218,9 @@ pub fn add_secure_input_item(_on_toggle: Box<dyn Fn() + Send + Sync>) {}
 
 /// The Secure Keyboard Entry item's tick: there is no such item.
 pub fn check_secure_input_item(_on: bool) {}
+
+/// The application menu's Settings… item: there is no application menu.
+pub fn add_settings_item(_on_open: Box<dyn Fn() + Send + Sync>) {}
 
 /// Play the desktop's bell sound with `canberra-gtk-play` if it is
 /// installed (most GTK desktops); otherwise there is no sound.

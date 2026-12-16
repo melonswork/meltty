@@ -9,6 +9,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use meltty_config::options::Page;
+
 use crate::actions::{self, Command};
 use crate::layout::LayoutCommand;
 use crate::script::{self, Step};
@@ -44,6 +46,16 @@ Headless rendering (no window):
                                    runs -e
       --timestamps                 Show when each line was written
                                    (toggle_timestamps)
+      --settings-snapshot OUT.png  Render the settings window to a PNG and
+                                   exit; changes made by --steps are
+                                   written to the --config file
+      --settings-page NAME         The page shown (default appearance)
+      --steps STEPS                Input played first, as in
+                                   MELTTY_DEBUG_ACTIONS: move=XxY (physical
+                                   pixels), press=left, release=left,
+                                   wheel=N, key=COMBO, type=TEXT, sleep=MS
+  (with --settings-snapshot, --size is WIDTHxHEIGHT in logical pixels,
+   default 980x680)
 ";
 
 /// Parsed command line.
@@ -65,6 +77,8 @@ pub struct Cli {
     pub help: bool,
     /// `--snapshot OUT.png` and its options.
     pub snapshot: Option<SnapshotArgs>,
+    /// `--settings-snapshot OUT.png` and its options.
+    pub settings_snapshot: Option<SettingsSnapshotArgs>,
 }
 
 /// Options of the headless `--snapshot` mode.
@@ -104,6 +118,37 @@ impl SnapshotArgs {
     }
 }
 
+/// Options of the headless `--settings-snapshot` mode.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsSnapshotArgs {
+    /// Where to write the PNG.
+    pub out: PathBuf,
+    /// Width of the window, logical pixels.
+    pub width: u32,
+    /// Height of the window, logical pixels.
+    pub height: u32,
+    /// Display scale factor (physical pixels per logical pixel).
+    pub scale: f32,
+    /// The page shown first.
+    pub page: Page,
+    /// `--steps`: input played before the frame is drawn.
+    pub steps: Vec<Step>,
+}
+
+impl SettingsSnapshotArgs {
+    /// Defaults for a snapshot written to `out`.
+    pub fn new(out: PathBuf) -> SettingsSnapshotArgs {
+        SettingsSnapshotArgs {
+            out,
+            width: 980,
+            height: 680,
+            scale: 2.0,
+            page: Page::Appearance,
+            steps: Vec::new(),
+        }
+    }
+}
+
 /// A command line error, shown with the usage text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliError(pub String);
@@ -128,6 +173,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
     let mut wait = None;
     let mut scale = None;
     let mut layout = None;
+    let mut settings_out = None;
+    let mut settings_page = None;
+    let mut steps = None;
     let mut timestamps = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -163,7 +211,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
             "-V" | "--version" => cli.version = true,
             "-h" | "--help" => cli.help = true,
             "--snapshot" => snapshot_out = Some(PathBuf::from(value(&name)?)),
-            "--size" => size = Some(parse_size(&value(&name)?)?),
+            "--size" => size = Some(value(&name)?),
             "--input" => input = Some(PathBuf::from(value(&name)?)),
             "--wait-ms" => {
                 let ms: u64 = parse_number(&name, &value(&name)?)?;
@@ -179,9 +227,68 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
                 scale = Some(s);
             }
             "--layout" => layout = Some(parse_layout(&value(&name)?)?),
+            "--settings-snapshot" => settings_out = Some(PathBuf::from(value(&name)?)),
+            "--settings-page" => {
+                let v = value(&name)?;
+                let page = v.to_str().and_then(Page::from_name).ok_or_else(|| {
+                    let pages: Vec<&str> = Page::ALL.iter().map(|p| p.slug()).collect();
+                    CliError(format!(
+                        "--settings-page: unknown page {v:?} (one of {})",
+                        pages.join(", ")
+                    ))
+                })?;
+                settings_page = Some(page);
+            }
+            "--steps" => {
+                let v = value(&name)?;
+                let text = v
+                    .to_str()
+                    .ok_or_else(|| CliError(format!("--steps: invalid text {v:?}")))?;
+                steps = Some(script::parse(text).map_err(|e| CliError(format!("--steps: {e}")))?);
+            }
             "--timestamps" => timestamps = true,
             _ => return Err(CliError(format!("unexpected argument {name:?}"))),
         }
+    }
+
+    if snapshot_out.is_some() && settings_out.is_some() {
+        return Err(CliError(
+            "--snapshot and --settings-snapshot cannot be used together".into(),
+        ));
+    }
+    let settings_only = [
+        ("--settings-page", settings_page.is_some()),
+        ("--steps", steps.is_some()),
+    ];
+    if settings_out.is_none()
+        && let Some((option, _)) = settings_only.iter().find(|(_, given)| *given)
+    {
+        return Err(CliError(format!("{option} needs --settings-snapshot")));
+    }
+    if let Some(out) = settings_out {
+        let terminal_only = [
+            ("--input", input.is_some()),
+            ("--wait-ms", wait.is_some()),
+            ("--layout", layout.is_some()),
+            ("--timestamps", timestamps),
+            ("-e", cli.command.is_some()),
+        ];
+        if let Some((option, _)) = terminal_only.iter().find(|(_, given)| *given) {
+            return Err(CliError(format!(
+                "{option} cannot be used with --settings-snapshot"
+            )));
+        }
+        let mut snap = SettingsSnapshotArgs::new(out);
+        if let Some(size) = size {
+            (snap.width, snap.height) = parse_window_size(&size)?;
+        }
+        if let Some(scale) = scale {
+            snap.scale = scale;
+        }
+        snap.page = settings_page.unwrap_or(Page::Appearance);
+        snap.steps = steps.unwrap_or_default();
+        cli.settings_snapshot = Some(snap);
+        return Ok(cli);
     }
 
     let snapshot_only = [
@@ -195,9 +302,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
     match snapshot_out {
         Some(out) => {
             let mut snap = SnapshotArgs::new(out);
-            if let Some((cols, rows)) = size {
-                snap.cols = cols;
-                snap.rows = rows;
+            if let Some(size) = size {
+                (snap.cols, snap.rows) = parse_size(&size)?;
             }
             if input.is_some() && cli.command.is_some() {
                 return Err(CliError("--input and -e cannot be used together".into()));
@@ -263,6 +369,21 @@ fn parse_size(value: &OsStr) -> Result<(u16, u16), CliError> {
         )));
     }
     Ok((cols, rows))
+}
+
+/// The settings window's `WIDTHxHEIGHT`, logical pixels.
+fn parse_window_size(value: &OsStr) -> Result<(u32, u32), CliError> {
+    let err = || CliError(format!("--size: expected WIDTHxHEIGHT, got {value:?}"));
+    let s = value.to_str().ok_or_else(err)?;
+    let (w, h) = s.split_once(['x', 'X']).ok_or_else(err)?;
+    let w: u32 = w.trim().parse().map_err(|_| err())?;
+    let h: u32 = h.trim().parse().map_err(|_| err())?;
+    if !(320..=4000).contains(&w) || !(200..=4000).contains(&h) {
+        return Err(CliError(format!(
+            "--size: {w}x{h} is out of range (320x200 to 4000x4000)"
+        )));
+    }
+    Ok((w, h))
 }
 
 #[cfg(test)]
@@ -349,6 +470,54 @@ mod tests {
                 LayoutCommand::ToggleZoom,
             ]
         );
+    }
+
+    #[test]
+    fn settings_snapshot_options() {
+        let cli = args(&[
+            "--settings-snapshot",
+            "s.png",
+            "--size",
+            "800x600",
+            "--scale=1",
+            "--settings-page",
+            "keybindings",
+            "--steps",
+            "move=10x20,press=left,release=left,key=tab,type=abc",
+        ])
+        .unwrap();
+        let snap = cli.settings_snapshot.unwrap();
+        assert_eq!(snap.out, PathBuf::from("s.png"));
+        assert_eq!((snap.width, snap.height, snap.scale), (800, 600, 1.0));
+        assert_eq!(snap.page, Page::Keybindings);
+        assert_eq!(snap.steps.len(), 5);
+        assert!(cli.snapshot.is_none());
+        let snap = args(&[
+            "--settings-snapshot",
+            "s.png",
+            "--settings-page=Notifications & Bell",
+        ])
+        .unwrap()
+        .settings_snapshot
+        .unwrap();
+        assert_eq!(snap.page, Page::Notifications);
+        assert_eq!((snap.width, snap.height), (980, 680));
+    }
+
+    #[test]
+    fn settings_snapshot_errors() {
+        assert!(
+            args(&["--settings-page", "colors"]).is_err(),
+            "needs --settings-snapshot"
+        );
+        assert!(args(&["--steps", "key=tab"]).is_err());
+        assert!(args(&["--settings-snapshot", "o", "--settings-page", "nowhere"]).is_err());
+        assert!(args(&["--settings-snapshot", "o", "--steps", "press=thumb"]).is_err());
+        assert!(args(&["--settings-snapshot", "o", "--size", "10x10"]).is_err());
+        assert!(args(&["--settings-snapshot", "o", "--input", "f"]).is_err());
+        assert!(args(&["--settings-snapshot", "o", "--snapshot", "p"]).is_err());
+        assert!(args(&["--settings-snapshot", "o", "-e", "ls"]).is_err());
+        assert!(args(&["--settings-snapshot", "o", "--timestamps"]).is_err());
     }
 
     #[test]

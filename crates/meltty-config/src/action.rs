@@ -123,6 +123,7 @@ actions! {
     UndoClose = "undo_close": "Bring back the pane or tab closed last, within window.undo_close_seconds",
     PasswordManager = "password_manager": "Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it",
     ReloadConfig = "reload_config": "Re-read the config file now",
+    OpenSettings = "open_settings": "Open the settings window, or bring it to the front",
     OpenConfigFile = "open_config_file": "Open the config file in the default editor (created if missing)",
 }
 
@@ -300,6 +301,7 @@ mod tests {
         assert_eq!(parse("\"split_right\""), Ok(Action::SplitRight));
         assert_eq!(parse("\"focus_pane_left\""), Ok(Action::FocusPaneLeft));
         assert_eq!(parse("\"open_config_file\""), Ok(Action::OpenConfigFile));
+        assert_eq!(parse("\"open_settings\""), Ok(Action::OpenSettings));
     }
 
     #[test]

@@ -1708,6 +1708,8 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
+ "tempfile",
+ "toml",
  "unicode-segmentation",
  "unicode-width",
  "winit",
@@ -1730,6 +1732,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]
@@ -3460,6 +3463,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
