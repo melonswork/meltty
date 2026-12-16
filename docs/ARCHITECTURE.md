@@ -118,7 +118,9 @@ main thread ── winit event loop (App)
   `advance(&[u8])` (or `advance_until_image` + `finish_image`),
   `resize(cols, rows, cell_px)`, `drain_events()`,
   viewport/scrollback access, `modes()`, `cursor()`, selection API, regex
-  search, hyperlink lookup, prompt marks, graphics state, dynamic colors.
+  search (the next match, or every match from the newest line up in
+  bounded steps: `scan_matches`), hyperlink lookup, prompt marks,
+  graphics state, dynamic colors.
 - Grid: rows of cells, scrollback as a ring buffer with a configurable line
   limit (a reflow to a narrower width keeps every line, in more rows, until
   the width grows again). Every line has a stable **absolute line index**
