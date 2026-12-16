@@ -14,6 +14,7 @@
 //! the palette does: keys it does not use go to the keybindings only
 //! (closing it first), and text a binding would send is dropped.
 
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -51,9 +52,9 @@ pub(super) struct FindAllOverlay {
     moved: Vec<(PaneId, Option<u64>)>,
     /// The match shown in its pane, with the serial of its pattern.
     shown: Option<(Found, u64)>,
-    /// A line of a pane to scroll into view below the box, once the box
-    /// is placed.
-    reveal: Option<(PaneId, u64)>,
+    /// A match of a pane to scroll into view below the box, once the
+    /// box is placed.
+    reveal: Option<(PaneId, Match)>,
 }
 
 /// What a press went down on.
@@ -368,7 +369,7 @@ impl TermWindow {
             let view = (term.display_offset() > 0).then(|| term.grid().viewport_top_line());
             open.moved.push((found.pane, view));
         }
-        open.reveal = Some((found.pane, found.found.start.line));
+        open.reveal = Some((found.pane, found.found));
         p.render.highlights.search = Some(SearchMarks {
             regex,
             serial,
@@ -400,13 +401,13 @@ impl TermWindow {
         }
     }
 
-    /// Scroll the pane of the chosen match so that its line shows below
-    /// the box, if it does not already.
+    /// Scroll the pane of the chosen match so that its lines show below
+    /// the box, if they do not already.
     fn reveal_found(&mut self, params: &LayoutParams) {
         let Some(open) = &mut self.overlays.find_all else {
             return;
         };
-        let (Some((pane, line)), Some(layout)) = (open.reveal.take(), open.layout) else {
+        let (Some((pane, m)), Some(layout)) = (open.reveal.take(), open.layout) else {
             return;
         };
         let tiles = self.mux.active_tab().layout(params);
@@ -426,11 +427,12 @@ impl TermWindow {
         };
         let mut term = p.term().lock();
         let grid = term.grid();
-        if line < grid.first_line() {
+        if m.start.line < grid.first_line() {
             return;
         }
         let rows = grid.rows() as u64;
-        if let Some(to) = preview_top(line, grid.viewport_top_line(), rows, hidden) {
+        let lines = m.start.line..=m.end.line;
+        if let Some(to) = preview_top(lines, grid.viewport_top_line(), rows, hidden) {
             term.scroll_to_line(to);
         }
     }
@@ -548,16 +550,20 @@ impl TermWindow {
 }
 
 /// Where the view of a pane `rows` high, whose `hidden` top rows are
-/// under the box, should start to show `line` below the box: `None` if
-/// it already does, else with the line in the middle of the rows that
-/// show (at least the last row shows).
-fn preview_top(line: u64, top: u64, rows: u64, hidden: u64) -> Option<u64> {
+/// under the box, should start to show `lines` (a match's first and
+/// last, wrapped) below the box: `None` if they already do, else with
+/// them in the middle of the rows that show (at least the last row
+/// shows), the first one at the top of them if they do not all fit.
+fn preview_top(lines: RangeInclusive<u64>, top: u64, rows: u64, hidden: u64) -> Option<u64> {
+    let (first, last) = (*lines.start(), *lines.end());
     let hidden = hidden.min(rows.saturating_sub(1));
-    if (top + hidden..top + rows).contains(&line) {
+    let shows = top + hidden..top + rows;
+    if shows.contains(&first) && shows.contains(&last) {
         return None;
     }
     let shown = rows - hidden;
-    Some(line.saturating_sub(hidden + shown / 2))
+    let span = last.saturating_sub(first).saturating_add(1).min(shown);
+    Some(first.saturating_sub(hidden + (shown - span).div_ceil(2)))
 }
 
 /// Select `m`, a match `search` found in `term` earlier, if it is still
@@ -687,25 +693,40 @@ mod tests {
     #[test]
     fn a_match_below_the_box_stays_where_it_is() {
         // 30 rows from line 100, the top 10 under the box.
-        assert_eq!(preview_top(115, 100, 30, 10), None);
-        assert_eq!(preview_top(110, 100, 30, 10), None);
-        assert_eq!(preview_top(129, 100, 30, 10), None);
+        assert_eq!(preview_top(115..=115, 100, 30, 10), None);
+        assert_eq!(preview_top(110..=110, 100, 30, 10), None);
+        assert_eq!(preview_top(129..=129, 100, 30, 10), None);
+        assert_eq!(preview_top(110..=129, 100, 30, 10), None);
     }
 
     #[test]
     fn a_match_under_the_box_or_off_screen_goes_to_the_middle_below_it() {
         // Lines 110 to 129 show: the middle one is 120.
-        assert_eq!(preview_top(105, 100, 30, 10), Some(85));
-        assert_eq!(preview_top(500, 100, 30, 10), Some(480));
-        assert_eq!(preview_top(20, 100, 30, 10), Some(0));
+        assert_eq!(preview_top(105..=105, 100, 30, 10), Some(85));
+        assert_eq!(preview_top(500..=500, 100, 30, 10), Some(480));
+        assert_eq!(preview_top(20..=20, 100, 30, 10), Some(0));
         // Nothing hidden: the middle of the pane.
-        assert_eq!(preview_top(500, 100, 30, 0), Some(485));
+        assert_eq!(preview_top(500..=500, 100, 30, 0), Some(485));
+    }
+
+    #[test]
+    fn a_wrapped_match_shows_whole_below_the_box() {
+        // Its first row the last that shows, its second below.
+        assert_eq!(preview_top(129..=130, 100, 30, 10), Some(110));
+        // Two rows show: both of them.
+        assert_eq!(preview_top(129..=130, 100, 30, 28), Some(101));
+        // Too long for the rows that show: its first row at their top.
+        assert_eq!(preview_top(500..=530, 100, 30, 10), Some(490));
+        // Half under the box.
+        assert_eq!(preview_top(109..=110, 100, 30, 10), Some(90));
     }
 
     #[test]
     fn a_pane_under_the_whole_box_shows_the_match_in_its_last_row() {
-        assert_eq!(preview_top(500, 100, 30, 40), Some(471));
-        assert_eq!(preview_top(129, 100, 30, 40), None);
-        assert_eq!(preview_top(5, 0, 0, 0), Some(5));
+        assert_eq!(preview_top(500..=500, 100, 30, 40), Some(471));
+        assert_eq!(preview_top(129..=129, 100, 30, 40), None);
+        // One row shows: the match's first.
+        assert_eq!(preview_top(129..=130, 100, 30, 40), Some(100));
+        assert_eq!(preview_top(5..=5, 0, 0, 0), Some(5));
     }
 }
