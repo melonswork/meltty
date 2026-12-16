@@ -83,6 +83,19 @@ impl Clipboard {
         }
     }
 
+    /// Put `text` on the clipboard with its colours: `html` (and `rtf`
+    /// where the platform's clipboard takes it) for applications that
+    /// read them, `text` for the others and the paste history.
+    pub fn set_styled(&mut self, text: &str, html: &str, rtf: &str) {
+        self.history.record(text);
+        let Some(clipboard) = self.open() else {
+            return;
+        };
+        if !platform::set_styled_clipboard(clipboard, text, html, rtf) {
+            self.inner = None;
+        }
+    }
+
     /// Recently copied and pasted texts.
     pub fn history(&self) -> &PasteHistory {
         &self.history

@@ -91,6 +91,7 @@ not done (with the reason).
 | Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
 | Option-click moves the cursor | [x] on the cursor's line (a shell prompt), with arrow keys like iTerm2 |
 | Copy on select, paste history | [x] |
+| Copy with Styles (the selection in its colours) | [x] `copy_with_colors`: HTML and RTF on macOS, HTML on Linux, with the plain text |
 | Warn before pasting line breaks or control characters | [x] `terminal.confirm_paste`, unless the program uses bracketed paste |
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |

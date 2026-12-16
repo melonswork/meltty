@@ -145,6 +145,8 @@ actions! {
         => "Rename Tab" ["name", "title", "label"],
     Copy = "copy": "Copy the selection to the clipboard"
         => "Copy" ["clipboard"],
+    CopyWithColors = "copy_with_colors": "Copy the selection with its colours and styles (HTML and RTF on macOS, HTML on Linux)"
+        => "Copy with Colours" ["clipboard", "html", "rtf", "styles", "formatted"],
     Paste = "paste": "Paste from the clipboard"
         => "Paste" ["clipboard"],
     PasteSelection = "paste_selection": "Paste the primary selection (Linux; the clipboard elsewhere)"

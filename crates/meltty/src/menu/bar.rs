@@ -74,6 +74,7 @@ pub const SHELL: &[Node] = &[
 /// Edit: the clipboard, the selection, search and clearing.
 pub const EDIT: &[Node] = &[
     N(A::Copy),
+    N(A::CopyWithColors),
     N(A::Paste),
     N(A::PasteSelection),
     N(A::PasteHistory),

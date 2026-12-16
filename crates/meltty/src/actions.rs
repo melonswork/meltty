@@ -66,6 +66,8 @@ pub enum Command {
     Paste(Selection),
     /// Copy the selection to the clipboard.
     Copy,
+    /// Copy the selection with its colours (HTML, RTF).
+    CopyWithColors,
     /// Select everything.
     SelectAll,
     /// Select the output of the focused pane's last command and copy it
@@ -149,6 +151,7 @@ pub fn command(action: &Action) -> Command {
         Action::MoveTabLeft => C::Layout(L::MoveTabLeft),
         Action::MoveTabRight => C::Layout(L::MoveTabRight),
         Action::Copy => C::Copy,
+        Action::CopyWithColors => C::CopyWithColors,
         Action::Paste => C::Paste(Selection::Clipboard),
         Action::PasteSelection => C::Paste(Selection::Primary),
         Action::SelectAll => C::SelectAll,
@@ -201,6 +204,9 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::Paste(selection) => window.paste(shared, selection),
         Command::Copy => {
             window.copy_selection(shared);
+        }
+        Command::CopyWithColors => {
+            window.copy_with_colors(shared);
         }
         Command::SelectAll => window.select_all(shared),
         Command::SelectLastCommandOutput => {
@@ -311,6 +317,7 @@ mod tests {
             (Action::PasteSelection, Command::Paste(Selection::Primary)),
             (Action::ResetFontSize, Command::FontSize(FontStep::Reset)),
             (Action::Copy, Command::Copy),
+            (Action::CopyWithColors, Command::CopyWithColors),
             (Action::SelectAll, Command::SelectAll),
             (Action::Minimize, Command::Minimize),
             (Action::ToggleTimestamps, Command::ToggleTimestamps),

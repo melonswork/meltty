@@ -275,6 +275,37 @@ pub fn reveal_path(path: &Path) -> std::io::Result<()> {
 /// The primary selection: macOS has none, so it is not kept.
 pub fn set_primary_selection(_clipboard: &mut arboard::Clipboard, _text: &str) {}
 
+/// Put text with its colours on the general pasteboard: as HTML, RTF and
+/// plain text, so each application takes the richest it reads. Returns
+/// whether it worked.
+pub fn set_styled_clipboard(
+    _clipboard: &mut arboard::Clipboard,
+    text: &str,
+    html: &str,
+    rtf: &str,
+) -> bool {
+    use objc2_app_kit::{
+        NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypeRTF, NSPasteboardTypeString,
+    };
+    use objc2_foundation::{NSData, NSString};
+
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    // SAFETY: AppKit's pasteboard type constants, valid for the life of
+    // the process.
+    let (html_type, rtf_type, text_type) = unsafe {
+        (
+            NSPasteboardTypeHTML,
+            NSPasteboardTypeRTF,
+            NSPasteboardTypeString,
+        )
+    };
+    let rtf = NSData::with_bytes(rtf.as_bytes());
+    board.setString_forType(&NSString::from_str(html), html_type)
+        & board.setData_forType(Some(&rtf), rtf_type)
+        & board.setString_forType(&NSString::from_str(text), text_type)
+}
+
 /// Text of the primary selection: the clipboard on macOS.
 pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
     clipboard.get_text().ok()

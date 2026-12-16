@@ -279,6 +279,23 @@ pub fn set_primary_selection(clipboard: &mut arboard::Clipboard, text: &str) {
     }
 }
 
+/// Put text with its colours on the clipboard: `html` as `text/html`,
+/// `text` as plain text (`rtf` is for macOS). Returns whether it worked.
+pub fn set_styled_clipboard(
+    clipboard: &mut arboard::Clipboard,
+    text: &str,
+    html: &str,
+    _rtf: &str,
+) -> bool {
+    match clipboard.set_html(html, Some(text)) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("cannot copy with colours: {e}");
+            false
+        }
+    }
+}
+
 /// Text of the primary selection.
 pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
     clipboard

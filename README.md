@@ -45,12 +45,12 @@ reports an error. Made with `meltty --snapshot` by
   is hidden, and on the Dock icon on macOS.
 - **iTerm2's everyday features**: regex search with highlights, vi-style
   copy mode, smart double-click selection, block selection, Option-click to
-  move the cursor, copy on select, paste history, paste confirmation,
-  cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
-  (prompt marks, jump to prompt, select the last output, notify when a long
-  command ends), marks, triggers, notifications, tab colours, tab names,
-  each tab's shortcut on it, OSC 52 clipboard with a read policy, Option
-  as Meta, minimum contrast, secure keyboard entry, timestamps (when each
+  move the cursor, copy on select, copy with colours, paste history,
+  paste confirmation, cmd+click on URLs and file names, OSC 8 hyperlinks,
+  shell integration (prompt marks, jump to prompt, select the last output,
+  notify when a long command ends), marks, triggers, notifications, tab
+  colours, tab names, each tab's shortcut on it, OSC 52 clipboard with a
+  read policy, Option as Meta, minimum contrast, secure keyboard entry, timestamps (when each
   line was written), a global hotkey, fullscreen, transparency and blur,
   file drops, confirm before closing a running program, undo close,
   session restoration (windows, tabs, splits and directories), a password

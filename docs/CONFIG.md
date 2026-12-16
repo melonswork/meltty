@@ -949,6 +949,7 @@ unbound like the rest. Without inherited defaults
 | `move_tab_right` | Move the current tab one position right |
 | `rename_tab` | Name the current tab (an empty name goes back to the automatic title) |
 | `copy` | Copy the selection to the clipboard |
+| `copy_with_colors` | Copy the selection with its colours and styles (HTML and RTF on macOS, HTML on Linux); no default keys, in the Edit menu and the context menu |
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
 | `paste_history` | Choose a recently copied or pasted text to paste |

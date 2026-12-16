@@ -33,6 +33,7 @@ pub mod settings;
 pub mod shell_integration;
 pub mod snapshot_mode;
 pub mod state_file;
+pub mod styled_copy;
 pub mod tabs;
 pub mod timestamps;
 pub mod triggers;
