@@ -299,6 +299,9 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+9", GotoTab(9)),
         ("ctrl+,", OpenSettings),
         ("ctrl+shift+,", OpenConfigFile),
+        // The keyboard's Menu key and GTK's and Windows' shift+f10.
+        ("menu", ContextMenu),
+        ("shift+f10", ContextMenu),
     ])
 }
 
@@ -501,10 +504,12 @@ mod tests {
             ("alt+9", GotoTab(9)),
             ("ctrl+,", OpenSettings),
             ("ctrl+shift+,", OpenConfigFile),
+            ("menu", ContextMenu),
+            ("shift+f10", ContextMenu),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 69);
+        assert_eq!(t.len(), 71);
         // Super is left to the desktop but for Terminator's broadcast
         // toggle, the palette and jumping to a session, Super standing in
         // for macOS's Command (GNOME and KDE Plasma take super+p, KDE and

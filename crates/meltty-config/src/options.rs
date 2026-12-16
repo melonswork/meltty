@@ -234,6 +234,7 @@ impl OptionInfo {
     pub fn platforms(&self) -> &'static [Platform] {
         match self.path {
             "window.blur" | "macos.option_as_alt" => &[Platform::MacOs],
+            "window.menu_button" => &[Platform::Linux],
             _ => &Platform::ALL,
         }
     }
@@ -630,6 +631,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("window.padding.x", Window, "Layout", "Horizontal padding", "Space left and right of the text, in points.", OptionKind::Padding(Axis::X)),
     row("window.padding.y", Window, "Layout", "Vertical padding", "Space above and below the text, in points.", OptionKind::Padding(Axis::Y)),
     row("window.decorations", Window, "Layout", "Title bar", "The system title bar, one row with the tabs, a transparent one or none.", Pick(DECORATIONS)),
+    row("window.menu_button", Window, "Layout", "Menu button", "A button in the title row that opens the menus: every action, by topic. Without that row, the context menu ends with them (Linux).", Bool),
     row("window.opacity", Window, "Layout", "Background opacity", "0 is transparent, 1 opaque; text stays opaque.", float(0.0, 1.0, 0.05)),
     row("window.blur", Window, "Layout", "Blur", "Blur what is behind a translucent window (macOS only).", Bool),
     row("window.columns", Window, "New windows", "Columns", "The width of a new window, in cells.", int(10, 1000, 1)),
@@ -666,6 +668,8 @@ const OPTIONS: &[OptionInfo] = &[
     row("mouse.move_pane_modifiers", Mouse, "Mouse", "Move panes with", "Modifiers to hold while dragging a pane to move it, joined by +; none: off.", OptionKind::Modifiers),
     row("mouse.word_separators", Mouse, "Mouse", "Word separators", "Characters that end a word for double-click selection, besides spaces.", text(false, "Only spaces")),
     row("mouse.scroll_multiplier", Mouse, "Mouse", "Scroll speed", "A multiplier for wheel and trackpad scrolling.", float(0.01, 100.0, 0.1)),
+    row("context_menu.search_url", Mouse, "Context menu", "Web search", "The context menu's Search the Web: a URL with {query} where the selection goes.", text(false, "")),
+    row("context_menu.actions", Mouse, "Context menu", "Actions", "Items of your own that run a program on what was clicked, never through a shell.", OptionKind::Table),
     // Keyboard
     row("macos.option_as_alt", Keyboard, "Keyboard", "Option as Alt", "Which Option keys send Alt instead of typing characters (macOS only).", Pick(OPTION_AS_ALT)),
     row("hotkey", Keyboard, "Keyboard", "Global hotkey", "Shows and hides meltty from any app (macOS and X11).", OptionKind::KeyCombo),

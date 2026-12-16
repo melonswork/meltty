@@ -69,6 +69,26 @@ impl TermWindow {
         true
     }
 
+    /// Copy the focused pane's selection with its colours and styles.
+    /// Returns whether there was anything to copy.
+    pub fn copy_with_colors(&mut self, shared: &mut Shared) -> bool {
+        let Some(styled) = self
+            .focused_pane()
+            .and_then(|p| crate::styled_copy::selection(&p.term().lock()))
+        else {
+            return false;
+        };
+        let text = styled.plain();
+        if text.is_empty() {
+            return false;
+        }
+        let font = &shared.settings.config.font;
+        let html = styled.html(&font.family, font.size);
+        let rtf = styled.rtf(&font.family, font.size);
+        shared.clipboard.set_styled(&text, &html, &rtf);
+        true
+    }
+
     /// Select everything in the focused pane: the scrollback and the
     /// screen, up to the last line with text.
     pub fn select_all(&mut self, shared: &mut Shared) {

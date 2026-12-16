@@ -13,6 +13,8 @@ mod linux;
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_app;
+#[cfg(target_os = "macos")]
+pub mod macos_menu;
 #[cfg(target_os = "linux")]
 mod notify_linux;
 #[cfg(target_os = "macos")]
@@ -28,6 +30,11 @@ pub use linux::*;
 pub use macos::*;
 #[cfg(target_os = "macos")]
 pub use macos_app::*;
+#[cfg(target_os = "macos")]
+pub use macos_menu::{
+    choose_menu_bar_item, install_menu_bar, native_menus, on_menu_choice, popup_menu,
+    set_menu_keys, update_menu_bar,
+};
 #[cfg(target_os = "linux")]
 pub use notify_linux::notification_backend;
 #[cfg(target_os = "macos")]
@@ -57,7 +64,7 @@ impl ButtonsExtent {
 }
 
 /// Start `command` and wait for it on a thread, so it leaves no zombie.
-fn spawn_reaped(command: &mut Command) -> std::io::Result<()> {
+pub(crate) fn spawn_reaped(command: &mut Command) -> std::io::Result<()> {
     let mut child = command.spawn()?;
     std::thread::Builder::new()
         .name("meltty-open".into())

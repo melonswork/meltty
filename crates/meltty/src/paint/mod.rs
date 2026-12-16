@@ -22,6 +22,7 @@ pub mod decor;
 pub mod fonts;
 pub mod highlight;
 pub mod images;
+pub mod menu;
 pub mod overlay;
 pub mod sessions;
 pub mod snapshot;
@@ -135,6 +136,9 @@ pub struct FrameParams<'a> {
     /// The command palette or the jump-to-session picker, over
     /// everything else.
     pub palette: Option<Popup<'a>>,
+    /// An open menu meltty draws (context menu, menu button), over
+    /// everything else too.
+    pub menu: Option<&'a menu::MenuPaint<'a>>,
     /// Pane title bars, under the broadcast outlines.
     pub title_bars: &'a [tab_bar::TitleBarPaint<'a>],
     /// The grab handle in a pane's corner, while the pointer is near it.
@@ -397,6 +401,9 @@ impl Painter {
                     sessions::paint_sessions(&mut layer, &mut painter, sessions, &mut self.glyphs)?;
                 }
             }
+        }
+        if let Some(menu) = params.menu {
+            menu::paint_menu(&mut self.scene, &mut painter, menu, &mut self.glyphs)?;
         }
         Ok(())
     }

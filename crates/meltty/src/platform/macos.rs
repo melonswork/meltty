@@ -116,6 +116,14 @@ pub fn switched_title_bar(current: TitleBar, target: TitleBar, redecorated: bool
 /// lights); meltty does not.
 pub const DRAWS_WINDOW_BUTTONS: bool = false;
 
+/// A Control-click opens the context menu, as everywhere on macOS (a
+/// program that reports the mouse gets it instead).
+pub const CONTROL_CLICK_OPENS_MENU: bool = true;
+
+/// The application has a menu bar to keep up to date
+/// ([`update_menu_bar`](super::update_menu_bar)).
+pub const MENU_BAR: bool = true;
+
 /// The longest time between the clicks of a double click, as set in the
 /// system settings.
 pub fn double_click_interval() -> Duration {
@@ -330,6 +338,99 @@ fn bundle_binary(exe: &Path) -> Option<PathBuf> {
 
 /// The primary selection: macOS has none, so it is not kept.
 pub fn set_primary_selection(_clipboard: &mut arboard::Clipboard, _text: &str) {}
+
+/// Put an image on the general pasteboard as PNG. Returns whether it
+/// worked.
+pub fn set_clipboard_image(
+    _clipboard: &mut arboard::Clipboard,
+    _size: (u32, u32),
+    _rgba: &[u8],
+    png: &[u8],
+) -> bool {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};
+    use objc2_foundation::NSData;
+
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    // SAFETY: an AppKit pasteboard type constant, valid for the life of
+    // the process.
+    let png_type = unsafe { NSPasteboardTypePNG };
+    board.setData_forType(Some(&NSData::with_bytes(png)), png_type)
+}
+
+/// Save Image As…: a save panel as a sheet on `window`, `name` filled
+/// in; `png` is written where the user chooses. Returns at once, with
+/// no notice to show.
+pub fn save_image_as(window: &Window, name: &str, png: Vec<u8>) -> Option<String> {
+    use block2::RcBlock;
+    use objc2_app_kit::{NSModalResponse, NSModalResponseOK, NSSavePanel, NSView};
+    use objc2_foundation::NSString;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let mtm = MainThreadMarker::new()?;
+    let panel = NSSavePanel::savePanel(mtm);
+    panel.setNameFieldStringValue(&NSString::from_str(name));
+    panel.setCanCreateDirectories(true);
+    let chosen = panel.clone();
+    let handler = RcBlock::new(move |response: NSModalResponse| {
+        if response != NSModalResponseOK {
+            return;
+        }
+        let Some(path) = chosen.URL().and_then(|url| url.path()) else {
+            return;
+        };
+        let path = path.to_string();
+        match std::fs::write(&path, &png) {
+            Ok(()) => log::info!("image saved to {path}"),
+            Err(e) => log::warn!("cannot save the image to {path}: {e}"),
+        }
+    });
+    let ns_window = match window.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::AppKit(handle)) => {
+            // SAFETY: winit's AppKit handle points to the window's live
+            // content view, on the main thread.
+            let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+            view.window()
+        }
+        _ => None,
+    };
+    match ns_window {
+        Some(ns_window) => panel.beginSheetModalForWindow_completionHandler(&ns_window, &handler),
+        None => handler.call((panel.runModal(),)),
+    }
+    None
+}
+
+/// Put text with its colours on the general pasteboard: as HTML, RTF and
+/// plain text, so each application takes the richest it reads. Returns
+/// whether it worked.
+pub fn set_styled_clipboard(
+    _clipboard: &mut arboard::Clipboard,
+    text: &str,
+    html: &str,
+    rtf: &str,
+) -> bool {
+    use objc2_app_kit::{
+        NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypeRTF, NSPasteboardTypeString,
+    };
+    use objc2_foundation::{NSData, NSString};
+
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    // SAFETY: AppKit's pasteboard type constants, valid for the life of
+    // the process.
+    let (html_type, rtf_type, text_type) = unsafe {
+        (
+            NSPasteboardTypeHTML,
+            NSPasteboardTypeRTF,
+            NSPasteboardTypeString,
+        )
+    };
+    let rtf = NSData::with_bytes(rtf.as_bytes());
+    board.setString_forType(&NSString::from_str(html), html_type)
+        & board.setData_forType(Some(&rtf), rtf_type)
+        & board.setString_forType(&NSString::from_str(text), text_type)
+}
 
 /// Text of the primary selection: the clipboard on macOS.
 pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {

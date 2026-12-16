@@ -8,8 +8,9 @@
 //! The pure parts (titles, geometry) are in [`crate::tabs`]; drawing is
 //! `paint/tab_bar.rs`.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use meltty_config::{Config, Platform};
@@ -21,10 +22,34 @@ use super::TermWindow;
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::layout::{self, ChromeLayout, TopChrome};
+use crate::menu::drawn::Anchor;
 use crate::pane::{Pane, PaneId};
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::title::tab_title;
 use crate::tabs::{Mark, TabView, title};
+
+/// The title of a tab (its id and focused pane): the name it was given,
+/// else its focused pane's title.
+fn title_of<'a>(
+    names: &'a HashMap<TabId, String>,
+    home: Option<&Path>,
+    (tab, focused): (TabId, PaneId),
+    panes: &'a HashMap<PaneId, Pane>,
+) -> Cow<'a, str> {
+    if let Some(name) = names.get(&tab) {
+        return Cow::Borrowed(name);
+    }
+    panes
+        .get(&focused)
+        .map_or(Cow::Borrowed(title::FALLBACK), |pane| {
+            tab_title(
+                pane.named_title(),
+                pane.process_name.as_deref(),
+                pane.chrome.cwd.as_deref(),
+                home,
+            )
+        })
+}
 
 /// What the window keeps for its tab bar between frames.
 #[derive(Debug)]
@@ -145,23 +170,28 @@ impl TabBarState {
         }
         for (tab, slot) in mux.tabs().iter().zip(&mut self.titles) {
             slot.clear();
-            if let Some(name) = self.names.get(&tab.id()) {
-                slot.push_str(name);
-                continue;
-            }
-            let title = panes.get(&tab.focused()).map_or(
-                std::borrow::Cow::Borrowed(title::FALLBACK),
-                |pane| {
-                    tab_title(
-                        pane.named_title(),
-                        pane.process_name.as_deref(),
-                        pane.chrome.cwd.as_deref(),
-                        self.home.as_deref(),
-                    )
-                },
-            );
-            slot.push_str(&title);
+            slot.push_str(&title_of(
+                &self.names,
+                self.home.as_deref(),
+                (tab.id(), tab.focused()),
+                panes,
+            ));
         }
+    }
+
+    /// The tabs' titles now (whether the bar is shown or not).
+    pub(super) fn current_titles(
+        &self,
+        mux: &layout::Mux,
+        panes: &HashMap<PaneId, Pane>,
+    ) -> Vec<String> {
+        mux.tabs()
+            .iter()
+            .map(|tab| {
+                let tab = (tab.id(), tab.focused());
+                title_of(&self.names, self.home.as_deref(), tab, panes).into_owned()
+            })
+            .collect()
     }
 
     /// The tabs as the bar shows them (titles from the last
@@ -293,7 +323,8 @@ impl TermWindow {
     /// A mouse button on the tab bar: a left press activates the tab
     /// under the pointer and may start dragging it, a middle press closes
     /// it with its panes (asking first while programs run in it, see
-    /// `window.confirm_close`).
+    /// `window.confirm_close`); a right press beside the tabs opens the
+    /// menus where meltty draws them (Linux).
     pub(super) fn tab_bar_button(
         &mut self,
         state: ElementState,
@@ -316,6 +347,10 @@ impl TermWindow {
             return BarInput::Elsewhere;
         }
         let Some(index) = bar.tab_at(point) else {
+            if button == MouseButton::Right && !crate::platform::native_menus() {
+                let at = (point.x as f32, point.y as f32);
+                self.open_bar_menu(Anchor::Point(at.0, at.1), shared);
+            }
             return BarInput::Handled(None);
         };
         match button {

@@ -514,3 +514,164 @@ fn a_second_d_does_not_replace_the_last_command() {
     assert!(events.is_empty(), "no command in progress");
     assert!(t.last_command().is_none());
 }
+
+#[test]
+fn command_at_finds_the_block_under_a_line() {
+    // Rows: 0 `$ ls`, 1 `a`, 2 `b`, 3 `$ false`, 4 `oops`, 5 `$ ` (in
+    // progress).
+    let input = format!(
+        "{}{}\x1b]133;A\x07$ ",
+        cycle("ls", "a\r\nb\r\n", 0),
+        cycle("false", "oops\r\n", 1)
+    );
+    let t = term(20, 8, input.as_bytes());
+    let at = |y| t.command_at(line_of_screen_row(&t, y));
+    let text = |y| at(y).and_then(|c| t.command_text(c));
+    assert_eq!(text(0).as_deref(), Some("ls"));
+    assert_eq!(text(2).as_deref(), Some("ls"));
+    assert_eq!(at(2).unwrap().exit_code, Some(0));
+    assert_eq!(text(3).as_deref(), Some("false"));
+    assert_eq!(text(4).as_deref(), Some("false"));
+    assert_eq!(at(4).unwrap().exit_code, Some(1));
+    // The prompt being edited: no command line yet.
+    let current = at(5).unwrap();
+    assert_eq!(current.exit_code, None);
+    assert_eq!(t.command_text(current), None);
+    assert!(at(7).is_some(), "below the prompt is still its block");
+    assert_eq!(t.command_at(u64::MAX), None);
+}
+
+#[test]
+fn command_at_before_the_first_prompt_and_on_the_alternate_screen() {
+    let input = format!("motd\r\n{}", cycle("ls", "a\r\n", 0));
+    let t = term(20, 6, input.as_bytes());
+    assert!(t.command_at(line_of_screen_row(&t, 0)).is_none(), "motd");
+    assert!(t.command_at(line_of_screen_row(&t, 1)).is_some());
+    let t = term(20, 6, format!("{input}\x1b[?1049h").as_bytes());
+    assert!(t.command_at(line_of_screen_row(&t, 1)).is_none());
+    assert!(term(20, 6, b"no marks\r\n").command_at(0).is_none());
+}
+
+#[test]
+fn command_text_prefers_the_command_line_the_shell_sent() {
+    let input = "\x1b]133;A\x07$ \x1b]133;B\x07cargo t\r\n\x1b]133;C;cmdline_url=cargo%20test\x07\
+                 ok\r\n\x1b]133;D;0\x07";
+    let t = term(20, 6, input.as_bytes());
+    let command = t.command_at(line_of_screen_row(&t, 1)).unwrap();
+    assert_eq!(t.command_text(command).as_deref(), Some("cargo test"));
+}
+
+#[test]
+fn command_text_on_screen_is_what_was_typed_never_what_was_sent() {
+    // The shell's own command line, shown as typed.
+    let input = "\x1b]133;A\x07$ \x1b]133;B\x07cargo test\r\n\
+                 \x1b]133;C;cmdline_url=cargo%20test\x07ok\r\n\x1b]133;D;0\x07";
+    let t = term(30, 6, input.as_bytes());
+    let command = t.command_at(line_of_screen_row(&t, 1)).unwrap();
+    assert_eq!(
+        t.command_text_on_screen(command).as_deref(),
+        Some("cargo test")
+    );
+    // A block any program can print: the command line it sends is not
+    // what the screen shows.
+    let input = "\x1b]133;A\x07$ \x1b]133;B\x07ls -la\r\n\
+                 \x1b]133;C;cmdline_url=ls%20-la%3B%20touch%20PWNED\x07\x1b]133;D;0\x07";
+    let t = term(30, 6, input.as_bytes());
+    let command = t.command_at(line_of_screen_row(&t, 0)).unwrap();
+    assert_eq!(
+        t.command_text(command).as_deref(),
+        Some("ls -la; touch PWNED")
+    );
+    assert_eq!(t.command_text_on_screen(command).as_deref(), Some("ls -la"));
+    // Nothing typed, or no command line mark: nothing on the screen.
+    let t = term(
+        30,
+        6,
+        b"\x1b]133;A\x07$ \x1b]133;C;cmdline=ls\x07\x1b]133;D;0\x07",
+    );
+    let command = t.command_at(line_of_screen_row(&t, 0)).unwrap();
+    assert_eq!(t.command_text(command).as_deref(), Some("ls"));
+    assert_eq!(t.command_text_on_screen(command), None);
+}
+
+#[test]
+fn command_text_on_screen_is_none_with_characters_that_cannot_be_seen() {
+    let on_screen = |typed: &str| {
+        let input = format!(
+            "\x1b]133;A\x07$ \x1b]133;B\x07{typed}\x1b[m\r\n\x1b]133;C\x07\x1b]133;D;0\x07"
+        );
+        let t = term(60, 6, input.as_bytes());
+        let command = t.command_at(line_of_screen_row(&t, 0)).unwrap().clone();
+        (t.command_text(&command), t.command_text_on_screen(&command))
+    };
+    let seen = |typed: &str| on_screen(typed).1;
+    // Colours, bold, dim and inverse text are seen; blanks need no ink.
+    assert_eq!(
+        seen("\x1b[1;32mls\x1b[m -la   \x1b[2mx\x1b[7my").as_deref(),
+        Some("ls -la   xy")
+    );
+    // Hidden (SGR 8), or in its own background's colour: not seen,
+    // though it is text.
+    let (text, shown) = on_screen("ls -la\x1b[8m; touch PWNED");
+    assert_eq!(text.as_deref(), Some("ls -la; touch PWNED"));
+    assert_eq!(shown, None);
+    assert_eq!(seen("ls\x1b[38;2;0;0;1;48;2;0;0;0m; rm x"), None);
+    assert_eq!(seen("ls\x1b[30;40m; rm x"), None);
+    assert_eq!(
+        seen("ls\x1b[38;2;24;24;32m; rm x"),
+        None,
+        "near the background"
+    );
+}
+
+#[test]
+fn command_text_reads_a_wrapped_command_line() {
+    let input =
+        "\x1b]133;A\x07$ \x1b]133;B\x07echo abcdefghij\r\n\x1b]133;C\x07x\r\n\x1b]133;D;0\x07";
+    let t = term(10, 6, input.as_bytes());
+    let command = t.command_at(line_of_screen_row(&t, 2)).unwrap();
+    assert_eq!(t.command_text(command).as_deref(), Some("echo abcdefghij"));
+}
+
+#[test]
+fn finished_commands_are_capped_and_follow_reflow() {
+    use meltty_term::MAX_FINISHED_COMMANDS;
+    let mut input = String::new();
+    for i in 0..MAX_FINISHED_COMMANDS + 10 {
+        input.push_str(&cycle(&format!("c{i}"), "", 0));
+    }
+    let mut t = term(20, 6, input.as_bytes());
+    assert_eq!(t.finished_commands().count(), MAX_FINISHED_COMMANDS);
+    let last = format!("c{}", MAX_FINISHED_COMMANDS + 9);
+    assert_eq!(
+        t.command_text(t.last_command().unwrap()),
+        Some(last.clone())
+    );
+    // A narrower window rewraps the text; the blocks move with it.
+    let mut t2 = term(20, 6, cycle("echo 1234567890", "out\r\n", 0).as_bytes());
+    t2.resize(size(8, 6));
+    let block = t2.command_at(t2.grid().end_line() - 1);
+    assert!(block.is_some());
+    let line = t2.last_command().unwrap().output.unwrap().line;
+    let command = t2.command_at(line).unwrap();
+    assert_eq!(t2.command_text(command).as_deref(), Some("echo 1234567890"));
+    t.reset();
+    assert_eq!(t.finished_commands().count(), 0);
+}
+
+#[test]
+fn command_output_of_an_older_block() {
+    // The first command is cut short by the next prompt (no D).
+    let input = format!(
+        "\x1b]133;A\x07$ \x1b]133;B\x07one\r\n\x1b]133;C\x07x\r\ny\r\n{}",
+        cycle("two", "z\r\n", 0)
+    );
+    let t = term(20, 8, input.as_bytes());
+    let first = t.command_at(line_of_screen_row(&t, 1)).unwrap();
+    let range = t.command_output(first).unwrap();
+    assert_eq!(t.text_between(range.start, range.end), "x\ny");
+    let second = t.command_at(line_of_screen_row(&t, 4)).unwrap();
+    let range = t.command_output(second).unwrap();
+    assert_eq!(t.text_between(range.start, range.end), "z");
+    assert_eq!(t.last_command_output(), Some(range));
+}

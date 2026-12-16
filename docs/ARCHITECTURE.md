@@ -299,7 +299,8 @@ icon.
   keeps tab titles fresh (and the names `rename_tab` gives, which
   `confirm.rs` asks for in its question bar) and handles clicks and drags
   on it, `title_row.rs` the rest of the unified title row (fitting the
-  title bar to it, "+" and the window buttons meltty draws on Linux,
+  title bar to it, "+", the menu button and the window buttons meltty
+  draws on Linux,
   moving and zooming the window from its empty space, switching title
   bars on a reload),
   `progress.rs` keeps the progress programs report (OSC 9;4) and animates
@@ -370,6 +371,20 @@ icon.
   switches screens is searched again, after the panes left. `mod.rs` is
   its list (the query, the toggles, the rows drawn in the command
   palette's box).
+- `menu/`: menus as data (ADR 0008). `mod.rs` the model (entries
+  running an action, titled as in the palette with its keys as chips,
+  headers, separators, submenus, check marks), `bar.rs` the menu bar's
+  tree (every action in some menu) and the Linux menu button's menus,
+  `context.rs` the context menu: what is under the pointer (a link, an
+  existing file or directory, a git hash, an image, a command block, the
+  selection), the items for it and the user's own actions with their
+  placeholders, `modes.rs` Terminal State (the modes a program left on
+  and the sequences that turn them off), `drawn.rs` the menus meltty
+  draws (layout, submenus, keys, pointer), painted by `paint/menu.rs`.
+  `window/context_menu.rs` opens a context menu and carries out what is
+  chosen, `window/menu_bar.rs` gives the menu bar the state of the
+  window in front and opens the menu button's menus; on macOS
+  `platform/macos_menu.rs` makes `NSMenu`s of the model.
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
@@ -409,9 +424,11 @@ icon.
   `macos/dock.rs` (progress on the Dock tile), `macos/titlebar.rs` (the
   system's window buttons in a unified row: where they are, the taller
   title bar a big font gets, and a content view that does not let tab
-  drags move the window), `macos_app.rs` (the application menu with its
-  Settings…, Quit, Hide and Secure Keyboard Entry items and their key
-  equivalents, the alert sound, hiding the app) and
+  drags move the window), `macos_menu.rs` (the menu bar and context
+  menus as `NSMenu`s built from the menu model, ADR 0008: items that show
+  their keys without taking them, menus brought up to date as they
+  open, the system's Services, Window and Help menus), `macos_app.rs`
+  (the alert sound, hiding the app) and
   `secure_input_macos.rs`;
   `notify_{macos,linux}.rs` are below.
 - `hotkey.rs`: the global `hotkey` (the `global-hotkey` crate: Carbon on
@@ -494,13 +511,14 @@ icon.
 - Debugging the GUI: `MELTTY_DEBUG_FRAME_PNG=/path.png` writes every drawn
   frame to that file; `MELTTY_DEBUG_ACTIONS="split_right,sleep=200,
   send_text=ls\r,move=400x300,press=left,release=left,wheel=-3,
-  key=enter,type=hello,mods=cmd+alt+shift,drop=/tmp/f,quit"`
-  (`script.rs`) runs actions and simulated mouse, keyboard (`mods=` holds
-  modifiers for the mouse steps after it) and file drop input in the
-  window, which then opens without taking the keyboard focus.
-  `MELTTY_TEST_CLIPBOARD=memory` (debug builds) keeps the clipboard and
-  the primary selection in memory, so such runs never read or replace
-  what the user copied.
+  key=enter,type=hello,mods=cmd+alt+shift,drop=/tmp/f,menu=View/Zoom Pane,
+  quit"` (`script.rs`) runs actions, simulated mouse, keyboard (`mods=`
+  holds modifiers for the mouse steps after it) and file drop input and
+  menu bar items in the window, which then opens without taking the
+  keyboard focus. `MELTTY_TEST_CLIPBOARD=memory` (debug builds) keeps the
+  clipboard and the primary selection in memory, so such runs never read
+  or replace what the user copied. `MELTTY_DRAWN_MENU=1` shows meltty's
+  drawn context menu on macOS too, so scripted keys can choose in it.
 
 ## Building and installing
 

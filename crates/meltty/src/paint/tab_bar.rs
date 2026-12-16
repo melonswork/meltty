@@ -19,9 +19,9 @@
 //!
 //! A unified title row is painted like the bar, with its tabs or, without
 //! them, the window title centred (on the active tab's colour, with its
-//! progress under it); then "+" and the window buttons meltty draws (on
-//! Linux) as thin strokes, on a round highlight while the pointer is on
-//! them. The titles of an inactive window's row fade.
+//! progress under it); then "+", the menu button and the window buttons
+//! meltty draws (on Linux) as thin strokes, on a round highlight while
+//! the pointer is on them. The titles of an inactive window's row fade.
 
 use meltty_render::{AtlasReset, Color, Layer, Quad, Rect};
 use meltty_term::{Progress, Rgb};
@@ -331,6 +331,7 @@ fn paint_row(
     };
     for button in [
         RowButton::NewTab,
+        RowButton::Menu,
         RowButton::Minimize,
         RowButton::Maximize,
         RowButton::Close,
@@ -376,6 +377,13 @@ fn paint_button_icon(layer: &mut Layer<'_>, button: RowButton, square: Rect, ink
         RowButton::NewTab => {
             layer.overlay(Rect::new(x, mid(y), size, stroke), color);
             layer.overlay(Rect::new(mid(x), y, stroke, size), color);
+        }
+        RowButton::Menu => {
+            // Three lines, the middle one in the middle.
+            let gap = ((size - stroke) / 2.0).round().min(stroke * 4.0);
+            for dy in [-gap, 0.0, gap] {
+                layer.overlay(Rect::new(x, mid(y) + dy, size, stroke), color);
+            }
         }
         RowButton::Minimize => {
             layer.overlay(Rect::new(x, mid(y), size, stroke), color);

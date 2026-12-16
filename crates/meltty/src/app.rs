@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use meltty_config::options::Page;
 use meltty_config::watch::ConfigWatcher;
 use meltty_config::{Appearance, Config, ConfigUpdate, LoadedConfig, Platform};
 use meltty_font::FontIndex;
@@ -34,6 +35,8 @@ use crate::command_palette::recent::{self, RecentCommands};
 use crate::config::{self, Changes, Settings};
 use crate::hotkey::{self, Hotkey};
 use crate::io::Notify;
+use crate::menu::bar::{self, BarState};
+use crate::menu::{MenuChoice, MenuCommand};
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
 use crate::passwords::{self, worker};
@@ -100,6 +103,8 @@ pub enum UserEvent {
     /// Texts were forgotten in the paste history: the pickers open in
     /// other windows still show them.
     PasteHistoryForgotten,
+    /// An item chosen in a native menu.
+    Menu(MenuChoice),
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -248,6 +253,8 @@ pub struct App {
     gpu_failures: u32,
     /// When to try replacing the lost GPU device again.
     gpu_retry: Option<Instant>,
+    /// When the menu bar's state is next gathered (macOS).
+    bar_refresh: bar::Refresh,
     /// Problems in the config file found at startup, for the first window.
     config_notice: Option<String>,
     /// The settings window, while open.
@@ -349,6 +356,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         hotkeys_supported: false,
         gpu_failures: 0,
         gpu_retry: None,
+        bar_refresh: bar::Refresh::new(),
         config_notice,
         appearance_watcher,
         settings: None,
@@ -613,6 +621,55 @@ impl App {
         self.windows.values_mut().find(|w| w.has_pane(pane))
     }
 
+    /// An item chosen in a native menu: a context menu's for its pane, a
+    /// menu bar item's for the window in front.
+    fn menu_choice(&mut self, event_loop: &ActiveEventLoop, choice: MenuChoice) {
+        let (window, pane, command) = match choice {
+            MenuChoice::Context {
+                window,
+                pane,
+                command,
+            } => (Some(window), Some(pane), command),
+            MenuChoice::Bar(MenuCommand::Action(action)) if self.settings_has_focus() => {
+                self.settings_action(event_loop, &action);
+                return;
+            }
+            MenuChoice::Bar(command) => (self.front_window(), None, command),
+        };
+        let Some(window) = window.filter(|id| self.windows.contains_key(id)) else {
+            if command == MenuCommand::Action(meltty_config::Action::Quit) {
+                event_loop.exit();
+            }
+            return;
+        };
+        let request = self
+            .windows
+            .get_mut(&window)
+            .and_then(|w| w.run_menu_command(pane, command, &mut self.shared));
+        if let Some(request) = request {
+            self.request(event_loop, window, request);
+        }
+    }
+
+    /// What the menu bar shows: the window in front.
+    fn bar_state(&self) -> BarState {
+        let window = self.front_window().and_then(|id| self.windows.get(&id));
+        match window {
+            Some(window) => window.bar_state(&self.shared),
+            None => BarState {
+                secure_input: self.shared.secure_input.is_on(),
+                ..BarState::default()
+            },
+        }
+    }
+
+    /// The window in front (the active one, else any).
+    fn front_window(&self) -> Option<WindowId> {
+        self.active_window
+            .filter(|id| self.windows.contains_key(id))
+            .or_else(|| self.windows.keys().next().copied())
+    }
+
     fn request(&mut self, event_loop: &ActiveEventLoop, window: WindowId, request: Request) {
         match request {
             Request::CloseWindow => {
@@ -643,9 +700,9 @@ impl App {
             Request::HideOthers => platform::hide_other_applications(),
             Request::OpenConfigFile => self.open_config_file(),
             Request::OpenSettings => self.open_settings(event_loop),
+            Request::OpenKeybindings => self.open_settings_page(event_loop, Page::Keybindings),
             Request::ToggleSecureInput => {
                 let on = self.shared.secure_input.toggle();
-                platform::check_secure_input_item(on);
                 for window in self.windows.values_mut() {
                     window.set_secure_mark(on);
                 }
@@ -793,7 +850,7 @@ impl App {
             self.sync_hotkey();
         }
         if old.keybindings != self.shared.settings.config.keybindings {
-            platform::sync_menu_keys(&self.shared.settings.config.keybindings);
+            platform::set_menu_keys(&self.shared.settings.config.keybindings);
         }
         let changes = Changes::between(&old, &self.shared.settings.config);
         log::info!("configuration changes: {changes:?}");
@@ -827,9 +884,15 @@ impl App {
     /// window.
     fn run_script(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
         while let Some(step) = self.script.due(now) {
+            self.bar_refresh.changed();
             if let Step::Appearance(appearance) = step {
                 log::info!("{}: {step:?}", script::DEBUG_ACTIONS_ENV);
                 self.set_system_appearance(appearance);
+                continue;
+            }
+            if let Step::Menu(path) = &step {
+                log::info!("{}: {step:?}", script::DEBUG_ACTIONS_ENV);
+                self.choose_menu_bar_item(event_loop, path);
                 continue;
             }
             if self.script_settings && self.settings.is_some() {
@@ -865,11 +928,40 @@ impl App {
                 Step::Drop(path) => {
                     window.handle_event(WindowEvent::DroppedFile(path), &mut self.shared)
                 }
-                Step::Sleep(_) | Step::Appearance(_) => None,
+                Step::Sleep(_) | Step::Appearance(_) | Step::Menu(_) => None,
             };
             if let Some(request) = request {
                 self.request(event_loop, id, request);
             }
+        }
+    }
+
+    /// Choose the menu bar item at `path` (titles, `/` between) as a
+    /// click would: the native menu bar's, else the menu button's.
+    fn choose_menu_bar_item(&mut self, event_loop: &ActiveEventLoop, path: &str) {
+        let titles: Vec<&str> = path.split('/').map(str::trim).collect();
+        let found = match platform::choose_menu_bar_item(&titles) {
+            Some(found) => found,
+            None => {
+                let Some(id) = self.front_window() else {
+                    return;
+                };
+                let Some(window) = self.windows.get_mut(&id) else {
+                    return;
+                };
+                match window.choose_menu_item(&titles, &mut self.shared) {
+                    Some(request) => {
+                        if let Some(request) = request {
+                            self.request(event_loop, id, request);
+                        }
+                        true
+                    }
+                    None => false,
+                }
+            }
+        };
+        if !found {
+            log::warn!("menu bar: no item {path:?}");
         }
     }
 
@@ -980,21 +1072,11 @@ fn debug_script() -> Script {
 impl ApplicationHandler<UserEvent> for App {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         if let StartCause::Init = cause {
+            platform::install_menu_bar(&self.shared.settings.config.keybindings);
             let proxy = Mutex::new(self.shared.proxy.clone());
-            platform::intercept_quit(Box::new(move || {
-                let _ = proxy.lock().send_event(UserEvent::Request(Request::Quit));
+            platform::on_menu_choice(Box::new(move |choice| {
+                let _ = proxy.lock().send_event(UserEvent::Menu(choice));
             }));
-            let proxy = Mutex::new(self.shared.proxy.clone());
-            platform::add_secure_input_item(Box::new(move || {
-                let request = Request::ToggleSecureInput;
-                let _ = proxy.lock().send_event(UserEvent::Request(request));
-            }));
-            let proxy = Mutex::new(self.shared.proxy.clone());
-            platform::add_settings_item(Box::new(move || {
-                let request = Request::OpenSettings;
-                let _ = proxy.lock().send_event(UserEvent::Request(request));
-            }));
-            platform::sync_menu_keys(&self.shared.settings.config.keybindings);
             self.hotkeys_supported = platform::global_hotkeys(event_loop);
             self.sync_hotkey();
             if !platform::file_drops(event_loop) {
@@ -1048,6 +1130,10 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
+            UserEvent::Wake(_) | UserEvent::SyncHold(..) => self.bar_refresh.output(Instant::now()),
+            _ => self.bar_refresh.changed(),
+        }
+        match event {
             UserEvent::Wake(pane) => {
                 if let Some(window) = self.window_of(pane) {
                     window.on_wake(pane);
@@ -1098,20 +1184,21 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Request(request) => {
-                let window = self
-                    .active_window
-                    .filter(|id| self.windows.contains_key(id))
-                    .or_else(|| self.windows.keys().next().copied());
+                let window = self.front_window();
                 match window {
                     Some(window) => self.request(event_loop, window, request),
                     None if request == Request::Quit => event_loop.exit(),
                     None => {}
                 }
             }
+            UserEvent::Menu(choice) => self.menu_choice(event_loop, choice),
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            self.bar_refresh.changed();
+        }
         if self.is_settings(id) {
             self.settings_event(event_loop, event);
             return;
@@ -1145,10 +1232,14 @@ impl ApplicationHandler<UserEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_palette_theme();
         self.update_dock();
+        let now = Instant::now();
+        if platform::MENU_BAR && self.bar_refresh.due(now) {
+            platform::update_menu_bar(|| self.bar_state());
+        }
         let held = self.windows.values().any(TermWindow::wants_secure_input);
         self.shared.secure_input.set_held(held);
-        let now = Instant::now();
         let session = self.session_timer(now);
+        let bar_due = self.bar_refresh.deadline().filter(|_| platform::MENU_BAR);
         let next = self
             .windows
             .values_mut()
@@ -1156,6 +1247,7 @@ impl ApplicationHandler<UserEvent> for App {
             .chain(self.script.deadline())
             .chain(self.gpu_retry)
             .chain(session)
+            .chain(bar_due)
             .min();
         event_loop.set_control_flow(match next {
             Some(deadline) => ControlFlow::WaitUntil(deadline),

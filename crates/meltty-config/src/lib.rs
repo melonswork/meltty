@@ -31,11 +31,11 @@ pub use load::{
 pub use path::{config_path, default_config_path};
 pub use platform::Platform;
 pub use schema::{
-    AnsiColors, Bell, Colors, Config, ConfirmPaste, CursorConfig, CursorStyle, Decorations,
-    FindConfig, FontConfig, FontFeature, MacosConfig, MouseConfig, NewPaneCwd, OptionAsAlt, Osc52,
-    Padding, PaneHandles, PaneTitleColors, PanesConfig, ProgressColors, SearchColors, StartupMode,
-    TabBarColors, TabBarPosition, TabBarVisibility, TabsConfig, TerminalConfig, UnfocusedCursor,
-    WindowConfig,
+    AnsiColors, Bell, Colors, Config, ConfirmPaste, ContextAction, ContextMenuConfig, ContextOn,
+    CursorConfig, CursorStyle, Decorations, FindConfig, FontConfig, FontFeature, MacosConfig,
+    MouseConfig, NewPaneCwd, OptionAsAlt, Osc52, Padding, PaneHandles, PaneTitleColors,
+    PanesConfig, ProgressColors, RunIn, SearchColors, StartupMode, TabBarColors, TabBarPosition,
+    TabBarVisibility, TabsConfig, TerminalConfig, UnfocusedCursor, WindowConfig,
 };
 pub use theme::file::{ThemeFile, ThemeFileError, load_theme_file, theme_files, themes_dir};
 pub use theme::{

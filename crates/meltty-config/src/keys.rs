@@ -6,9 +6,9 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer, Visitor};
 
 use crate::schema::{
-    AnsiColors, Colors, Config, CursorConfig, FindConfig, FontConfig, MacosConfig, MouseConfig,
-    PaneTitleColors, PanesConfig, ProgressColors, SearchColors, TabBarColors, TabsConfig,
-    TerminalConfig, WindowConfig,
+    AnsiColors, Colors, Config, ContextMenuConfig, CursorConfig, FindConfig, FontConfig,
+    MacosConfig, MouseConfig, PaneTitleColors, PanesConfig, ProgressColors, SearchColors,
+    TabBarColors, TabsConfig, TerminalConfig, WindowConfig,
 };
 use crate::theme;
 
@@ -90,6 +90,10 @@ pub(crate) fn schema_tables() -> Vec<(&'static str, Vec<&'static str>)> {
         ("terminal", struct_fields::<TerminalConfig>().to_vec()),
         ("mouse", struct_fields::<MouseConfig>().to_vec()),
         ("find", struct_fields::<FindConfig>().to_vec()),
+        (
+            "context_menu",
+            struct_fields::<ContextMenuConfig>().to_vec(),
+        ),
         ("macos", struct_fields::<MacosConfig>().to_vec()),
     ]
 }

@@ -51,6 +51,7 @@ use crate::session::WindowSetup;
 use crate::snapshot_mode::{unix_now, write_scene_png};
 use crate::tabs::ChromeColors;
 use crate::tabs::progress::animates;
+use crate::tabs::row::RowButton;
 use crate::timestamps::TimeFormat;
 use crate::undo_close::ClosedPanes;
 
@@ -58,12 +59,14 @@ pub(crate) mod appearance;
 mod bell;
 mod command_palette;
 mod confirm;
+mod context_menu;
 mod copy;
 mod events;
 mod find;
 mod find_all;
 mod history;
 mod links;
+mod menu_bar;
 mod move_pane;
 mod notice;
 mod notifications;
@@ -841,6 +844,8 @@ impl TermWindow {
                     self.config_size = None;
                 }
                 self.surface.resize(size.width, size.height);
+                // Its boxes were placed for the old size.
+                self.close_menu();
                 // Entering and leaving fullscreen always resizes.
                 self.fullscreen = self.window.fullscreen().is_some();
                 self.relayout();
@@ -851,6 +856,7 @@ impl TermWindow {
             } => {
                 if self.fonts.set_scale_factor(scale_factor as f32) {
                     log::debug!("scale factor {scale_factor}");
+                    self.close_menu();
                     if self.config_size.is_some() {
                         let tabs = self.mux.tabs().len();
                         let config = &shared.settings.config;
@@ -907,6 +913,7 @@ impl TermWindow {
         }
         if !focused {
             self.swallowed.clear();
+            self.close_menu();
         }
         self.sync_focus();
     }
@@ -1362,6 +1369,12 @@ impl TermWindow {
         self.place_palette((width, height), bounds.y as f32);
         self.place_sessions((width, height), bounds.y as f32);
         self.place_find_all((width, height), bounds.y as f32, &params);
+        self.drop_stale_menu();
+        // The menu button looks held while its menus are open.
+        let row_pressed = self
+            .title_row
+            .pressed()
+            .or(self.bar_menu_open().then_some(RowButton::Menu));
         let tab = self.mux.active_tab();
         let layout = tab.layout(&params);
         let focused = tab.focused();
@@ -1425,6 +1438,7 @@ impl TermWindow {
             .sessions
             .as_ref()
             .and_then(|open| open.paint(SessionColors::new(config)));
+        let menu = self.overlays.menu.as_ref().map(|open| open.paint(config));
         let chrome = ChromePaint {
             row: row.as_ref().map(|layout| RowPaint {
                 layout,
@@ -1433,7 +1447,7 @@ impl TermWindow {
                 color: row_color,
                 progress: row_progress,
                 hover: self.title_row.hover,
-                pressed: self.title_row.pressed(),
+                pressed: row_pressed,
                 dim: !self.focused,
             }),
             tab_bar: bar.as_ref().map(|layout| TabBarPaint {
@@ -1469,6 +1483,7 @@ impl TermWindow {
             title_bars: &title_bars,
             corner_handle,
             pane_drag,
+            menu: menu.as_ref(),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);

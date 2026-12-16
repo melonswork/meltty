@@ -38,6 +38,8 @@ pub(super) struct Overlays {
     pub sessions: Option<Sessions>,
     /// Find in all panes, over the window.
     pub find_all: Option<FindAllOverlay>,
+    /// A menu meltty draws (the context menu), over everything.
+    pub menu: Option<super::context_menu::OpenMenu>,
 }
 
 /// What an overlay made of a key.
@@ -55,6 +57,9 @@ pub(super) enum OverlayKey {
 impl TermWindow {
     /// Offer a key to the overlay of the focused pane.
     pub(super) fn overlay_key(&mut self, stroke: &Keystroke, shared: &mut Shared) -> OverlayKey {
+        if self.menu_has_keyboard() {
+            return self.menu_key(stroke, shared);
+        }
         if self.find_all_has_keyboard() {
             return self.find_all_key(stroke, shared);
         }
@@ -82,6 +87,10 @@ impl TermWindow {
     /// Offer text an input method committed (`Some`) or is composing to
     /// the overlay of the focused pane. Returns whether it took it.
     pub(super) fn overlay_ime(&mut self, commit: Option<&str>, preedit: Option<&str>) -> bool {
+        if self.menu_has_keyboard() {
+            // A menu takes no text.
+            return true;
+        }
         if self.find_all_has_keyboard() {
             self.find_all_ime(commit, preedit);
             return true;
@@ -115,6 +124,7 @@ impl TermWindow {
     /// whether it took it. A paste closes the paste history and leaves
     /// copy mode, and goes to the program.
     pub(super) fn overlay_paste(&mut self, text: &str) -> bool {
+        self.close_menu();
         if self.find_all_has_keyboard() {
             self.find_all_paste(text);
             return true;

@@ -115,7 +115,7 @@ profile. Start another meltty with the other file instead.
 
 ## The settings window
 
-`open_settings` (`cmd+,` and the application menu's Settings… on macOS,
+`open_settings` (`cmd+,` and the meltty menu's Settings… on macOS,
 `ctrl+,` on Linux) opens a window with every option of this file, laid
 out like Zed's settings: a sidebar with a search field and the pages
 (Appearance, Colours, Window, Tabs, Panes, Terminal, Mouse, Keyboard,
@@ -257,6 +257,7 @@ them). An invalid regular expression is reported and the whole
 | `opacity` | float, 0–1 | `1.0` | Background opacity; text stays opaque. |
 | `blur` | bool | `false` | Blur what is behind a translucent window. macOS only. |
 | `decorations` | `"full"`, `"transparent"`, `"unified"`, `"none"` | `"unified"` (macOS), `"full"` (Linux) | `full`: the system title bar and border. `unified`: one row at the top is the title bar and the tab bar, like iTerm2's compact themes (see [The unified title row](#the-unified-title-row)); on Linux meltty draws it in place of the window manager's decorations. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's height, 28 pt or 32 pt from macOS 26 on, plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges (on Linux, where the window manager drops its frame with the edges, meltty itself resizes the window when its edges or corners are dragged); moving it takes the window manager's own gesture, such as Super+drag on Linux. A live reload switches between `none` and the others, and on macOS between `transparent` and `unified`; a change to or from `transparent` or `unified` otherwise applies to new windows (on Linux every change applies at once). |
+| `menu_button` | bool | `true` | Linux: a button with three lines next to `+` in the unified title row that opens the menus ([Menus](#menus)), Linux having no menu bar. Without the unified title row (`decorations = "full"`, the default on Linux) the context menu ends with Menus ▸ instead; `false` leaves out both. No effect on macOS, which has the menu bar. |
 | `columns` | integer, 10–1000 | `100` | Width of a new window in cells. |
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
@@ -277,11 +278,13 @@ so the window spends one row of chrome instead of two. From the left:
   run in it); colours, progress, activity and bell marks and the
   shortcut hints (`show_shortcuts`) work as there;
 - `+`, which opens a tab;
-- on Linux, minimise, maximise (or restore) and close buttons that
+- on Linux, the menu button (`menu_button`), which opens the menus
+  under it, and minimise, maximise (or restore) and close buttons that
   meltty draws; close asks first like closing the window does
   (`confirm_close`).
 
-Pressing anywhere else in the row and dragging moves the window. A double
+Pressing anywhere else in the row and dragging moves the window; on
+Linux a right click there opens the menus too. A double
 click there does what the system says: on macOS the "Double-click a
 window's title bar to" setting (Desktop & Dock: zoom, the default,
 minimise or nothing; "fill" zooms), on Linux it maximises the window or
@@ -801,6 +804,150 @@ panes](#find-in-all-panes)).
 | --- | --- | --- | --- |
 | `copy_on_find` | bool | `true` | Copy the match a search ends on to the clipboard and the paste history, like iTerm2: closing the search bar on a match (`escape`, which selects it), as grown with `tab`, or going to a match of [find in all panes](#find-in-all-panes) (`enter`). Copied once, when the search ends; on Linux the primary selection is set too. |
 
+## `[context_menu]`
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `search_url` | string | `"https://www.google.com/search?q={query}"` | The context menu's Search the Web: an `http` or `https` URL with `{query}` where the selected text goes (percent-encoded), such as `"https://duckduckgo.com/?q={query}"`. |
+| `actions` | array of tables | `[]` | Items of your own that run a program on what was clicked; see [Context menu actions](#context-menu-actions). |
+
+A right click on a pane opens a menu about what is under the pointer,
+not a list of everything there is. When the program in the pane reports
+the mouse (vim, htop, tmux), a plain right click is the program's and
+Shift+right click opens the menu. On macOS a Control-click opens it too.
+The `context_menu` action opens it at the cursor, or at the selection
+when there is one (the Menu key and Shift+F10 on Linux, no default keys
+on macOS). A right click keeps the selection, inside it or not.
+
+Its first line names what was hit, shortened to fit: the real target of
+an OSC 8 hyperlink (whose text can say something else), a URL, a file,
+a git commit, an image (`Image 1200×800`) or the shell command whose
+block the pointer is in (`` `cargo test` · exit 1 · 12.3 s ``). Then a
+group of items for each thing found:
+
+| On | Items |
+| --- | --- |
+| a link | Open Link (only `http`, `https`, `ftp`, `mailto` and local `file` links open; others are shown disabled), Copy Link |
+| a file that exists (found relative to the pane's directory, like a cmd+click) | Open (not for files that would run something), Reveal in Finder / Show in File Manager, Open in Editor, Copy Path |
+| a directory | New Split Here, New Tab Here, Copy Path |
+| a git hash (7 to 40 hex digits, when the pane's directory is in a git work tree) | Copy Hash, Show in New Split (`git show HASH` typed into a new split's shell) |
+| an image (kitty graphics, iTerm2, sixel) | Copy Image, Save Image As…, Open in Default Viewer |
+| a command block (shell integration) | Copy Command, Copy Output, Copy Command and Output, Select Output, Run Again in New Split (typed into a new split's shell in the same directory, which stays open after; only when the screen shows the command line where it was typed, every character of it visible: the command line a shell sends with its output mark is shown nowhere, and any program can print a command block) |
+| a selection | Copy, Copy with Colours, Search the Web |
+
+Open in Editor runs `$VISUAL` (else `$EDITOR`) in a new split, at the
+line when the text had one (`src/main.rs:12`): `+LINE FILE` for vi, vim,
+nvim, nano, emacs and micro, `FILE:LINE` for hx, zed and subl (`-g
+FILE:LINE` for VS Code). Without either variable the item is not there.
+
+Every menu ends with Paste and Paste from History (the last ten
+entries), the pane (Split Pane Right, Split Pane Down, Zoom Pane and
+Broadcast Input with check marks when there are other panes, Close Pane)
+and Terminal State, which lists the modes a program turned on and may
+have left on after it crashed: mouse reporting (with its mode and
+encoding), focus reporting, bracketed paste, application cursor keys and
+keypad, modifyOtherKeys, the kitty keyboard protocol (with its flags)
+and the alternate screen. Unchecking one turns it off as the program
+would have; Reset Terminal and Reset and Clear Terminal follow. On
+Linux without the unified title row's menu button (the window manager's
+title bar, the default) Menus ▸ comes last, with the menus the button
+would open ([Menus](#menus)). Items show the keys bound to their action.
+
+On macOS the menu is the system's own. Its items show the keys bound to
+their actions, but keys go to the keybinding table as always (not to the
+menu), and panes keep reading and drawing their programs' output while
+it is open. On Linux meltty draws the menu in the theme's colours:
+arrows, Enter, Escape, Left and Right (submenus) and first letters move
+through it, the pointer highlights, and a click outside, a resize or the
+window losing the focus closes it. `MELTTY_DRAWN_MENU=1` gives macOS the
+drawn menu too (for scripted checks).
+
+### Context menu actions
+
+Each `[[context_menu.actions]]` table (write them at the end of the
+file, after the other sections) adds an item that runs a program on what
+was clicked. Its section comes after the items for the thing hit.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `title` | string | required | The item's title, one line of at most 80 characters. |
+| `on` | `"link"`, `"path"`, `"file"`, `"directory"`, `"hash"`, `"selection"`, `"command"`, `"always"` | required | What it is offered on: a link, a file or directory that exists (`path`), only a file, only a directory, a git commit hash, the selection, a command block (with shell integration), or everywhere. |
+| `run` | array of strings | required | The program and its arguments, at most 64. It runs directly, never through a shell. |
+| `in` | `"background"`, `"split"`, `"tab"` | `"background"` | `background`: without a terminal, its output dropped. `split`: in a new split of the pane, which closes when the program ends. `tab`: in a new tab. |
+
+An argument of `run` may hold placeholders, each replaced by its value
+inside that one argument, whatever the value holds (spaces, quotes or
+`;` stay text): `{url}` (the link), `{path}` (the file or directory, as
+an absolute path), `{line}` and `{column}` (from `file:LINE:COLUMN`),
+`{hash}`, `{selection}`, `{cwd}` (the pane's directory) and `{command}`
+(the command line of the block). An item is offered only where every
+placeholder it uses has a value, so an action on `"always"` that uses
+`{selection}` shows up only with a selection. Other braces (`{}`) are
+kept; an unknown placeholder such as `{pth}` is an error. The program
+runs in the pane's directory.
+
+```toml
+[[context_menu.actions]]
+title = "Blame"
+on = "file"
+run = ["tig", "blame", "+{line}", "{path}"]
+in = "split"
+
+[[context_menu.actions]]
+title = "Open in Finder"
+on = "always"
+run = ["open", "{cwd}"]
+```
+
+An invalid action (no title, an empty `run`, an unknown `on`, `in` or
+placeholder, more than 32 actions) is reported and the whole list is
+ignored. The settings window shows the list as "Edit in meltty.toml".
+
+## Menus
+
+The menus list every action, so each can be found, and run even when no
+key is bound to it, with the keys bound to it shown beside it. They are
+one tree with the context menu (ADR 0008):
+
+| Menu | Items |
+| --- | --- |
+| meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
+| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close |
+| Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
+| View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Select Theme…, Scroll ▸ |
+| Pane | Broadcast Input, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
+| Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
+| Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
+
+Items act on the window in front and its focused pane. Check marks show
+Zoom Pane, Broadcast Input, Timestamps, Full Screen, Copy Mode and
+Secure Keyboard Entry; items that could do nothing now (Undo Close with
+nothing closed, Copy without a selection) are disabled.
+
+On macOS this is the menu bar, and the Help menu has macOS's search
+field, which finds any item by name and points at it in its menu. The
+keys shown are those of `[keybindings]`, so a rebound or removed key
+changes its item. A key still goes through the keybinding table (and
+the search bar, copy mode, the palette) as always while a terminal
+window has the keyboard: the menu bar only shows it. In a dialog (the
+file name of Save Image As…), `cmd+x`, `cmd+c`, `cmd+v`, `cmd+a`,
+`cmd+z` and `cmd+shift+z` cut, copy, paste, select all, undo and redo
+in its text field as in any macOS app. Settings…, Hide
+meltty, Hide Others and Quit meltty keep `cmd+,`, `cmd+h`, `cmd+alt+h`
+and `cmd+q` without inherited defaults
+(`keybindings_inherit_defaults = false`) unless `[keybindings]` binds
+or unbinds those combos; the menu bar answers these itself.
+
+Linux has no menu bar: the menu button of the unified title row
+(`window.decorations = "unified"`, `window.menu_button`) opens the same
+menus, drawn by meltty like the context menu, with the meltty menu's
+Settings…, Open Config File, Reload Config and Quit meltty at the
+bottom. A right click on the empty part of the title row or the tab bar
+opens them too. With the window manager's title bar
+(`window.decorations = "full"`, the default) there is no menu button:
+the context menu ends with Menus ▸, which holds them. Arrows, Enter,
+Escape, Left and Right (submenus) and first letters move through them.
+
 ## `[macos]`
 
 Options that only have an effect on macOS.
@@ -985,17 +1132,19 @@ has them.
 | `alt+9` | `{ goto_tab = 9 }` | |
 | `ctrl+,` | `open_settings` | Zed's and VS Code's |
 | `ctrl+shift+,` | `open_config_file` | |
+| `menu` | `context_menu` | The keyboard's Menu key |
+| `shift+f10` | `context_menu` | GTK's and Windows' |
 
 #### macOS only
 
 Natural text editing and iTerm2 conventions. Alt+arrows belong to text
 navigation, so pane focus is on Cmd+Alt+arrows. The text editing bindings
-send what shells and readline-style line editors understand. The
-application menu's Hide, Hide Others and Quit items show the Cmd combos
-bound to `hide`, `hide_others` and `quit`, so these can be rebound and
-unbound like the rest. Without inherited defaults
-(`keybindings_inherit_defaults = false`) the items keep `cmd+h`,
-`cmd+alt+h` and `cmd+q` unless `[keybindings]` binds or unbinds them.
+send what shells and readline-style line editors understand. The menu
+bar's items show the keys bound to their actions ([Menus](#menus)), so
+Hide, Hide Others and Quit can be rebound and unbound like the rest.
+Without inherited defaults (`keybindings_inherit_defaults = false`)
+Settings…, Hide, Hide Others and Quit keep `cmd+,`, `cmd+h`, `cmd+alt+h`
+and `cmd+q` unless `[keybindings]` binds or unbinds them.
 
 | Keys | Action | |
 | --- | --- | --- |
@@ -1069,7 +1218,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+i` | `rename_pane` | iTerm2's "Edit Session" |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+m` | `minimize` | |
-| `cmd+,` | `open_settings` | The application menu's Settings… |
+| `cmd+,` | `open_settings` | The meltty menu's Settings… |
 | `cmd+alt+,` | `open_config_file` | |
 | `cmd+h` | `hide` | |
 | `cmd+alt+h` | `hide_others` | |
@@ -1118,6 +1267,7 @@ unbound like the rest. Without inherited defaults
 | `rename_pane` | Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title) |
 | `pane_color` | Pick a colour for the focused pane from a list: its title bar or handle has it, and its tab while it has the focus |
 | `copy` | Copy the selection to the clipboard |
+| `copy_with_colors` | Copy the selection with its colours and styles (HTML and RTF on macOS, HTML on Linux); no default keys, in the Edit menu and the context menu |
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
 | `paste_history` | Choose a recently copied or pasted text to paste |
@@ -1125,6 +1275,7 @@ unbound like the rest. Without inherited defaults
 | `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
 | `command_palette` | Find a command by typing part of its name, and run it, see [Command palette](#command-palette) |
 | `jump_to_session` | Go to a pane of any window, chosen from a list of them all, the one focused before first, see [Jump to session](#jump-to-session) |
+| `context_menu` | Open the context menu at the cursor, or at the selection, see [Context menu](#context_menu) |
 | `select_theme` | Pick the colour theme from a list that shows each theme in the windows as it is chosen (no default keys; the palette's Select Theme…), see [Picking a theme](#picking-a-theme) |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |
@@ -1151,7 +1302,7 @@ unbound like the rest. Without inherited defaults
 | `toggle_fullscreen` | Enter or leave fullscreen |
 | `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
-| `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the application menu's Secure Keyboard Entry item |
+| `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the meltty menu's Secure Keyboard Entry item |
 | `toggle_timestamps` | Show or hide when each line was written, at the right of the panes (in this window, like iTerm2's Show Timestamps) |
 | `reload_config` | Re-read the config file now |
 | `open_settings` | Open the settings window, or bring it to the front (see [The settings window](#the-settings-window)) |
@@ -1447,6 +1598,8 @@ have no store at all.
 | `window.blur` | supported | ignored |
 | `window.decorations = "transparent"` | transparent title bar, full-size content | same as `"full"` |
 | `window.decorations = "unified"` | the system's window buttons in the row, a taller title bar for big fonts | client-side decorations: meltty draws minimise, maximise and close, resizes from the edges |
+| `window.menu_button` | ignored: the menu bar has the menus | the menu button in the unified title row |
+| Menus | the menu bar (every action, Help search) and native context menus | drawn by meltty: the menu button's menus and context menus |
 | `[macos]` | applies | ignored |
 | `[keybindings.macos]` / `[keybindings.linux]` | the `macos` table applies | the `linux` table applies |
 | Default keybindings | both-platforms set + [macOS set](#macos-only) | both-platforms set + [Linux set](#linux-only) |

@@ -368,6 +368,7 @@ fn run_layout(
         title_bars: &title_bars,
         corner_handle: None,
         pane_drag: None,
+        menu: None,
     };
     let mut painter = Painter::new();
     painter.build(renderer, fonts, &mut paints, &frame);
@@ -472,6 +473,7 @@ pub fn render_terminal_with(
         title_bars: &[],
         corner_handle: None,
         pane_drag: None,
+        menu: None,
     };
     let mut panes = [PanePaint {
         render,

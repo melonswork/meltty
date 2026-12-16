@@ -49,10 +49,11 @@ reports an error. Made with `meltty --snapshot` by
   is hidden, and on the Dock icon on macOS.
 - **iTerm2's everyday features**: regex search with highlights, vi-style
   copy mode, smart double-click selection, block selection, Option-click to
-  move the cursor, copy on select/find, paste history (forget one text or
-  clear them all), paste confirmation with a preview (when the program
-  has no bracketed paste, always, or never), jumping to any pane of any
-  window by typing,
+  move the cursor, a context menu about what was right-clicked, copy on
+  select/find, copy with colours, paste history (forget one text or clear
+  them all), paste confirmation with a preview (when the program has no
+  bracketed paste, always, or never), jumping to any pane of any window by
+  typing,
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long
   command ends), marks, triggers, notifications, tab and pane colours,
@@ -63,8 +64,12 @@ reports an error. Made with `meltty --snapshot` by
   file drops, confirm before closing a running program, undo close,
   session restoration (windows, tabs, splits and directories), a password
   manager on the Keychain or the Secret Service.
-- **Keys**: every shortcut can be rebound or removed, the application
-  menu's too. Keyboard layouts that type letters with Option (Polish Pro)
+- **Menus**: every action is in the menu bar on macOS, with its keys,
+  so even unbound ones can be found (Help's search finds any item); on
+  Linux the title row's menu button opens the same menus (with the
+  window manager's title bar, the context menu's Menus ▸).
+- **Keys**: every shortcut can be rebound or removed, the menu bar's
+  too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.
 - **Modern terminal protocols**: 24-bit colour, styled and coloured
   underlines, the kitty keyboard protocol, SGR mouse, bracketed paste,
@@ -254,7 +259,7 @@ is optional, and saving the file applies it to running windows. Mistakes
 never stop meltty: a bad value falls back to its default and the problem
 is shown at the bottom of the window.
 
-`cmd+,` (macOS, also the application menu's Settings…) or `ctrl+,`
+`cmd+,` (macOS, also the meltty menu's Settings…) or `ctrl+,`
 (Linux) opens the settings window, Zed-style: pages of every option
 with search, a reset button per option and a keybinding editor. The
 file stays the only storage: each change is written to it at once,
@@ -463,5 +468,5 @@ several busy panes shows the most urgent state.
   rendering, packaging.
 - [docs/adr/](docs/adr/): design decisions (no UI framework, own terminal
   core, graphics protocols, fonts, keybindings, the settings window, the
-  image viewer).
+  image viewer, menus).
 - [AGENTS.md](AGENTS.md): rules for working on the code.

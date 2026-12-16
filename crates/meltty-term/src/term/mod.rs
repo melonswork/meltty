@@ -31,7 +31,7 @@ mod selection;
 mod sgr;
 mod text_size;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
@@ -295,9 +295,11 @@ pub struct Terminal {
     /// OSC 22 pointer shape stacks of the primary and alternate screens.
     pointer_primary: Vec<PointerShape>,
     pointer_alt: Vec<PointerShape>,
-    /// The shell command in progress and the last finished one (OSC 133).
+    /// The shell command in progress and the finished ones, oldest
+    /// first, at most [`MAX_FINISHED_COMMANDS`](crate::command::MAX_FINISHED_COMMANDS)
+    /// (OSC 133).
     command: Option<CommandInfo>,
-    last_command: Option<CommandInfo>,
+    finished: VecDeque<CommandInfo>,
     /// OSC 1337 user variables.
     user_vars: BTreeMap<String, String>,
     /// Host from OSC 1337 `RemoteHost`, for `CurrentDir`.
@@ -364,7 +366,6 @@ impl Terminal {
             pointer_primary: Vec::new(),
             pointer_alt: Vec::new(),
             command: None,
-            last_command: None,
             user_vars: BTreeMap::new(),
             remote_host: None,
             selection: None,
@@ -375,6 +376,7 @@ impl Terminal {
             pending_image: None,
             size,
             config,
+            finished: VecDeque::new(),
         };
         term.reset_state();
         term
@@ -420,7 +422,7 @@ impl Terminal {
         self.pointer_primary.clear();
         self.pointer_alt.clear();
         self.command = None;
-        self.last_command = None;
+        self.finished.clear();
         self.selection = None;
         self.graphics.hard_reset();
         self.damage_epoch += 1;
@@ -578,9 +580,10 @@ impl Terminal {
         let (cols, rows) = (self.cols(), self.rows());
         // Points kept on a screen move with their text: command marks on
         // the primary screen, then the selection on the active one.
-        let mut primary_anchors: Vec<Option<Point>> = [&self.command, &self.last_command]
-            .into_iter()
-            .flatten()
+        let mut primary_anchors: Vec<Option<Point>> = self
+            .command
+            .iter()
+            .chain(&self.finished)
             .flat_map(|c| [c.prompt, c.input, c.output, c.end])
             .collect();
         let command_anchors = primary_anchors.len();
@@ -645,10 +648,7 @@ impl Terminal {
         };
         self.restore_selection_anchors(&selection_anchors);
         let mut mapped = primary_anchors.into_iter();
-        for command in [&mut self.command, &mut self.last_command]
-            .into_iter()
-            .flatten()
-        {
+        for command in self.command.iter_mut().chain(&mut self.finished) {
             for point in command.points_mut() {
                 *point = mapped.next().flatten();
             }

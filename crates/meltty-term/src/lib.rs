@@ -40,7 +40,7 @@ pub use cell::{
 };
 pub use charset::Charset;
 pub use color::{CellColors, Color, NamedColor, Palette, Rgb};
-pub use command::CommandInfo;
+pub use command::{CommandInfo, MAX_FINISHED_COMMANDS};
 pub use config::TermConfig;
 pub use cursor::{CursorShape, CursorState, CursorStyle};
 pub use event::{

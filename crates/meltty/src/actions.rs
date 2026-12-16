@@ -36,6 +36,8 @@ pub enum Request {
     HideOthers,
     /// Open the settings window, or bring it to the front.
     OpenSettings,
+    /// Open the settings window on its keybindings page.
+    OpenKeybindings,
     /// Open the config file in an editor (created if missing).
     OpenConfigFile,
     /// Read the config file again.
@@ -95,6 +97,8 @@ pub enum Command {
     Paste(Selection),
     /// Copy the selection to the clipboard.
     Copy,
+    /// Copy the selection with its colours (HTML, RTF).
+    CopyWithColors,
     /// Select everything.
     SelectAll,
     /// Select the output of the focused pane's last command and copy it
@@ -146,6 +150,8 @@ pub enum Command {
     SelectTheme,
     /// Move the focused pane into a new window.
     MovePaneToNewWindow,
+    /// Open the context menu at the cursor or the selection.
+    ContextMenu,
     /// Something for the application.
     App(Request),
     /// Needs a terminal feature that does not exist yet (named here).
@@ -194,6 +200,7 @@ pub fn command(action: &Action) -> Command {
         Action::MoveTabLeft => C::Layout(L::MoveTabLeft),
         Action::MoveTabRight => C::Layout(L::MoveTabRight),
         Action::Copy => C::Copy,
+        Action::CopyWithColors => C::CopyWithColors,
         Action::Paste => C::Paste(Selection::Clipboard),
         Action::PasteSelection => C::Paste(Selection::Primary),
         Action::SelectAll => C::SelectAll,
@@ -221,6 +228,7 @@ pub fn command(action: &Action) -> Command {
         Action::CommandPalette => C::CommandPalette,
         Action::JumpToSession => C::App(Request::JumpToSession),
         Action::SelectTheme => C::SelectTheme,
+        Action::ContextMenu => C::ContextMenu,
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
@@ -251,6 +259,9 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::Paste(selection) => window.paste(shared, selection),
         Command::Copy => {
             window.copy_selection(shared);
+        }
+        Command::CopyWithColors => {
+            window.copy_with_colors(shared);
         }
         Command::SelectAll => window.select_all(shared),
         Command::SelectLastCommandOutput => {
@@ -293,6 +304,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::CommandPalette => window.command_palette(shared),
         Command::SelectTheme => window.select_theme(shared),
         Command::MovePaneToNewWindow => return window.move_focused_to_new_window(),
+        Command::ContextMenu => window.context_menu_at_cursor(shared),
         Command::App(request) => return Some(request),
         Command::Unavailable(needs) => not_available_yet(action, needs),
     }
@@ -376,12 +388,14 @@ mod tests {
             (Action::PasteSelection, Command::Paste(Selection::Primary)),
             (Action::ResetFontSize, Command::FontSize(FontStep::Reset)),
             (Action::Copy, Command::Copy),
+            (Action::CopyWithColors, Command::CopyWithColors),
             (Action::SelectAll, Command::SelectAll),
             (Action::Minimize, Command::Minimize),
             (Action::ToggleTimestamps, Command::ToggleTimestamps),
             (Action::UndoClose, Command::UndoClose),
             (Action::PasswordManager, Command::PasswordManager),
             (Action::CommandPalette, Command::CommandPalette),
+            (Action::ContextMenu, Command::ContextMenu),
             (Action::SelectTheme, Command::SelectTheme),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),

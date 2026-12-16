@@ -152,6 +152,30 @@ impl Clipboard {
         }
     }
 
+    /// Put `text` on the clipboard with its colours: `html` (and `rtf`
+    /// where the platform's clipboard takes it) for applications that
+    /// read them, `text` for the others and the paste history.
+    pub fn set_styled(&mut self, text: &str, html: &str, rtf: &str) {
+        self.history.record(text);
+        let Some(clipboard) = self.open() else {
+            return;
+        };
+        if !platform::set_styled_clipboard(clipboard, text, html, rtf) {
+            self.inner = Backend::System(None);
+        }
+    }
+
+    /// Put an image (`size`, straight RGBA, and the same as `png`) on the
+    /// clipboard.
+    pub fn set_image(&mut self, size: (u32, u32), rgba: &[u8], png: &[u8]) {
+        let Some(clipboard) = self.open() else {
+            return;
+        };
+        if !platform::set_clipboard_image(clipboard, size, rgba, png) {
+            self.inner = Backend::System(None);
+        }
+    }
+
     /// Recently copied and pasted texts.
     pub fn history(&self) -> &PasteHistory {
         &self.history

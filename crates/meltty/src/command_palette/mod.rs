@@ -304,7 +304,7 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         A::MoveTabRight => tabs && s.active_tab + 1 < s.tabs,
         A::GotoTab(n) => tabs && usize::from(*n) != s.active_tab + 1,
         A::UndoClose => s.can_undo_close,
-        A::Copy => s.has_selection,
+        A::Copy | A::CopyWithColors => s.has_selection,
         A::IncreaseFontSize => s.font_size < s.font_sizes.1 - 0.01,
         A::DecreaseFontSize => s.font_size > s.font_sizes.0 + 0.01,
         A::ResetFontSize => !near(s.font_size, s.configured_font_size),

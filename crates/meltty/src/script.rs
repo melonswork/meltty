@@ -21,7 +21,9 @@
 //!   if those keys were down (`mods=cmd+alt+shift`, `mods=none` lets go);
 //! - `drop=PATH` drops a file on the window, as from a file manager;
 //! - `appearance=light|dark` acts as if the system's appearance changed
-//!   to it (a theme with `mode = "system"` follows).
+//!   to it (a theme with `mode = "system"` follows);
+//! - `menu=PATH` chooses a menu bar item by its titles (`menu=Pane/Broadcast
+//!   Input`): the native menu bar's on macOS, the menu button's on Linux.
 //!
 //! Steps are [`STEP_GAP`] apart so each one is drawn. With
 //! `MELTTY_DEBUG_FRAME_PNG` this makes splits, tabs, font zoom, the
@@ -61,6 +63,8 @@ pub enum Step {
     Drop(PathBuf),
     /// Pretend the system appearance changed.
     Appearance(Appearance),
+    /// Choose the menu bar item at this path of titles (`/` between).
+    Menu(String),
     /// Wait this long before the next step.
     Sleep(Duration),
 }
@@ -159,6 +163,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
             Some(("type", text)) => Step::Type(unescape(text)),
             Some(("mods", mods)) => Step::Modifiers(modifiers(mods)?),
             Some(("drop", path)) => Step::Drop(PathBuf::from(unescape(path))),
+            Some(("menu", path)) => Step::Menu(path.trim().to_owned()),
             Some(("appearance", a)) => Step::Appearance(match a.trim() {
                 "light" => Appearance::Light,
                 "dark" => Appearance::Dark,
@@ -288,12 +293,14 @@ mod tests {
             ]
         );
         assert_eq!(
-            parse("key=shift+n,type=a\\tb,drop=/tmp/a b,appearance=light").unwrap(),
+            parse("key=shift+n,type=a\\tb,drop=/tmp/a b,appearance=light,menu=Pane/Zoom Pane")
+                .unwrap(),
             [
                 Step::Key(KeyCombo::new(Key::Char('n'), Modifiers::SHIFT)),
                 Step::Type("a\tb".into()),
                 Step::Drop("/tmp/a b".into()),
                 Step::Appearance(Appearance::Light),
+                Step::Menu("Pane/Zoom Pane".into()),
             ]
         );
         assert_eq!(

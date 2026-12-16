@@ -62,6 +62,7 @@ the search bar.
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
 | ctrl+, | settings window (Zed, VS Code) |
 | ctrl+shift+, | open config file |
+| menu, shift+f10 | context menu at the cursor or selection (the Menu key; GTK's and Windows' shift+f10) |
 
 Terminator's super+shift+t (ungroup) is not bound: broadcast is one
 toggle, so super+t stops it again. Neither are its super+r and
@@ -147,12 +148,14 @@ palette has it.
 | cmd+h / cmd+alt+h | hide meltty / hide the other apps |
 | cmd+q | quit |
 
-The application menu's Settings…, Hide, Hide Others and Quit items take
-their key equivalents from the Cmd combos bound to open_settings, hide,
-hide_others and quit. The
-menu sees keys before the window, so it must not keep a combo that the
-keybinding table binds differently or unbinds; a combo the table does
-not mention at all (no inherited defaults) stays the menu's.
+Every item of the macOS menu bar (ADR 0008) shows the keys bound to its
+action, but AppKit offers a key to the menu bar before the window sees
+it, so the menu bar declines every key while a terminal window has the
+keyboard: the keybinding table (and the overlays before it) runs it,
+once. The exceptions are Settings…, Hide, Hide Others and Quit: without
+inherited defaults a combo the table does not mention at all (cmd+,,
+cmd+h, cmd+alt+h, cmd+q) stays the menu's, which answers it itself; one
+the table binds differently or unbinds is the table's.
 
 `macos.option_as_alt` defaults to `"none"` so Option keeps producing
 characters (important for layouts such as Polish Pro that type letters with

@@ -105,6 +105,12 @@
 # title, and "+") or "none" (no title bar or border).
 # decorations = @DECORATIONS@
 
+# A button (three lines) next to "+" in the unified title row that opens
+# the menus: every action, by topic, with its keys (Linux; macOS has the
+# menu bar). Without that row ("full" decorations) the context menu
+# ends with them instead.
+# menu_button = true
+
 # Size of new windows in cells: columns 10 to 1000, lines 2 to 1000.
 # columns = 100
 # lines = 30
@@ -377,6 +383,21 @@
 # history: closing the search bar on a match (Escape), or going to a
 # match of find in all panes (Enter).
 # copy_on_find = true
+
+
+# The menu a right click opens.
+# [context_menu]
+
+# Search the Web for the selection: an http or https URL with {query}
+# where the search goes.
+# search_url = "https://www.google.com/search?q={query}"
+
+# Items of your own, at most 32: a program run on what was clicked, never
+# through a shell, with {url} {path} {line} {column} {hash} {selection}
+# {cwd} {command} in its arguments. Write them as [[context_menu.actions]]
+# tables at the end of the file (see docs/CONFIG.md), or inline here.
+# actions = []
+# e.g. actions = [{ title = "Blame", on = "file", run = ["tig", "blame", "{path}"] }]
 
 
 # Options that only apply on macOS.

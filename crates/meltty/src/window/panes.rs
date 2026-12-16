@@ -47,32 +47,51 @@ impl TermWindow {
 
     /// Carry out a layout command.
     pub fn run_layout(&mut self, command: LayoutCommand, shared: &mut Shared) -> Option<Request> {
+        self.run_layout_with(command, None, shared).0
+    }
+
+    /// Carry out a layout command; a new pane runs `launch` (`None`: as
+    /// configured, see `panes.cwd`). Also returns the pane spawned.
+    pub(super) fn run_layout_with(
+        &mut self,
+        command: LayoutCommand,
+        launch: Option<PaneLaunch>,
+        shared: &mut Shared,
+    ) -> (Option<Request>, Option<PaneId>) {
         let config = &shared.settings.config;
         let params = self.layout_params(config);
         // Looked up before the command moves the focus to the new pane.
-        let launch = matches!(command, LayoutCommand::Split(_) | LayoutCommand::NewTab)
-            .then(|| self.new_pane_launch(config))
-            .unwrap_or_default();
+        let launch = match launch {
+            Some(launch) => launch,
+            None => matches!(command, LayoutCommand::Split(_) | LayoutCommand::NewTab)
+                .then(|| self.new_pane_launch(config))
+                .unwrap_or_default(),
+        };
         match layout::apply(&mut self.mux, command, &params) {
             Outcome::Unchanged => {}
             Outcome::Changed => self.relayout(),
             Outcome::Spawn(pane) => {
-                if let Err(e) = self.spawn_pane(pane, &launch, shared) {
-                    log::error!("{e:#}");
-                    // The model has a pane without a program: take it out.
-                    if self.close_pane(pane) {
-                        return Some(Request::CloseWindow);
+                let spawned = match self.spawn_pane(pane, &launch, shared) {
+                    Ok(()) => Some(pane),
+                    Err(e) => {
+                        log::error!("{e:#}");
+                        // The model has a pane without a program: take it out.
+                        if self.close_pane(pane) {
+                            return (Some(Request::CloseWindow), None);
+                        }
+                        None
                     }
-                }
+                };
                 self.relayout();
+                return (None, spawned);
             }
             Outcome::Close(panes) => {
                 if self.close_by_user(panes, &shared.settings.config) {
-                    return Some(Request::CloseWindow);
+                    return (Some(Request::CloseWindow), None);
                 }
             }
         }
-        None
+        (None, None)
     }
 
     /// Remove `pane` (its PTY is hung up now, see also

@@ -165,6 +165,8 @@ actions! {
         => "Set Pane Colour…" ["colour", "color", "tint", "red", "terminator"],
     Copy = "copy": "Copy the selection to the clipboard"
         => "Copy" ["clipboard"],
+    CopyWithColors = "copy_with_colors": "Copy the selection with its colours and styles (HTML and RTF on macOS, HTML on Linux)"
+        => "Copy with Colours" ["clipboard", "html", "rtf", "styles", "formatted"],
     Paste = "paste": "Paste from the clipboard"
         => "Paste" ["clipboard"],
     PasteSelection = "paste_selection": "Paste the primary selection (Linux; the clipboard elsewhere)"
@@ -235,6 +237,8 @@ actions! {
         => "Show Command Palette" ["commands", "actions", "run", "search"],
     JumpToSession = "jump_to_session": "Go to a pane of any window, chosen from a list of them all, the one focused before first"
         => "Jump to Session…" ["pane", "session", "switch", "window", "recent", "go to"],
+    ContextMenu = "context_menu": "Open the context menu at the cursor, or at the selection"
+        => "Show Context Menu" ["right click", "menu", "actions"],
     SelectTheme = "select_theme": "Pick the colour theme from a list that shows each theme in the windows as it is chosen"
         => "Select Theme…" ["colour", "color", "scheme", "appearance", "light", "dark"],
     ReloadConfig = "reload_config": "Re-read the config file now"

@@ -125,6 +125,13 @@ pub fn switched_title_bar(_current: TitleBar, target: TitleBar, _redecorated: bo
 /// row.
 pub const DRAWS_WINDOW_BUTTONS: bool = true;
 
+/// Only the right button (and the Menu key) opens the context menu.
+pub const CONTROL_CLICK_OPENS_MENU: bool = false;
+
+/// There is no menu bar to keep up to date (the menu button's menus are
+/// built as they open).
+pub const MENU_BAR: bool = false;
+
 /// The longest time between the clicks of a double click (meltty's, as
 /// for selecting words).
 pub fn double_click_interval() -> Duration {
@@ -216,21 +223,38 @@ pub fn run_from_bundle() {}
 /// Shells too old for meltty's bash integration: none known by path.
 pub const OLD_BASH: &[&str] = &[];
 
-/// The application menu's Quit item: there is no application menu.
-pub fn intercept_quit(_on_quit: Box<dyn Fn() + Send + Sync>) {}
+/// The menu bar: Linux has none (the title row's menu button opens the
+/// same menus).
+pub fn install_menu_bar(_keybindings: &meltty_config::Keybindings) {}
 
-/// The application menu's key equivalents: there is no application menu.
-pub fn sync_menu_keys(_keybindings: &meltty_config::Keybindings) {}
+/// The menu bar's keys: there is no menu bar.
+pub fn set_menu_keys(_keybindings: &meltty_config::Keybindings) {}
 
-/// The application menu's Secure Keyboard Entry item: there is no
-/// application menu (nor secure keyboard entry).
-pub fn add_secure_input_item(_on_toggle: Box<dyn Fn() + Send + Sync>) {}
+/// What the menu bar shows: there is no menu bar (`state` is not asked
+/// for).
+pub fn update_menu_bar(_state: impl FnOnce() -> crate::menu::bar::BarState) {}
 
-/// The Secure Keyboard Entry item's tick: there is no such item.
-pub fn check_secure_input_item(_on: bool) {}
+/// Choose a menu bar item: there is no menu bar.
+pub fn choose_menu_bar_item(_path: &[&str]) -> Option<bool> {
+    None
+}
 
-/// The application menu's Settings… item: there is no application menu.
-pub fn add_settings_item(_on_open: Box<dyn Fn() + Send + Sync>) {}
+/// Linux has no native menus: meltty draws them.
+pub fn native_menus() -> bool {
+    false
+}
+
+/// What is chosen in native menus: there are none on Linux.
+pub fn on_menu_choice(_on_choose: Box<dyn Fn(crate::menu::MenuChoice) + Send + Sync>) {}
+
+/// Native menus do not exist on Linux ([`native_menus`]).
+pub fn popup_menu(
+    _window: &Window,
+    _menu: &crate::menu::Menu,
+    _at: (f32, f32),
+    _pane: crate::pane::PaneId,
+) {
+}
 
 /// Play the desktop's bell sound with `canberra-gtk-play` if it is
 /// installed (most GTK desktops); otherwise there is no sound.
@@ -286,6 +310,64 @@ pub fn set_primary_selection(clipboard: &mut arboard::Clipboard, text: &str) {
         .text(text.to_owned())
     {
         log::debug!("cannot set the primary selection: {e}");
+    }
+}
+
+/// Put an image (`size`, straight RGBA) on the clipboard. Returns
+/// whether it worked.
+pub fn set_clipboard_image(
+    clipboard: &mut arboard::Clipboard,
+    size: (u32, u32),
+    rgba: &[u8],
+    _png: &[u8],
+) -> bool {
+    let image = arboard::ImageData {
+        width: size.0 as usize,
+        height: size.1 as usize,
+        bytes: std::borrow::Cow::Borrowed(rgba),
+    };
+    match clipboard.set_image(image) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("cannot copy the image: {e}");
+            false
+        }
+    }
+}
+
+/// Save Image As…: without a toolkit there is no save dialog, so the
+/// image goes to the pictures directory (see
+/// [`crate::image_out::save_dir`]) as `name`, or `name 2` … Returns the
+/// notice saying where.
+pub fn save_image_as(_window: &Window, name: &str, png: Vec<u8>) -> Option<String> {
+    let home = meltty_config::path::home_dir()?;
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(|| home.join(".config"));
+    let env = std::env::var("XDG_PICTURES_DIR").ok();
+    let dir = crate::image_out::save_dir(&home, Some(&config), env.as_deref());
+    let path = crate::image_out::free_path(&dir, name);
+    Some(match std::fs::write(&path, png) {
+        Ok(()) => format!("Image saved to {}", path.display()),
+        Err(e) => format!("Cannot save the image to {}: {e}", path.display()),
+    })
+}
+
+/// Put text with its colours on the clipboard: `html` as `text/html`,
+/// `text` as plain text (`rtf` is for macOS). Returns whether it worked.
+pub fn set_styled_clipboard(
+    clipboard: &mut arboard::Clipboard,
+    text: &str,
+    html: &str,
+    _rtf: &str,
+) -> bool {
+    match clipboard.set_html(html, Some(text)) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("cannot copy with colours: {e}");
+            false
+        }
     }
 }
 
