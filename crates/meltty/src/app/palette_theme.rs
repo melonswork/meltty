@@ -45,7 +45,7 @@ impl App {
             None => self.theme_model(),
         };
         let change = theme_change(&model, self.shared.appearance, name);
-        let config = model.preview(&change);
+        let config = model.preview(std::slice::from_ref(&change));
         self.palette_theme = Some(PaletteTheme { shown: name, model });
         match config {
             Some(config) => {
@@ -129,7 +129,9 @@ mod tests {
         let text = "# mine\n[font]\nsize = 14\n";
         let (_dir, path, mut model) = file_model(text);
         let change = theme_change(&model, Appearance::Dark, "Nord");
-        let shown = model.preview(&change).expect("a preview");
+        let shown = model
+            .preview(std::slice::from_ref(&change))
+            .expect("a preview");
         assert_eq!(shown.theme.active(Appearance::Dark), "Nord");
         assert_eq!(shown.font.size, 14.0, "the rest of the file holds");
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
@@ -138,7 +140,7 @@ mod tests {
         let loaded = model.commit(change).unwrap().expect("written");
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "# mine\n[font]\nsize = 14\n\n[theme]\ndark = \"Nord\"\n"
+            "theme = { dark = \"Nord\" }\n\n# mine\n[font]\nsize = 14\n"
         );
         let theme = &loaded.config.theme;
         assert!(theme.follows_system());

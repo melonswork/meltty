@@ -14,7 +14,8 @@ use std::path::PathBuf;
 use meltty_config::edit::{ConfigEditor, EditError, edit_config_file};
 use meltty_config::load::read_config_text;
 use meltty_config::options::{
-    OptionInfo, OptionValues, default_differs_by_platform, options, same_value,
+    OptionInfo, OptionValues, default_differs_by_platform, options, same_theme, same_value,
+    single_theme_appearance,
 };
 use meltty_config::{
     Action, Appearance, Config, ConfigError, LoadedConfig, Platform, parse_at, parse_for,
@@ -189,7 +190,12 @@ impl Model {
         }
         self.problems
             .iter()
-            .find(|(key, _)| covers(option.path, key) || covers(option.write_path(), key))
+            .find(|(key, _)| {
+                covers(option.path, key)
+                    || covers(option.write_path(), key)
+                    // `theme = "nope"` is about every theme row.
+                    || covers(key, option.path)
+            })
             .map(|(_, m)| m.as_str())
     }
 
@@ -209,7 +215,7 @@ impl Model {
     /// The configuration `change` would give, without writing it (a theme
     /// previewed in the terminal windows). `None` while the file cannot be
     /// read or parsed.
-    pub fn preview(&self, change: &Change) -> Option<Config> {
+    pub fn preview(&self, changes: &[Change]) -> Option<Config> {
         if self.file_problem.is_some() {
             return None;
         }
@@ -221,8 +227,12 @@ impl Model {
             Some(text) => ConfigEditor::parse(text).ok()?,
             None => ConfigEditor::new_file(),
         };
-        self.apply(&mut editor, change);
-        self.parse(&editor.text()).ok().map(|loaded| loaded.config)
+        for change in changes {
+            self.apply(&mut editor, change);
+        }
+        let mut config = self.parse(&editor.text()).ok()?.config;
+        config.set_system_appearance(self.appearance);
+        Some(config)
     }
 
     /// [`commit`](Self::commit) several changes as one write.
@@ -294,6 +304,51 @@ impl Model {
         }
     }
 
+    /// Set `key` of `theme` (`mode`, `light` or `dark`) to `value`, or to
+    /// its default when `None` or the same. A theme set as one name
+    /// (`theme = "Nord"`) first becomes the table it amounts to, as in
+    /// Zed: that theme in its appearance's place and mode; a table keeps
+    /// its other keys as they are written.
+    fn apply_theme(&self, editor: &mut ConfigEditor, key: &str, value: Option<&toml::Value>) {
+        let is_default = |key: &str, value: Option<&toml::Value>| {
+            let default = self.default(&format!("{THEME_PREFIX}{key}"));
+            match (
+                value.and_then(toml::Value::as_str),
+                default.and_then(toml::Value::as_str),
+            ) {
+                (Some(value), Some(default)) => same_theme(value, default),
+                _ => value.is_none(),
+            }
+        };
+        let value = value.filter(|v| !is_default(key, Some(v))).cloned();
+        let name = match editor.get(&["theme"]) {
+            Some(toml::Value::Table(_)) => {
+                editor.set_table(&["theme"], &[(key, value)]);
+                return;
+            }
+            Some(toml::Value::String(name)) => Some(name),
+            _ => None,
+        };
+        let mut parts: Vec<(&str, Option<toml::Value>)> =
+            THEME_KEYS.iter().map(|k| (*k, None)).collect();
+        if let Some(name) = name {
+            let appearance = single_theme_appearance(&name, &self.config);
+            let slot = appearance.name();
+            for (k, v) in &mut parts {
+                if *k == "mode" {
+                    *v = Some(toml::Value::String(slot.to_owned()));
+                } else if *k == slot {
+                    *v =
+                        Some(toml::Value::String(name.clone())).filter(|v| !is_default(k, Some(v)));
+                }
+            }
+        }
+        if let Some((_, v)) = parts.iter_mut().find(|(k, _)| *k == key) {
+            *v = value;
+        }
+        editor.set_table(&["theme"], &parts);
+    }
+
     /// Load config text as the file at the model's path: theme files are
     /// found next to it, as the loader finds them.
     fn parse(&self, text: &str) -> Result<LoadedConfig, ConfigError> {
@@ -305,6 +360,9 @@ impl Model {
 
     fn apply(&self, editor: &mut ConfigEditor, change: &Change) {
         match change {
+            Change::Option { path, value } if path.starts_with(THEME_PREFIX) => {
+                self.apply_theme(editor, &path[THEME_PREFIX.len()..], value.as_ref());
+            }
             Change::Option { path, value } => {
                 let keys: Vec<&str> = path.split('.').collect();
                 // `keybindings_inherit_defaults` may sit in [keybindings].
@@ -330,6 +388,12 @@ impl Model {
 }
 
 const INHERIT_KEY: &str = "keybindings_inherit_defaults";
+
+/// The theme rows' paths start with this (`theme.mode` …).
+const THEME_PREFIX: &str = "theme.";
+
+/// The keys of `theme = { … }`, in the order they are written.
+const THEME_KEYS: [&str; 3] = ["mode", "light", "dark"];
 
 /// The defaults an option of `config` goes back to: the platform's, with
 /// the colours of the theme in effect for the system `appearance`.
@@ -482,7 +546,10 @@ mod tests {
         let src = "# mine\n[font]\nsize = 15.0\n";
         let (dir, model) = model(Some(src));
         let theme = toml::Value::String("meltty-light".into());
-        let shown = model.preview(&set("theme", theme)).expect("a preview");
+        let mode = toml::Value::String("light".into());
+        let shown = model
+            .preview(&[set("theme.light", theme), set("theme.mode", mode)])
+            .expect("a preview");
         let light = meltty_config::builtin_theme("meltty-light").unwrap();
         assert_eq!(shown.colors.background, light.background);
         assert_eq!(shown.font.size, 15.0, "the rest of the file holds");
@@ -491,7 +558,7 @@ mod tests {
         // A broken file has no previews.
         let (_dir, model) = model_broken();
         let theme = toml::Value::String("meltty-light".into());
-        assert!(model.preview(&set("theme", theme)).is_none());
+        assert!(model.preview(&[set("theme.light", theme)]).is_none());
     }
 
     fn model_broken() -> (tempfile::TempDir, Model) {
@@ -642,7 +709,7 @@ mod tests {
             Platform::Linux,
             Appearance::Dark,
         );
-        let theme = option("theme").unwrap();
+        let theme = option("theme.light").unwrap();
         assert_eq!(model.problem(theme), None, "the file is found");
         let loaded = model
             .commit(set("window.opacity", toml::Value::Float(0.5)))
@@ -662,6 +729,65 @@ mod tests {
             .map(|(name, c)| format!("{name} = \"{c}\""))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// The file after setting `key` of the theme to `value` in `src`.
+    fn theme_written(src: &str, key: &'static str, value: Option<&str>) -> String {
+        let (dir, mut model) = model(Some(src));
+        let change = Change::Option {
+            path: key,
+            value: value.map(|v| toml::Value::String(v.into())),
+        };
+        let written = model.commit(change).expect("accepted");
+        let text = fs::read_to_string(dir.path().join("meltty.toml")).unwrap();
+        if let Some(loaded) = written {
+            assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+        }
+        text
+    }
+
+    #[test]
+    fn the_theme_is_written_as_a_mode_and_two_themes() {
+        assert_eq!(
+            theme_written("", "theme.dark", Some("Nord")),
+            "theme = { dark = \"Nord\" }\n"
+        );
+        // One theme becomes the table it amounts to, as in Zed.
+        assert_eq!(
+            theme_written("theme = \"Nord\" # cold\n", "theme.mode", Some("light")),
+            "theme = { mode = \"light\", dark = \"Nord\" } # cold\n"
+        );
+        assert_eq!(
+            theme_written("theme = \"catppuccin-latte\"\n", "theme.dark", Some("Nord")),
+            "theme = { mode = \"light\", light = \"catppuccin-latte\", dark = \"Nord\" }\n"
+        );
+        // Defaults are left out, the table too when nothing is left.
+        assert_eq!(
+            theme_written("theme = \"meltty-dark\"\n", "theme.mode", Some("system")),
+            ""
+        );
+        assert_eq!(
+            theme_written("theme = { dark = \"Nord\" }\n", "theme.dark", None),
+            ""
+        );
+        // A table keeps its other keys as written, aliases included.
+        assert_eq!(
+            theme_written(
+                "[theme]\nmode = \"system\" # follow\nlight = \"meltty-light\"\n",
+                "theme.dark",
+                Some("Dracula")
+            ),
+            "[theme]\nmode = \"system\" # follow\nlight = \"meltty-light\"\ndark = \"Dracula\"\n"
+        );
+        assert_eq!(
+            theme_written(
+                "theme = { mode = \"dark\", dark = \"Nord\" }\n",
+                "theme.dark",
+                Some("meltty-dark")
+            ),
+            "theme = { mode = \"dark\" }\n",
+            "the default under another name"
+        );
     }
 
     #[test]

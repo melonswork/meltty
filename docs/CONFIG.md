@@ -67,11 +67,18 @@ the right the page's options under section headers, each with its title,
 a one-line description and a control (switch, dropdown, number field
 with a stepper, text field, colour field with a swatch, font list, key
 recorder). The search matches titles, descriptions and keys
-(`window.opacity`) on every page. The theme list has a search field and
-a Light and a Dark section, a family's themes grouped under its name and
-each theme's colours on a strip; the terminal windows show the theme
-under the pointer or the highlight before it is chosen, and Escape (or
-closing the list) goes back. A dot marks an option that differs
+(`window.opacity`) on every page. The theme is set as in Zed: a mode
+(follow the system, always light, always dark) and a light and a dark
+theme. Each theme list has a search field, the theme files of the
+`themes` directory (see [Theme files](#theme-files)), a section of its
+own appearance's built-in themes and then the others, a family's
+themes grouped under its name and each theme's colours on a strip; the
+terminal windows show the theme under the pointer or the highlight
+before it is chosen (the light theme's list shows it even while the
+dark one is in effect), and Escape (or closing the list) goes back. A file that names
+one theme (`theme = "Nord"`) is shown as that theme in its appearance's
+place, always used, and becomes that table when one of the three
+changes. A dot marks an option that differs
 from its default, and its ↺ button gives the default back. The
 Keybindings page lists every action with its keys on this platform: click
 a key or + and press the new combo (Enter saves, Escape cancels; a combo

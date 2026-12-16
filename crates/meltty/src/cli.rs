@@ -53,7 +53,9 @@ Headless rendering (no window):
       --steps STEPS                Input played first, as in
                                    MELTTY_DEBUG_ACTIONS: move=XxY (physical
                                    pixels), press=left, release=left,
-                                   wheel=N, key=COMBO, type=TEXT, sleep=MS
+                                   wheel=N, key=COMBO, type=TEXT, sleep=MS,
+                                   appearance=light|dark (the system's,
+                                   dark at first)
   (with --settings-snapshot, --size is WIDTHxHEIGHT in logical pixels,
    default 980x680)
 ";

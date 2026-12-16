@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 
 use crate::platform::Platform;
 use crate::schema::{Config, modifiers_to_string};
+use crate::theme::{self, Appearance as ThemeAppearance, ThemeMode, ThemeSetting};
 
 /// A page of the settings window, in sidebar order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -180,8 +181,9 @@ pub enum OptionKind {
         /// The option can be unset ("same as the font family").
         optional: bool,
     },
-    /// The colour theme, picked from the built-in ones.
-    Theme,
+    /// The theme of one appearance (`theme.light`, `theme.dark`), picked
+    /// from the built-in ones.
+    Theme(ThemeAppearance),
     /// Modifier names joined by `+` (`cmd`, `ctrl+shift`, `none`).
     Modifiers,
     /// A key combo, recorded from the keyboard; empty is none.
@@ -281,6 +283,16 @@ impl OptionValues {
     /// The values of `config` on `platform`.
     pub fn new(config: &Config, platform: Platform) -> OptionValues {
         let mut table = toml::Table::try_from(config).unwrap_or_default();
+        // The theme rows show `theme` as the table they write.
+        let (mode, light, dark) = theme_parts(config);
+        let mut theme = toml::Table::new();
+        theme.insert(
+            "mode".to_owned(),
+            toml::Value::String(mode.name().to_owned()),
+        );
+        theme.insert("light".to_owned(), toml::Value::String(light));
+        theme.insert("dark".to_owned(), toml::Value::String(dark));
+        table.insert("theme".to_owned(), toml::Value::Table(theme));
         // Modifiers serialize with Linux names; show this platform's.
         if let Some(toml::Value::Table(mouse)) = table.get_mut("mouse") {
             mouse.insert(
@@ -351,6 +363,63 @@ pub fn same_value(a: Option<&toml::Value>, b: Option<&toml::Value>) -> bool {
     }
 }
 
+/// `theme` as the settings window shows it: the mode and the light and
+/// dark themes, built-in ones by their display names. A single theme
+/// (`theme = "Nord"`) is the theme of its own appearance in that mode,
+/// with meltty's theme for the other: what the window writes in its place
+/// when one of the three changes.
+pub fn theme_parts(config: &Config) -> (ThemeMode, String, String) {
+    match &config.theme {
+        ThemeSetting::Single(name) => {
+            let shown = theme_display_name(name);
+            match single_theme_appearance(name, config) {
+                ThemeAppearance::Light => (
+                    ThemeMode::Light,
+                    shown,
+                    theme::DEFAULT_DARK_THEME.to_owned(),
+                ),
+                ThemeAppearance::Dark => (
+                    ThemeMode::Dark,
+                    theme::DEFAULT_LIGHT_THEME.to_owned(),
+                    shown,
+                ),
+            }
+        }
+        ThemeSetting::ByAppearance { mode, light, dark } => {
+            (*mode, theme_display_name(light), theme_display_name(dark))
+        }
+    }
+}
+
+/// Whether the theme `name` (`theme = "…"`, of `config` or about to be)
+/// is light or dark: a built-in theme says, a theme file goes by its
+/// background (of `config`, when it is its theme), else dark.
+pub fn single_theme_appearance(name: &str, config: &Config) -> ThemeAppearance {
+    if let Some(info) = theme::builtin_theme_info(name) {
+        return info.appearance;
+    }
+    if config.theme == ThemeSetting::Single(name.to_owned()) {
+        return ThemeAppearance::of_background(config.theme_colors.dark.background);
+    }
+    ThemeAppearance::Dark
+}
+
+/// The display name of the built-in theme `name` selects (`"Catppuccin
+/// Mocha"` for `"catppuccin-mocha"`), else `name` (a theme file).
+pub fn theme_display_name(name: &str) -> String {
+    theme::builtin_theme_info(name)
+        .map_or(name, |info| info.name)
+        .to_owned()
+}
+
+/// Whether two `theme` names select the same theme.
+pub fn same_theme(a: &str, b: &str) -> bool {
+    match (theme::builtin_theme_info(a), theme::builtin_theme_info(b)) {
+        (Some(a), Some(b)) => a.name == b.name,
+        _ => a == b,
+    }
+}
+
 /// A float as the configuration keeps it (`f32`), widened without the
 /// binary noise of `f32 as f64`: `0.2f32` becomes `0.2`, not
 /// `0.20000000298…`, so the file says what the user typed.
@@ -409,6 +478,12 @@ const BELLS: &[Choice] = &[
     choice("visual", "Flash the pane"),
     choice("audible", "Alert sound"),
     choice("none", "None"),
+];
+
+const THEME_MODES: &[Choice] = &[
+    choice("system", "Follow the system"),
+    choice("light", "Always light"),
+    choice("dark", "Always dark"),
 ];
 
 const OPTION_AS_ALT: &[Choice] = &[
@@ -472,7 +547,9 @@ const PROGRESS: &str = "Progress";
 #[rustfmt::skip]
 const OPTIONS: &[OptionInfo] = &[
     // Appearance
-    row("theme", Appearance, THEME, "Theme", "The colour theme; colours set on the Colours page override single colours of it.", OptionKind::Theme),
+    row("theme.mode", Appearance, THEME, "Mode", "Follow the system's light or dark appearance, or always use the light or the dark theme.", Pick(THEME_MODES)),
+    row("theme.light", Appearance, THEME, "Light theme", "The theme for a light appearance; the Colours page overrides single colours of it.", OptionKind::Theme(ThemeAppearance::Light)),
+    row("theme.dark", Appearance, THEME, "Dark theme", "The theme for a dark appearance; the Colours page overrides single colours of it.", OptionKind::Theme(ThemeAppearance::Dark)),
     row("font.family", Appearance, FONT, "Font family", "The terminal font; \"monospace\" is the system's monospace font.", OptionKind::FontFamily { optional: false }),
     row("font.size", Appearance, FONT, "Font size", "Size in points.", float(4.0, 256.0, 1.0)),
     row("font.line_height", Appearance, FONT, "Line height", "As a factor of the font's natural line height.", float(0.5, 3.0, 0.05)),
@@ -592,23 +669,16 @@ mod tests {
     #[test]
     fn every_option_of_the_schema_is_in_the_settings_window() {
         let paths: Vec<&str> = OPTIONS.iter().map(|o| o.path).collect();
-        // A row for a table (`theme`) edits its keys too.
-        let covers = |row: &str, option: &str| {
-            row == option
-                || option
-                    .strip_prefix(row)
-                    .is_some_and(|rest| rest.starts_with('.'))
-        };
         for option in keys::option_paths() {
             assert!(
-                paths.iter().any(|p| covers(p, &option)),
+                paths.contains(&option.as_str()),
                 "`{option}` has no row in the settings window (options.rs)"
             );
         }
         let known = keys::option_paths();
         for path in &paths {
             assert!(
-                known.iter().any(|k| covers(path, k)),
+                known.iter().any(|k| k == path),
                 "`{path}` in options.rs is not an option of the schema"
             );
         }
@@ -764,6 +834,42 @@ mod tests {
                 "mouse.url_modifier"
             ]
         );
+    }
+    #[test]
+    fn the_theme_shows_as_a_mode_and_two_themes() {
+        let theme = |src: &str| {
+            let config = parse_for(src, Platform::Linux).unwrap().config;
+            let values = OptionValues::new(&config, Platform::Linux);
+            ["theme.mode", "theme.light", "theme.dark"].map(|p| {
+                values
+                    .get(p)
+                    .and_then(toml::Value::as_str)
+                    .unwrap()
+                    .to_owned()
+            })
+        };
+        assert_eq!(theme(""), ["system", "meltty Light", "meltty Dark"]);
+        assert_eq!(
+            theme("theme = \"nord\""),
+            ["dark", "meltty Light", "Nord"],
+            "a dark theme alone is the dark one, always"
+        );
+        assert_eq!(
+            theme("theme = \"catppuccin-latte\""),
+            ["light", "Catppuccin Latte", "meltty Dark"]
+        );
+        assert_eq!(
+            theme("theme = { dark = \"Dracula\" }"),
+            ["system", "meltty Light", "Dracula"]
+        );
+        assert_eq!(
+            theme("[theme]\nmode = \"light\"\nlight = \"tokyo-night-day\""),
+            ["light", "Tokyo Night Day", "meltty Dark"]
+        );
+        assert!(same_theme("meltty-dark", "meltty Dark"));
+        assert!(!same_theme("Nord", "Nordfox"));
+        assert!(same_theme("Ember", "Ember"), "theme files by name");
+        assert_eq!(theme_display_name("Ember"), "Ember");
     }
 
     #[test]

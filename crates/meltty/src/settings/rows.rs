@@ -274,7 +274,7 @@ pub fn parse_input(
         }
         OptionKind::Bool
         | OptionKind::Choice(_)
-        | OptionKind::Theme
+        | OptionKind::Theme(_)
         | OptionKind::Table
         | OptionKind::Keybindings => Err("Not edited as text".to_owned()),
     }

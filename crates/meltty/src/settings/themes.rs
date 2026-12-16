@@ -2,8 +2,10 @@
 //! shows of each: its family and variant (for grouping), whether it is
 //! light or dark (its section) and the colours of its swatch strip.
 
+use std::path::Path;
 use std::sync::OnceLock;
 
+use meltty_config::theme::file::THEMES_DIR;
 use meltty_config::{Appearance, Colors, Rgb};
 
 /// A theme in the picker.
@@ -73,6 +75,37 @@ pub fn choices() -> &'static [ThemeChoice] {
     })
 }
 
+/// The theme files of the themes directory next to the config file at
+/// `config` that can be read, by name: the name `theme = "…"` selects
+/// them by, or for a file named like a built-in theme (which the name
+/// selects) its path, `themes/Nord.toml`. They are read now: call it when
+/// the picker opens.
+pub fn file_choices(config: &Path) -> Vec<ThemeChoice> {
+    let Some(dir) = meltty_config::themes_dir(config) else {
+        return Vec::new();
+    };
+    meltty_config::theme_files(&dir)
+        .into_iter()
+        .filter_map(|file| {
+            let colors = match meltty_config::load_theme_file(&file.path) {
+                Ok(colors) => colors,
+                Err(e) => {
+                    log::debug!("settings: theme file {}: {e}", file.path.display());
+                    return None;
+                }
+            };
+            let name = if meltty_config::builtin_theme_info(&file.name).is_some() {
+                let file_name = file.path.file_name()?.to_str()?;
+                format!("{THEMES_DIR}/{file_name}")
+            } else {
+                file.name
+            };
+            let dark = Appearance::of_background(colors.background) == Appearance::Dark;
+            Some(ThemeChoice::new(&name, "", "", dark, &colors))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +127,37 @@ mod tests {
             assert_eq!(choice.family, info.family);
             assert_eq!(choice.variant, info.variant);
         }
+    }
+
+    #[test]
+    fn theme_files_are_offered_by_the_name_that_selects_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("meltty.toml");
+        assert!(file_choices(&config).is_empty(), "no themes directory");
+        let themes = dir.path().join(THEMES_DIR);
+        std::fs::create_dir(&themes).unwrap();
+        let light = meltty_config::builtin_theme("meltty Light").unwrap();
+        let ghostty = format!(
+            "background = {}\nforeground = {}\n{}",
+            light.background,
+            light.foreground,
+            light
+                .normal
+                .to_array()
+                .iter()
+                .chain(&light.bright.to_array())
+                .enumerate()
+                .map(|(i, c)| format!("palette = {i}={c}\n"))
+                .collect::<String>()
+        );
+        std::fs::write(themes.join("Ember"), &ghostty).unwrap();
+        std::fs::write(themes.join("Nord.conf"), &ghostty).unwrap();
+        std::fs::write(themes.join("Broken.toml"), "nothing = 1").unwrap();
+        let files = file_choices(&config);
+        let names: Vec<&str> = files.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Ember", "themes/Nord.conf"]);
+        assert!(!files[0].dark);
+        assert_eq!(files[0].strip[0], light.background);
     }
 
     #[test]

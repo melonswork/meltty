@@ -195,6 +195,58 @@ impl ConfigEditor {
         }
     }
 
+    /// Give the table at `path` these entries, in this order (`None`
+    /// removes one). A table already there keeps its form (a header,
+    /// inline, dotted) and its other keys; anything else there, such as
+    /// `theme = "Nord"`, becomes an inline table in its place, keeping its
+    /// comments. A table left without keys is removed.
+    pub fn set_table(&mut self, path: &[&str], entries: &[(&str, Option<toml::Value>)]) {
+        if let Some(toml::Value::Table(existing)) = self.get(path) {
+            let left = entries.iter().any(|(_, value)| value.is_some())
+                || existing
+                    .keys()
+                    .any(|k| !entries.iter().any(|(key, _)| key == k));
+            if !left {
+                // Removed whole, so the comments above it stay.
+                self.remove(path);
+                return;
+            }
+            for (key, value) in entries {
+                let mut at = path.to_vec();
+                at.push(key);
+                match value {
+                    Some(value) => self.set(&at, value),
+                    // Removing the last key removes the table.
+                    None => {
+                        self.remove(&at);
+                    }
+                }
+            }
+            return;
+        }
+        let mut table = InlineTable::new();
+        for (key, value) in entries {
+            if let Some(value) = value {
+                table.insert(*key, to_edit_value(value));
+            }
+        }
+        if table.is_empty() {
+            self.remove(path);
+            return;
+        }
+        table.fmt();
+        let Some((last, parents)) = path.split_last() else {
+            return;
+        };
+        if parents.is_empty() && !self.doc.contains_key(last) {
+            self.open_top_level();
+        }
+        let next_position = self.next_table_position();
+        if let Some(parent) = self.table_mut(parents, Some(next_position)) {
+            put_value(parent, last, Value::InlineTable(table));
+        }
+    }
+
     /// Remove the value at `path`; whether it was there. Comment lines
     /// above it move to what follows, and tables left empty by the removal
     /// go too.
@@ -687,7 +739,12 @@ fn set_in(table: &mut dyn TableLike, inline: bool, key: &str, value: &toml::Valu
         }
         return;
     }
-    let mut new = to_edit_value(value);
+    put_value(table, key, to_edit_value(value));
+}
+
+/// Put `new` at `key` of `table`, in place of what is there (a value
+/// keeps its comments).
+fn put_value(table: &mut dyn TableLike, key: &str, mut new: Value) {
     match table.get_mut(key) {
         Some(Item::Value(old)) => {
             *new.decor_mut() = old.decor().clone();
@@ -1224,6 +1281,66 @@ size = 13.0
         assert_eq!(out, format!("{src}\n[window]\nopacity = 0.5\n"));
         let out = edited(src, |e| e.set(&["theme"], &string("Nord")));
         assert_eq!(out, format!("{src}theme = \"Nord\"\n"));
+    }
+
+    #[test]
+    fn tables_are_set_in_order_and_keep_their_form() {
+        let entries = |mode: Option<&str>, dark: Option<&str>| {
+            vec![
+                ("mode", mode.map(|m| toml::Value::String(m.into()))),
+                ("light", None),
+                ("dark", dark.map(|d| toml::Value::String(d.into()))),
+            ]
+        };
+        // A value becomes an inline table in its place, comments kept.
+        let src = "# mine\ntheme = \"Nord\" # cold\n\n[font]\nsize = 14.0\n";
+        let out = edited(src, |e| {
+            e.set_table(&["theme"], &entries(Some("dark"), Some("Nord")))
+        });
+        assert_eq!(
+            out,
+            "# mine\ntheme = { mode = \"dark\", dark = \"Nord\" } # cold\n\n[font]\nsize = 14.0\n"
+        );
+        // An existing table is set key by key.
+        let out = edited(&out, |e| {
+            e.set_table(&["theme"], &entries(None, Some("Nord")))
+        });
+        assert_eq!(
+            out,
+            "# mine\ntheme = { dark = \"Nord\" } # cold\n\n[font]\nsize = 14.0\n"
+        );
+        let out = edited("theme = { mode = \"dark\", dark = \"Nord\" }\n", |e| {
+            e.set_table(&["theme"], &entries(Some("dark"), None))
+        });
+        assert_eq!(out, "theme = { mode = \"dark\" }\n", "spaced as before");
+        let src = "[theme]\nmode = \"light\" # pinned\nlight = \"Dayfox\"\n";
+        let out = edited(src, |e| {
+            e.set_table(&["theme"], &entries(Some("dark"), Some("Nord")))
+        });
+        assert_eq!(
+            out, "[theme]\nmode = \"dark\" # pinned\ndark = \"Nord\"\n",
+            "a table with a header keeps it"
+        );
+        // Nothing left: the table goes.
+        let out = edited(&out, |e| e.set_table(&["theme"], &entries(None, None)));
+        assert_eq!(out, "");
+        let out = edited("theme = \"Nord\"\n", |e| {
+            e.set_table(&["theme"], &entries(None, None))
+        });
+        assert_eq!(out, "");
+        // A new one goes with the top-level values, below the file's
+        // header as a new top-level value does; removing it gives the file
+        // back.
+        let src = "# mine\n\n[font]\nsize = 14.0\n";
+        let out = edited(src, |e| {
+            e.set_table(&["theme"], &entries(Some("light"), None))
+        });
+        assert_eq!(
+            out,
+            "# mine\n\ntheme = { mode = \"light\" }\n\n[font]\nsize = 14.0\n"
+        );
+        let out = edited(&out, |e| e.set_table(&["theme"], &entries(None, None)));
+        assert_eq!(out, src);
     }
 
     #[test]

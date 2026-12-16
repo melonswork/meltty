@@ -403,7 +403,9 @@ integration tests can drive the painter and panes directly):
   glyphs in the platform's interface font and the theme's colours;
   `model.rs` holds the values and defaults (from
   `meltty_config::options`), checks a change by loading the edited text
-  and writes it (`meltty_config::edit`); `rows.rs` turns options into
+  and writes it (`meltty_config::edit`; the theme as Zed's mode and
+  light and dark themes, a single theme turned into that table);
+  `rows.rs` turns options into
   rows, values into text and typed text into values; `themes.rs` lists
   the themes of the theme picker (family, light or dark, colours);
   `text_field.rs` and `keymap.rs` are the text field (the command

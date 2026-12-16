@@ -655,11 +655,24 @@ impl App {
         }
         log::info!("system appearance: {}", appearance.name());
         self.shared.appearance = appearance;
+        // A theme preview goes back to the colours of this appearance.
+        if let Some(base) = &mut self.preview_base {
+            base.set_system_appearance(appearance);
+        }
         let config = &self.shared.settings.config;
         if config.theme.follows_system() {
             let mut config = config.clone();
             config.set_system_appearance(appearance);
             self.replace_config(config);
+        }
+        // Last: while a theme is previewed, the configuration in effect is
+        // the one under the preview, not the one the windows show.
+        if let Some(settings) = &mut self.settings {
+            let in_effect = self
+                .preview_base
+                .as_ref()
+                .unwrap_or(&self.shared.settings.config);
+            settings.refresh(in_effect, appearance);
         }
     }
 
