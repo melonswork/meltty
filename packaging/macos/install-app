@@ -6,10 +6,12 @@
 # macOS after building the bundle; the install tests run it on their own.
 #
 # An installed copy is replaced only once the new one is complete: APP is
-# copied next to it first (APPDIR/.meltty.app.new, links kept as links,
-# the signature checked), then the two are swapped. A failed copy leaves
-# the installed app as it was. A meltty running from there keeps running
-# its old binary until it is quit.
+# copied next to it first (APPDIR/.meltty.app.new.NNNN, links kept as
+# links, the signature checked), then the two are swapped. A failed copy
+# leaves the installed app as it was. A meltty running from there keeps
+# running its old binary until it is quit. An old copy that cannot be
+# removed (files of root's in it) stays as APPDIR/.meltty.app.old.NNNN
+# with a warning; every install tries to remove those again.
 #
 # LSREGISTER names another lsregister to run (the tests use a stand-in).
 #
@@ -36,9 +38,26 @@ fi
 # Absolute, for the link in BINDIR.
 appdir=$(cd "$appdir" && pwd)
 app=$appdir/meltty.app
-new=$appdir/.meltty.app.new
-old=$appdir/.meltty.app.old
 exe=$app/Contents/MacOS/meltty
+
+# What earlier installs left: a copy of one that failed halfway, an old
+# copy that could not be removed. This install's names are its own, so
+# one that stays never stops it.
+for left in "$appdir"/.meltty.app.new.* "$appdir"/.meltty.app.old.*; do
+  if [[ -e $left || -L $left ]] && ! rm -rf "$left" 2>/dev/null; then
+    echo "install: cannot remove $left, left by an earlier install (sudo rm -rf it)" >&2
+  fi
+done
+# Next to the installed copy (the same volume, so the swap is two
+# renames), under names no other file has. Not `mktemp -u`: it makes the
+# file to find a name, and a read-only APPDIR is for the copy to report.
+fresh() {
+  local name
+  while name=$appdir/.meltty.app.$1.$RANDOM$RANDOM && [[ -e $name || -L $name ]]; do :; done
+  echo "$name"
+}
+new=$(fresh new)
+old=$(fresh old)
 
 # Whether the bundle's signature holds; one that does must hold in the copy.
 signed=false
@@ -48,8 +67,6 @@ else
   echo "install: $src is not signed (mise run bundle signs it); installing it anyway" >&2
 fi
 
-# A copy of a run that failed halfway.
-rm -rf "$new"
 trap 'rm -rf "$new"' EXIT
 if ! ditto "$src" "$new"; then
   echo "install: cannot copy meltty.app to $appdir; nothing changed there" >&2
@@ -67,10 +84,6 @@ fi
 running=$(lsof -t -- "$exe" 2>/dev/null | tr '\n' ' ' || true)
 
 if [[ -e $app || -L $app ]]; then
-  if ! rm -rf "$old"; then
-    echo "install: cannot remove $old, left by an earlier install; nothing changed" >&2
-    exit 1
-  fi
   if ! mv "$app" "$old"; then
     echo "install: cannot move the installed $app aside; nothing changed" >&2
     exit 1
@@ -85,7 +98,9 @@ if [[ -e $app || -L $app ]]; then
   fi
   # The old binary stays readable by the programs running it until they
   # quit: a removed file lives on while it is open.
-  rm -rf "$old" || echo "install: could not remove $old" >&2
+  if ! rm -rf "$old" 2>/dev/null; then
+    echo "install: could not remove all of the old copy, $old: the next install tries again (or sudo rm -rf it)" >&2
+  fi
 else
   mv "$new" "$app"
 fi

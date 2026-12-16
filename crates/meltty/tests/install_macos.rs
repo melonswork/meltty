@@ -113,9 +113,11 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if self.appdir().exists() {
-            chmod(&self.appdir(), 0o755);
-        }
+        // Directories a test made read-only, the scratch one's included.
+        let _ = Command::new("chmod")
+            .args(["-R", "u+w"])
+            .arg(&self.dir)
+            .status();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -307,6 +309,48 @@ fn a_file_of_the_users_in_bindir_is_left_alone() {
     let out = s.install_with_path(&built, "/usr/bin:/bin:/usr/sbin:/sbin");
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("is not on PATH"));
+}
+
+#[test]
+fn an_old_copy_that_cannot_be_removed_never_stops_an_install() {
+    // SAFETY: `geteuid` has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipping: root removes files from read-only directories");
+        return;
+    }
+    let s = Scratch::new("stuck");
+    let built = s.bundle();
+    s.install(&built);
+    // As if the installed copy had files of root's (an install with sudo).
+    chmod(&s.app().join("Contents/MacOS"), 0o555);
+    let path = "/usr/bin:/bin:/usr/sbin:/sbin";
+    let out = s.install_with_path(&built, path);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("could not remove all of the old copy"),
+        "{stderr}"
+    );
+    assert!(signature_holds(&s.app()));
+    let names = s.applications();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(names[0].starts_with(".meltty.app.old."), "{names:?}");
+    assert_eq!(names[1], "meltty.app");
+    let stuck = s.appdir().join(&names[0]);
+    // It stays in the way of no install, and goes once it can.
+    let out = s.install_with_path(&built, path);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("cannot remove {}", stuck.display())),
+        "{stderr}"
+    );
+    assert!(signature_holds(&s.app()));
+    assert_eq!(s.applications(), names, "only the copy that is stuck");
+    chmod(&stuck.join("Contents/MacOS"), 0o755);
+    s.install(&built);
+    assert_eq!(s.applications(), ["meltty.app"], "nothing left beside it");
+    assert_eq!(s.registered().len(), 4);
 }
 
 #[test]

@@ -456,9 +456,11 @@ bundle` wraps it in `target/release/meltty.app`
 (`packaging/macos/make-app`), which the notification centre needs, and
 `mise run install` installs that (`packaging/macos/install-app`): it
 copies the bundle next to the installed one, as
-`APPDIR/.meltty.app.new` (`APPDIR` defaults to `/Applications`; `ditto`
-keeps the links, and the copy's signature is checked), then swaps the
-two, so a failed copy never leaves a broken or missing app; registers
+`APPDIR/.meltty.app.new.NNNN` (`APPDIR` defaults to `/Applications`;
+`ditto` keeps the links, and the copy's signature is checked), then
+swaps the two, so a failed copy never leaves a broken or missing app (an
+old copy that cannot be removed stays as `.meltty.app.old.NNNN`, with
+a warning, until an install can remove it); registers
 the new one with `lsregister -f`; and links `BINDIR/meltty` (default
 `~/.local/bin`) to its binary, unless a file or a link of the user's is
 there. Programs running the old binary (`lsof` finds them) keep it until
