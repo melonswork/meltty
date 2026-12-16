@@ -10,7 +10,9 @@
 //!   counts as the edge of the pane next to it;
 //! - a tab in the tab bar (or the title row): into that tab, right of its
 //!   focused pane; its own tab: a tab of its own right of it;
-//! - "+": a tab of its own at the end;
+//! - "+", or the tab bar or title row where it has no tab (all of the
+//!   title row while it shows the window title): a tab of its own at the
+//!   end;
 //! - outside the window: a window of its own where it was dropped.
 //!
 //! A tab left without panes closes. Only panes that have somewhere to go
@@ -136,6 +138,12 @@ pub(super) struct Drops<'a> {
     pub tabs: Option<&'a BarLayout>,
     /// The "+" of the title row.
     pub new_tab: Option<Rect>,
+    /// The title row, or the tab bar with what is above it: where it has
+    /// no tab or button it takes a pane as "+" does.
+    pub bar: Option<Rect>,
+    /// Where a tab added at the end shows, if the tabs then show where
+    /// they do now (or in the title row).
+    pub slot: Option<Rect>,
     /// The number of tabs.
     pub count: usize,
     /// The active tab.
@@ -145,8 +153,8 @@ pub(super) struct Drops<'a> {
 }
 
 /// Where a pane `dragged` from the active tab lands at `point`; `None`
-/// where nothing takes it (itself, a divider, the title row's empty
-/// space).
+/// where nothing takes it (itself, a divider, a tab of its own it is
+/// alone in).
 pub(super) fn target(drops: &Drops<'_>, dragged: PaneId, point: Point) -> Option<Landing> {
     let (width, height) = drops.size;
     if !Rect::new(0, 0, width, height).contains(point) {
@@ -161,17 +169,20 @@ pub(super) fn target(drops: &Drops<'_>, dragged: PaneId, point: Point) -> Option
             preview: Some(layout::rect(rect)),
         })
     };
-    if let Some(plus) = drops.new_tab.filter(|r| r.contains(point)) {
+    // A tab of its own at the end, shown by `preview`.
+    let at_end = |preview| {
         let last = drops.count.saturating_sub(1);
         if drops.alone && drops.active == last {
             // Already the last tab, and all of it.
             return None;
         }
-        return at(DropTarget::NewTab(drops.count), plus);
+        at(DropTarget::NewTab(drops.count), preview)
+    };
+    if let Some(plus) = drops.new_tab.filter(|r| r.contains(point)) {
+        return at_end(plus);
     }
-    if let Some(bar) = drops.tabs.filter(|b| b.rect.contains(point)) {
-        let index = bar.tab_at(point)?;
-        let rect = bar.tab(index)?;
+    if let Some(index) = drops.tabs.and_then(|bar| bar.tab_at(point)) {
+        let rect = drops.tabs.and_then(|bar| bar.tab(index))?;
         if index != drops.active {
             return at(DropTarget::Tab(index), rect);
         }
@@ -179,6 +190,10 @@ pub(super) fn target(drops: &Drops<'_>, dragged: PaneId, point: Point) -> Option
         return (!drops.alone)
             .then_some(())
             .and_then(|()| at(DropTarget::NewTab(drops.active + 1), rect));
+    }
+    if let Some(bar) = drops.bar.filter(|r| r.contains(point)) {
+        // The bar's empty room: as "+", shown where the new tab goes.
+        return at_end(drops.slot.or(drops.new_tab).unwrap_or(bar));
     }
     if !drops.bounds.contains(point) {
         return None;
@@ -346,6 +361,7 @@ impl TermWindow {
         let params = self.layout_params(config);
         let layout = self.mux.active_tab().layout(&params);
         let bar = self.tab_bar_layout(config);
+        let (strip, slot) = self.bar_drops(config);
         let tab = self.mux.active_tab();
         let drops = Drops {
             layout: &layout,
@@ -354,6 +370,8 @@ impl TermWindow {
             size: self.surface.size(),
             tabs: bar.as_ref(),
             new_tab: self.row_layout(config).map(|row| row.new_tab),
+            bar: strip,
+            slot,
             count: self.mux.len(),
             active: self.mux.active(),
             alone: tab.len() == 1,
@@ -369,6 +387,28 @@ impl TermWindow {
             CursorIcon::NotAllowed
         });
         true
+    }
+
+    /// The bar a pane can be dropped on for a tab of its own (see
+    /// [`Drops::bar`]): the title row, or the tab bar with what is above
+    /// it; and where a tab added at the end would show.
+    fn bar_drops(&self, config: &meltty_config::Config) -> (Option<Rect>, Option<Rect>) {
+        let chrome = self.chrome_layout(config);
+        let bar = chrome.row.or_else(|| {
+            let bar = chrome.tab_bar?;
+            Some(chrome.above.map_or(bar, |above| {
+                Rect::new(bar.x, above.y, bar.width, bar.height + above.height)
+            }))
+        });
+        let count = self.mux.len();
+        let room = match self.row_layout(config) {
+            Some(row) if layout::tabs_in_row(config, count + 1) => Some(row.title),
+            _ => chrome.tab_bar,
+        };
+        let cell_width = self.fonts.metrics().cell_width;
+        let slot =
+            room.and_then(|room| BarLayout::new(room, count + 1, count, cell_width).tab(count));
+        (bar, slot)
     }
 
     /// Put a held pane back where it was. Returns whether one was held.
@@ -510,6 +550,7 @@ mod tests {
     const AREA: Rect = Rect::new(10, 40, 400, 300);
     const BOUNDS: Rect = Rect::new(0, 30, 420, 320);
     const PLUS: Rect = Rect::new(390, 0, 30, 30);
+    const BAR: Rect = Rect::new(0, 0, 420, 30);
 
     fn world() -> World {
         let left = PaneId::next();
@@ -534,6 +575,8 @@ mod tests {
             size: (420, 350),
             tabs: Some(&world.bar),
             new_tab: Some(PLUS),
+            bar: Some(BAR),
+            slot: None,
             count: 3,
             active: 1,
             alone: false,
@@ -684,11 +727,50 @@ mod tests {
     }
 
     #[test]
-    fn chrome_without_tabs_takes_nothing() {
+    fn the_empty_bar_gives_it_a_tab_at_the_end() {
+        let w = world();
+        // One tab: the title row shows the window title, no tabs.
+        let slot = Rect::new(195, 0, 195, 30);
+        let d = Drops {
+            tabs: None,
+            slot: Some(slot),
+            count: 1,
+            active: 0,
+            ..drops(&w)
+        };
+        let drop = target(&d, w.left, Point::new(200, 10)).unwrap();
+        assert_eq!(drop.target, DropTarget::NewTab(1));
+        assert_eq!(drop.preview, Some(layout::rect(slot)), "the new tab");
+        assert_eq!(landing(&d, w.left, 5, 5), Some(DropTarget::NewTab(1)));
+        assert_eq!(landing(&d, w.left, 400, 10), Some(DropTarget::NewTab(1)));
+        // Alone in the last tab, it is there already.
+        let last = Drops {
+            alone: true,
+            count: 2,
+            active: 1,
+            ..d
+        };
+        assert_eq!(landing(&last, w.left, 200, 10), None);
+        // Room the tabs leave (for the system's window buttons): without a
+        // slot, "+" shows it.
+        let bar = BarLayout::new(Rect::new(80, 0, 310, 30), 3, 1, 10);
+        let d = Drops {
+            tabs: Some(&bar),
+            ..drops(&w)
+        };
+        let drop = target(&d, w.left, Point::new(40, 10)).unwrap();
+        assert_eq!(drop.target, DropTarget::NewTab(3));
+        assert_eq!(drop.preview, Some(layout::rect(PLUS)));
+        assert_eq!(landing(&d, w.left, 100, 10), Some(DropTarget::Tab(0)));
+    }
+
+    #[test]
+    fn chrome_without_a_bar_takes_nothing() {
         let w = world();
         let d = Drops {
             tabs: None,
             new_tab: None,
+            bar: None,
             ..drops(&w)
         };
         assert_eq!(landing(&d, w.left, 200, 10), None);

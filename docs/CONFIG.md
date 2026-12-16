@@ -720,7 +720,7 @@ shows where it lands:
 | The middle of another pane | where that pane was, and that pane where it was (they swap) |
 | Another tab in the tab bar or title row | into that tab, right of its focused pane |
 | Its own tab | into a tab of its own, right of it |
-| "+" | into a tab of its own, at the end |
+| "+", or the tab bar or title row where it has no tab (all of the title row while it shows the window title) | into a tab of its own, at the end |
 | Outside the window | into a window of its own, where it was dropped |
 
 The window padding counts as the edge of the pane next to it; a divider

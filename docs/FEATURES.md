@@ -56,8 +56,9 @@ not done (with the reason).
      kept in the session
    - [x] drag a pane by the handle in its corner (shown on hover) or its
      title bar, or with cmd+alt+shift (macOS) / ctrl+alt+shift (Linux)
-     from anywhere: onto another pane's edge or middle, a tab, "+" or out
-     of the window, with a preview of where it lands; title bars and
+     from anywhere: onto another pane's edge or middle, a tab, "+" or the
+     empty tab bar or title row, or out of the window, with a preview of
+     where it lands; title bars and
      handles in Terminator's colours
      (`[colors.pane_title]`: focused red, broadcast receivers blue, muted
      into the theme by default)
