@@ -233,6 +233,7 @@ pub fn layout_params(
         min_pane: Size::new(metrics.cell_width * 2, metrics.cell_height),
         cell: Some(Size::new(metrics.cell_width, metrics.cell_height)),
         padding: 0,
+        title_bar: 0,
     }
 }
 

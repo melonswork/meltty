@@ -222,6 +222,9 @@ main thread ── winit event loop (App)
 ## Multiplexing (meltty-mux)
 
 - A window has tabs; a tab has a binary split tree of panes with ratios.
+  A layout of several panes can give each a title bar across its top
+  (`LayoutParams::title_bar`), which counts like padding for the cell
+  grid.
 - Operations: split (right/down), close, directional focus by geometry,
   next/previous, resize by keyboard or mouse drag on dividers, zoom (maximize
   one pane, Terminator's "toggle zoom"), equalize, broadcast input,

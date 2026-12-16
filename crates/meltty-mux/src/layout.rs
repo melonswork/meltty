@@ -9,6 +9,10 @@
 //! first child gets an extent that holds a whole number of cells (plus its
 //! padding and inner dividers), so leftover pixels only collect in the
 //! last panes along each axis, as padding right of and below their text.
+//!
+//! A layout of several panes can give each a title bar across its top
+//! ([`LayoutParams::title_bar`]): it is part of the pane's tile, above
+//! its content, and counts like padding for the cell grid.
 
 use crate::geometry::{Axis, Point, Rect, offset};
 use crate::tree::{Node, Split, SplitId};
@@ -53,6 +57,10 @@ pub struct LayoutParams {
     pub cell: Option<Size>,
     /// Space between a pane's edges and its content, on every side.
     pub padding: u32,
+    /// Height of a title bar across the top of every pane, above its
+    /// padding, when the layout shows more than one pane (a lone or
+    /// zoomed pane has none). 0 for none.
+    pub title_bar: u32,
 }
 
 impl LayoutParams {
@@ -65,6 +73,15 @@ impl LayoutParams {
             min_pane: Size::default(),
             cell: None,
             padding: 0,
+            title_bar: 0,
+        }
+    }
+
+    /// The extent of a title bar along `axis`: its height vertically.
+    fn title_bar_along(&self, axis: Axis) -> u32 {
+        match axis {
+            Axis::Horizontal => 0,
+            Axis::Vertical => self.title_bar,
         }
     }
 
@@ -79,11 +96,15 @@ impl LayoutParams {
 pub struct PaneLayout<P> {
     /// The pane.
     pub pane: P,
-    /// The pane's tile: the area it owns, padding included. Fill it with
-    /// the pane's background.
+    /// The pane's tile: the area it owns, padding and title bar included.
+    /// Fill it with the pane's background.
     pub rect: Rect,
-    /// Where the text goes: the tile minus padding, cut to whole cells at
-    /// its top-left when there is a cell size (the rest is padding too).
+    /// The pane's title bar, across the top of its tile, if it has one
+    /// (see [`LayoutParams::title_bar`]).
+    pub title_bar: Option<Rect>,
+    /// Where the text goes: the tile minus title bar and padding, cut to
+    /// whole cells at its top-left when there is a cell size (the rest is
+    /// padding too).
     pub content: Rect,
     /// Columns that fit in `content`, 0 without a cell size.
     pub cols: u16,
@@ -92,12 +113,24 @@ pub struct PaneLayout<P> {
 }
 
 impl<P> PaneLayout<P> {
-    fn new(pane: P, rect: Rect, params: &LayoutParams) -> Self {
-        let inner = rect.deflate(params.padding);
+    /// `pane` in `rect`, with a title bar `bar` pixels high (0 for none).
+    fn new(pane: P, rect: Rect, bar: u32, params: &LayoutParams) -> Self {
+        let bar = bar.min(rect.height);
+        let title_bar = (bar > 0).then_some(Rect {
+            height: bar,
+            ..rect
+        });
+        let below = Rect {
+            y: offset(rect.y, bar),
+            height: rect.height - bar,
+            ..rect
+        };
+        let inner = below.deflate(params.padding);
         let Some(cell) = params.cell else {
             return Self {
                 pane,
                 rect,
+                title_bar,
                 content: inner,
                 cols: 0,
                 rows: 0,
@@ -109,6 +142,7 @@ impl<P> PaneLayout<P> {
         Self {
             pane,
             rect,
+            title_bar,
             content: Rect {
                 width: if cell.width == 0 {
                     inner.width
@@ -201,13 +235,27 @@ pub(crate) fn compute<P: Copy + Eq>(root: &Node<P>, params: &LayoutParams) -> La
         panes: Vec::new(),
         dividers: Vec::new(),
     };
-    place(root, params.area, params, &mut layout);
+    // Title bars only when there are several panes, which is when
+    // `grid_overhead` and `min_extent` (only used in splits) count them.
+    let bar = match root {
+        Node::Leaf(_) => 0,
+        Node::Split(_) => params.title_bar,
+    };
+    place(root, params.area, bar, params, &mut layout);
     layout
 }
 
-fn place<P: Copy + Eq>(node: &Node<P>, rect: Rect, params: &LayoutParams, out: &mut Layout<P>) {
+/// Lays out `node` in `rect`, each pane with a title bar `bar` pixels
+/// high.
+fn place<P: Copy + Eq>(
+    node: &Node<P>,
+    rect: Rect,
+    bar: u32,
+    params: &LayoutParams,
+    out: &mut Layout<P>,
+) {
     match node {
-        Node::Leaf(pane) => out.panes.push(PaneLayout::new(*pane, rect, params)),
+        Node::Leaf(pane) => out.panes.push(PaneLayout::new(*pane, rect, bar, params)),
         Node::Split(split) => {
             let parts = divide(split, rect, params);
             out.dividers.push(Divider {
@@ -216,8 +264,8 @@ fn place<P: Copy + Eq>(node: &Node<P>, rect: Rect, params: &LayoutParams, out: &
                 rect: parts.divider,
                 region: rect,
             });
-            place(&split.first, parts.first, params, out);
-            place(&split.second, parts.second, params, out);
+            place(&split.first, parts.first, bar, params, out);
+            place(&split.second, parts.second, bar, params, out);
         }
     }
 }
@@ -317,13 +365,17 @@ pub(crate) fn place_divider<P: Copy + Eq>(
 }
 
 /// The pixels along `axis` under `node` that are not cells, if every pane
-/// on the way holds whole cells: padding on both sides of each pane plus
-/// the dividers between them. Across a perpendicular split, the first
-/// child's overhead is used (both children span the same extent, so only
-/// one of them can be exact).
+/// on the way holds whole cells: padding on both sides of each pane (and
+/// its title bar, vertically) plus the dividers between them. Across a
+/// perpendicular split, the first child's overhead is used (both children
+/// span the same extent, so only one of them can be exact). Only called
+/// for the children of splits, whose panes all have title bars.
 fn grid_overhead<P: Copy + Eq>(node: &Node<P>, axis: Axis, params: &LayoutParams) -> u32 {
     match node {
-        Node::Leaf(_) => params.padding.saturating_mul(2),
+        Node::Leaf(_) => params
+            .padding
+            .saturating_mul(2)
+            .saturating_add(params.title_bar_along(axis)),
         Node::Split(split) if split.axis == axis => grid_overhead(&split.first, axis, params)
             .saturating_add(params.divider)
             .saturating_add(grid_overhead(&split.second, axis, params)),
@@ -360,10 +412,13 @@ fn first_range<P: Copy + Eq>(
 }
 
 /// The smallest extent along `axis` that gives every pane under `node` its
-/// minimum size.
+/// minimum size, as part of a split: with its title bar.
 pub(crate) fn min_extent<P: Copy + Eq>(node: &Node<P>, axis: Axis, params: &LayoutParams) -> u32 {
     match node {
-        Node::Leaf(_) => params.min_pane.along(axis),
+        Node::Leaf(_) => params
+            .min_pane
+            .along(axis)
+            .saturating_add(params.title_bar_along(axis)),
         Node::Split(split) if split.axis == axis => min_extent(&split.first, axis, params)
             .saturating_add(params.divider)
             .saturating_add(min_extent(&split.second, axis, params)),
@@ -437,6 +492,7 @@ pub(crate) mod tests {
             [PaneLayout {
                 pane: 1,
                 rect: area,
+                title_bar: None,
                 content: area,
                 cols: 0,
                 rows: 0,
@@ -667,6 +723,75 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_lone_pane_has_no_title_bar() {
+        let p = LayoutParams {
+            title_bar: 20,
+            ..snapped(100, 50, 1, 0)
+        };
+        let layout = compute(&leaf(1), &p);
+        assert_eq!(layout.panes[0].title_bar, None);
+        assert_eq!(layout.panes[0].content, Rect::new(0, 0, 99, 36));
+    }
+
+    #[test]
+    fn title_bars_go_across_the_top_above_the_padding() {
+        let tree = split(0, Axis::Horizontal, 0.5, leaf(1), leaf(2));
+        let p = LayoutParams {
+            title_bar: 20,
+            padding: 2,
+            ..params(201, 100, 1)
+        };
+        let layout = compute(&tree, &p);
+        let (left, right) = (&layout.panes[0], &layout.panes[1]);
+        assert_eq!(left.title_bar, Some(Rect::new(0, 0, 100, 20)));
+        assert_eq!(right.title_bar, Some(Rect::new(101, 0, 100, 20)));
+        assert_eq!(left.content, Rect::new(2, 22, 96, 76));
+        assert_eq!(left.rect, Rect::new(0, 0, 100, 100));
+        assert_tiles(&layout, p.area);
+    }
+
+    #[test]
+    fn snapping_accounts_for_title_bars() {
+        let tree = split(0, Axis::Vertical, 0.5, leaf(1), leaf(2));
+        let p = LayoutParams {
+            title_bar: 14,
+            ..snapped(200, 601, 1, 0)
+        };
+        let layout = compute(&tree, &p);
+        let (top, bottom) = (&layout.panes[0], &layout.panes[1]);
+        // 300 is the ideal; 14 + 16 rows of 18 = 302 is the nearest fit.
+        assert_eq!(top.rect.height, 302);
+        assert_eq!(top.rows, 16);
+        assert_eq!(top.content, Rect::new(0, 14, 198, 288));
+        assert_eq!(bottom.title_bar, Some(Rect::new(0, 303, 200, 14)));
+        assert_eq!(bottom.content.y, 317);
+        assert_eq!(bottom.rows, 15);
+        assert_tiles(&layout, p.area);
+    }
+
+    #[test]
+    fn minimum_sizes_leave_room_for_title_bars() {
+        let tree = split(0, Axis::Vertical, 0.0, leaf(1), leaf(2));
+        let p = LayoutParams {
+            title_bar: 10,
+            min_pane: Size::new(0, 30),
+            ..params(100, 200, 1)
+        };
+        let layout = compute(&tree, &p);
+        assert_eq!(layout.panes[0].rect.height, 40);
+        assert_eq!(layout.panes[0].content.height, 30);
+        // A bar taller than the pane takes all of it.
+        let p = LayoutParams {
+            title_bar: 500,
+            ..params(100, 41, 1)
+        };
+        let layout = compute(&tree, &p);
+        let pane = &layout.panes[1];
+        assert_eq!(pane.title_bar, Some(pane.rect));
+        assert_eq!(pane.content.height, 0);
+    }
+
+    #[test]
     fn zero_cell_extent_disables_snapping_on_that_axis() {
         let tree = split(0, Axis::Horizontal, 0.5, leaf(1), leaf(2));
         let p = LayoutParams {
@@ -713,6 +838,7 @@ pub(crate) mod tests {
                     .then(|| Size::new(1 + rng.below(20) as u32, 1 + rng.below(40) as u32)),
                 padding: rng.below(4) as u32,
                 min_pane: Size::new(rng.below(100) as u32, rng.below(100) as u32),
+                title_bar: rng.below(2) as u32 * rng.below(30) as u32,
                 ..params(
                     rng.below(4000) as u32,
                     rng.below(3000) as u32,
@@ -838,6 +964,7 @@ pub(crate) mod tests {
                 cell: (rng.below(2) == 0)
                     .then(|| Size::new(rng.below(20) as u32, rng.below(40) as u32)),
                 padding: rng.below(5) as u32,
+                title_bar: rng.below(3) as u32 * rng.below(30) as u32,
             };
             let layout = compute(&tree, &p);
             assert_eq!(layout.panes.len(), leaves as usize);

@@ -493,6 +493,20 @@ mod tests {
     }
 
     #[test]
+    fn a_zoomed_pane_has_no_title_bar() {
+        let p = LayoutParams {
+            title_bar: 10,
+            ..params(201, 101)
+        };
+        let mut tab = three();
+        assert!(tab.layout(&p).panes.iter().all(|l| l.title_bar.is_some()));
+        tab.toggle_zoom();
+        let layout = tab.layout(&p);
+        assert_eq!(layout.panes[0].title_bar, None);
+        assert_eq!(layout.panes[0].content, p.area);
+    }
+
+    #[test]
     fn single_pane_does_not_zoom() {
         let mut tab = Tab::new(1);
         assert!(!tab.toggle_zoom());

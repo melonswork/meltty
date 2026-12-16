@@ -389,6 +389,7 @@ mod tests {
                 min_pane: Size::new(rng.below(60) as u32, rng.below(60) as u32),
                 divider: rng.below(3) as u32,
                 area: Rect::new(0, 0, rng.below(2000) as u32, rng.below(1500) as u32),
+                title_bar: rng.below(2) as u32 * rng.below(25) as u32,
             };
             let mut tab = Tab::new(0);
             for pane in 1..6 {
