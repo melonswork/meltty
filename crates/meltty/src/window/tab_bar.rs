@@ -67,7 +67,7 @@ struct TabDrag {
 }
 
 /// Whether a mouse button event was for the tab bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum BarInput {
     /// Not on the bar: the panes get it.
     Elsewhere,

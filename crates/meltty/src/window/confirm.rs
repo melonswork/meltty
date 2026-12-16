@@ -245,7 +245,7 @@ impl TermWindow {
         busy: &[String],
         shared: &Shared,
     ) -> bool {
-        if self.confirmed.take() == Some(request) {
+        if self.confirmed.take().as_ref() == Some(&request) {
             return false;
         }
         if !shared.settings.config.window.confirm_close || busy.is_empty() {
@@ -404,7 +404,7 @@ impl TermWindow {
                 None
             }
             OnYes::Request(request) => {
-                self.confirmed = Some(request);
+                self.confirmed = Some(request.clone());
                 Some(request)
             }
         }

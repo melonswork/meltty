@@ -18,7 +18,7 @@ use crate::prompts::Jump;
 use crate::window::TermWindow;
 
 /// What an action asks of the application.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     /// Close the window the action ran in, with all its panes.
     CloseWindow,
