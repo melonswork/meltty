@@ -57,7 +57,18 @@ the shared renderer. Its code lives in `crates/meltty/src/settings/`:
   that does not parse is never written; the window shows the error.
 - The window applies nothing itself: what it wrote is loaded and applied
   like an edit made in an editor, and edits made elsewhere (an editor,
-  file synchronization) reach it through the config watcher.
+  file synchronization) reach it through the config watcher. A theme
+  highlighted in a theme list is only previewed in the terminal
+  windows, from the edited text loaded in memory, until it is chosen.
+- One table-valued option has rows of its own: `theme`, Zed's
+  `{ mode, light, dark }`, is three dropdowns (Mode, Light theme, Dark
+  theme), as in Zed. The editor sets such a table key by key in the
+  form the file wrote it (inline, with a header, dotted), leaves
+  defaults out and removes the table, comments kept, when nothing is
+  left in it. A file that names one theme (`theme = "Nord"`) keeps
+  that form until a row changes; then it becomes the table it amounts
+  to (`{ mode = "dark", dark = "Nord" }`), as Zed's own theme toggle
+  does.
 
 ## Consequences
 
@@ -69,6 +80,6 @@ the shared renderer. Its code lives in `crates/meltty/src/settings/`:
   paths are untouched: the settings code runs only while its window is
   open.
 - No accessibility tree, as for the terminal (ADR 0001).
-- Options whose values are tables (`[terminal.env]`, `[[triggers]]`) are
-  shown with an "Edit in meltty.toml" button rather than editors of their
-  own.
+- Other options whose values are tables (`[terminal.env]`,
+  `[[triggers]]`) are shown with an "Edit in meltty.toml" button rather
+  than editors of their own.
