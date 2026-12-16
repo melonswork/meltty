@@ -409,10 +409,11 @@ impl Terminal {
     ///
     /// The scan covers the active screen and its history as they were
     /// when it started: output after the first step is not scanned, and
-    /// lines that leave the history end it. Start a new one after the
-    /// terminal is resized (reflow renumbers lines,
-    /// [`damage_epoch`](Terminal::damage_epoch) tells). Matches are found
-    /// the way [`search_step`](Terminal::search_step) finds them.
+    /// lines that leave the history end it. Start a new one when the
+    /// lines are renumbered ([`lines_epoch`](Terminal::lines_epoch)
+    /// changes, as a resize reflows them) or the other screen becomes the
+    /// active one. Matches are found the way
+    /// [`search_step`](Terminal::search_step) finds them.
     pub fn scan_matches(
         &self,
         search: &RegexSearch,

@@ -265,6 +265,9 @@ pub struct Terminal {
     /// Incremented when everything must be redrawn (resize, screen switch,
     /// palette or reverse video change, reset).
     damage_epoch: u64,
+    /// Incremented when line numbers may stop naming the lines they named
+    /// (resize, reset).
+    lines_epoch: u64,
     /// The last printed graphic character (for REP).
     last_char: Option<char>,
     /// Start of the synchronized update in progress (mode 2026).
@@ -345,6 +348,7 @@ impl Terminal {
             write_time: 0,
             fixed_time: None,
             damage_epoch: 0,
+            lines_epoch: 0,
             last_char: None,
             sync_since: None,
             color_scheme: ColorScheme::default(),
@@ -420,6 +424,7 @@ impl Terminal {
         self.selection = None;
         self.graphics.hard_reset();
         self.damage_epoch += 1;
+        self.lines_epoch += 1;
         self.set_generation();
         self.set_write_time(self.write_time);
     }
@@ -654,6 +659,7 @@ impl Terminal {
         self.margin_right = cols - 1;
         self.tabs.resize(cols);
         self.damage_epoch += 1;
+        self.lines_epoch += 1;
     }
 
     /// Drop the primary screen's scrollback (like `CSI 3 J`). A selection
@@ -879,6 +885,18 @@ impl Terminal {
     /// screen switch, palette change, reverse video, reset).
     pub fn damage_epoch(&self) -> u64 {
         self.damage_epoch
+    }
+
+    /// A counter that changes when the line numbers of [`Point`]s may
+    /// stop naming the lines they named: a resize (reflowing the primary
+    /// screen renumbers its lines) and a reset (new, empty screens).
+    /// Nothing else changes it: output, lines leaving the history,
+    /// clearing the scrollback and switching screens keep the numbers of
+    /// both screens' lines ([`is_alt_screen`](Terminal::is_alt_screen)
+    /// tells which screen [`grid`](Terminal::grid) is). Points kept
+    /// across a change need to be found again.
+    pub fn lines_epoch(&self) -> u64 {
+        self.lines_epoch
     }
 
     // ----- viewport ---------------------------------------------------------------

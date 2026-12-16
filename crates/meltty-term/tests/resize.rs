@@ -608,6 +608,33 @@ fn resize_forces_full_redraw() {
 }
 
 #[test]
+fn a_resize_or_a_reset_changes_the_lines_epoch() {
+    let mut t = term(10, 3, b"abc");
+    let epoch = t.lines_epoch();
+    t.resize(size(10, 3));
+    assert_eq!(t.lines_epoch(), epoch, "the same size");
+    t.resize(size(5, 3));
+    assert_ne!(t.lines_epoch(), epoch, "a reflow renumbers lines");
+    let epoch = t.lines_epoch();
+    t.advance(b"\x1bc");
+    assert_ne!(t.lines_epoch(), epoch, "RIS: new screens");
+}
+
+#[test]
+fn output_and_screen_switches_keep_the_lines_epoch() {
+    let mut t = term(10, 3, b"abc");
+    let epoch = t.lines_epoch();
+    let damage = t.damage_epoch();
+    // Visible bell, a palette change, both screens, more lines than the
+    // screen, the scrollback cleared.
+    t.advance(b"\x1b[?5h\x1b[?5l\x1b]11;#102030\x07");
+    t.advance(b"\x1b[?1049hfull\x1b[?1049l");
+    t.advance(b"1\r\n2\r\n3\r\n4\r\n5\x1b[3J");
+    assert_ne!(t.damage_epoch(), damage, "all of it is drawn again");
+    assert_eq!(t.lines_epoch(), epoch);
+}
+
+#[test]
 fn tiny_sizes_are_clamped() {
     let mut t = term(10, 3, "abc漢".as_bytes());
     t.resize(size(0, 0));
