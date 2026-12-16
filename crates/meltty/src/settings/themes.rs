@@ -2,7 +2,7 @@
 //! shows of each: its family and variant (for grouping), whether it is
 //! light or dark (its section) and the colours of its swatch strip.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use meltty_config::theme::file::THEMES_DIR;
@@ -19,13 +19,14 @@ pub struct ThemeChoice {
     pub variant: String,
     /// Whether it is a dark theme.
     pub dark: bool,
-    /// The colours of its swatch strip: background, foreground, then
-    /// red, green, yellow, blue, magenta and cyan.
+    /// The colours of its swatch strip (see [`strip`]).
     pub strip: [Rgb; 8],
     /// What a search looks in: its name, family, variant (also after
     /// the family) and aliases, each folded as theme names are matched,
     /// one per line.
     search: String,
+    /// The theme file, `None` for a built-in theme.
+    pub path: Option<PathBuf>,
 }
 
 impl ThemeChoice {
@@ -37,7 +38,6 @@ impl ThemeChoice {
         dark: bool,
         colors: &Colors,
     ) -> ThemeChoice {
-        let n = &colors.normal;
         let mut search = String::new();
         let family_variant = format!("{family} {variant}");
         for text in [name, family, variant, &family_variant]
@@ -53,16 +53,8 @@ impl ThemeChoice {
             family: family.to_owned(),
             variant: variant.to_owned(),
             dark,
-            strip: [
-                colors.background,
-                colors.foreground,
-                n.red,
-                n.green,
-                n.yellow,
-                n.blue,
-                n.magenta,
-                n.cyan,
-            ],
+            strip: strip(colors),
+            path: None,
         }
     }
 
@@ -83,6 +75,22 @@ pub fn query(text: &str) -> String {
 /// the same way): `rose moon` finds Rosé Pine Moon.
 pub fn finds(text: &str, query: &str) -> bool {
     query.split(' ').all(|word| text.contains(word))
+}
+
+/// The colours of a theme's swatch strip: background, foreground, then
+/// red, green, yellow, blue, magenta and cyan.
+pub fn strip(colors: &Colors) -> [Rgb; 8] {
+    let n = &colors.normal;
+    [
+        colors.background,
+        colors.foreground,
+        n.red,
+        n.green,
+        n.yellow,
+        n.blue,
+        n.magenta,
+        n.cyan,
+    ]
 }
 
 /// Every built-in theme, in the order the picker lists them within a
@@ -134,7 +142,11 @@ pub fn file_choices(config: &Path) -> Vec<ThemeChoice> {
                 file.name
             };
             let dark = Appearance::of_background(colors.background) == Appearance::Dark;
-            Some(ThemeChoice::new(&name, "", "", &[], dark, &colors))
+            let choice = ThemeChoice::new(&name, "", "", &[], dark, &colors);
+            Some(ThemeChoice {
+                path: Some(file.path),
+                ..choice
+            })
         })
         .collect()
 }
@@ -191,6 +203,8 @@ mod tests {
         assert_eq!(names, ["Ember", "themes/Nord.conf"]);
         assert!(!files[0].dark);
         assert_eq!(files[0].strip[0], light.background);
+        assert_eq!(files[0].path, Some(themes.join("Ember")));
+        assert!(choices().iter().all(|c| c.path.is_none()), "built in");
     }
 
     /// The names of the built-in themes `text` finds.

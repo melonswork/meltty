@@ -486,6 +486,7 @@ fn ime_preedit_is_drawn_at_the_cursor() {
         chrome: None,
         decor: Default::default(),
         timestamps: None,
+        palette: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -547,6 +548,7 @@ fn broadcast_input_outlines_the_panes() {
         chrome: None,
         decor: Default::default(),
         timestamps: None,
+        palette: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut panes, &params);
@@ -638,6 +640,7 @@ fn render_tab_bar(
         chrome: Some(&chrome),
         decor: Default::default(),
         timestamps: None,
+        palette: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);
@@ -1005,6 +1008,7 @@ fn render_row(case: &RowCase<'_>, cols: u32) -> Option<RowShot> {
         chrome: Some(&chrome),
         decor: Default::default(),
         timestamps: None,
+        palette: None,
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);
@@ -1239,5 +1243,221 @@ fn drawn_window_buttons_end_the_row_and_highlight_under_the_pointer() {
     assert!(
         pressed > over,
         "pressed ({pressed}) shows more than hovered ({over})"
+    );
+}
+
+#[test]
+fn the_command_palette_marks_matches_and_shows_keys() {
+    use meltty_app::command_palette::layout::PaletteLayout;
+    use meltty_app::command_palette::{CommandPalette, Entry, shortcut_chips};
+    use meltty_app::paint::command_palette::{PaletteColors, PalettePaint};
+    use meltty_app::paint::{FrameParams, Painter};
+    use meltty_app::snapshot_mode::render_scene;
+    use meltty_config::{Action, Keybindings};
+
+    let Some(mut renderer) = renderer_with_atlas(1024) else {
+        return;
+    };
+    let config = LoadedConfig::defaults(Platform::current()).config;
+    let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+    let m = *fonts.metrics();
+    let (width, height) = (1400, 900);
+    let keys = Keybindings::defaults(Platform::MacOs);
+    let entries = Action::simple()
+        .map(|a| Entry::action(a.clone(), shortcut_chips(&keys, a, Platform::MacOs)))
+        .collect();
+    let mut palette = CommandPalette::new(entries, &[], true);
+    palette.insert("spr");
+    let cell = (m.cell_width, m.cell_height);
+    let layout = PaletteLayout::new((width, height), 0.0, cell, SCALE, palette.len())
+        .expect("the palette fits");
+    palette.set_shown(layout.rows);
+    let paint = PalettePaint {
+        layout,
+        view: palette.view(),
+        colors: PaletteColors::new(&config),
+    };
+    let background = config::term_rgb(config.colors.background);
+    let foreground = config::term_rgb(config.colors.foreground);
+    let params = FrameParams {
+        background,
+        opacity: 1.0,
+        blink_on: true,
+        unfocused_cursor: config.cursor.unfocused,
+        dim_inactive: 0.0,
+        dividers: &[],
+        divider_color: background,
+        ligatures: false,
+        broadcast: None,
+        chrome: None,
+        decor: Default::default(),
+        timestamps: None,
+        palette: Some(&paint),
+    };
+    let mut painter = Painter::new();
+    painter.build(&mut renderer, &mut fonts, &mut [], &params);
+    let image = render_scene(&mut renderer, painter.scene(), width, height).expect("render");
+    if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+        let path = std::path::Path::new(&dir).join("command_palette.png");
+        meltty_app::snapshot_mode::write_png(&path, &image).unwrap();
+    }
+    let px = |x: f32, y: f32| {
+        let [r, g, b, _] = image.pixel(x as u32, y as u32).expect("pixel");
+        Rgb::new(r, g, b)
+    };
+    let near = |a: Rgb, b: Rgb| distance(a, b) <= 3;
+    let fill = background.mix(foreground, 0.06);
+    let selected = fill.mix(foreground, 0.13);
+    let l = &layout;
+    assert_eq!(px(4.0, 4.0), background, "outside the box");
+    let middle = l.panel.x + l.panel.width / 2.0;
+    assert!(near(px(middle, l.field.y + 4.0), fill), "the box");
+    // The best match is chosen: its row is highlighted, the next is not.
+    let band_x = l.panel.x + l.px(8.0);
+    assert!(near(px(band_x, l.row(0).y + 3.0), selected), "chosen row");
+    assert!(near(px(band_x, l.row(1).y + 3.0), fill), "other rows");
+    // "Split Pane Right": S, p and R in the accent colour.
+    assert_eq!(
+        palette.selected().map(|e| e.title.as_str()),
+        Some("Split Pane Right")
+    );
+    let accent = config::term_rgb(config.colors.progress.normal);
+    let row = l.row(0);
+    let title_end = l.text_x + 16.0 * l.cell.0;
+    let count = |x0: f32, x1: f32, f: &dyn Fn(Rgb) -> bool| {
+        let mut n = 0;
+        for y in row.y as u32..row.bottom() as u32 {
+            for x in x0 as u32..x1 as u32 {
+                if f(px(x as f32, y as f32)) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let marked = count(l.text_x, title_end, &|p| distance(p, accent) < 90);
+    assert!(marked > 40, "marked letters: {marked}");
+    let unmarked_ink = count(l.text_x, title_end, &|p| distance(p, foreground) < 90);
+    assert!(unmarked_ink > 40, "the other letters: {unmarked_ink}");
+    // Its keys (⌘ D) as chips at the right.
+    let right = l.text_x + l.cols as f32 * l.cell.0;
+    let chips = count(right - 6.0 * l.cell.0, right, &|p| {
+        distance(p, selected) > 20
+    });
+    assert!(chips > 100, "key chips: {chips}");
+}
+
+#[test]
+fn the_theme_list_shows_headers_and_each_themes_colours() {
+    use meltty_app::command_palette::layout::PaletteLayout;
+    use meltty_app::command_palette::{Command, CommandPalette, Entry, Section};
+    use meltty_app::paint::command_palette::{PaletteColors, PalettePaint};
+    use meltty_app::paint::{FrameParams, Painter};
+    use meltty_app::settings::themes;
+    use meltty_app::snapshot_mode::render_scene;
+
+    let Some(mut renderer) = renderer_with_atlas(1024) else {
+        return;
+    };
+    let config = LoadedConfig::defaults(Platform::current()).config;
+    let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+    let m = *fonts.metrics();
+    let (width, height) = (1400, 900);
+    let entries = themes::choices()
+        .iter()
+        .map(|c| {
+            let section = if c.dark {
+                Section::Dark
+            } else {
+                Section::Light
+            };
+            Entry::theme(&c.name, &c.family, section, c.strip)
+        })
+        .collect();
+    let mut palette = CommandPalette::themes(entries, Some("meltty Light"), true);
+    let cell = (m.cell_width, m.cell_height);
+    let layout = PaletteLayout::new((width, height), 0.0, cell, SCALE, palette.lines())
+        .expect("the palette fits");
+    palette.set_shown(layout.rows);
+    let paint = PalettePaint {
+        layout,
+        view: palette.view(),
+        colors: PaletteColors::new(&config),
+    };
+    let background = config::term_rgb(config.colors.background);
+    let foreground = config::term_rgb(config.colors.foreground);
+    let params = FrameParams {
+        background,
+        opacity: 1.0,
+        blink_on: true,
+        unfocused_cursor: config.cursor.unfocused,
+        dim_inactive: 0.0,
+        dividers: &[],
+        divider_color: background,
+        ligatures: false,
+        broadcast: None,
+        chrome: None,
+        decor: Default::default(),
+        timestamps: None,
+        palette: Some(&paint),
+    };
+    let mut painter = Painter::new();
+    painter.build(&mut renderer, &mut fonts, &mut [], &params);
+    let image = render_scene(&mut renderer, painter.scene(), width, height).expect("render");
+    if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+        let path = std::path::Path::new(&dir).join("theme_list.png");
+        meltty_app::snapshot_mode::write_png(&path, &image).unwrap();
+    }
+    let px = |x: f32, y: f32| {
+        let [r, g, b, _] = image.pixel(x as u32, y as u32).expect("pixel");
+        Rgb::new(r, g, b)
+    };
+    let near = |a: Rgb, b: Rgb| distance(a, b) <= 3;
+    let fill = background.mix(foreground, 0.06);
+    let selected = fill.mix(foreground, 0.13);
+    let l = &layout;
+    // The list opens at the top: the Light header, then meltty Light,
+    // chosen.
+    let view = palette.view();
+    assert!(view.rows[0].header);
+    assert_eq!(view.rows[0].title, "Light");
+    assert_eq!(view.selected, Some(1));
+    assert_eq!(
+        palette.selected().map(|e| e.command.clone()),
+        Some(Command::Theme("meltty Light".into()))
+    );
+    let band_x = l.panel.x + l.px(8.0);
+    assert!(
+        near(px(band_x, l.row(0).y + 3.0), fill),
+        "no band on the header"
+    );
+    assert!(near(px(band_x, l.row(1).y + 3.0), selected), "chosen row");
+    // Its colours at the right: a box in its background, a dot of its
+    // text colour first.
+    let light = meltty_config::builtin_theme("meltty Light").unwrap();
+    let right = l.text_x + l.cols as f32 * l.cell.0;
+    let (dot, gap, pad) = (l.px(9.0), l.px(3.0), l.px(5.0));
+    let strip_width = 7.0 * dot + 6.0 * gap + 2.0 * pad;
+    let row = l.row(1);
+    let middle = row.y + row.height / 2.0;
+    let strip_top = (middle - (dot + 2.0 * pad) / 2.0).round();
+    let strip_x = right - strip_width;
+    assert_eq!(
+        px(strip_x + l.px(3.0), middle),
+        config::term_rgb(light.background),
+        "the theme's background"
+    );
+    assert_eq!(
+        px(strip_x + pad + dot / 2.0, strip_top + pad + dot / 2.0),
+        config::term_rgb(light.foreground),
+        "its text colour"
+    );
+    assert_eq!(
+        px(
+            strip_x + pad + 3.0 * (dot + gap) + dot / 2.0,
+            strip_top + pad + dot / 2.0
+        ),
+        config::term_rgb(light.normal.yellow),
+        "its yellow"
     );
 }

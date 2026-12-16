@@ -249,6 +249,11 @@ integration tests can drive the painter and panes directly):
   opens the settings window (one per app), routes its events and
   scripted steps, and carries out what it asks for: a change it wrote
   is applied like a reload, and every reload refreshes it.
+  `app/palette_theme.rs` previews the theme a command palette theme
+  list has chosen in every window (checked before the loop waits, back
+  to the config in effect once no list is open or the theme in effect
+  is chosen) and writes the one chosen with the settings window's
+  `Model`.
 - `window/`: one OS window (`TermWindow`): surface, `meltty_mux::Window`,
   the panes it owns (in every tab), its own `FontSystem` (scale and font
   zoom are per window), keyboard/IME state, cursor blink and redraw
@@ -269,9 +274,12 @@ integration tests can drive the painter and panes directly):
   bars on a reload),
   `progress.rs` keeps the progress programs report (OSC 9;4) and animates
   it. `overlays.rs` routes keys, IME text and pastes to the modes that
-  take the keyboard from a pane's program, in order: the paste history
-  picker (`history.rs`), the search bar (`find.rs`) and copy mode
-  (`copy.rs`). `events.rs` handles the terminal events beyond the
+  take the keyboard from a pane's program, in order: the command palette
+  over the whole window (`command_palette.rs`: builds its entries, runs
+  the chosen one through `perform` on the pane it opened on, takes the
+  mouse over its box), the password manager (`passwords.rs`), the paste
+  history picker (`history.rs`), the search bar (`find.rs`) and copy
+  mode (`copy.rs`). `events.rs` handles the terminal events beyond the
   basics: clipboard access (`osc52.rs`, as `terminal.osc52` allows) and
   desktop notifications (`notifications.rs`); `shell.rs` what the OSC 133
   marks drive (copying the last output, notifying about long commands);
@@ -285,11 +293,23 @@ integration tests can drive the painter and panes directly):
   written (`SessionFile`: a second after a change, every 30 s, on quit,
   atomically) and `WindowSetup`, what a new or restored window opens
   with. `window/session.rs` captures a window; `app.rs` saves and, at
-  launch, restores.
+  launch, restores. `state_file.rs` reads and writes such state files:
+  only regular files, never waiting on one, written atomically through a
+  temporary file, readable by the user only.
 - `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the
   search bar (query editing, incremental search and match counting with
   a time budget per frame), vi-style copy mode (motions on the grid) and
   the paste history; the window glue only applies what they decide.
+- `command_palette/`: the command palette's pure state (`mod.rs`: the
+  entries, filtering and ranking, keys, the mouse, what to draw; the
+  theme list's Light and Dark headers, its theme in effect, never
+  previewed or written, and which key of the file a chosen theme goes
+  to), its
+  fuzzy matcher (`fuzzy.rs`: subsequence scoring by dynamic programming
+  in reused buffers, word starts and runs preferred), its geometry
+  (`layout.rs`) and the commands run last (`recent.rs`: kept in
+  `command-history.json` in the state directory through `state_file.rs`,
+  `MELTTY_COMMAND_HISTORY_FILE`, read back as untrusted input).
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
@@ -365,7 +385,8 @@ integration tests can drive the painter and panes directly):
   `cursor.rs` the cursor and IME preedit; `highlight.rs` marks the
   selection, search matches and hovered links on snapshot rows (rows
   whose marks change are rebuilt); `overlay.rs` the boxes over a pane
-  (search bar, lists, copy mode's cursor); `timestamps.rs` the strip of
+  (search bar, lists, copy mode's cursor); `command_palette.rs` the
+  command palette, in a layer over everything else; `timestamps.rs` the strip of
   row times (`toggle_timestamps`, formatted by `crate::timestamps` with
   the C library's `localtime_r`/`strftime`); `ui.rs` window-level drawing
   (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar, the
@@ -389,8 +410,8 @@ integration tests can drive the painter and panes directly):
   `rows.rs` turns options into
   rows, values into text and typed text into values; `themes.rs` lists
   the themes of the theme picker (family, light or dark, colours);
-  `text_field.rs` and `keymap.rs` are the text field and the keybinding
-  editor's model;
+  `text_field.rs` and `keymap.rs` are the text field (the command
+  palette's query too) and the keybinding editor's model;
   `window.rs` is the OS window (surface, input method, pointer shape,
   the clipboard; scripted runs get a private one).
   `snapshot.rs`: `meltty --settings-snapshot OUT.png [--size WxH]

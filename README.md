@@ -32,7 +32,9 @@ reports an error. Made with `meltty --snapshot` by
   GitHub, Gruvbox, Kanagawa, Modus, Nord, Rosé Pine, Solarized, Tokyo
   Night and more (`docs/THEMES.md`); a light and a dark one that follow
   the system's appearance, live; theme files of your own, and iTerm2
-  `.itermcolors`, kitty, Ghostty and Alacritty themes as they are.
+  `.itermcolors`, kitty, Ghostty and Alacritty themes as they are. The
+  command palette's Select Theme… shows each theme in the windows as you
+  move through the list.
 - **Images**: the kitty graphics protocol (including Unicode placeholders
   and animation), iTerm2 inline images (`imgcat`) and sixel, in one image
   store with a memory limit.
@@ -259,6 +261,7 @@ removed in `[keybindings]`.
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |
 | Password manager | `cmd+alt+f` | `ctrl+alt+shift+f` |
+| Command palette (every command, found by typing) | `cmd+p` | `ctrl+alt+shift+p` |
 | Show when each line was written | `cmd+shift+e` | `ctrl+shift+d` |
 | Previous / next prompt | `cmd+shift+up` / `cmd+shift+down` | `alt+shift+up` / `alt+shift+down` |
 | Select and copy the last output | `cmd+shift+a` | `alt+shift+a` |

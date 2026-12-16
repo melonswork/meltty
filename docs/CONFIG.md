@@ -405,6 +405,10 @@ does for GTK apps; without a portal meltty uses the dark theme.
 the terminal's colour scheme (`CSI ? 996 n`) or follow it (mode 2031)
 are told whether the background in effect is light or dark.
 
+The command palette's Select Theme… (`select_theme`) and the settings
+window pick a theme from a list, see [Picking a
+theme](#picking-a-theme).
+
 The built-in themes, by family:
 
 | Family | Light | Dark |
@@ -803,6 +807,7 @@ bar).
 | `ctrl+shift+d` | `toggle_timestamps` | |
 | `ctrl+alt+shift+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom`; `ctrl+alt+z` reaches programs (`ESC ^Z`) |
 | `ctrl+alt+shift+f` | `password_manager` | iTerm2's cmd+alt+f; `ctrl+alt+f` reaches programs (`ESC ^F`, Emacs's C-M-f) |
+| `ctrl+alt+shift+p` | `command_palette` | `ctrl+shift+p` is Terminator's `previous_pane`; GNOME and KDE Plasma take `super+p` |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
 | `alt+2` | `{ goto_tab = 2 }` | |
 | `alt+3` | `{ goto_tab = 3 }` | |
@@ -886,6 +891,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+shift+e` | `toggle_timestamps` | iTerm2's Show Timestamps |
 | `cmd+z` | `undo_close` | iTerm2's Undo Close |
 | `cmd+alt+f` | `password_manager` | iTerm2's Password Manager |
+| `cmd+p` | `command_palette` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
@@ -933,6 +939,8 @@ unbound like the rest. Without inherited defaults
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
 | `paste_history` | Choose a recently copied or pasted text to paste |
 | `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
+| `command_palette` | Find a command by typing part of its name, and run it, see [Command palette](#command-palette) |
+| `select_theme` | Pick the colour theme from a list that shows each theme in the windows as it is chosen (no default keys; the palette's Select Theme…), see [Picking a theme](#picking-a-theme) |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
@@ -1015,6 +1023,86 @@ shows at the bottom right of the pane. The view follows the cursor.
 
 Other key combos work as usual (text they would send to the program is
 dropped); pasting leaves copy mode.
+
+### Command palette
+
+`command_palette` (`cmd+p` on macOS, `ctrl+alt+shift+p` on Linux) lists every
+action that takes no argument, by its title, and "Go to Tab" for each
+tab of the window, in a box at the top of the window. Typing filters
+the list: the letters of the query must appear in the title in that
+order ("spr" finds Split Pane Right, "nt" New Tab), and the best
+matches come first, word starts and letters next to each other
+counting most; an action's config name (`split_right`) and a few search
+words (Split Pane Right is also "vertical") match too, each on its own
+(a match never takes letters from two of them), and the words of a
+query of several may each be found in a different one ("split
+vertical"). The keys bound
+to each command in `[keybindings]` show at the right. With nothing
+typed, the commands run last come first, then the rest
+alphabetically. Commands that could do nothing right now are left out:
+moving between panes or tabs with only one, Undo Close with nothing to
+bring back, Copy with nothing selected, font sizes already reached, the
+active tab's "Go to Tab", and what the platform does not have (Hide on
+Linux, the primary selection on macOS).
+
+| Key | Does |
+| --- | --- |
+| typing, pasting, an input method | edit the query (`left`, `right`, selecting with shift, and the platform's word and line keys work as in a text field, as in the settings window's; `cmd+c` `cmd+x` `cmd+v` on macOS, `ctrl+shift+c` `ctrl+shift+x` `ctrl+v` on Linux copy, cut and paste) |
+| `up` `down` (`ctrl+p` `ctrl+n`), `page_up` `page_down`, `home` `end` (`cmd+up` `cmd+down` on macOS, `ctrl+home` `ctrl+end` on Linux) | choose |
+| `enter`, a click | run the chosen command in the pane that had the focus, as its keys would |
+| `escape`, `ctrl+c`, `ctrl+g`, the palette's key again, a click outside | close |
+
+The last 20 commands run from the palette are remembered across
+restarts, by action name only (never the query or a tab's title), in
+`command-history.json` next to the session file
+(`~/Library/Application Support/meltty` on macOS,
+`$XDG_STATE_HOME/meltty` or `~/.local/state/meltty` on Linux), readable
+by the user only. Each meltty process adds to what the others saved.
+The environment variable `MELTTY_COMMAND_HISTORY_FILE` names another
+file; scripted runs (`MELTTY_DEBUG_ACTIONS`) keep the list in memory
+unless it is set.
+
+The wheel scrolls the list. Other key combos and keys such as `f11`
+close the palette and work as usual, on Linux every combo with Alt too
+(`alt+1` goes to the first tab; on macOS Option types characters into
+the query and moves by words); `paste` pastes into the query, and text
+a binding would send to the program is dropped: nothing typed in the
+palette reaches a program. Opening it closes the paste history and the password manager;
+the search bar stays. A window too short to show a row of it does not
+open it, and making the window that short closes it.
+
+On Linux the palette is not on Super+P (Super standing in for macOS's
+Command): GNOME and KDE Plasma switch displays with it, and take the key
+before meltty sees it. Where the desktop leaves it free, it can be
+added:
+
+```toml
+[keybindings.linux]
+"super+p" = "command_palette"
+```
+
+#### Picking a theme
+
+Select Theme… in the palette (the `select_theme` action, which has no
+default keys) turns it into a list of the themes under a Light and a
+Dark header, the theme files of the `themes` directory (see [Theme
+files](#theme-files)) first in theirs, then the built-in themes, each
+with a strip of its colours (its background, text colour, red, green,
+yellow, blue, magenta and cyan), the theme in effect chosen, however
+the config file names it (`"ember"` or a path for `themes/Ember`); a
+theme file from elsewhere is listed first under its appearance, by the
+path the file gives. Typing
+filters it as it filters commands, a theme's family and "light" or
+"dark" matching too; the header of the best match comes first. Every window shows the chosen theme while you move
+through the list, with the rest of the config file (`[colors]`
+overrides included) as it is. `enter` or a click writes it to the
+config file (on the theme in effect they only close the list),
+changing only the theme and keeping the file's comments
+and order, as the settings window does: as `theme` when the file sets
+one theme, else as the theme of the appearance in effect
+(`theme.dark` or `theme.light`), so the other appearance's theme and
+`mode` stay. `escape`, a click outside or the palette's key goes back to
+the theme in effect without writing anything.
 
 ### Paste history
 

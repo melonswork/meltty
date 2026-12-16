@@ -89,13 +89,19 @@ pub const SHORTCUT_TABS: u16 = 9;
 pub fn tab_shortcuts(keybindings: &Keybindings, platform: Platform) -> Vec<String> {
     (1..=SHORTCUT_TABS)
         .map(|n| {
-            keybindings
-                .combos_for(&Action::GotoTab(n))
-                .min_by_key(|combo| combo.mods.bits().count_ones())
+            shortcut(keybindings, &Action::GotoTab(n))
                 .map(|combo| shortcut_label(&combo, platform))
                 .unwrap_or_default()
         })
         .collect()
+}
+
+/// The combo to show for `action`: of those bound to it, the one with the
+/// fewest modifiers (the first in combo order among equals).
+pub fn shortcut(keybindings: &Keybindings, action: &Action) -> Option<KeyCombo> {
+    keybindings
+        .combos_for(action)
+        .min_by_key(|combo| combo.mods.bits().count_ones())
 }
 
 /// How a tab shows a key combo: macOS's symbols (`⌃⌥⇧⌘`, then the key:
@@ -103,38 +109,54 @@ pub fn tab_shortcuts(keybindings: &Keybindings, platform: Platform) -> Vec<Strin
 /// `Ctrl+Shift+T`).
 pub fn shortcut_label(combo: &KeyCombo, platform: Platform) -> String {
     let mut out = String::new();
-    match platform {
-        Platform::MacOs => {
-            for (m, symbol) in [
-                (Modifiers::CTRL, "⌃"),
-                (Modifiers::ALT, "⌥"),
-                (Modifiers::SHIFT, "⇧"),
-                (Modifiers::SUPER, "⌘"),
-                (Modifiers::HYPER, "Hyper-"),
-                (Modifiers::META, "Meta-"),
-            ] {
-                if combo.mods.contains(m) {
-                    out.push_str(symbol);
-                }
-            }
-        }
-        Platform::Linux => {
-            for (m, name) in [
-                (Modifiers::CTRL, "Ctrl+"),
-                (Modifiers::ALT, "Alt+"),
-                (Modifiers::SHIFT, "Shift+"),
-                (Modifiers::SUPER, "Super+"),
-                (Modifiers::HYPER, "Hyper+"),
-                (Modifiers::META, "Meta+"),
-            ] {
-                if combo.mods.contains(m) {
-                    out.push_str(name);
-                }
-            }
+    for name in modifier_names(combo.mods, platform) {
+        out.push_str(name);
+        match platform {
+            // Hyper and Meta are words: keep them apart from the key.
+            Platform::MacOs if name.chars().count() > 1 => out.push('-'),
+            Platform::MacOs => {}
+            Platform::Linux => out.push('+'),
         }
     }
+    out.push_str(&key_name(combo.key, platform));
+    out
+}
+
+/// The modifiers in `mods` as the platform names them, in its order:
+/// `⌃ ⌥ ⇧ ⌘` on macOS, `Ctrl Alt Shift Super` elsewhere, then `Hyper`
+/// and `Meta`.
+pub fn modifier_names(mods: Modifiers, platform: Platform) -> impl Iterator<Item = &'static str> {
+    let names = match platform {
+        Platform::MacOs => [
+            (Modifiers::CTRL, "⌃"),
+            (Modifiers::ALT, "⌥"),
+            (Modifiers::SHIFT, "⇧"),
+            (Modifiers::SUPER, "⌘"),
+            (Modifiers::HYPER, "Hyper"),
+            (Modifiers::META, "Meta"),
+        ],
+        Platform::Linux => [
+            (Modifiers::CTRL, "Ctrl"),
+            (Modifiers::ALT, "Alt"),
+            (Modifiers::SHIFT, "Shift"),
+            (Modifiers::SUPER, "Super"),
+            (Modifiers::HYPER, "Hyper"),
+            (Modifiers::META, "Meta"),
+        ],
+    };
+    names
+        .into_iter()
+        .filter(move |(m, _)| mods.contains(*m))
+        .map(|(_, name)| name)
+}
+
+/// A key without modifiers as the platform shows it: `T`, `F5`, `Space`,
+/// symbols for Enter, Tab, Escape and the like on macOS (`↩`), short
+/// names elsewhere (`PgUp`), arrows as arrows.
+pub fn key_name(key: Key, platform: Platform) -> String {
     let mac = platform == Platform::MacOs;
-    match combo.key {
+    let mut out = String::new();
+    match key {
         Key::Char(' ') => out.push_str("Space"),
         Key::Char(c) => out.extend(c.to_uppercase()),
         Key::Named(NamedKey::F(n)) => {
@@ -164,7 +186,7 @@ pub fn shortcut_label(combo: &KeyCombo, platform: Platform) -> String {
                 Some(symbol) => out.push_str(symbol),
                 None => {
                     // The config spelling, capitalized: "Home".
-                    let name = KeyCombo::new(combo.key, Modifiers::empty()).to_string();
+                    let name = KeyCombo::new(key, Modifiers::empty()).to_string();
                     let mut chars = name.chars();
                     if let Some(first) = chars.next() {
                         out.extend(first.to_uppercase());
@@ -198,6 +220,7 @@ mod tests {
         assert_eq!(linux("super+pageup"), "Super+PgUp");
         assert_eq!(linux("ctrl+home"), "Ctrl+Home");
         assert_eq!(linux("ctrl+space"), "Ctrl+Space");
+        assert_eq!(mac("hyper+cmd+k"), "⌘Hyper-K");
         assert_eq!(text_cells("⌘1"), 2);
     }
 

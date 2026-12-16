@@ -271,9 +271,12 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("ctrl+shift+h", PasteHistory),
         ("ctrl+shift+d", ToggleTimestamps),
         // Not ctrl+alt+letter: programs get those as ESC ^letter
-        // (Emacs's C-M-f, C-M-z).
+        // (Emacs's C-M-f, C-M-z). Not super+p for the palette either:
+        // GNOME and KDE Plasma switch displays with it (and ctrl+shift+p
+        // is Terminator's previous pane).
         ("ctrl+alt+shift+z", UndoClose),
         ("ctrl+alt+shift+f", PasswordManager),
+        ("ctrl+alt+shift+p", CommandPalette),
         ("alt+1", GotoTab(1)),
         ("alt+2", GotoTab(2)),
         ("alt+3", GotoTab(3)),
@@ -351,6 +354,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+shift+e", ToggleTimestamps),
         ("cmd+z", UndoClose),
         ("cmd+alt+f", PasswordManager),
+        ("cmd+p", CommandPalette),
         ("cmd+alt+i", ToggleBroadcastInput),
         ("cmd+shift+i", RenameTab),
         ("cmd+ctrl+f", ToggleFullscreen),
@@ -469,6 +473,7 @@ mod tests {
             ("ctrl+shift+d", ToggleTimestamps),
             ("ctrl+alt+shift+z", UndoClose),
             ("ctrl+alt+shift+f", PasswordManager),
+            ("ctrl+alt+shift+p", CommandPalette),
             ("alt+1", GotoTab(1)),
             ("alt+9", GotoTab(9)),
             ("ctrl+,", OpenSettings),
@@ -476,14 +481,15 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 63);
-        // The only Super-key binding on Linux is Terminator's.
-        let super_combos: Vec<_> = t
+        assert_eq!(t.len(), 64);
+        // Super is left to the desktop but for Terminator's broadcast
+        // toggle (GNOME and KDE Plasma take super+p, for one).
+        let super_combos: HashSet<_> = t
             .iter()
             .filter(|b| b.combo.mods.contains(Modifiers::SUPER))
             .map(|b| b.combo)
             .collect();
-        assert_eq!(super_combos, [combo("super+t")]);
+        assert_eq!(super_combos, HashSet::from([combo("super+t")]));
     }
 
     #[test]
@@ -572,6 +578,7 @@ mod tests {
             ("cmd+shift+e", ToggleTimestamps),
             ("cmd+z", UndoClose),
             ("cmd+alt+f", PasswordManager),
+            ("cmd+p", CommandPalette),
             ("cmd+alt+i", ToggleBroadcastInput),
             ("cmd+shift+i", RenameTab),
             ("cmd+ctrl+f", ToggleFullscreen),
@@ -592,7 +599,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 67);
+        assert_eq!(t.len(), 32 + 68);
     }
 
     #[test]

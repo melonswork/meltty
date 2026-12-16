@@ -55,6 +55,7 @@ the search bar.
 | ctrl+shift+d | show or hide timestamps (iTerm2's cmd+shift+e is split right here) |
 | ctrl+alt+shift+z | undo close (ctrl+shift+z is toggle zoom) |
 | ctrl+alt+shift+f | password manager (iTerm2's cmd+alt+f) |
+| ctrl+alt+shift+p | command palette (macOS's cmd+p) |
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
 | ctrl+, | settings window (Zed, VS Code) |
 | ctrl+shift+, | open config file |
@@ -66,7 +67,11 @@ and the control character (Emacs's C-M-f is forward-sexp in `emacs
 manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f): the usual
 encoding sends those as the same bytes as without shift, so programs
 hardly ever bind them, and C-M-f typed without shift still reaches the
-program. ctrl+alt+a is Terminator's and stays. Prompt jumps sit on alt+shift+arrows,
+program. The command palette follows them (ctrl+alt+shift+p):
+ctrl+shift+p is Terminator's previous pane, ctrl+p reaches programs,
+and super+p, Super standing in for macOS's Command, is switching
+displays in GNOME and KDE Plasma, which take it before meltty sees it.
+ctrl+alt+a is Terminator's and stays. Prompt jumps sit on alt+shift+arrows,
 next to the alt+arrows pane focus, because Terminator's ctrl+shift+arrows
 resize panes.
 
@@ -105,6 +110,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+shift+e | show or hide timestamps (iTerm2) |
 | cmd+z | undo close of a pane or tab (iTerm2) |
 | cmd+alt+f | password manager (iTerm2) |
+| cmd+p | command palette |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
 | cmd+shift+i | name the tab |
 | cmd+ctrl+f | fullscreen |

@@ -30,6 +30,7 @@ use winit::window::WindowId;
 use crate::actions::Request;
 use crate::cli::Cli;
 use crate::clipboard::Clipboard;
+use crate::command_palette::recent::{self, RecentCommands};
 use crate::config::{self, Changes, Settings};
 use crate::hotkey::{self, Hotkey};
 use crate::io::Notify;
@@ -48,6 +49,7 @@ use crate::triggers;
 use crate::window::TermWindow;
 use crate::window::appearance;
 
+mod palette_theme;
 mod settings_window;
 
 use settings_window::ThemePreview;
@@ -152,6 +154,9 @@ pub struct Shared {
     pub notifier: Notifier,
     /// Secure keyboard entry.
     pub secure_input: SecureInput,
+    /// The commands run from the command palette last (kept in the
+    /// state directory, except in scripted runs).
+    pub recent_commands: RecentCommands,
     /// The system's light or dark appearance, which a theme with `mode =
     /// "system"` follows (dark until the system tells).
     pub appearance: Appearance,
@@ -230,6 +235,8 @@ pub struct App {
     script_settings: bool,
     /// A theme the terminal windows preview from the settings window.
     preview: ThemePreview,
+    /// The theme the command palette's theme list shows in every window.
+    palette_theme: Option<palette_theme::PaletteTheme>,
     /// The desktop's light or dark appearance where winit does not report
     /// it (Linux).
     appearance_watcher: platform::AppearanceWatcher,
@@ -298,6 +305,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             background,
             notifier: Notifier::new(notification_sink(event_loop.create_proxy())),
             secure_input: SecureInput::default(),
+            recent_commands: RecentCommands::in_file(recent::default_path(background)),
             appearance: Appearance::Dark,
             passwords: None,
             proxy: event_loop.create_proxy(),
@@ -324,6 +332,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         settings: None,
         script_settings: false,
         preview: ThemePreview::default(),
+        palette_theme: None,
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -581,6 +590,7 @@ impl App {
                     window.set_secure_mark(on);
                 }
             }
+            Request::SaveTheme(name) => self.save_palette_theme(&name),
             Request::ReloadConfig => match self.shared.settings.path.clone() {
                 Some(path) => self.reload_config(meltty_config::load(&path)),
                 None => log::warn!("no config file location (no home directory)"),
@@ -624,8 +634,10 @@ impl App {
     }
 
     fn apply_config(&mut self, loaded: LoadedConfig) {
-        // What is loaded replaces a preview.
+        // What is loaded replaces a preview (a theme list open in the
+        // palette previews its theme again, over it).
         self.preview.end();
+        self.palette_theme = None;
         if let Some(path) = &self.shared.settings.path {
             config::report(&loaded, path);
             let notice = config::problems_notice(&loaded, path);
@@ -1013,6 +1025,7 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.sync_palette_theme();
         self.update_dock();
         let held = self.windows.values().any(TermWindow::wants_secure_input);
         self.shared.secure_input.set_held(held);

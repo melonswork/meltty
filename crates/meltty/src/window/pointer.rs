@@ -105,6 +105,12 @@ impl TermWindow {
             }
             return;
         }
+        if self.palette_pointer(point.x as f32, point.y as f32) {
+            // Over the palette: nothing below hovers.
+            self.clear_hover();
+            self.set_pointer_icon(CursorIcon::Default);
+            return;
+        }
         let layout = self.mux.active_tab().layout(&params);
         let cell = self.cell_size();
         let hit = hit_test(&layout, point, cell);
@@ -133,6 +139,7 @@ impl TermWindow {
         self.pointer.pos = None;
         self.pointer.last_motion = None;
         self.clear_hover();
+        self.palette_pointer_left();
         if self.title_row.hover.take().is_some() {
             self.window.request_redraw();
         }
@@ -297,6 +304,11 @@ impl TermWindow {
             }
         };
         if dx == 0 && dy == 0 {
+            return;
+        }
+        if let Some(point) = self.pointer.pos
+            && self.palette_wheel(dy, point.x as f32, point.y as f32)
+        {
             return;
         }
         let Some((modes, alt_screen)) =
@@ -500,6 +512,16 @@ impl TermWindow {
                 log::debug!("window: cannot resize from the edge: {e}");
             }
             return None;
+        }
+        if let Some(point) = self.pointer.pos
+            && let Some(request) = self.palette_button(
+                button == winit::event::MouseButton::Left,
+                state == ElementState::Pressed,
+                (point.x as f32, point.y as f32),
+                shared,
+            )
+        {
+            return request;
         }
         if let BarInput::Handled(request) = self.title_row_button(state, button, shared) {
             return request;

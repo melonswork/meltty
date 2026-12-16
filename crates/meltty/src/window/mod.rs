@@ -34,6 +34,7 @@ use crate::input::drop::shell_quoted;
 use crate::input::keyboard::{self, Keystroke, RawKey, SwallowedKeys};
 use crate::input::typed::Typed;
 use crate::layout::{self, ChromeLayout, Mux, TitleBar};
+use crate::paint::command_palette::PaletteColors;
 use crate::paint::cursor::Preedit;
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
@@ -53,6 +54,7 @@ use crate::undo_close::ClosedPanes;
 
 pub(crate) mod appearance;
 mod bell;
+mod command_palette;
 mod confirm;
 mod copy;
 mod events;
@@ -924,8 +926,19 @@ impl TermWindow {
         physical: Option<PhysicalKey>,
         shared: &mut Shared,
     ) -> Option<Request> {
+        let palette = self.palette_has_keyboard();
         match self.overlay_key(stroke, shared) {
-            OverlayKey::Handled(request) => return request,
+            OverlayKey::Handled(request) => {
+                // The palette may close on this key (Enter, Escape): its
+                // release must not reach the program either.
+                if palette
+                    && stroke.key.state != KeyState::Release
+                    && let Some(physical) = physical
+                {
+                    self.swallowed.swallow(physical);
+                }
+                return request;
+            }
             OverlayKey::BindingsOnly => {
                 let action = shared
                     .settings
@@ -1314,11 +1327,12 @@ impl TermWindow {
                 .collect();
             self.tab_bar.set_progress(progress);
         }
+        let (width, height) = self.surface.size();
+        let bounds = chrome_layout.bounds;
+        self.place_palette((width, height), bounds.y as f32);
         let tab = self.mux.active_tab();
         let layout = tab.layout(&params);
         let focused = tab.focused();
-        let (width, height) = self.surface.size();
-        let bounds = chrome_layout.bounds;
         let single = layout.panes.len() == 1;
         let title_row = row.as_ref().is_some_and(|r| r.tabs.is_none());
         let pane_bars = if bar.is_none() && !title_row {
@@ -1359,6 +1373,11 @@ impl TermWindow {
                 .any(|(i, _)| views.get(i).is_some_and(|v| animates(v.progress)))
         }) || pane_bars.iter().any(|b| animates(Some(b.progress)))
             || animates(row_progress);
+        let palette = self
+            .overlays
+            .palette
+            .as_ref()
+            .and_then(|open| open.paint(PaletteColors::new(config)));
         let chrome = ChromePaint {
             row: row.as_ref().map(|layout| RowPaint {
                 layout,
@@ -1396,6 +1415,7 @@ impl TermWindow {
                 format,
                 now: unix_now(),
             }),
+            palette: palette.as_ref(),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);
@@ -1441,6 +1461,17 @@ impl TermWindow {
 
     /// Tell the input method where the cursor is, for its candidate window.
     fn update_ime_area(&mut self, layout: &meltty_mux::Layout<PaneId>) {
+        if let Some((x, y, width, height)) = self.palette_ime_area() {
+            // The palette's query takes the text.
+            if self.ime_area != Some((x, y)) {
+                self.ime_area = Some((x, y));
+                self.window.set_ime_cursor_area(
+                    PhysicalPosition::new(x, y),
+                    PhysicalSize::new(width, height),
+                );
+            }
+            return;
+        }
         let focused = self.mux.focused_pane();
         let (Some(pane), Some(place)) = (self.panes.get(&focused), layout.pane(focused)) else {
             return;
