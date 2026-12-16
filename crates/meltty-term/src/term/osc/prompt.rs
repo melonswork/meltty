@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use super::cwd::percent_decode;
 use super::{parse_decimal, sanitize_text};
-use crate::command::CommandInfo;
+use crate::command::{CommandInfo, MAX_FINISHED_COMMANDS};
 use crate::event::TermEvent;
 use crate::point::Point;
 use crate::row::RowFlags;
@@ -132,7 +132,7 @@ impl Terminal {
                 if let Some(old) = self.command.take()
                     && old.output.is_some()
                 {
-                    self.last_command = Some(old);
+                    self.push_finished(old);
                 }
                 // Progress belongs to the command that reported it: back
                 // at the prompt it is over, even if the program never
@@ -178,8 +178,24 @@ impl Terminal {
         {
             row.flags.insert(RowFlags::FAILED);
         }
-        self.last_command = Some(command);
+        self.push_finished(command);
         self.push_event(TermEvent::CommandFinished { exit_code });
+    }
+
+    /// Keep `command` as the last finished one, forgetting the oldest
+    /// beyond [`MAX_FINISHED_COMMANDS`] and those whose text left the
+    /// scrollback.
+    fn push_finished(&mut self, command: CommandInfo) {
+        let first = self.primary.first_line();
+        while self.finished.len() >= MAX_FINISHED_COMMANDS
+            || self
+                .finished
+                .front()
+                .is_some_and(|c| c.last_line().is_none_or(|line| line < first))
+        {
+            self.finished.pop_front();
+        }
+        self.finished.push_back(command);
     }
 
     /// The command in progress (between its prompt and its `D`), if the
@@ -191,7 +207,13 @@ impl Terminal {
     /// The last command that finished (or was cut short by a new
     /// prompt).
     pub fn last_command(&self) -> Option<&CommandInfo> {
-        self.last_command.as_ref()
+        self.finished.back()
+    }
+
+    /// The commands that finished, oldest first: the last
+    /// [`MAX_FINISHED_COMMANDS`] whose text is still in the scrollback.
+    pub fn finished_commands(&self) -> impl DoubleEndedIterator<Item = &CommandInfo> + '_ {
+        self.finished.iter()
     }
 }
 

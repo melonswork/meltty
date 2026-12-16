@@ -16,6 +16,11 @@
 //! command in progress and the last finished one
 //! ([`Terminal::last_command_output`]). OSC 1337 `SetMark` marks count as
 //! prompts for navigation.
+//!
+//! The finished commands are kept too, the last [`MAX_FINISHED_COMMANDS`],
+//! so the block of output under the pointer can be found
+//! ([`Terminal::command_at`]) with its command line
+//! ([`Terminal::command_text`]), exit status and duration.
 
 use std::time::{Duration, Instant};
 
@@ -28,6 +33,14 @@ use crate::term::Terminal;
 
 /// Row flags that navigation stops at.
 const NAVIGATION_MARKS: RowFlags = RowFlags::PROMPT.union(RowFlags::MARK);
+
+/// The most finished commands a terminal remembers (each holds at most
+/// a 4 KiB command line).
+pub const MAX_FINISHED_COMMANDS: usize = 256;
+
+/// The most cells [`Terminal::command_text`] reads off the screen (it
+/// stops at the end of the row that reaches it).
+const MAX_TYPED_COMMAND: usize = 4096;
 
 /// What the terminal knows about one shell command. Points are where
 /// the cursor was when each mark arrived; they are `None` when the mark
@@ -59,6 +72,24 @@ impl CommandInfo {
     /// How long the command ran, from `C` to `D`, if both arrived.
     pub fn duration(&self) -> Option<Duration> {
         Some(self.finished?.saturating_duration_since(self.started?))
+    }
+
+    /// The first line of the command's block: its prompt, else its
+    /// command line or output.
+    pub fn first_line(&self) -> Option<u64> {
+        Some(self.prompt.or(self.input).or(self.output)?.line)
+    }
+
+    /// The last line known to be the command's: where it finished, else
+    /// its first line.
+    pub fn last_line(&self) -> Option<u64> {
+        Some(
+            self.end
+                .or(self.output)
+                .or(self.input)
+                .or(self.prompt)?
+                .line,
+        )
     }
 
     /// The points, for remapping.
@@ -146,6 +177,70 @@ impl Terminal {
             start
         };
         Some(SelectionRange::new(start, end, false))
+    }
+
+    /// The shell command whose block holds `line` (an absolute line of
+    /// the primary screen): from its prompt to the line before the next
+    /// command's prompt, the one in progress included. `None` on the
+    /// alternate screen, before the first prompt and where the shell
+    /// does not mark prompts.
+    pub fn command_at(&self, line: u64) -> Option<&CommandInfo> {
+        if self.is_alt_screen() || line < self.grid().first_line() || line >= self.grid().end_line()
+        {
+            return None;
+        }
+        // The newest command starting at or above the line.
+        self.current_command()
+            .into_iter()
+            .chain(self.finished_commands().rev())
+            .find(|c| c.first_line().is_some_and(|first| first <= line))
+    }
+
+    /// The command line of `command`: what the shell sent with its
+    /// output mark (zsh and fish do), else the text typed after its
+    /// command line mark up to its output (bash), trailing blanks
+    /// trimmed. `None` when neither is known or it is empty.
+    pub fn command_text(&self, command: &CommandInfo) -> Option<String> {
+        if let Some(line) = command
+            .command_line
+            .as_ref()
+            .filter(|l| !l.trim().is_empty())
+        {
+            return Some(line.clone());
+        }
+        let start = command.input?;
+        let grid = self.primary_grid();
+        if start.line < grid.first_line() {
+            return None;
+        }
+        // The command line ends where the output starts, or with the
+        // first line that does not wrap.
+        let mut text = String::new();
+        let mut cells = 0;
+        let mut line = start.line;
+        while let Some(row) = grid.line(line) {
+            if command
+                .output
+                .is_some_and(|o| o.line <= line && line != start.line)
+            {
+                break;
+            }
+            let from = if line == start.line { start.col } else { 0 };
+            let to = match command.output {
+                Some(o) if o.line == line => o.col.max(from),
+                _ => row.cells().len(),
+            };
+            for cell in row.cells().get(from..to).unwrap_or_default() {
+                cell.push_text(&mut text);
+                cells += 1;
+            }
+            if cells >= MAX_TYPED_COMMAND || !row.flags().contains(RowFlags::WRAPPED) {
+                break;
+            }
+            line += 1;
+        }
+        let text = text.trim().to_owned();
+        (!text.is_empty()).then_some(text)
     }
 
     /// Select the [`last_command_output`](Terminal::last_command_output).
