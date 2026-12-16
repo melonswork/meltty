@@ -323,9 +323,17 @@ icon.
   (`layout.rs`) and the commands run last (`recent.rs`: kept in
   `command-history.json` in the state directory through `state_file.rs`,
   `MELTTY_COMMAND_HISTORY_FILE`, read back as untrusted input).
-- `sessions/`: the jump-to-session picker's pure parts: `git.rs` reads
-  the branch a directory is on from the repository's `HEAD` (through
-  `.git` files of worktrees and submodules, bounded reads, no git).
+- `sessions/`: the jump-to-session picker (`jump_to_session`): its pure
+  state (`mod.rs`: the panes of every window as rows, ordered by when
+  each last had the focus, matched field by field with the palette's
+  matcher, keys, the mouse, what to draw, the preview lines; a mode that
+  chooses a pane for something else instead of going there), its
+  geometry (`layout.rs`), what a thread looks up when it opens
+  (`probe.rs`: the arguments of the program in the foreground through
+  meltty-pty, a directory the shell did not report, branches) and
+  `git.rs`, which reads the branch a directory is on from the
+  repository's `HEAD` (through `.git` files of worktrees and submodules,
+  bounded reads, no git).
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
