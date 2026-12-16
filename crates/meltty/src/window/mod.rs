@@ -17,7 +17,7 @@ use meltty_input::{KeyEvent, KeyState};
 use meltty_mux::LayoutParams;
 use meltty_pty::ExitStatus;
 use meltty_render::{
-    FrameStatus, Rect, RenderError, Renderer, RendererOptions, SurfaceOptions, WindowSurface,
+    FrameStatus, RenderError, Renderer, RendererOptions, SurfaceOptions, WindowSurface,
 };
 use meltty_term::{Attention, Scroll, TermEvent, TermModes, TermSize};
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -1393,11 +1393,7 @@ impl TermWindow {
                 preedit: pane.preedit.as_ref(),
             });
         }
-        let dividers: Vec<Rect> = layout
-            .dividers
-            .iter()
-            .map(|d| layout::rect(d.rect))
-            .collect();
+        let dividers = layout::dividers(&layout, params.area, bounds);
         let views = self.tab_bar.views(self.mux.active());
         let animating = bar.as_ref().is_some_and(|b| {
             b.shown()

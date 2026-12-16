@@ -273,6 +273,22 @@ pub fn tile_in(r: meltty_mux::Rect, area: meltty_mux::Rect, bounds: meltty_mux::
     rect(tile_rect(r, area, bounds))
 }
 
+/// The dividers of `layout` (laid out in `area`), extended over the
+/// window padding up to `bounds` as the pane tiles on either side are,
+/// so title bars and pane backgrounds that reach into the padding stay
+/// apart there too.
+pub fn dividers(
+    layout: &meltty_mux::Layout<PaneId>,
+    area: meltty_mux::Rect,
+    bounds: meltty_mux::Rect,
+) -> Vec<Rect> {
+    layout
+        .dividers
+        .iter()
+        .map(|d| tile_in(d.rect, area, bounds))
+        .collect()
+}
+
 /// [`tile_in`] in whole pixels.
 pub fn tile_rect(
     r: meltty_mux::Rect,
@@ -914,6 +930,35 @@ mod tests {
                 "{command:?}"
             );
         }
+    }
+
+    #[test]
+    fn dividers_reach_over_the_padding_like_the_panes() {
+        // A pane right of another, and one under the right one, in a
+        // 400×300 area with 10 px of padding under a 30 px tab bar.
+        let area = meltty_mux::Rect::new(10, 40, 400, 300);
+        let bounds = meltty_mux::Rect::new(0, 30, 420, 320);
+        let (left, right, below) = (PaneId::next(), PaneId::next(), PaneId::next());
+        let mut tab = Tab::new(left);
+        tab.split(left, Direction::Right, right).unwrap();
+        tab.split(right, Direction::Down, below).unwrap();
+        let params = LayoutParams {
+            divider: 2,
+            ..LayoutParams::new(area)
+        };
+        let layout = tab.layout(&params);
+        let lines = dividers(&layout, area, bounds);
+        let [vertical, horizontal] = [Axis::Horizontal, Axis::Vertical].map(|axis| {
+            let i = layout.dividers.iter().position(|d| d.axis == axis).unwrap();
+            (layout.dividers[i].rect, lines[i])
+        });
+        let (laid, drawn) = vertical;
+        assert_eq!((drawn.x, drawn.width), (laid.x as f32, 2.0));
+        assert_eq!((drawn.y, drawn.height), (30.0, 320.0), "top to bottom");
+        let (laid, drawn) = horizontal;
+        assert_eq!((drawn.y, drawn.height), (laid.y as f32, 2.0));
+        assert_eq!(drawn.x, laid.x as f32, "from the other divider");
+        assert_eq!(drawn.x + drawn.width, 420.0, "to the window's edge");
     }
 
     #[test]

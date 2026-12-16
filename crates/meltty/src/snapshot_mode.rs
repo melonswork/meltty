@@ -346,11 +346,7 @@ fn run_layout(
             preedit: None,
         })
         .collect();
-    let dividers: Vec<Rect> = layout
-        .dividers
-        .iter()
-        .map(|d| layout::rect(d.rect))
-        .collect();
+    let dividers = layout::dividers(&layout, params.area, bounds);
     let frame = FrameParams {
         background: config::term_rgb(config.colors.background),
         opacity: 1.0,
