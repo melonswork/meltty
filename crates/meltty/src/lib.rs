@@ -13,6 +13,7 @@ pub mod command_palette;
 pub mod config;
 pub mod copy_mode;
 pub mod find;
+pub mod find_all;
 pub mod hotkey;
 pub mod input;
 pub mod io;

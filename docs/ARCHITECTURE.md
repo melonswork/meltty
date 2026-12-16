@@ -325,6 +325,11 @@ icon.
   (`layout.rs`) and the commands run last (`recent.rs`: kept in
   `command-history.json` in the state directory through `state_file.rs`,
   `MELTTY_COMMAND_HISTORY_FILE`, read back as untrusted input).
+- `find_all/`: find in all panes. `engine.rs` searches many terminals
+  one after the other, newest match first in each, a slice of about
+  1000 rows (one terminal locked) at a time within a time budget per
+  frame (`Terminal::scan_matches`), keeping at most 2000 matches (200 a
+  pane) with a snippet of their line and counting the rest.
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
