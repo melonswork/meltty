@@ -93,8 +93,9 @@ pub enum UserEvent {
     Passwords(worker::Ticket, Box<worker::Reply>),
     /// The installed monospace font families, for the settings window.
     FontFamilies(Vec<String>),
-    /// What the lookup with this ticket found out about the panes the
-    /// jump-to-session picker of this window lists.
+    /// What the lookup with this ticket found out about (some of) the
+    /// panes the jump-to-session picker of this window lists; a lookup
+    /// sends what it finds in several parts.
     SessionDetails(WindowId, u64, Vec<(PaneId, crate::sessions::Details)>),
 }
 

@@ -10,7 +10,6 @@
 //! forever), up to [`MAX_FILE`] bytes; anything unexpected is no branch.
 //! This touches the file system, so it runs off the window's thread.
 
-use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -82,31 +81,6 @@ fn parse_head(head: &str) -> Option<String> {
     }
     let commit = head.len() >= SHORT_COMMIT && head.bytes().all(|b| b.is_ascii_hexdigit());
     commit.then(|| head[..SHORT_COMMIT].to_ascii_lowercase())
-}
-
-/// Branches looked up for one listing: each directory once, at most
-/// [`BranchCache::MAX`] of them.
-#[derive(Debug, Default)]
-pub struct BranchCache {
-    branches: HashMap<PathBuf, Option<String>>,
-}
-
-impl BranchCache {
-    /// Most directories looked up; others have no branch.
-    pub const MAX: usize = 64;
-
-    /// The branch of `dir` ([`branch`]), looked up the first time.
-    pub fn get(&mut self, dir: &Path) -> Option<String> {
-        if let Some(branch) = self.branches.get(dir) {
-            return branch.clone();
-        }
-        if self.branches.len() >= Self::MAX {
-            return None;
-        }
-        let found = branch(dir);
-        self.branches.insert(dir.to_path_buf(), found.clone());
-        found
-    }
 }
 
 #[cfg(test)]
@@ -258,21 +232,5 @@ mod tests {
         deep.push("d");
         fs::create_dir_all(&deep).unwrap();
         assert_eq!(branch(&deep), None, "too deep");
-    }
-
-    #[test]
-    fn the_cache_looks_each_directory_up_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().join("repo");
-        write(&repo.join(".git/HEAD"), "ref: refs/heads/main\n");
-        let mut cache = BranchCache::default();
-        assert_eq!(cache.get(&repo).as_deref(), Some("main"));
-        write(&repo.join(".git/HEAD"), "ref: refs/heads/other\n");
-        assert_eq!(cache.get(&repo).as_deref(), Some("main"), "cached");
-        for i in 0..BranchCache::MAX {
-            cache.get(&dir.path().join(format!("none-{i}")));
-        }
-        assert_eq!(cache.get(&repo).as_deref(), Some("main"));
-        assert_eq!(cache.get(&dir.path().join("x")), None, "full");
     }
 }

@@ -1150,8 +1150,10 @@ be found in a different one ("vim notes"). Panes closed and kept for
 
 The arguments, the directories of shells that do not report theirs and
 the branches are looked up in the background when the picker opens
-(each read is bounded), and appear when they arrive; until then a pane
-shows the program's name.
+(each read is bounded), and appear as they arrive: the programs and
+directories first, then the branches one directory at a time, so a slow
+file system holds up no more than its own. Until then a pane shows the
+program's name.
 
 | Key | Does |
 | --- | --- |

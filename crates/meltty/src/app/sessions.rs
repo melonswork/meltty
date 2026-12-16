@@ -2,8 +2,8 @@
 //! (`jump_to_session`): it lists the panes of every window, in the order
 //! the windows opened, in the window the key was pressed in, and looks up
 //! the programs' arguments, the directories and the git branches on a
-//! thread so that the picker opens at once; going to the chosen pane
-//! brings its window to the front.
+//! thread so that the picker opens at once, getting them as they are
+//! found; going to the chosen pane brings its window to the front.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -53,8 +53,9 @@ impl App {
         let spawned = std::thread::Builder::new()
             .name("meltty-sessions".into())
             .spawn(move || {
-                let details = probe(&probes, home.as_deref());
-                let _ = proxy.send_event(UserEvent::SessionDetails(window, ticket, details));
+                probe(&probes, home.as_deref(), |details| {
+                    let _ = proxy.send_event(UserEvent::SessionDetails(window, ticket, details));
+                });
             });
         if let Err(e) = spawned {
             log::error!("jump to session: cannot look up the programs: {e}");
