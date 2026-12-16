@@ -30,7 +30,8 @@ use std::time::{Duration, Instant};
 use meltty_input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use meltty_term::search::MAX_CHUNK_ROWS;
 use meltty_term::{
-    CellFlags, Direction, Grid, Match, Point, RegexSearch, SearchJob, SearchStep, Side, Terminal,
+    CellFlags, Direction, Grid, Match, Point, RegexSearch, SearchError, SearchJob, SearchStep,
+    Side, Terminal,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -58,7 +59,7 @@ pub enum CaseMode {
 
 impl CaseMode {
     /// The next mode for Alt+C.
-    fn cycle(self) -> CaseMode {
+    pub fn cycle(self) -> CaseMode {
         match self {
             CaseMode::Smart => CaseMode::Sensitive,
             CaseMode::Sensitive => CaseMode::Insensitive,
@@ -541,17 +542,7 @@ impl FindBar {
         if self.query.is_empty() {
             return;
         }
-        let pattern = if self.regex {
-            self.query.clone()
-        } else {
-            escape(&self.query)
-        };
-        let compiled = match self.case {
-            CaseMode::Smart => RegexSearch::new(&pattern),
-            CaseMode::Sensitive => RegexSearch::with_case(&pattern, true),
-            CaseMode::Insensitive => RegexSearch::with_case(&pattern, false),
-        };
-        match compiled {
+        match compile(&self.query, self.regex, self.case) {
             Ok(search) => {
                 self.search = Some(Arc::new(search));
                 self.job = Some(SearchJob::new(self.origin, self.direction));
@@ -683,10 +674,25 @@ impl FindBar {
     }
 }
 
+/// The search for `query`: a regular expression with `regex`, else
+/// literal text, treating case as `case` says.
+pub fn compile(query: &str, regex: bool, case: CaseMode) -> Result<RegexSearch, SearchError> {
+    let pattern = if regex {
+        query.to_owned()
+    } else {
+        escape(query)
+    };
+    match case {
+        CaseMode::Smart => RegexSearch::new(&pattern),
+        CaseMode::Sensitive => RegexSearch::with_case(&pattern, true),
+        CaseMode::Insensitive => RegexSearch::with_case(&pattern, false),
+    }
+}
+
 /// Whether Option typed a character with `key`: on macOS, with Option not
 /// acting as Alt, the converted key has no Alt and its text is not the
 /// key's own character (`ć` for Option+C on Polish Pro).
-fn option_typed(key: &KeyEvent) -> bool {
+pub fn option_typed(key: &KeyEvent) -> bool {
     let Key::Char(c) = key.key else {
         return false;
     };
