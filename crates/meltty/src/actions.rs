@@ -39,9 +39,9 @@ pub enum Request {
     ReloadConfig,
     /// Turn secure keyboard entry on or off.
     ToggleSecureInput,
-    /// Write this built-in theme to the config file as the theme in
-    /// effect, and apply it.
-    SaveTheme(&'static str),
+    /// Write this theme (a built-in theme or a theme file's name) to the
+    /// config file as the theme in effect, and apply it.
+    SaveTheme(String),
 }
 
 /// Font zoom steps.

@@ -1066,12 +1066,13 @@ in the desktop's settings:
 #### Picking a theme
 
 Select Theme… in the palette (the `select_theme` action, which has no
-default keys) turns it into a list of the built-in themes under a Light
-and a Dark header, each with a strip of its colours (its background,
-text colour, red, green, yellow, blue, magenta and cyan), the theme in
-effect chosen. Typing filters it as it filters commands, a theme's
-family and "light" or "dark" matching too; the header of the best
-match comes first. Every window shows the chosen theme while you move
+default keys) turns it into a list of the themes under a Light and a
+Dark header, the theme files of the `themes` directory (see [Theme
+files](#theme-files)) first in theirs, then the built-in themes, each
+with a strip of its colours (its background, text colour, red, green,
+yellow, blue, magenta and cyan), the theme in effect chosen. Typing
+filters it as it filters commands, a theme's family and "light" or
+"dark" matching too; the header of the best match comes first. Every window shows the chosen theme while you move
 through the list, with the rest of the config file (`[colors]`
 overrides included) as it is. `enter` or a click writes it to the
 config file, changing only the theme and keeping the file's comments

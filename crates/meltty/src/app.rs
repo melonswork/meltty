@@ -588,7 +588,7 @@ impl App {
                     window.set_secure_mark(on);
                 }
             }
-            Request::SaveTheme(name) => self.save_palette_theme(name),
+            Request::SaveTheme(name) => self.save_palette_theme(&name),
             Request::ReloadConfig => match self.shared.settings.path.clone() {
                 Some(path) => self.reload_config(meltty_config::load(&path)),
                 None => log::warn!("no config file location (no home directory)"),

@@ -61,8 +61,9 @@ pub enum Command {
     Action(Action),
     /// Go to a tab of the window.
     Tab(TabId),
-    /// Make this built-in theme the one in effect.
-    Theme(&'static str),
+    /// Make this theme (a built-in theme's or a theme file's name) the
+    /// one in effect.
+    Theme(String),
 }
 
 /// The header a theme is listed under.
@@ -144,16 +145,16 @@ impl Entry {
         }
     }
 
-    /// The built-in theme `name` of `family`, under `section`, in
-    /// `colors` (see [`Entry::swatch`]).
-    pub fn theme(name: &'static str, family: &str, section: Section, colors: [Rgb; 8]) -> Entry {
+    /// The theme `name` of `family` (empty for theme files), under
+    /// `section`, in `colors` (see [`Entry::swatch`]).
+    pub fn theme(name: &str, family: &str, section: Section, colors: [Rgb; 8]) -> Entry {
         let mut search = String::from(name);
         for word in [family, section.title()] {
             search.push(' ');
             search.push_str(word);
         }
         Entry {
-            command: Command::Theme(name),
+            command: Command::Theme(name.to_owned()),
             title: name.to_owned(),
             keys: Vec::new(),
             swatch: Some(colors),
@@ -1345,7 +1346,7 @@ mod tests {
         assert_eq!(p.lines(), 8);
         assert_eq!(p.len(), 6);
         // The theme in effect is chosen.
-        assert_eq!(p.selected().unwrap().command, Command::Theme("Nord"));
+        assert_eq!(p.selected().unwrap().command, Command::Theme("Nord".into()));
         assert_eq!(p.view().selected, Some(6));
         let view = p.view();
         assert_eq!(view.placeholder, THEME_PLACEHOLDER);
@@ -1402,10 +1403,10 @@ mod tests {
         assert_eq!(p.view().hovered, None);
         assert_eq!(p.click(0), None);
         assert!(p.hover(Some(2)));
-        assert_eq!(p.click(2), Some(Command::Theme("Nord")));
+        assert_eq!(p.click(2), Some(Command::Theme("Nord".into())));
         assert_eq!(
             press(&mut p, &named(NamedKey::Enter), NONE),
-            PaletteKey::Run(Command::Theme("Nord"))
+            PaletteKey::Run(Command::Theme("Nord".into()))
         );
     }
 
@@ -1452,7 +1453,7 @@ mod tests {
             .collect();
         let mut p = CommandPalette::themes(entries, None, true);
         p.insert("nord");
-        assert_eq!(p.selected().unwrap().command, Command::Theme("Nord"));
+        assert_eq!(p.selected().unwrap().command, Command::Theme("Nord".into()));
         p.insert("\u{0}"); // Control characters do not get in.
         assert_eq!(p.query(), "nord");
     }

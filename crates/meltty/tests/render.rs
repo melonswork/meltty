@@ -1424,7 +1424,7 @@ fn the_theme_list_shows_headers_and_each_themes_colours() {
     assert_eq!(view.selected, Some(1));
     assert_eq!(
         palette.selected().map(|e| e.command.clone()),
-        Some(Command::Theme("meltty Light"))
+        Some(Command::Theme("meltty Light".into()))
     );
     let band_x = l.panel.x + l.px(8.0);
     assert!(

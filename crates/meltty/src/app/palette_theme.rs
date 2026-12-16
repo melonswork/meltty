@@ -4,6 +4,7 @@
 //! the list closes; Enter writes the theme to the config file with the
 //! settings window's writer, which keeps the rest of the file as it is.
 
+use meltty_config::options::same_theme;
 use meltty_config::{Appearance, Platform};
 
 use super::App;
@@ -15,7 +16,7 @@ use crate::window::TermWindow;
 #[derive(Debug)]
 pub(super) struct PaletteTheme {
     /// The theme shown.
-    shown: &'static str,
+    shown: String,
     /// The config file as it was when the preview began: the previews
     /// are it with the theme changed, and the theme is written to it.
     model: Model,
@@ -37,21 +38,20 @@ impl App {
         match &self.palette_theme {
             Some(theme) if theme.shown == name => return,
             // The list opens on the theme in effect.
-            None if Some(name) == self.theme_in_effect() => return,
+            None if self.is_theme_in_effect(name) => return,
             _ => {}
         }
+        let name = name.to_owned();
         let model = match self.palette_theme.take() {
             Some(theme) => theme.model,
             None => self.theme_model(),
         };
-        let change = theme_change(&model, self.shared.appearance, name);
+        let change = theme_change(&model, self.shared.appearance, &name);
         let config = model.preview(std::slice::from_ref(&change));
+        log::debug!("command palette: previewing the theme {name}");
         self.palette_theme = Some(PaletteTheme { shown: name, model });
         match config {
-            Some(config) => {
-                log::debug!("command palette: previewing the theme {name}");
-                self.preview_config(Some(config));
-            }
+            Some(config) => self.preview_config(Some(config)),
             None => log::warn!("command palette: the config file cannot be read, no preview"),
         }
     }
@@ -59,7 +59,7 @@ impl App {
     /// Write `name` to the config file as the theme in effect (`enter` in
     /// the theme list) and apply the file, or go back to the configuration
     /// in effect when that fails.
-    pub(super) fn save_palette_theme(&mut self, name: &'static str) {
+    pub(super) fn save_palette_theme(&mut self, name: &str) {
         let mut model = match self.palette_theme.take() {
             Some(theme) => theme.model,
             None => self.theme_model(),
@@ -90,17 +90,16 @@ impl App {
         )
     }
 
-    /// The display name of the built-in theme in effect.
-    fn theme_in_effect(&self) -> Option<&'static str> {
+    /// Whether `name` selects the theme in effect.
+    fn is_theme_in_effect(&self, name: &str) -> bool {
         let config = &self.shared.settings.config;
-        let active = config.theme.active(self.shared.appearance);
-        meltty_config::builtin_theme_info(active).map(|info| info.name)
+        same_theme(name, config.theme.active(self.shared.appearance))
     }
 }
 
 /// Setting the theme in effect while the system appearance is `system` to
 /// `name`, in the file `model` holds.
-fn theme_change(model: &Model, system: Appearance, name: &'static str) -> Change {
+fn theme_change(model: &Model, system: Appearance, name: &str) -> Change {
     Change::Option {
         path: theme_key(&model.config().theme, system),
         value: Some(toml::Value::String(name.to_owned())),
@@ -146,6 +145,43 @@ mod tests {
         assert!(theme.follows_system());
         assert_eq!(theme.active(Appearance::Dark), "Nord");
         assert_eq!(theme.active(Appearance::Light), "meltty Light");
+    }
+
+    /// Nord's colours on `background`, as a Ghostty theme file.
+    fn ghostty_theme(background: &str) -> String {
+        let nord = meltty_config::builtin_theme("Nord").unwrap();
+        let palette = nord
+            .normal
+            .to_array()
+            .into_iter()
+            .chain(nord.bright.to_array());
+        let mut text = format!(
+            "background = {background}\nforeground = {}\n",
+            nord.foreground
+        );
+        for (i, c) in palette.enumerate() {
+            text.push_str(&format!("palette = {i}={c}\n"));
+        }
+        text
+    }
+
+    #[test]
+    fn a_theme_file_is_previewed_and_written_by_its_name() {
+        let (dir, path, mut model) = file_model("theme = \"Nord\"\n");
+        let themes = dir.path().join("themes");
+        fs::create_dir(&themes).unwrap();
+        fs::write(themes.join("Ember"), ghostty_theme("#102030")).unwrap();
+        let change = theme_change(&model, Appearance::Dark, "Ember");
+        let shown = model
+            .preview(std::slice::from_ref(&change))
+            .expect("a preview");
+        assert_eq!(
+            shown.colors.background,
+            meltty_config::Rgb::new(0x10, 0x20, 0x30)
+        );
+        let loaded = model.commit(change).unwrap().expect("written");
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theme = \"Ember\"\n");
     }
 
     #[test]
