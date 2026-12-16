@@ -323,6 +323,9 @@ icon.
   (`layout.rs`) and the commands run last (`recent.rs`: kept in
   `command-history.json` in the state directory through `state_file.rs`,
   `MELTTY_COMMAND_HISTORY_FILE`, read back as untrusted input).
+- `sessions/`: the jump-to-session picker's pure parts: `git.rs` reads
+  the branch a directory is on from the repository's `HEAD` (through
+  `.git` files of worktrees and submodules, bounded reads, no git).
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
