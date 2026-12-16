@@ -93,7 +93,7 @@ pub struct CommandHit {
     pub exit_code: Option<i32>,
     /// How long it ran.
     pub duration: Option<Duration>,
-    /// It finished (else it is running, or is the prompt being edited).
+    /// It finished (else it is running).
     pub finished: bool,
     /// It has output to copy or select.
     pub has_output: bool,
@@ -174,7 +174,9 @@ pub fn detect(
         None
     };
     let image = image_at(term, spot.pixel);
-    let command = term.command_at(point.line).map(|c| command_hit(term, c));
+    let command = term
+        .command_at(point.line)
+        .and_then(|c| command_hit(term, c));
     let selection = term
         .selection_text()
         .filter(|t| !t.trim().is_empty())
@@ -296,11 +298,24 @@ fn image_at(term: &mut Terminal, (x, y): (f32, f32)) -> Option<ImageHit> {
     })
 }
 
-/// What the menu shows of `command`.
-fn command_hit(term: &Terminal, command: &CommandInfo) -> CommandHit {
+/// What the menu shows of `command`: nothing while it is the prompt
+/// being typed at (it has not run: no output mark, no end), or when
+/// there is neither a command line nor output to show.
+fn command_hit(term: &Terminal, command: &CommandInfo) -> Option<CommandHit> {
+    let ran = command.output.is_some()
+        || command.started.is_some()
+        || command.end.is_some()
+        || command.finished.is_some();
+    if !ran {
+        return None;
+    }
     let text = term.command_text(command);
     let on_screen = term.command_text_on_screen(command);
-    CommandHit {
+    let has_output = term.command_output(command).is_some();
+    if text.is_none() && !has_output {
+        return None;
+    }
+    Some(CommandHit {
         line: command.first_line().unwrap_or_default(),
         shown: text
             .as_deref()
@@ -309,8 +324,8 @@ fn command_hit(term: &Terminal, command: &CommandInfo) -> CommandHit {
         exit_code: command.exit_code,
         duration: command.duration(),
         finished: command.end.is_some() || command.finished.is_some(),
-        has_output: term.command_output(command).is_some(),
-    }
+        has_output,
+    })
 }
 
 /// Whether `screen`, a command line as the screen shows it, shows the
@@ -984,20 +999,23 @@ mod tests {
                 "Run Again in New Split",
             ])
         );
-        // The prompt being edited: nothing to copy yet.
-        let editing = Target {
+        // Running: its command line to copy, nothing to run again yet.
+        let running = Target {
             command: Some(CommandHit {
                 line: 50,
-                text: None,
+                text: Some("sleep 10".into()),
                 exit_code: None,
                 duration: None,
                 finished: false,
                 has_output: false,
-                shown: false,
+                shown: true,
             }),
             ..Target::default()
         };
-        assert_eq!(outline(&editing), with_always(&["[Command]"]));
+        assert_eq!(
+            outline(&running),
+            with_always(&["[`sleep 10` · running]", "---", "Copy Command"])
+        );
         // More than one line is never typed.
         let mut hidden = command.clone();
         if let Some(c) = &mut hidden.command {
@@ -1219,6 +1237,29 @@ mod tests {
         let s = spot(&t, 0, 5);
         let target = detect(&mut t, s, None, None, |_| true);
         assert_eq!(target.selection.as_deref(), Some("oops"));
+    }
+
+    #[test]
+    fn the_prompt_being_typed_at_is_no_command() {
+        // A command line typed at the prompt, not run (no C mark): not a
+        // command, nor is the empty space below it.
+        let mut t = term(b"\x1b]133;A\x07$ \x1b]133;B\x07ls -la");
+        for row in [0, 3] {
+            let s = spot(&t, 3, row);
+            assert_eq!(detect(&mut t, s, None, None, |_| true).command, None);
+        }
+        assert_eq!(outline(&Target::default()), with_always(&[]));
+        // Once it runs, it is.
+        t.advance(b"\r\n\x1b]133;C\x07");
+        let s = spot(&t, 3, 0);
+        let command = detect(&mut t, s, None, None, |_| true).command.unwrap();
+        assert_eq!(command.text.as_deref(), Some("ls -la"));
+        assert!(!command.finished);
+        // A finished command with nothing to show (an empty line run):
+        // no command either.
+        let mut t = term(b"\x1b]133;A\x07$ \x1b]133;B\x07\r\n\x1b]133;D;0\x07");
+        let s = spot(&t, 0, 0);
+        assert_eq!(detect(&mut t, s, None, None, |_| true).command, None);
     }
 
     #[test]
