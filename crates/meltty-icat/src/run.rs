@@ -283,6 +283,7 @@ fn show_all<W: Write>(
         return Ok(0);
     }
     if options.detect_support {
+        // kitty's icat's words, which --transfer-mode takes back.
         let mode = match (terminal.protocol, terminal.delivery) {
             (Protocol::Kitty, Delivery::File) if terminal.support.answered => "files",
             (Protocol::Kitty, Delivery::Memory) if terminal.support.answered => "memory",

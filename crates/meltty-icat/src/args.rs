@@ -70,7 +70,7 @@ Options:
                                  How image data gets to the terminal:
                                  files or shared memory when it is on this
                                  machine, else in the escape codes (the
-                                 default detects it)
+                                 default detects it; `files` is file)
       --passthrough detect|tmux|none
                                  Wrap the escape codes for tmux (detect:
                                  inside tmux; it needs `set -g
@@ -434,7 +434,9 @@ impl Parser {
                 "--transfer-mode" => {
                     self.options.transfer = match self.value(name, inline)?.as_str() {
                         "detect" => Transfer::Detect,
-                        "file" => Transfer::File,
+                        // `files` is what --detect-support prints (as kitty's
+                        // icat does).
+                        "file" | "files" => Transfer::File,
                         "memory" => Transfer::Memory,
                         "stream" => Transfer::Stream,
                         v => return Err(bad(name, v, "detect, file, memory or stream")),
@@ -650,6 +652,21 @@ mod tests {
                 Source::Stdin
             ]
         );
+    }
+
+    #[test]
+    fn transfer_mode_takes_what_detect_support_prints() {
+        for (mode, transfer) in [
+            ("file", Transfer::File),
+            ("files", Transfer::File),
+            ("memory", Transfer::Memory),
+            ("stream", Transfer::Stream),
+            ("detect", Transfer::Detect),
+        ] {
+            let o = icat(&["--transfer-mode", mode, "x.png"]).unwrap();
+            assert_eq!(o.transfer, transfer, "{mode}");
+        }
+        assert!(icat(&["--transfer-mode=shm", "x.png"]).is_err());
     }
 
     #[test]
