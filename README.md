@@ -37,7 +37,8 @@ reports an error. Made with `meltty --snapshot` by
   move through the list.
 - **Images**: the kitty graphics protocol (including Unicode placeholders
   and animation), iTerm2 inline images (`imgcat`) and sixel, in one image
-  store with a memory limit.
+  store with a memory limit; and an image viewer of its own
+  ([below](#viewing-images)).
 - **Text sizing**: kitty's OSC 66 (scaled, wide, fractional and aligned
   text), as presenterm uses for large headings.
 - **Progress bars** from OSC 9;4 on the tab, on the pane when the tab bar
@@ -64,6 +65,40 @@ reports an error. Made with `meltty --snapshot` by
 
 The full checklist, with what is deliberately left out, is in
 [docs/FEATURES.md](docs/FEATURES.md).
+
+## Viewing images
+
+meltty comes with an image viewer, so there is nothing else to install.
+In a meltty window:
+
+```sh
+icat photo.png                     # as wide as the window at most, centred
+icat --align left *.jpg            # several, one below the other
+icat --place 40x10@0x0 a.gif       # in a box of 40x10 cells; GIFs play
+curl -s https://example.com/a.png | icat
+imgcat -W 50% photo.jpg            # iTerm2 imgcat's options
+```
+
+`icat` and `imgcat` are links to the `meltty` binary in a directory of
+meltty's own (`meltty.app/Contents/Resources/bin`, `PREFIX/lib/meltty/bin`,
+or `target/*/meltty-bin` in a checkout), which meltty appends to the
+`PATH` of the programs it runs: an `icat` or `imgcat` of your own earlier
+in `PATH` (kitty's, iTerm2's, The Sleuth Kit's) still wins, and nothing
+lands in your `bin`. A startup file that sets `PATH` outright (Debian's
+`/etc/profile` in login shells) would drop it, so the shell integration
+appends it again after them (zsh, bash, fish and sh). Elsewhere, `meltty
+icat` and `meltty imgcat` do the same. `icat` takes the options of kitty's `icat` and `imgcat` those of
+iTerm2's `imgcat` (`icat --help`). PNG, JPEG, GIF, WebP,
+BMP and TIFF of up to 67 megapixels (8192 × 8192); images are never
+scaled up unless asked (`--scale-up`), and shown with at most 33
+megapixels (8192 × 4096), which a terminal's image memory holds. It
+asks the terminal what it supports and shows images with the kitty
+graphics protocol, by file or shared memory when the terminal is on the
+same machine and in the escape codes otherwise, so it works in kitty,
+Ghostty, WezTerm and Konsole too. In tmux it uses Unicode placeholders,
+which needs `set -g allow-passthrough on` in `~/.tmux.conf`. A terminal
+without the kitty protocol that says it is iTerm2 gets iTerm2 inline
+images.
 
 ## Install
 
@@ -98,8 +133,9 @@ no `-dev` packages are needed.
 mise run install                      # PREFIX=~/.local by default
 ```
 
-This installs `bin/meltty`, the desktop entry and the icons under
-`PREFIX` (`DESTDIR` is honoured for packaging). At run time meltty needs
+This installs `bin/meltty`, the `icat` and `imgcat` links to it in
+`lib/meltty/bin`, the desktop entry and the icons under `PREFIX`
+(`DESTDIR` is honoured for packaging). At run time meltty needs
 libxkbcommon, X11 (libX11, libXcursor, libXrandr, libXi,
 libxkbcommon-x11) or Wayland (libwayland-client, libwayland-egl), a
 Vulkan driver or EGL/OpenGL (Mesa), a D-Bus notification service and
@@ -117,6 +153,8 @@ checked is listed in [docs/FEATURES.md](docs/FEATURES.md#linux).
 ```sh
 mise run run              # debug build (extra arguments go to meltty)
 mise run run:release      # optimized build
+mise run links            # the icat and imgcat links (target/*/meltty-bin);
+                          # build and run tasks make them too
 mise run check            # what every commit must pass: fmt, clippy, tests
 mise run bench            # parser and renderer benchmarks
 ```
@@ -294,7 +332,8 @@ still types characters such as `ą` or `ć`.
 
 For zsh, bash (4.4 or later) and fish meltty loads its shell integration
 by itself, without changes to your startup files (turn it off with
-`terminal.shell_integration = false`). The shell then marks its prompts,
+`terminal.shell_integration = false`); for sh it only keeps `icat` on
+`PATH`. The shell then marks its prompts,
 commands and their exit status (OSC 133) and reports its working
 directory (OSC 7), which gives you:
 
@@ -381,5 +420,6 @@ several busy panes shows the most urgent state.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates, threading,
   rendering, packaging.
 - [docs/adr/](docs/adr/): design decisions (no UI framework, own terminal
-  core, graphics protocols, fonts, keybindings, the settings window).
+  core, graphics protocols, fonts, keybindings, the settings window, the
+  image viewer).
 - [AGENTS.md](AGENTS.md): rules for working on the code.

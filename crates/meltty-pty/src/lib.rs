@@ -60,7 +60,7 @@ mod size;
 mod sys;
 mod writer;
 
-pub use env::{SCRUBBED_PREFIXES, SCRUBBED_VARS};
+pub use env::{DEFAULT_PATH, SCRUBBED_PREFIXES, SCRUBBED_VARS};
 pub use exit::ExitStatus;
 pub use options::{CommandLine, Program, SpawnOptions, default_shell};
 pub use process::{host_name, parent_pid, process_cwd, process_name};

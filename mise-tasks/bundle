@@ -16,6 +16,12 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 sed "s/@VERSION@/$version/g" packaging/macos/Info.plist >| "$app/Contents/Info.plist"
 cp target/release/meltty "$app/Contents/MacOS/meltty"
+# The image viewer: meltty appends Contents/Resources/bin to its shells'
+# PATH (after the user's own directories, so their icat or imgcat wins).
+mkdir -p "$app/Contents/Resources/bin"
+for name in icat imgcat; do
+  ln -s ../../MacOS/meltty "$app/Contents/Resources/bin/$name"
+done
 if [[ -f packaging/macos/meltty.icns ]]; then
   cp packaging/macos/meltty.icns "$app/Contents/Resources/meltty.icns"
 fi

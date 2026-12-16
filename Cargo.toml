@@ -19,6 +19,7 @@ meltty-render = { path = "crates/meltty-render" }
 meltty-config = { path = "crates/meltty-config" }
 meltty-pty = { path = "crates/meltty-pty" }
 meltty-mux = { path = "crates/meltty-mux" }
+meltty-icat = { path = "crates/meltty-icat" }
 
 # Shared third-party crates. Crate-specific dependencies go in the crate's
 # own Cargo.toml instead, to keep this table conflict-free.
@@ -46,6 +47,11 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# The image viewer scales images with the image crate's generic code,
+# which is compiled in the viewer's crate.
+[profile.dev.package.meltty-icat]
+opt-level = 2
 
 [profile.release]
 lto = "thin"

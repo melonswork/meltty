@@ -1689,6 +1689,7 @@ dependencies = [
  "log",
  "meltty-config",
  "meltty-font",
+ "meltty-icat",
  "meltty-input",
  "meltty-mux",
  "meltty-pty",
@@ -1752,6 +1753,18 @@ dependencies = [
  "unicode-properties",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "meltty-icat"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "libc",
+ "meltty-term",
+ "miniz_oxide 0.8.9",
+ "png",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

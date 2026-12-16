@@ -40,6 +40,22 @@ if [[ -n "${MELTTY_BASH_INJECT-}" ]]; then
         [[ -r ~/.bashrc ]] && builtin source ~/.bashrc
     fi
     builtin unset _meltty_login _meltty_rc
+    # The directories meltty appended to PATH (those of its icat and
+    # imgcat) go back at the end if a startup file set PATH outright, as
+    # Debian's /etc/profile does.
+    _meltty_rest=${MELTTY_PATH_APPEND-}
+    while [[ -n "$_meltty_rest" ]]; do
+        _meltty_dir=${_meltty_rest%%:*}
+        if [[ "$_meltty_rest" == *:* ]]; then
+            _meltty_rest=${_meltty_rest#*:}
+        else
+            _meltty_rest=''
+        fi
+        if [[ -n "$_meltty_dir" && ":$PATH:" != *":$_meltty_dir:"* ]]; then
+            PATH=${PATH:+$PATH:}$_meltty_dir
+        fi
+    done
+    builtin unset MELTTY_PATH_APPEND _meltty_rest _meltty_dir
 fi
 
 if [[ $- == *i* && -z "${_meltty_hooked-}" ]]; then

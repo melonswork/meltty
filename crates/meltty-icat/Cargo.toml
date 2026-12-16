@@ -1,0 +1,25 @@
+[package]
+name = "meltty-icat"
+description = "Image viewer for the terminal (icat, imgcat): the kitty graphics protocol, no GUI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# No GUI dependencies and no other meltty crate: this is linked into the
+# `meltty` binary (`icat` and `imgcat` are links to it) and stays buildable
+# on its own, for a static binary to copy to other machines.
+[dependencies]
+libc = "0.2.191"
+thiserror.workspace = true
+miniz_oxide = "0.8.9"
+# The image crate's PNG decoder, used directly to read a PNG row by row.
+png = "0.18.1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
+
+[dev-dependencies]
+# Tests feed the queries and the output to meltty's own terminal.
+meltty-term.workspace = true

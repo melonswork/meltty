@@ -3,6 +3,11 @@
 //! The entry point: command line and logging. The application (which
 //! loads and watches the configuration) lives in the `meltty_app` library
 //! next to this file.
+//!
+//! The same binary is the image viewer: run as `icat` or `imgcat` (a link
+//! to it) or as `meltty icat …`, it hands over to `meltty_icat` before
+//! anything else (no logger, no window, no GPU, no application object, so
+//! no Dock icon).
 
 use std::process::ExitCode;
 use std::time::Instant;
@@ -11,6 +16,9 @@ use meltty_app::{app, cli, config, settings, snapshot_mode};
 
 fn main() -> ExitCode {
     let started = Instant::now();
+    if let Some((flavor, args)) = meltty_icat::multicall(std::env::args_os()) {
+        return ExitCode::from(meltty_icat::run(flavor, args));
+    }
     let cli = match cli::parse(std::env::args_os().skip(1)) {
         Ok(cli) => cli,
         Err(e) => {

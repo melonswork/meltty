@@ -11,7 +11,16 @@
 //!   leaves POSIX mode and reads the startup files bash would have read
 //!   (`MELTTY_BASH_INJECT` says whether it is a login shell);
 //! - **fish**: meltty's directory first in `XDG_DATA_DIRS`, so fish loads
-//!   its `vendor_conf.d` script, which takes the directory out again.
+//!   its `vendor_conf.d` script, which takes the directory out again;
+//! - **sh** (and dash): `ENV` pointing at meltty's script, which an
+//!   interactive sh reads after the profile files; it puts the user's
+//!   `ENV` back (from `MELTTY_SH_ENV`) and reads it.
+//!
+//! Startup files may set `PATH` outright (Debian's `/etc/profile` does in
+//! login shells), dropping what meltty appended to it
+//! (`SpawnOptions::path_append`, where its `icat` and `imgcat` are), so
+//! every script appends those directories again once the startup files
+//! ran (`MELTTY_PATH_APPEND`); that is all the sh script does.
 //!
 //! Programs run with `-e`, or a `shell` with `shell_args`, are left alone.
 
@@ -42,6 +51,10 @@ const SCRIPTS: &[(&str, &str)] = &[
     (
         FISH_SCRIPT,
         include_str!("../../../shell-integration/fish/vendor_conf.d/meltty-shell-integration.fish"),
+    ),
+    (
+        "sh/meltty.sh",
+        include_str!("../../../shell-integration/sh/meltty.sh"),
     ),
 ];
 
@@ -132,6 +145,8 @@ enum Shell {
     Zsh,
     Bash,
     Fish,
+    /// A POSIX sh (dash, or bash as `sh`): only `PATH` is looked after.
+    Sh,
 }
 
 impl Shell {
@@ -142,13 +157,33 @@ impl Shell {
             "zsh" => Some(Shell::Zsh),
             "bash" => Some(Shell::Bash),
             "fish" => Some(Shell::Fish),
+            "sh" | "dash" => Some(Shell::Sh),
             _ => None,
         }
     }
 }
 
+/// `options.path_append` as the scripts take it (`MELTTY_PATH_APPEND`):
+/// joined with `:`, leaving out what `PATH` cannot hold (as meltty-pty
+/// does); `None` if nothing is left.
+fn path_append(options: &SpawnOptions) -> Option<OsString> {
+    let mut joined = OsString::new();
+    for dir in &options.path_append {
+        let bytes = dir.as_os_str().as_encoded_bytes();
+        if bytes.is_empty() || bytes.contains(&b':') {
+            continue;
+        }
+        if !joined.is_empty() {
+            joined.push(":");
+        }
+        joined.push(dir);
+    }
+    (!joined.is_empty()).then_some(joined)
+}
+
 /// Change `options` to load the integration installed in `dir`, if they
-/// run zsh, bash or fish as the shell. `inherited` looks up meltty's own
+/// run zsh, bash, fish or sh as the shell (sh only when there are
+/// directories to append to `PATH`). `inherited` looks up meltty's own
 /// environment (the shell inherits it, under `options.env`). Returns
 /// whether anything changed.
 pub fn inject(
@@ -174,6 +209,10 @@ fn inject_unless(
     let Some(kind) = Shell::of(&shell) else {
         return false;
     };
+    let path_append = path_append(options);
+    if kind == Shell::Sh && path_append.is_none() {
+        return false;
+    }
     // What the shell will see: `terminal.env` over meltty's environment.
     let var = |name: &str| {
         options
@@ -234,7 +273,13 @@ fn inject_unless(
                 dir.as_os_str().to_owned(),
             );
         }
+        Shell::Sh => {
+            let user_env = var("ENV");
+            set(options, "ENV", dir.join("sh/meltty.sh").into_os_string());
+            set_or_remove(options, "MELTTY_SH_ENV", user_env);
+        }
     }
+    set_or_remove(options, "MELTTY_PATH_APPEND", path_append);
     true
 }
 
@@ -303,7 +348,9 @@ mod tests {
             Shell::of(Path::new("/opt/homebrew/bin/fish")),
             Some(Shell::Fish)
         );
-        assert_eq!(Shell::of(Path::new("/bin/sh")), None);
+        assert_eq!(Shell::of(Path::new("/bin/sh")), Some(Shell::Sh));
+        assert_eq!(Shell::of(Path::new("-dash")), Some(Shell::Sh));
+        assert_eq!(Shell::of(Path::new("/bin/ksh")), None);
         assert_eq!(Shell::of(Path::new("/usr/bin/zsh-5.9")), None);
     }
 
@@ -446,9 +493,69 @@ mod tests {
             ..SpawnOptions::default()
         };
         assert!(!inject_unless(&mut options, Path::new("/si"), nothing, &[]));
+        let mut options = shell("/bin/ksh");
+        assert!(!inject_unless(&mut options, Path::new("/si"), nothing, &[]));
+        assert!(options.env.is_empty() && options.env_remove.is_empty());
+        // sh, with nothing to append to PATH, has nothing to do.
         let mut options = shell("/bin/sh");
         assert!(!inject_unless(&mut options, Path::new("/si"), nothing, &[]));
         assert!(options.env.is_empty() && options.env_remove.is_empty());
+    }
+
+    #[test]
+    fn every_shell_is_told_what_to_append_to_path() {
+        let dir = Path::new("/cache/si");
+        for program in [
+            "/bin/zsh",
+            "/usr/local/bin/bash",
+            "/usr/bin/fish",
+            "/bin/sh",
+        ] {
+            let mut options = SpawnOptions {
+                path_append: vec!["/app/bin".into()],
+                ..shell(program)
+            };
+            assert!(inject_unless(&mut options, dir, nothing, &[]), "{program}");
+            assert_eq!(
+                get(&options, "MELTTY_PATH_APPEND"),
+                Some(OsStr::new("/app/bin")),
+                "{program}"
+            );
+        }
+        // Left out as meltty-pty leaves them out of PATH.
+        let mut options = SpawnOptions {
+            path_append: vec!["/a".into(), "".into(), "/b:c".into(), "/d".into()],
+            ..shell("/bin/zsh")
+        };
+        inject_unless(&mut options, dir, nothing, &[]);
+        assert_eq!(
+            get(&options, "MELTTY_PATH_APPEND"),
+            Some(OsStr::new("/a:/d"))
+        );
+        // None: not inherited from a meltty meltty was started from.
+        let mut options = shell("/bin/zsh");
+        inject_unless(&mut options, dir, nothing, &[]);
+        assert!(removes(&options, "MELTTY_PATH_APPEND"));
+    }
+
+    #[test]
+    fn sh_reads_meltty_env_and_then_the_users() {
+        let dir = Path::new("/cache/si");
+        let inherited = |name: &str| (name == "ENV").then(|| "/home/u/.shrc".into());
+        let mut options = SpawnOptions {
+            path_append: vec!["/app/bin".into()],
+            ..shell("/bin/sh")
+        };
+        assert!(inject_unless(&mut options, dir, inherited, &[]));
+        assert_eq!(
+            get(&options, "ENV"),
+            Some(OsStr::new("/cache/si/sh/meltty.sh"))
+        );
+        assert_eq!(
+            get(&options, "MELTTY_SH_ENV"),
+            Some(OsStr::new("/home/u/.shrc"))
+        );
+        assert!(options.shell_args.is_empty());
     }
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -521,6 +628,16 @@ mod tests {
         candidates.iter().map(PathBuf::from).find(|p| p.is_file())
     }
 
+    /// `options` with `bin` appended to `PATH` as meltty-pty appends it:
+    /// the shell starts with `/usr/bin:/bin:BIN`.
+    fn with_bin(mut options: SpawnOptions, bin: &Path) -> SpawnOptions {
+        options.path_append = vec![bin.to_owned()];
+        let mut path = OsString::from("/usr/bin:/bin:");
+        path.push(bin);
+        options.env.push(("PATH".into(), path));
+        options
+    }
+
     /// Run `options`' shell interactively with `script` (`-i -c`), in a
     /// clean environment with `home` as `HOME`; returns stdout.
     fn run(options: &SpawnOptions, home: &Path, script: &str) -> String {
@@ -563,6 +680,32 @@ mod tests {
             out.trim(),
             "1 1 unset _meltty_precmd_status _meltty_first_prompt _meltty_preexec"
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn zsh_puts_meltty_path_back_after_the_startup_files() {
+        let Some(zsh) = find(&["/bin/zsh", "/usr/bin/zsh", "/opt/homebrew/bin/zsh"]) else {
+            return; // No zsh here.
+        };
+        let dir = temp_dir("zsh-path");
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        install(&dir.join("si")).unwrap();
+        let script =
+            r#"_meltty_first_prompt >/dev/null; print -r -- "$PATH ${+MELTTY_PATH_APPEND}""#;
+        for (zshrc, expected) in [
+            // Set outright: the directory goes back at the end.
+            ("path=(/usr/bin /bin)\n", "/usr/bin:/bin:/app/bin 0"),
+            // Kept (or moved): it stays where it is, once.
+            ("path=(/app/bin /usr/bin)\n", "/app/bin:/usr/bin 0"),
+            ("", "/usr/bin:/bin:/app/bin 0"),
+        ] {
+            fs::write(home.join(".zshrc"), zshrc).unwrap();
+            let mut options = with_bin(shell(zsh.to_str().unwrap()), Path::new("/app/bin"));
+            inject_unless(&mut options, &dir.join("si"), nothing, &[]);
+            assert_eq!(run(&options, &home, script).trim(), expected, "{zshrc:?}");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -615,6 +758,97 @@ mod tests {
             let out = run(&options, &home, script);
             assert_eq!(out.trim_end_matches('\n'), expected, "login {login}");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn bash_puts_meltty_path_back_after_the_startup_files() {
+        let Some(bash) = find(&[
+            "/opt/homebrew/bin/bash",
+            "/usr/local/bin/bash",
+            "/usr/bin/bash",
+        ]) else {
+            return; // No bash 4+ at a known place.
+        };
+        let dir = temp_dir("bash-path");
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        // As Debian's /etc/profile does for a login shell.
+        fs::write(home.join(".bash_profile"), "PATH=/usr/bin:/bin\n").unwrap();
+        fs::write(home.join(".bashrc"), "").unwrap();
+        install(&dir.join("si")).unwrap();
+        let script = r#"echo "$PATH ${MELTTY_PATH_APPEND-unset}""#;
+        for login in [true, false] {
+            let options = SpawnOptions {
+                login_shell: login,
+                ..shell(bash.to_str().unwrap())
+            };
+            let mut options = with_bin(options, Path::new("/app/bin"));
+            inject_unless(&mut options, &dir.join("si"), nothing, &[]);
+            let out = run(&options, &home, script);
+            assert_eq!(out.trim(), "/usr/bin:/bin:/app/bin unset", "login {login}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn sh_puts_meltty_path_back_after_the_profile() {
+        let Some(sh) = find(&["/bin/sh"]) else {
+            return;
+        };
+        let dir = temp_dir("sh-path");
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(".profile"), "PATH=/usr/bin:/bin; export PATH\n").unwrap();
+        fs::write(home.join(".shrc"), "FROM_SHRC=1\n").unwrap();
+        install(&dir.join("si")).unwrap();
+        let script = r#"echo "$PATH ${ENV-unset} ${MELTTY_PATH_APPEND-unset} ${FROM_SHRC-0}""#;
+        let shrc = home.join(".shrc");
+        let shrc = shrc.to_str().unwrap();
+        for (user_env, expected) in [
+            (None, "/usr/bin:/bin:/app/bin unset unset 0".to_owned()),
+            (Some(shrc), format!("/usr/bin:/bin:/app/bin {shrc} unset 1")),
+        ] {
+            let inherited = |name: &str| user_env.filter(|_| name == "ENV").map(OsString::from);
+            let mut options = with_bin(shell(sh.to_str().unwrap()), Path::new("/app/bin"));
+            inject_unless(&mut options, &dir.join("si"), inherited, &[]);
+            // A login shell, which reads ~/.profile.
+            options.shell_args.push("-l".into());
+            let out = run(&options, &home, script);
+            assert_eq!(out.trim(), expected, "ENV {user_env:?}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fish_puts_meltty_path_back_after_config_fish() {
+        let Some(fish) = find(&[
+            "/usr/bin/fish",
+            "/opt/homebrew/bin/fish",
+            "/usr/local/bin/fish",
+        ]) else {
+            return; // No fish here.
+        };
+        let dir = temp_dir("fish-path");
+        let home = dir.join("home");
+        fs::create_dir_all(home.join(".config/fish")).unwrap();
+        fs::write(
+            home.join(".config/fish/config.fish"),
+            "set -gx PATH /usr/bin /bin\n",
+        )
+        .unwrap();
+        install(&dir.join("si")).unwrap();
+        let mut options = with_bin(shell(fish.to_str().unwrap()), Path::new("/app/bin"));
+        inject_unless(&mut options, &dir.join("si"), nothing, &[]);
+        // fish greets, and fish 4 reports the directory at the prompt: the
+        // last line is the script's.
+        let script = "emit fish_prompt; echo; echo (string join : $PATH) (set -q MELTTY_PATH_APPEND; and echo set; or echo unset)";
+        let out = run(&options, &home, script);
+        assert_eq!(
+            out.lines().last(),
+            Some("/usr/bin:/bin:/app/bin unset"),
+            "{out:?}"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

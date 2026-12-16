@@ -38,6 +38,10 @@ crates/
                   cwd/name lookup.
   meltty-mux      Window/tab/pane model: split layout tree, geometry,
                   directional focus, resize, zoom. Pure data, no IO.
+  meltty-icat     The image viewer `icat` / `imgcat` / `meltty icat`:
+                  kitty graphics protocol client (chunks, files, shared
+                  memory, animation, tmux, Unicode placeholders), terminal
+                  queries over /dev/tty, image decoding and sizing.
   meltty          The binary: winit event loop, wires everything, painter
                   (terminal snapshot + font → Scene), clipboard, IME,
                   notifications, platform glue.
@@ -46,14 +50,18 @@ crates/
 Allowed dependency direction (arrow = "may depend on"):
 
 ```
-meltty ──► mux, config, pty, render, font, term, input, vt
+meltty ──► mux, config, pty, render, font, term, input, vt, icat
 config ──► input
 term   ──► vt, input
-vt, input, font, render, pty, mux ──► (no meltty crates)
+vt, input, font, render, pty, mux, icat ──► (no meltty crates)
 ```
 
 `term` must never depend on `winit`, `wgpu`, a font library or the PTY.
 `render` must never depend on `term` or `font`: the binary translates.
+`icat` has no GUI dependencies (no `winit`, `wgpu`, AppKit) and no
+other meltty crate, so it builds on its own (a static binary to copy
+to other machines); its tests check its output with `term` (a
+dev-dependency).
 
 ## Threading model
 
@@ -232,7 +240,12 @@ main thread ── winit event loop (App)
 ## The application (meltty)
 
 The binary is a thin `main.rs` over the `meltty_app` library (so
-integration tests can drive the painter and panes directly):
+integration tests can drive the painter and panes directly). Its first
+step is `meltty_icat::multicall`: run as `meltty icat …` or `meltty
+imgcat …` (or through a link named `icat` or `imgcat`) the binary is the
+image viewer and returns before the logger, the event loop, AppKit or
+the GPU are touched, so the viewer starts quickly and never shows a Dock
+icon.
 
 - `cli.rs`: the command line (hand-rolled; `-e` takes the rest).
   `config.rs`: loads the config and turns it into the other crates'
@@ -375,10 +388,15 @@ integration tests can drive the painter and panes directly):
   shown for which pane) over a platform backend
   (`platform/notify_{macos,linux}.rs`: notification centre or
   `osascript`, D-Bus); clicks and closes come back as user events.
+- `bin_dir.rs`: finds the directory of the `icat` and `imgcat` links
+  next to the running binary (below), which `pane.rs` appends to every
+  child's `PATH` (`SpawnOptions::path_append`).
 - `shell_integration.rs`: writes the scripts of `shell-integration/`
   (built into the binary) to the cache directory and changes a shell's
   spawn options so it loads them (zsh `ZDOTDIR`, bash `--posix` + `ENV`,
-  fish `XDG_DATA_DIRS`) without touching the user's startup files.
+  fish `XDG_DATA_DIRS`, sh `ENV`) without touching the user's startup
+  files. It passes `path_append` to the scripts (`MELTTY_PATH_APPEND`),
+  which append it to `PATH` again after the startup files.
 - `paint/`: `snapshot.rs` copies changed rows (keyed by absolute line and
   row generation) with resolved colours under the lock; `cells.rs` builds
   and caches per-row instances (merged backgrounds, glyphs, decorations);
@@ -444,6 +462,21 @@ carries the app id `meltty`, it is the only source of the icon. `mise
 run icon` regenerates `packaging/macos/meltty.icns` and
 `packaging/linux/meltty.png` from `packaging/icon/meltty.svg` (it needs
 `rsvg-convert`).
+
+The image viewer is the same binary under the names `icat` and
+`imgcat`: relative links to it in a directory of meltty's own, never in
+a shared `bin` (The Sleuth Kit installs an `icat` of its own):
+
+| Build | Links |
+| --- | --- |
+| `meltty.app` (`mise run bundle`) | `Contents/Resources/bin/{icat,imgcat}` → `../../MacOS/meltty` |
+| Linux install (`mise run install`) | `PREFIX/lib/meltty/bin/{icat,imgcat}` → `../../../bin/meltty` |
+| a checkout (`mise run build`, `release`, `run`, `run:release`, or `mise run links`) | `target/{debug,release}/meltty-bin/{icat,imgcat}` → `../meltty` |
+
+meltty appends the first of these directories found relative to its
+own binary (links resolved) to the `PATH` of every program it runs, after
+the user's directories, and nothing when there is none (a plain `cargo
+build`). A package should keep these paths relative to the binary.
 
 On Linux meltty loads these libraries when it starts (desktop installs
 have them): libxkbcommon; libX11, libXcursor, libXrandr, libXi and

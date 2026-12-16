@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
@@ -15,6 +15,7 @@ use meltty_pty::{ExitStatus, Program, Pty, PtySize, SpawnError, SpawnOptions};
 use meltty_term::{PointerShape, TermEvent, TermSize, Terminal};
 use parking_lot::{FairMutex, Mutex};
 
+use crate::bin_dir;
 use crate::config;
 use crate::io::{self, IoShared, Notify, OutputHandler};
 use crate::paint::cursor::Preedit;
@@ -338,6 +339,11 @@ fn spawn_options(
             .map(|(k, v)| (k.into(), v.into()))
             .collect(),
         size: pty_size(size),
+        // `icat` and `imgcat`, after the user's own directories.
+        path_append: bin_dir::installed()
+            .map(Path::to_path_buf)
+            .into_iter()
+            .collect(),
         ..SpawnOptions::default()
     };
     if terminal.shell_integration

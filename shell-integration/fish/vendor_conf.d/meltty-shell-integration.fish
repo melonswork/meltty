@@ -29,6 +29,20 @@ if set -q MELTTY_SHELL_INTEGRATION_XDG_DIR
     set -e __meltty_dir
 end
 
+# The directories meltty appended to PATH (those of its icat and imgcat)
+# go back at the end at the first prompt, if config.fish dropped them.
+if set -q MELTTY_PATH_APPEND
+    set -g __meltty_path_append (string split -n : -- "$MELTTY_PATH_APPEND")
+    set -e MELTTY_PATH_APPEND
+    function __meltty_path_append --on-event fish_prompt
+        functions -e __meltty_path_append
+        for dir in $__meltty_path_append
+            contains -- $dir $PATH; or set -gxa PATH $dir
+        end
+        set -e __meltty_path_append
+    end
+end
+
 if status is-interactive; and not set -q __meltty_hooked; and string match -qr '^[0-3]\.' -- $version
     set -g __meltty_hooked 1
     set -g __meltty_running 0

@@ -170,6 +170,28 @@ pub(crate) fn answer(
     Some(out)
 }
 
+/// Delete the temporary file (`t=t`) or unlink the shared memory object
+/// (`t=s`) named by a transmission that was refused, as reading it would
+/// have: the client leaves that to the terminal, so nothing else does (a
+/// refused 400 MB image stayed in the temporary directory). The same
+/// checks as for reading apply, and nothing is read; one that was read
+/// is gone already. Files sent by path (`t=f`) are the client's and stay.
+fn discard_media(medium: u8, payload: &[u8]) {
+    if payload.len() > MAX_NAME_LEN {
+        return;
+    }
+    let nothing = ReadRequest {
+        size: 0,
+        offset: 0,
+        max: 0,
+    };
+    let _ = match medium {
+        b't' => file::read_file(payload, nothing, true),
+        b's' => shm::read_shm(payload, nothing),
+        _ => return,
+    };
+}
+
 impl Graphics {
     /// Handle the graphics command `data` (the APC payload after `G`).
     /// Returns the answer to send to the client, if any.
@@ -300,7 +322,10 @@ impl Graphics {
             };
             match started {
                 Ok(started) => started,
-                Err((start, e)) => return self.finish(&start, Err(e), cmd, ctx),
+                Err((start, e)) => {
+                    discard_media(medium, payload);
+                    return self.finish(&start, Err(e), cmd, ctx);
+                }
             }
         };
         if !done {
