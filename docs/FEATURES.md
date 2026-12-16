@@ -53,7 +53,7 @@ not done (with the reason).
      client-side decorations on Linux (`window.decorations = "unified"`,
      the default on macOS)
 8. **Most iTerm2 features, opinionated** (see below)
-   - [x] every key rebindable, the application menu's too (the keys inside
+   - [x] every key rebindable, the menu bar's too (the keys inside
      copy mode, the search bar and the lists are fixed)
 9. **Progress bar on tab like iTerm2** (OSC 9;4)
    - [x] in the tab bar, on the pane when the tab bar is hidden, macOS dock
@@ -93,6 +93,7 @@ not done (with the reason).
 | Copy on select, paste history | [x] |
 | Copy with Styles (the selection in its colours) | [x] `copy_with_colors`: HTML and RTF on macOS, HTML on Linux, with the plain text |
 | Context menu (right click) | [x] about what was clicked, not everything: a header naming it (an OSC 8 link's real target, a URL, a file, a git commit, an image, the command block with its exit status and time), then Open/Copy Link; Open, Reveal, Open in Editor (in a split) and Copy Path for files; New Split/Tab Here for directories; Copy Hash and `git show` in a split; Copy, Save and Open an image; Copy Command/Output, Select Output and Run Again in New Split for a command block; Copy, Copy with Colours and Search the Web (`context_menu.search_url`) for the selection; Paste, Paste from History, the pane, and Terminal State (the modes a program left on, unchecked to turn them off); items of your own (`[[context_menu.actions]]`: a program run on the link, file, hash, selection or command, never through a shell); Shift+right click while a program reports the mouse, `context_menu` (Menu key, Shift+F10 on Linux) at the cursor |
+| Menus (every action findable, Help search) | [x] the macOS menu bar lists every action, unbound ones too, with the keys bound to it (shown, never taken from the keybinding table) and check marks (Zoom Pane, Broadcast Input, Timestamps, Full Screen, Copy Mode, Secure Keyboard Entry); Help has macOS's search field, Keyboard Shortcuts, Settings Reference and Open Config File; Window lists the tabs and the windows |
 | Warn before pasting line breaks or control characters | [x] `terminal.confirm_paste`, unless the program uses bracketed paste |
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |
@@ -113,7 +114,7 @@ not done (with the reason).
 | Transparency and blur | [x] blur on macOS only |
 | Fullscreen | [x] |
 | Drag and drop files → quoted path | [x] macOS and X11 (also XWayland); not on Wayland, which winit 0.30 has no drag and drop for |
-| Secure keyboard entry (macOS) | [x] `toggle_secure_input` and the application menu item; off while meltty is in the background |
+| Secure keyboard entry (macOS) | [x] `toggle_secure_input` and the meltty menu's item; off while meltty is in the background |
 | Hotkey window (global show/hide) | [x] shows and hides meltty's windows (no separate drop-down window); macOS and X11, not Wayland, which gives apps no global hotkeys |
 | Triggers (regex on output → highlight / notify / bell) | [x] |
 | Minimum contrast | [x] |

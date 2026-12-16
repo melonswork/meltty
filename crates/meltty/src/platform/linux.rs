@@ -209,21 +209,21 @@ pub fn state_dir() -> Option<PathBuf> {
 /// Shells too old for meltty's bash integration: none known by path.
 pub const OLD_BASH: &[&str] = &[];
 
-/// The application menu's Quit item: there is no application menu.
-pub fn intercept_quit(_on_quit: Box<dyn Fn() + Send + Sync>) {}
+/// The menu bar: Linux has none (the title row's menu button opens the
+/// same menus).
+pub fn install_menu_bar(_keybindings: &meltty_config::Keybindings) {}
 
-/// The application menu's key equivalents: there is no application menu.
-pub fn sync_menu_keys(_keybindings: &meltty_config::Keybindings) {}
+/// The menu bar's keys: there is no menu bar.
+pub fn set_menu_keys(_keybindings: &meltty_config::Keybindings) {}
 
-/// The application menu's Secure Keyboard Entry item: there is no
-/// application menu (nor secure keyboard entry).
-pub fn add_secure_input_item(_on_toggle: Box<dyn Fn() + Send + Sync>) {}
+/// What the menu bar shows: there is no menu bar (`state` is not asked
+/// for).
+pub fn update_menu_bar(_state: impl FnOnce() -> crate::menu::bar::BarState) {}
 
-/// The Secure Keyboard Entry item's tick: there is no such item.
-pub fn check_secure_input_item(_on: bool) {}
-
-/// The application menu's Settings… item: there is no application menu.
-pub fn add_settings_item(_on_open: Box<dyn Fn() + Send + Sync>) {}
+/// Choose a menu bar item: there is no menu bar.
+pub fn choose_menu_bar_item(_path: &[&str]) -> Option<bool> {
+    None
+}
 
 /// Linux has no native menus: meltty draws them.
 pub fn native_menus() -> bool {

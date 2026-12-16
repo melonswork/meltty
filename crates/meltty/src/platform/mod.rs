@@ -31,7 +31,10 @@ pub use macos::*;
 #[cfg(target_os = "macos")]
 pub use macos_app::*;
 #[cfg(target_os = "macos")]
-pub use macos_menu::{native_menus, on_menu_choice, popup_menu};
+pub use macos_menu::{
+    choose_menu_bar_item, install_menu_bar, native_menus, on_menu_choice, popup_menu,
+    set_menu_keys, update_menu_bar,
+};
 #[cfg(target_os = "linux")]
 pub use notify_linux::notification_backend;
 #[cfg(target_os = "macos")]

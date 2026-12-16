@@ -58,7 +58,7 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 
 ## The settings window
 
-`open_settings` (`cmd+,` and the application menu's Settings… on macOS,
+`open_settings` (`cmd+,` and the meltty menu's Settings… on macOS,
 `ctrl+,` on Linux) opens a window with every option of this file, laid
 out like Zed's settings: a sidebar with a search field and the pages
 (Appearance, Colours, Window, Tabs, Panes, Terminal, Mouse, Keyboard,
@@ -753,6 +753,38 @@ An invalid action (no title, an empty `run`, an unknown `on`, `in` or
 placeholder, more than 32 actions) is reported and the whole list is
 ignored. The settings window shows the list as "Edit in meltty.toml".
 
+## Menus
+
+The menus list every action, so each can be found, and run even when no
+key is bound to it, with the keys bound to it shown beside it. They are
+one tree with the context menu (ADR 0008):
+
+| Menu | Items |
+| --- | --- |
+| meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
+| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close |
+| Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
+| View | Command Palette, Show Context Menu, Increase, Decrease and Reset Font Size, Full Screen, Timestamps, Copy Mode, Select Theme…, Scroll ▸ |
+| Pane | Zoom Pane, Broadcast Input, Focus ▸, Resize ▸, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
+| Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Bring All to Front (macOS), then the windows (macOS) |
+| Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
+
+Items act on the window in front and its focused pane. Check marks show
+Zoom Pane, Broadcast Input, Timestamps, Full Screen, Copy Mode and
+Secure Keyboard Entry; items that could do nothing now (Undo Close with
+nothing closed, Copy without a selection) are disabled.
+
+On macOS this is the menu bar, and the Help menu has macOS's search
+field, which finds any item by name and points at it in its menu. The
+keys shown are those of `[keybindings]`, so a rebound or removed key
+changes its item. A key still goes through the keybinding table (and
+the search bar, copy mode, the palette) as always while a terminal
+window has the keyboard: the menu bar only shows it. Settings…, Hide
+meltty, Hide Others and Quit meltty keep `cmd+,`, `cmd+h`, `cmd+alt+h`
+and `cmd+q` without inherited defaults
+(`keybindings_inherit_defaults = false`) unless `[keybindings]` binds
+or unbinds those combos; the menu bar answers these itself.
+
 ## `[macos]`
 
 Options that only have an effect on macOS.
@@ -937,12 +969,12 @@ bar).
 
 Natural text editing and iTerm2 conventions. Alt+arrows belong to text
 navigation, so pane focus is on Cmd+Alt+arrows. The text editing bindings
-send what shells and readline-style line editors understand. The
-application menu's Hide, Hide Others and Quit items show the Cmd combos
-bound to `hide`, `hide_others` and `quit`, so these can be rebound and
-unbound like the rest. Without inherited defaults
-(`keybindings_inherit_defaults = false`) the items keep `cmd+h`,
-`cmd+alt+h` and `cmd+q` unless `[keybindings]` binds or unbinds them.
+send what shells and readline-style line editors understand. The menu
+bar's items show the keys bound to their actions ([Menus](#menus)), so
+Hide, Hide Others and Quit can be rebound and unbound like the rest.
+Without inherited defaults (`keybindings_inherit_defaults = false`)
+Settings…, Hide, Hide Others and Quit keep `cmd+,`, `cmd+h`, `cmd+alt+h`
+and `cmd+q` unless `[keybindings]` binds or unbinds them.
 
 | Keys | Action | |
 | --- | --- | --- |
@@ -1009,7 +1041,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+m` | `minimize` | |
-| `cmd+,` | `open_settings` | The application menu's Settings… |
+| `cmd+,` | `open_settings` | The meltty menu's Settings… |
 | `cmd+alt+,` | `open_config_file` | |
 | `cmd+h` | `hide` | |
 | `cmd+alt+h` | `hide_others` | |
@@ -1080,7 +1112,7 @@ unbound like the rest. Without inherited defaults
 | `toggle_fullscreen` | Enter or leave fullscreen |
 | `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
-| `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the application menu's Secure Keyboard Entry item |
+| `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the meltty menu's Secure Keyboard Entry item |
 | `toggle_timestamps` | Show or hide when each line was written, at the right of the panes (in this window, like iTerm2's Show Timestamps) |
 | `reload_config` | Re-read the config file now |
 | `open_settings` | Open the settings window, or bring it to the front (see [The settings window](#the-settings-window)) |

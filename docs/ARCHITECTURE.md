@@ -362,9 +362,11 @@ icon.
   `macos/dock.rs` (progress on the Dock tile), `macos/titlebar.rs` (the
   system's window buttons in a unified row: where they are, the taller
   title bar a big font gets, and a content view that does not let tab
-  drags move the window), `macos_app.rs` (the application menu with its
-  Settings…, Quit, Hide and Secure Keyboard Entry items and their key
-  equivalents, the alert sound, hiding the app) and
+  drags move the window), `macos_menu.rs` (the menu bar and context
+  menus as `NSMenu`s built from the menu model, ADR 0008: items that show
+  their keys without taking them, menus brought up to date as they
+  open, the system's Services, Window and Help menus), `macos_app.rs`
+  (the alert sound, hiding the app) and
   `secure_input_macos.rs`;
   `notify_{macos,linux}.rs` are below.
 - `hotkey.rs`: the global `hotkey` (the `global-hotkey` crate: Carbon on
@@ -445,9 +447,11 @@ icon.
 - Debugging the GUI: `MELTTY_DEBUG_FRAME_PNG=/path.png` writes every drawn
   frame to that file; `MELTTY_DEBUG_ACTIONS="split_right,sleep=200,
   send_text=ls\r,move=400x300,press=left,release=left,wheel=-3,
-  key=enter,type=hello,drop=/tmp/f,quit"` (`script.rs`) runs actions and
-  simulated mouse, keyboard and file drop input in the window, which then
-  opens without taking the keyboard focus.
+  key=enter,type=hello,drop=/tmp/f,menu=Pane/Zoom Pane,quit"`
+  (`script.rs`) runs actions, simulated mouse, keyboard and file drop
+  input and menu bar items in the window, which then opens without
+  taking the keyboard focus. `MELTTY_DRAWN_MENU=1` shows meltty's drawn
+  context menu on macOS too, so scripted keys can choose in it.
 
 ## Building and installing
 

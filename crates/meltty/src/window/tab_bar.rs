@@ -174,6 +174,21 @@ impl TabBarState {
         }
     }
 
+    /// The tabs' titles now (whether the bar is shown or not).
+    pub(super) fn current_titles(
+        &self,
+        mux: &layout::Mux,
+        panes: &HashMap<PaneId, Pane>,
+    ) -> Vec<String> {
+        mux.tabs()
+            .iter()
+            .map(|tab| {
+                let tab = (tab.id(), tab.focused());
+                title_of(&self.names, self.home.as_deref(), tab, panes).into_owned()
+            })
+            .collect()
+    }
+
     /// The tabs as the bar shows them (titles from the last
     /// [`TabBarState::update_titles`], progress from the last
     /// [`TabBarState::set_progress`]).

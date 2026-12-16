@@ -56,8 +56,10 @@ reports an error. Made with `meltty --snapshot` by
   file drops, confirm before closing a running program, undo close,
   session restoration (windows, tabs, splits and directories), a password
   manager on the Keychain or the Secret Service.
-- **Keys**: every shortcut can be rebound or removed, the application
-  menu's too. Keyboard layouts that type letters with Option (Polish Pro)
+- **Menus**: every action is in the menu bar on macOS, with its keys,
+  so even unbound ones can be found (Help's search finds any item).
+- **Keys**: every shortcut can be rebound or removed, the menu bar's
+  too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.
 - **Modern terminal protocols**: 24-bit colour, styled and coloured
   underlines, the kitty keyboard protocol, SGR mouse, bracketed paste,
@@ -227,7 +229,7 @@ is optional, and saving the file applies it to running windows. Mistakes
 never stop meltty: a bad value falls back to its default and the problem
 is shown at the bottom of the window.
 
-`cmd+,` (macOS, also the application menu's Settings…) or `ctrl+,`
+`cmd+,` (macOS, also the meltty menu's Settings…) or `ctrl+,`
 (Linux) opens the settings window, Zed-style: pages of every option
 with search, a reset button per option and a keybinding editor. The
 file stays the only storage: each change is written to it at once,

@@ -248,6 +248,21 @@ impl Menu {
         }
     }
 
+    /// The entry at `path`: the titles of the submenus down to it, then
+    /// its own.
+    pub fn find_entry(&self, path: &[&str]) -> Option<&Entry> {
+        let (first, rest) = path.split_first()?;
+        self.items
+            .iter()
+            .find_map(|item| match (item, rest.is_empty()) {
+                (Item::Entry(entry), true) if entry.title == *first => Some(entry),
+                (Item::Submenu(submenu), false) if submenu.title == *first => {
+                    submenu.menu.find_entry(rest)
+                }
+                _ => None,
+            })
+    }
+
     /// The submenu at `path` (empty: this menu).
     pub fn submenu(&self, path: &[usize]) -> Option<&Menu> {
         if path.is_empty() {

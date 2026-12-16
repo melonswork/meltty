@@ -62,6 +62,7 @@ mod events;
 mod find;
 mod history;
 mod links;
+mod menu_bar;
 mod notice;
 mod notifications;
 mod osc52;

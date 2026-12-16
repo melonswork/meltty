@@ -334,7 +334,7 @@ impl TermWindow {
                 // As if the program had turned it off.
                 self.update_focused(shared, |term| term.advance(mode.off_sequence()));
             }
-            MenuCommand::KeyboardShortcuts => return Some(Request::OpenSettings),
+            MenuCommand::KeyboardShortcuts => return Some(Request::OpenKeybindings),
             // The system's own items (macOS) are not in drawn menus.
             MenuCommand::Standard(_) => {}
             MenuCommand::Context(command) => return self.run_context_command(command, shared),

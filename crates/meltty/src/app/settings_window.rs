@@ -36,6 +36,22 @@ impl App {
         }
     }
 
+    /// Open the settings window (or bring it to the front) on `page`.
+    pub(super) fn open_settings_page(&mut self, event_loop: &ActiveEventLoop, page: Page) {
+        self.open_settings(event_loop);
+        if let Some(settings) = &mut self.settings {
+            let effects = settings.show_page(page);
+            self.settings_effects(event_loop, effects);
+        }
+    }
+
+    /// Whether the settings window has the keyboard.
+    pub(super) fn settings_has_focus(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_some_and(SettingsWindow::has_focus)
+    }
+
     /// Whether `id` is the settings window.
     pub(super) fn is_settings(&self, id: WindowId) -> bool {
         self.settings.as_ref().is_some_and(|s| s.id() == id)
@@ -142,7 +158,7 @@ impl App {
     /// An action while the settings window has the keyboard: what
     /// concerns the application runs as from a terminal window, window
     /// actions apply to the settings window.
-    fn settings_action(&mut self, event_loop: &ActiveEventLoop, action: &Action) {
+    pub(super) fn settings_action(&mut self, event_loop: &ActiveEventLoop, action: &Action) {
         match actions::command(action) {
             Command::App(Request::CloseWindow) => self.close_settings(event_loop),
             Command::App(Request::OpenSettings) => self.open_settings(event_loop),

@@ -154,6 +154,11 @@ impl SettingsWindow {
         platform::focus_window(&self.window);
     }
 
+    /// Whether the window has the keyboard.
+    pub fn has_focus(&self) -> bool {
+        self.window.has_focus()
+    }
+
     /// Show `page`.
     pub fn show_page(&mut self, page: Page) -> Vec<Effect> {
         let mut effects = self.view.show_page(page, Instant::now());
@@ -355,12 +360,13 @@ impl SettingsWindow {
                 self.view.text(text);
                 Vec::new()
             }
-            // Actions and appearances are the application's.
+            // Actions, appearances and menus are the application's.
             Step::Mouse(_)
             | Step::Action(_)
             | Step::Drop(_)
             | Step::Sleep(_)
-            | Step::Appearance(_) => Vec::new(),
+            | Step::Appearance(_)
+            | Step::Menu(_) => Vec::new(),
         };
         self.after_input(&mut effects);
         effects

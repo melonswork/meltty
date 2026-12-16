@@ -33,6 +33,8 @@ pub enum Request {
     HideOthers,
     /// Open the settings window, or bring it to the front.
     OpenSettings,
+    /// Open the settings window on its keybindings page.
+    OpenKeybindings,
     /// Open the config file in an editor (created if missing).
     OpenConfigFile,
     /// Read the config file again.

@@ -20,6 +20,8 @@ use crate::command_palette::{Situation, is_useful};
 pub enum Node {
     /// An action, with its title and keys.
     Action(Action),
+    /// An action under a title of its own.
+    Named(&'static str, Action),
     /// A macOS item AppKit carries out (left out elsewhere).
     Standard(Standard),
     /// Help ▸ Keyboard Shortcuts.
@@ -176,7 +178,7 @@ pub const WINDOW: &[Node] = &[
 /// Help (macOS adds its search field, which finds any item).
 pub const HELP: &[Node] = &[
     Node::KeyboardShortcuts,
-    N(A::OpenSettings),
+    Node::Named("Settings Reference", A::OpenSettings),
     N(A::OpenConfigFile),
 ];
 
@@ -311,9 +313,12 @@ pub fn build(nodes: &[Node], keys: &Keys<'_>, state: &BarState) -> Menu {
     for node in nodes {
         match node {
             Node::Separator => menu.section(std::mem::take(&mut group)),
-            Node::Action(action) => {
+            Node::Action(action) | Node::Named(_, action) => {
                 if on_platform(action, keys.platform) {
                     let mut entry = keys.entry(action.clone());
+                    if let Node::Named(title, _) = node {
+                        (*title).clone_into(&mut entry.title);
+                    }
                     entry.checked = state.checked(action);
                     entry.enabled = state.enabled(action);
                     group.push(Item::Entry(entry));
@@ -384,7 +389,7 @@ fn tabs_menu(keys: &Keys<'_>, state: &BarState) -> Menu {
 pub fn actions_in(nodes: &[Node], out: &mut Vec<Action>) {
     for node in nodes {
         match node {
-            Node::Action(action) => out.push(action.clone()),
+            Node::Action(action) | Node::Named(_, action) => out.push(action.clone()),
             Node::Submenu(_, nodes) => actions_in(nodes, out),
             _ => {}
         }
@@ -484,7 +489,11 @@ mod tests {
         let help = bar.submenu(&[6]).unwrap();
         assert_eq!(
             help.outline(),
-            ["Keyboard Shortcuts", "Settings…", "Open Config File"]
+            [
+                "Keyboard Shortcuts",
+                "Settings Reference",
+                "Open Config File"
+            ]
         );
         // Live keys and states.
         let pane = bar.submenu(&[4]).unwrap();

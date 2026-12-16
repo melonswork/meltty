@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use meltty_config::options::Page;
 use meltty_config::watch::ConfigWatcher;
 use meltty_config::{Appearance, Config, ConfigUpdate, LoadedConfig, Platform};
 use meltty_font::FontIndex;
@@ -34,6 +35,7 @@ use crate::command_palette::recent::{self, RecentCommands};
 use crate::config::{self, Changes, Settings};
 use crate::hotkey::{self, Hotkey};
 use crate::io::Notify;
+use crate::menu::bar::BarState;
 use crate::menu::{MenuChoice, MenuCommand};
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
@@ -565,6 +567,10 @@ impl App {
                 pane,
                 command,
             } => (Some(window), Some(pane), command),
+            MenuChoice::Bar(MenuCommand::Action(action)) if self.settings_has_focus() => {
+                self.settings_action(event_loop, &action);
+                return;
+            }
             MenuChoice::Bar(command) => (self.front_window(), None, command),
         };
         let Some(window) = window.filter(|id| self.windows.contains_key(id)) else {
@@ -579,6 +585,18 @@ impl App {
             .and_then(|w| w.run_menu_command(pane, command, &mut self.shared));
         if let Some(request) = request {
             self.request(event_loop, window, request);
+        }
+    }
+
+    /// What the menu bar shows: the window in front.
+    fn bar_state(&self) -> BarState {
+        let window = self.front_window().and_then(|id| self.windows.get(&id));
+        match window {
+            Some(window) => window.bar_state(&self.shared),
+            None => BarState {
+                secure_input: self.shared.secure_input.is_on(),
+                ..BarState::default()
+            },
         }
     }
 
@@ -619,9 +637,9 @@ impl App {
             Request::HideOthers => platform::hide_other_applications(),
             Request::OpenConfigFile => self.open_config_file(),
             Request::OpenSettings => self.open_settings(event_loop),
+            Request::OpenKeybindings => self.open_settings_page(event_loop, Page::Keybindings),
             Request::ToggleSecureInput => {
                 let on = self.shared.secure_input.toggle();
-                platform::check_secure_input_item(on);
                 for window in self.windows.values_mut() {
                     window.set_secure_mark(on);
                 }
@@ -724,7 +742,7 @@ impl App {
             self.sync_hotkey();
         }
         if old.keybindings != self.shared.settings.config.keybindings {
-            platform::sync_menu_keys(&self.shared.settings.config.keybindings);
+            platform::set_menu_keys(&self.shared.settings.config.keybindings);
         }
         let changes = Changes::between(&old, &self.shared.settings.config);
         log::info!("configuration changes: {changes:?}");
@@ -763,6 +781,11 @@ impl App {
                 self.set_system_appearance(appearance);
                 continue;
             }
+            if let Step::Menu(path) = &step {
+                log::info!("{}: {step:?}", script::DEBUG_ACTIONS_ENV);
+                self.choose_menu_bar_item(event_loop, path);
+                continue;
+            }
             if self.script_settings && self.settings.is_some() {
                 log::info!("{} (settings): {step:?}", script::DEBUG_ACTIONS_ENV);
                 self.settings_step(event_loop, step);
@@ -792,11 +815,40 @@ impl App {
                 Step::Drop(path) => {
                     window.handle_event(WindowEvent::DroppedFile(path), &mut self.shared)
                 }
-                Step::Sleep(_) | Step::Appearance(_) => None,
+                Step::Sleep(_) | Step::Appearance(_) | Step::Menu(_) => None,
             };
             if let Some(request) = request {
                 self.request(event_loop, id, request);
             }
+        }
+    }
+
+    /// Choose the menu bar item at `path` (titles, `/` between) as a
+    /// click would: the native menu bar's, else the menu button's.
+    fn choose_menu_bar_item(&mut self, event_loop: &ActiveEventLoop, path: &str) {
+        let titles: Vec<&str> = path.split('/').map(str::trim).collect();
+        let found = match platform::choose_menu_bar_item(&titles) {
+            Some(found) => found,
+            None => {
+                let Some(id) = self.front_window() else {
+                    return;
+                };
+                let Some(window) = self.windows.get_mut(&id) else {
+                    return;
+                };
+                match window.choose_menu_item(&titles, &mut self.shared) {
+                    Some(request) => {
+                        if let Some(request) = request {
+                            self.request(event_loop, id, request);
+                        }
+                        true
+                    }
+                    None => false,
+                }
+            }
+        };
+        if !found {
+            log::warn!("menu bar: no item {path:?}");
         }
     }
 
@@ -906,21 +958,7 @@ fn debug_script() -> Script {
 impl ApplicationHandler<UserEvent> for App {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         if let StartCause::Init = cause {
-            let proxy = Mutex::new(self.shared.proxy.clone());
-            platform::intercept_quit(Box::new(move || {
-                let _ = proxy.lock().send_event(UserEvent::Request(Request::Quit));
-            }));
-            let proxy = Mutex::new(self.shared.proxy.clone());
-            platform::add_secure_input_item(Box::new(move || {
-                let request = Request::ToggleSecureInput;
-                let _ = proxy.lock().send_event(UserEvent::Request(request));
-            }));
-            let proxy = Mutex::new(self.shared.proxy.clone());
-            platform::add_settings_item(Box::new(move || {
-                let request = Request::OpenSettings;
-                let _ = proxy.lock().send_event(UserEvent::Request(request));
-            }));
-            platform::sync_menu_keys(&self.shared.settings.config.keybindings);
+            platform::install_menu_bar(&self.shared.settings.config.keybindings);
             let proxy = Mutex::new(self.shared.proxy.clone());
             platform::on_menu_choice(Box::new(move |choice| {
                 let _ = proxy.lock().send_event(UserEvent::Menu(choice));
@@ -1065,6 +1103,7 @@ impl ApplicationHandler<UserEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_palette_theme();
         self.update_dock();
+        platform::update_menu_bar(|| self.bar_state());
         let held = self.windows.values().any(TermWindow::wants_secure_input);
         self.shared.secure_input.set_held(held);
         let now = Instant::now();
