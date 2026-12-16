@@ -443,18 +443,19 @@ fn raw(s: &toml_edit::RawString) -> &str {
     s.as_str().unwrap_or("")
 }
 
-/// The comment lines of a decor prefix, each ending in a newline (blank
-/// lines before the first comment are kept, so sections stay apart).
+/// The comment lines of a decor prefix, each ending in a newline, with
+/// the blank lines before and between them, so sections and paragraphs
+/// stay apart (the commented example config is mostly that); blank lines
+/// after the last comment, which set it apart from what it stood on,
+/// are left out.
 fn comment_lines(prefix: &str) -> String {
-    if !prefix.contains('#') {
+    let lines: Vec<&str> = prefix.split_inclusive('\n').collect();
+    let Some(last) = lines.iter().rposition(|l| l.trim_start().starts_with('#')) else {
         return String::new();
-    }
+    };
     let mut out = String::new();
-    for line in prefix.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') || (trimmed.is_empty() && out.is_empty()) {
-            out.push_str(line.trim_start_matches([' ', '\t']));
-        }
+    for line in &lines[..=last] {
+        out.push_str(line.trim_start_matches([' ', '\t']));
     }
     if !out.ends_with('\n') {
         out.push('\n');
@@ -890,6 +891,37 @@ size = 13.0
         let src = "# my settings\n[window]\nopacity = 0.5\n";
         let out = edited(src, |e| assert!(e.remove(&["window", "opacity"])));
         assert_eq!(out, "# my settings\n");
+    }
+
+    #[test]
+    fn carried_comments_keep_their_blank_lines() {
+        let src = "[window]\n# one\n\n# two\nopacity = 0.5\n\n[font]\nsize = 13.0\n";
+        let out = edited(src, |e| assert!(e.remove(&["window", "opacity"])));
+        assert_eq!(out, "# one\n\n# two\n\n[font]\nsize = 13.0\n");
+    }
+
+    #[test]
+    fn the_example_config_is_given_back_whole_after_a_reset() {
+        for platform in Platform::ALL {
+            let example = crate::default_config_toml_for(platform);
+            for path in [
+                &["font", "ligatures"][..],
+                &["theme"],
+                &["window", "opacity"],
+            ] {
+                let value = match path {
+                    [_, "ligatures"] => toml::Value::Boolean(false),
+                    [_, "opacity"] => float(0.5),
+                    _ => string("nord"),
+                };
+                // Set, written, read again (the comments now sit on the
+                // new key or table), then reset.
+                let set = edited(&example, |e| e.set(path, &value));
+                assert!(set.starts_with(&example), "{path:?}");
+                let reset = edited(&set, |e| assert!(e.remove(path)));
+                assert_eq!(reset, example, "{path:?} on {platform:?}");
+            }
+        }
     }
 
     #[test]
