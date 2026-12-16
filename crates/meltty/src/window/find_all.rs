@@ -260,35 +260,46 @@ impl TermWindow {
     /// and, if the match is still one ([`select_match`]), select it,
     /// scroll to it and copy it (`find.copy_on_find`). Without it the
     /// pane is only focused.
+    ///
+    /// The match is selected where it was found, before its tab is laid
+    /// out: the panes of a tab not shown keep their size until it is
+    /// (see [`resize_panes`](Self::resize_panes)), and the reflow that
+    /// gives them the window's moves the selection with the text. The
+    /// tab is laid out at once and the selection scrolled to after.
     pub fn go_to_match(
         &mut self,
         pane: PaneId,
         found: Option<(Match, Arc<RegexSearch>)>,
         shared: &mut Shared,
     ) {
-        if !self.panes.contains_key(&pane) {
+        let Some(p) = self.panes.get(&pane) else {
             return;
-        }
+        };
+        let selected = found.and_then(|(m, search)| {
+            let selected = select_match(&mut p.term().lock(), &search, m);
+            if selected.is_none() {
+                log::debug!("find in all panes: the match is gone, {pane} only focused");
+            }
+            selected
+        });
         if pane != self.mux.focused_pane() && self.mux.focus_pane(pane).is_ok() {
             self.relayout();
             self.sync_focus();
         }
-        if let Some((m, search)) = found
-            && let Some(p) = self.panes.get(&pane)
-        {
-            let mut term = p.term().lock();
-            match select_match(&mut term, &search, m) {
-                Some(selected) => {
-                    term.reveal_line(m.start.line);
-                    drop(term);
-                    copy_found(
-                        &mut shared.clipboard,
-                        &shared.settings.config.find,
-                        &selected,
-                    );
-                }
-                None => log::debug!("find in all panes: the match is gone, {pane} only focused"),
+        if self.layout_dirty {
+            let start = Instant::now();
+            self.resize_panes(shared);
+            self.resize_pace.done(start, Instant::now());
+        }
+        if let Some(selected) = selected {
+            if let Some(p) = self.panes.get(&pane) {
+                reveal_selection(&mut p.term().lock());
             }
+            copy_found(
+                &mut shared.clipboard,
+                &shared.settings.config.find,
+                &selected,
+            );
         }
         self.window.request_redraw();
     }
@@ -561,20 +572,37 @@ fn select_match(term: &mut Terminal, search: &RegexSearch, m: Match) -> Option<S
     term.selection_text()
 }
 
+/// Scroll `term` so that its selection shows, if its first or last line
+/// does not: its first line in the middle, as a search shows its match.
+fn reveal_selection(term: &mut Terminal) {
+    let Some(range) = term.selection_range() else {
+        return;
+    };
+    let grid = term.grid();
+    let (top, rows) = (grid.viewport_top_line(), grid.rows() as u64);
+    let shows = |line: u64| (top..top + rows).contains(&line);
+    if !shows(range.start.line) || !shows(range.end.line) {
+        term.scroll_to_line(range.start.line.saturating_sub(rows / 2));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use meltty_term::{Direction, Point, TermConfig, TermSize};
 
     use super::*;
 
-    fn term(cols: u16, text: &str) -> Terminal {
-        let size = TermSize {
+    fn size(cols: u16, rows: u16) -> TermSize {
+        TermSize {
             cols,
-            rows: 4,
+            rows,
             cell_width: 10,
             cell_height: 20,
-        };
-        let mut t = Terminal::new(size, TermConfig::default());
+        }
+    }
+
+    fn term(cols: u16, text: &str) -> Terminal {
+        let mut t = Terminal::new(size(cols, 4), TermConfig::default());
         t.advance(text.as_bytes());
         t
     }
@@ -615,6 +643,45 @@ mod tests {
         assert!(t.selection_range().is_none(), "nothing selected");
         t.advance(b"\x1b[1;1Herror 2");
         assert_eq!(select_match(&mut t, &search, m).as_deref(), Some("error 2"));
+    }
+
+    #[test]
+    fn a_match_selected_before_a_reflow_is_scrolled_to_where_it_went() {
+        // 300 lines of 45 characters in 80 columns, a pane in a tab not
+        // shown: the window's columns are fewer now.
+        let lines: Vec<String> = (0..300)
+            .map(|i| format!("{}needle-{i:03}", "x".repeat(35)))
+            .collect();
+        let mut t = Terminal::new(size(80, 10), TermConfig::default());
+        t.advance(lines.join("\r\n").as_bytes());
+        let search = RegexSearch::new("needle-150").unwrap();
+        let m = newest(&t, &search);
+        assert_eq!(
+            select_match(&mut t, &search, m).as_deref(),
+            Some("needle-150")
+        );
+        // Shown: every line wraps, the match too.
+        t.resize(size(40, 10));
+        let range = t.selection_range().expect("still selected");
+        assert_ne!(range.start.line, m.start.line, "the lines moved");
+        assert_eq!(range.end.line, range.start.line + 1);
+        reveal_selection(&mut t);
+        let grid = t.grid();
+        let top = grid.viewport_top_line();
+        assert!((top..top + 10).contains(&range.start.line), "in view");
+        assert_eq!(t.selection_text().as_deref(), Some("needle-150"));
+        // In view already: the view stays.
+        t.scroll_to_line(range.start.line.saturating_sub(2));
+        let top = t.grid().viewport_top_line();
+        reveal_selection(&mut t);
+        assert_eq!(t.grid().viewport_top_line(), top);
+        // Its first row the last in view, the rest of it below: in the
+        // middle, all of it.
+        t.scroll_to_line(range.start.line - 9);
+        reveal_selection(&mut t);
+        let top = t.grid().viewport_top_line();
+        assert_eq!(top, range.start.line - 5);
+        assert!(range.end.line < top + 10);
     }
 
     #[test]
