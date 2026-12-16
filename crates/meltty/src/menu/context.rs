@@ -270,9 +270,19 @@ pub fn hash_at(term: &Terminal, point: Point) -> Option<String> {
         return None;
     }
     let hash: String = cells[start..end].iter().map(|c| c.c).collect();
-    let digits = hash.bytes().any(|b| b.is_ascii_digit());
-    let letters = hash.bytes().any(|b| b.is_ascii_alphabetic());
-    ((7..=40).contains(&hash.len()) && digits && letters).then(|| hash.to_ascii_lowercase())
+    is_commit_hash(&hash).then(|| hash.to_ascii_lowercase())
+}
+
+/// Whether `word`, a word of its own, looks like a git commit hash: 7
+/// to 40 hex digits with a digit in it (and a letter, so numbers are
+/// not hashes).
+pub fn is_commit_hash(word: &str) -> bool {
+    let digits = word.bytes().any(|b| b.is_ascii_digit());
+    let letters = word.bytes().any(|b| b.is_ascii_alphabetic());
+    (7..=40).contains(&word.len())
+        && word.bytes().all(|b| b.is_ascii_hexdigit())
+        && digits
+        && letters
 }
 
 /// Whether `dir` is inside a git work tree: a `.git` (directory, or file
@@ -1260,6 +1270,27 @@ mod tests {
             detect(&mut t, s, Some(elsewhere.path()), None, |_| true).path,
             None
         );
+    }
+
+    #[test]
+    fn what_looks_like_a_commit_hash() {
+        for hash in [
+            "cb1e517",
+            "CB1E517",
+            "0123456789abcdef0123456789abcdef01234567",
+        ] {
+            assert!(is_commit_hash(hash), "{hash}");
+        }
+        for word in [
+            "1234567",
+            "abcdefa",
+            "cb1e51",
+            "cb1e517x",
+            "0123456789abcdef0123456789abcdef012345678",
+            "",
+        ] {
+            assert!(!is_commit_hash(word), "{word}");
+        }
     }
 
     #[test]
