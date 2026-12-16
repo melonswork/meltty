@@ -42,6 +42,69 @@ pub struct ListView {
     pub footer: String,
 }
 
+/// Where a list's box and rows are over a pane (see [`list_box`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ListBox {
+    /// The box.
+    pub rect: Rect,
+    /// The top left of the title's row; the items start two rows lower.
+    pub text: (f32, f32),
+    /// The size of a cell.
+    pub cell: (f32, f32),
+    /// Columns of text.
+    pub cols: usize,
+    /// Rows of items shown.
+    pub shown: usize,
+    /// The first item shown.
+    pub first: usize,
+    /// Whether the footer shows, a row under the items.
+    pub footer: bool,
+    /// Space around the text.
+    pub pad: f32,
+}
+
+impl ListBox {
+    /// The top of text row `row` (the title's is 0).
+    pub fn row_top(&self, row: usize) -> f32 {
+        self.text.1 + row as f32 * self.cell.1
+    }
+}
+
+/// Where the list of `view` goes over a pane at `tile` with cells of
+/// `cell` size: in the middle, 64 columns wide and 12 items high at
+/// most, scrolled to show the chosen item; `None` when it does not fit.
+pub fn list_box(view: &ListView, tile: Rect, cell: (f32, f32)) -> Option<ListBox> {
+    let (cw, ch) = (cell.0.max(1.0), cell.1.max(1.0));
+    let pad = (ch / 2.0).round();
+    let fit_cols = ((tile.width - 4.0 * pad) / cw).floor().max(0.0) as usize;
+    let fit_rows = ((tile.height - 4.0 * pad) / ch).floor().max(0.0) as usize;
+    let cols = fit_cols.min(LIST_COLS);
+    // The title, a gap, then the items (or the empty text), then a gap
+    // and the footer.
+    let footer = !view.footer.is_empty();
+    let other = 2 + 2 * usize::from(footer);
+    let rows = fit_rows.saturating_sub(other).min(LIST_ROWS);
+    if cols < 8 || rows == 0 {
+        return None;
+    }
+    let shown = view.items.len().clamp(1, rows);
+    let width = cols as f32 * cw + 2.0 * pad;
+    let height = (shown + other) as f32 * ch + 2.0 * pad;
+    let x = (tile.x + (tile.width - width) / 2.0).round();
+    let y = (tile.y + (tile.height - height) / 2.0).round();
+    let selected = view.selected.min(view.items.len().saturating_sub(1));
+    Some(ListBox {
+        rect: Rect::new(x, y, width, height),
+        text: (x + pad, y + pad),
+        cell: (cw, ch),
+        cols,
+        shown,
+        first: (selected + 1).saturating_sub(shown),
+        footer,
+        pad,
+    })
+}
+
 /// The search bar as drawn.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FindView {
@@ -226,30 +289,19 @@ fn paint_list(
     glyphs: &mut Vec<GlyphInst>,
 ) -> Result<(), AtlasReset> {
     let m = painter.metrics();
-    let (cw, ch) = (m.cell_width.max(1) as f32, m.cell_height.max(1) as f32);
-    let pad = (ch / 2.0).round();
-    let fit_cols = ((tile.width - 4.0 * pad) / cw).floor().max(0.0) as usize;
-    let fit_rows = ((tile.height - 4.0 * pad) / ch).floor().max(0.0) as usize;
-    let cols = fit_cols.min(LIST_COLS);
-    // The title, a gap, then the items (or the empty text), then a gap
-    // and the footer.
-    let footer = if view.footer.is_empty() { 0 } else { 2 };
-    let rows = fit_rows.saturating_sub(2 + footer).min(LIST_ROWS);
-    if cols < 8 || rows == 0 {
+    let cell = (m.cell_width as f32, m.cell_height as f32);
+    let Some(list) = list_box(view, tile, cell) else {
         return Ok(());
-    }
-    let shown = view.items.len().clamp(1, rows);
-    let width = cols as f32 * cw + 2.0 * pad;
-    let height = (shown + 2 + footer) as f32 * ch + 2.0 * pad;
-    let x = (tile.x + (tile.width - width) / 2.0).round();
-    let y = (tile.y + (tile.height - height) / 2.0).round();
+    };
     let thickness = m.box_thickness.max(1) as f32;
+    let (pad, ch, cols) = (list.pad, list.cell.1, list.cols);
+    let r = list.rect;
     layer.background_quad(
-        Quad::new(Rect::new(x, y, width, height), rgb(palette.fill))
+        Quad::new(r, rgb(palette.fill))
             .with_border(thickness, rgb(palette.border))
             .with_corner_radius(pad / 2.0),
     );
-    let (tx, ty) = (x + pad, y + pad);
+    let tx = list.text.0;
     let mut row_text = |layer: &mut Layer<'_>, row: usize, text: &str, color: Rgb| {
         glyphs.clear();
         let mut line = TextLine {
@@ -257,28 +309,34 @@ fn paint_list(
             glyphs: &mut *glyphs,
         };
         line.text(&head(text, cols), 0, color)?;
-        let top = ty + row as f32 * ch;
+        let top = list.row_top(row);
         for g in glyphs.iter() {
             layer.glyph(tx + g.x, top + g.y, g.glyph, g.color);
         }
         Ok(())
     };
+    let band = |layer: &mut Layer<'_>, row: usize| {
+        let band = Rect::new(r.x + pad / 2.0, list.row_top(row), r.width - pad, ch);
+        layer.background_quad(Quad::new(band, rgb(palette.accent)).with_corner_radius(pad / 4.0));
+    };
     row_text(layer, 0, &view.title, palette.dim)?;
-    if footer > 0 {
-        row_text(layer, shown + 3, &view.footer, palette.dim)?;
+    if list.footer {
+        row_text(layer, list.shown + 3, &view.footer, palette.dim)?;
     }
     if view.items.is_empty() {
         return row_text(layer, 2, &view.empty, palette.dim);
     }
     let selected = view.selected.min(view.items.len() - 1);
-    let first = (selected + 1).saturating_sub(shown);
-    for (i, item) in view.items.iter().enumerate().skip(first).take(shown) {
-        let row = i - first + 2;
+    for (i, item) in view
+        .items
+        .iter()
+        .enumerate()
+        .skip(list.first)
+        .take(list.shown)
+    {
+        let row = i - list.first + 2;
         let color = if i == selected {
-            let band = Rect::new(x + pad / 2.0, ty + row as f32 * ch, width - pad, ch);
-            layer.background_quad(
-                Quad::new(band, rgb(palette.accent)).with_corner_radius(pad / 4.0),
-            );
+            band(layer, row);
             palette.accent_text
         } else {
             palette.text
@@ -445,6 +503,53 @@ pub fn paint_copy_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn list(items: usize, selected: usize) -> ListView {
+        ListView {
+            title: "Paste history".into(),
+            items: (0..items).map(|i| format!("text {i}")).collect(),
+            selected,
+            ..ListView::default()
+        }
+    }
+
+    #[test]
+    fn lists_sit_in_the_middle_of_the_pane() {
+        let tile = Rect::new(100.0, 50.0, 1000.0, 800.0);
+        let cell = (10.0, 20.0);
+        let b = list_box(&list(3, 0), tile, cell).unwrap();
+        assert_eq!((b.cols, b.shown, b.first), (LIST_COLS, 3, 0));
+        assert!(!b.footer);
+        // Title, gap, three items; padded by half a row.
+        assert_eq!(b.rect.height, 5.0 * 20.0 + 20.0);
+        assert_eq!(b.rect.width, 64.0 * 10.0 + 20.0);
+        assert_eq!(b.rect.x, 100.0 + (1000.0 - 660.0) / 2.0);
+        assert_eq!(b.rect.y, 50.0 + (800.0 - 120.0) / 2.0);
+        assert_eq!(b.row_top(2), b.rect.y + 10.0 + 40.0);
+        let footed = ListView {
+            footer: "keys".into(),
+            ..list(3, 0)
+        };
+        let b = list_box(&footed, tile, cell).unwrap();
+        assert!(b.footer);
+        assert_eq!(b.rect.height, 7.0 * 20.0 + 20.0, "a gap and the footer");
+    }
+
+    #[test]
+    fn long_lists_scroll_to_the_chosen_item() {
+        let tile = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let cell = (10.0, 20.0);
+        let b = list_box(&list(20, 15), tile, cell).unwrap();
+        assert_eq!((b.shown, b.first), (LIST_ROWS, 4));
+        // A short pane: fewer rows.
+        let b = list_box(&list(20, 0), Rect::new(0.0, 0.0, 1000.0, 200.0), cell).unwrap();
+        assert_eq!(b.shown, 6, "8 rows, less the title and the gap");
+        // No room.
+        assert_eq!(
+            list_box(&list(3, 0), Rect::new(0.0, 0.0, 60.0, 400.0), cell),
+            None
+        );
+    }
 
     #[test]
     fn heads_end_in_an_ellipsis_when_cut() {
