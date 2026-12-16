@@ -124,7 +124,7 @@ impl App {
     /// Show `config` (a theme being picked) in the terminal windows
     /// without making it the configuration; `None`: back to the
     /// configuration in effect.
-    fn preview_config(&mut self, config: Option<Config>) {
+    pub(super) fn preview_config(&mut self, config: Option<Config>) {
         let shown = match config {
             Some(mut config) => {
                 config.set_system_appearance(self.shared.appearance);

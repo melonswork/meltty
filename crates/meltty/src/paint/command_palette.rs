@@ -1,8 +1,8 @@
 //! The command palette: a box at the top of the window, over everything
 //! else, with the query field on top and the matching commands under it
 //! (their matched letters in the accent colour, their keys as chips at
-//! the right), in the theme's colours. Its geometry is
-//! [`PaletteLayout`]'s, shared with the mouse.
+//! the right, a theme's colours as a strip), in the theme's colours. Its
+//! geometry is [`PaletteLayout`]'s, shared with the mouse.
 
 use meltty_config::Config;
 use meltty_render::{AtlasReset, Color, Layer, Quad, Rect};
@@ -14,7 +14,7 @@ use super::cells::{CellPainter, GlyphInst, rgb};
 use super::contrast;
 use super::overlay::{TextLine, cells, head, mix};
 use crate::command_palette::layout::PaletteLayout;
-use crate::command_palette::{NO_MATCHES, PLACEHOLDER, PaletteView, RowView};
+use crate::command_palette::{PaletteView, RowView};
 use crate::config::term_rgb;
 
 /// The palette as drawn.
@@ -135,7 +135,7 @@ pub fn paint_palette(
             painter,
             glyphs,
             (l.text_x, text_top(row, l)),
-            &head(NO_MATCHES, l.cols),
+            &head(view.no_matches, l.cols),
             &[],
             (shades.dim, shades.dim),
         );
@@ -243,7 +243,7 @@ fn paint_query(
             painter,
             glyphs,
             (l.text_x, top),
-            &head(PLACEHOLDER, room),
+            &head(view.placeholder, room),
             &[],
             (shades.dim, shades.dim),
         )?;
@@ -300,7 +300,9 @@ fn paint_query(
     Ok(())
 }
 
-/// Row `i`: the title, cut to leave room for the key chips at the right.
+/// Row `i`: the title, cut to leave room for the key chips or the
+/// theme's colours at the right; a header in the dim colour, with a line
+/// above it when rows come before it.
 fn paint_row(
     layer: &mut Layer<'_>,
     painter: &mut CellPainter<'_>,
@@ -313,23 +315,49 @@ fn paint_row(
     let (cw, ch) = l.cell;
     let r = l.row(i);
     let top = text_top(r, l);
+    if row.header {
+        if i > 0 {
+            let thickness = l.px(1.0).max(1.0);
+            let inset = l.px(10.0);
+            let line = Rect::new(r.x + inset, r.y, r.width - 2.0 * inset, thickness);
+            layer.background(line, rgb(shades.border));
+        }
+        let title = head(row.title, l.cols);
+        return paint_text(
+            layer,
+            painter,
+            glyphs,
+            (l.text_x, top),
+            &title,
+            &[],
+            (shades.dim, shades.dim),
+        );
+    }
     let pad = l.px(4.0);
     let gap = l.px(3.0);
     let right = l.text_x + l.cols as f32 * cw;
-    // The chips, right to left; none if they would leave the title too
-    // little room.
-    let chips_width: f32 = row
-        .keys
-        .iter()
-        .map(|k| cells(k) as f32 * cw + 2.0 * pad + gap)
-        .sum();
-    let title_room = right - l.text_x - chips_width - cw;
-    let show_chips = !row.keys.is_empty() && title_room >= 12.0 * cw;
-    let title_cols = if show_chips {
+    // The chips, right to left, or the colours; none if they would leave
+    // the title too little room.
+    let extra_width: f32 = match row.swatch {
+        Some(_) => swatch_size(l).0 + gap,
+        None => row
+            .keys
+            .iter()
+            .map(|k| cells(k) as f32 * cw + 2.0 * pad + gap)
+            .sum(),
+    };
+    let title_room = right - l.text_x - extra_width - cw;
+    let show_extra = extra_width > 0.0 && title_room >= 12.0 * cw;
+    let title_cols = if show_extra {
         (title_room / cw).floor().max(0.0) as usize
     } else {
         l.cols
     };
+    let show_chips = show_extra && row.swatch.is_none();
+    if show_extra && let Some(colors) = row.swatch {
+        paint_swatch(layer, l, (right, r.y + r.height / 2.0), colors);
+    }
+    let chips_width = extra_width;
     if show_chips {
         let mut x = right - chips_width + gap;
         for key in row.keys {
@@ -365,6 +393,48 @@ fn paint_row(
         kept,
         (shades.text, shades.accent),
     )
+}
+
+/// The size of a theme's colour strip.
+fn swatch_size(l: &PaletteLayout) -> (f32, f32) {
+    let (dot, gap, pad) = (l.px(9.0), l.px(3.0), l.px(5.0));
+    let n = SWATCH_DOTS as f32;
+    (n * dot + (n - 1.0) * gap + 2.0 * pad, dot + 2.0 * pad)
+}
+
+/// Dots on a theme's colour strip: its text colour and six others.
+const SWATCH_DOTS: usize = 7;
+
+/// A theme's colours as the settings window shows them: a box in its
+/// background, bordered with a little of its text colour, holding a dot
+/// of the text colour and of red, green, yellow, blue, magenta and cyan.
+/// Its right edge at `right`, centred on `middle`.
+fn paint_swatch(
+    layer: &mut Layer<'_>,
+    l: &PaletteLayout,
+    (right, middle): (f32, f32),
+    colors: &[meltty_config::Rgb; 8],
+) {
+    let colors = colors.map(term_rgb);
+    let (width, height) = swatch_size(l);
+    let (dot, gap, pad) = (l.px(9.0), l.px(3.0), l.px(5.0));
+    let rect = Rect::new(
+        right - width,
+        (middle - height / 2.0).round(),
+        width,
+        height,
+    );
+    let thickness = l.px(1.0).max(1.0);
+    layer.background_quad(
+        Quad::new(rect, rgb(colors[0]))
+            .with_border(thickness, rgb(mix(colors[0], colors[1], 0.25)))
+            .with_corner_radius(l.px(4.0)),
+    );
+    for (i, color) in colors[1..].iter().take(SWATCH_DOTS).enumerate() {
+        let x = rect.x + pad + i as f32 * (dot + gap);
+        let square = Rect::new(x, rect.y + pad, dot, dot);
+        layer.background_quad(Quad::new(square, rgb(*color)).with_corner_radius(l.px(2.0)));
+    }
 }
 
 /// A thin bar at the right of the list when there are more matches than

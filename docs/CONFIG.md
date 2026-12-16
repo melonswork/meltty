@@ -386,6 +386,10 @@ does for GTK apps; without a portal meltty uses the dark theme.
 the terminal's colour scheme (`CSI ? 996 n`) or follow it (mode 2031)
 are told whether the background in effect is light or dark.
 
+The command palette's Select Theme… (`select_theme`) and the settings
+window pick a theme from a list, see [Picking a
+theme](#picking-a-theme).
+
 The built-in themes, by family:
 
 | Family | Light | Dark |
@@ -917,6 +921,7 @@ unbound like the rest. Without inherited defaults
 | `paste_history` | Choose a recently copied or pasted text to paste |
 | `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
 | `command_palette` | Find a command by typing part of its name, and run it, see [Command palette](#command-palette) |
+| `select_theme` | Pick the colour theme from a list that shows each theme in the windows as it is chosen (no default keys; the palette's Select Theme…), see [Picking a theme](#picking-a-theme) |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
@@ -1050,6 +1055,24 @@ in the desktop's settings:
 [keybindings.linux]
 "ctrl+alt+shift+p" = "command_palette"
 ```
+
+#### Picking a theme
+
+Select Theme… in the palette (the `select_theme` action, which has no
+default keys) turns it into a list of the built-in themes under a Light
+and a Dark header, each with a strip of its colours (its background,
+text colour, red, green, yellow, blue, magenta and cyan), the theme in
+effect chosen. Typing filters it as it filters commands, a theme's
+family and "light" or "dark" matching too; the header of the best
+match comes first. Every window shows the chosen theme while you move
+through the list, with the rest of the config file (`[colors]`
+overrides included) as it is. `enter` or a click writes it to the
+config file, changing only the theme and keeping the file's comments
+and order, as the settings window does: as `theme` when the file sets
+one theme, else as the theme of the appearance in effect
+(`theme.dark` or `theme.light`), so the other appearance's theme and
+`mode` stay. `escape`, a click outside or the palette's key goes back to
+the theme in effect without writing anything.
 
 ### Paste history
 

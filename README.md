@@ -32,7 +32,9 @@ reports an error. Made with `meltty --snapshot` by
   GitHub, Gruvbox, Kanagawa, Modus, Nord, Rosé Pine, Solarized, Tokyo
   Night and more (`docs/THEMES.md`); a light and a dark one that follow
   the system's appearance, live; theme files of your own, and iTerm2
-  `.itermcolors`, kitty, Ghostty and Alacritty themes as they are.
+  `.itermcolors`, kitty, Ghostty and Alacritty themes as they are. The
+  command palette's Select Theme… shows each theme in the windows as you
+  move through the list.
 - **Images**: the kitty graphics protocol (including Unicode placeholders
   and animation), iTerm2 inline images (`imgcat`) and sixel, in one image
   store with a memory limit.

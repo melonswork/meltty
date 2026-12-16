@@ -39,6 +39,9 @@ pub enum Request {
     ReloadConfig,
     /// Turn secure keyboard entry on or off.
     ToggleSecureInput,
+    /// Write this built-in theme to the config file as the theme in
+    /// effect, and apply it.
+    SaveTheme(&'static str),
 }
 
 /// Font zoom steps.
@@ -104,6 +107,8 @@ pub enum Command {
     PasswordManager,
     /// Open or close the command palette.
     CommandPalette,
+    /// Open or close the command palette's theme list.
+    SelectTheme,
     /// Something for the application.
     App(Request),
     /// Needs a terminal feature that does not exist yet (named here).
@@ -169,6 +174,7 @@ pub fn command(action: &Action) -> Command {
         Action::UndoClose => C::UndoClose,
         Action::PasswordManager => C::PasswordManager,
         Action::CommandPalette => C::CommandPalette,
+        Action::SelectTheme => C::SelectTheme,
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
@@ -232,6 +238,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::UndoClose => window.undo_close(),
         Command::PasswordManager => window.password_manager(shared),
         Command::CommandPalette => window.command_palette(shared),
+        Command::SelectTheme => window.select_theme(shared),
         Command::App(request) => return Some(request),
         Command::Unavailable(needs) => not_available_yet(action, needs),
     }
@@ -310,6 +317,7 @@ mod tests {
             (Action::UndoClose, Command::UndoClose),
             (Action::PasswordManager, Command::PasswordManager),
             (Action::CommandPalette, Command::CommandPalette),
+            (Action::SelectTheme, Command::SelectTheme),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),

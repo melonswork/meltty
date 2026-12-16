@@ -4,6 +4,10 @@
 //! window: keys go in, a [`PaletteKey`] comes out, and
 //! [`CommandPalette::view`] is what to draw.
 //!
+//! The same box picks a theme (`select_theme`, [`CommandPalette::themes`]):
+//! the built-in themes under a Light and a Dark header, each with its
+//! colours, the theme in effect chosen at first.
+//!
 //! The window builds the [`Entry`]s when the palette opens: each action's
 //! title, the keys bound to it (as chips) and the tabs to go to. The
 //! query is matched fuzzily ([`fuzzy`]) against each entry's title, then
@@ -17,7 +21,7 @@
 
 use std::ops::Range;
 
-use meltty_config::{Action, Keybindings, Platform};
+use meltty_config::{Action, Appearance, Keybindings, Platform, Rgb, ThemeSetting};
 use meltty_input::{Key, KeyCombo, KeyEvent, KeyState, Modifiers, NamedKey};
 use meltty_mux::TabId;
 
@@ -41,6 +45,12 @@ pub const PLACEHOLDER: &str = "Run a command…";
 /// Shown instead of rows when nothing matches.
 pub const NO_MATCHES: &str = "No matching commands";
 
+/// The query field's placeholder while picking a theme.
+pub const THEME_PLACEHOLDER: &str = "Select a theme…";
+
+/// Shown instead of themes when none matches.
+pub const NO_THEMES: &str = "No matching themes";
+
 /// How much less a match in an entry's keywords scores than one in its
 /// title, and one in its config name.
 const KEYWORD_PENALTY: i32 = 20;
@@ -53,6 +63,27 @@ pub enum Command {
     Action(Action),
     /// Go to a tab of the window.
     Tab(TabId),
+    /// Make this built-in theme the one in effect.
+    Theme(&'static str),
+}
+
+/// The header a theme is listed under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Section {
+    /// Light themes.
+    Light,
+    /// Dark themes.
+    Dark,
+}
+
+impl Section {
+    /// The header's text.
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Light => "Light",
+            Section::Dark => "Dark",
+        }
+    }
 }
 
 /// A command in the list.
@@ -64,6 +95,11 @@ pub struct Entry {
     pub title: String,
     /// The keys that run it, one chip each (`⇧`, `⌘`, `D`), or none.
     pub keys: Vec<String>,
+    /// A theme's colours, drawn at the right: background, foreground,
+    /// then red, green, yellow, blue, magenta and cyan.
+    pub swatch: Option<[Rgb; 8]>,
+    /// The header it is listed under, if the list has headers.
+    pub section: Option<Section>,
     /// The title and the search keywords, for matching.
     search: String,
     /// The action's config name, also matched (empty for tabs).
@@ -84,6 +120,8 @@ impl Entry {
             command: Command::Action(action),
             title,
             keys,
+            swatch: None,
+            section: None,
             search,
         }
     }
@@ -102,6 +140,27 @@ impl Entry {
             search: full.clone(),
             title: full,
             keys,
+            swatch: None,
+            section: None,
+            name: "",
+        }
+    }
+
+    /// The built-in theme `name` of `family`, under `section`, in
+    /// `colors` (see [`Entry::swatch`]).
+    pub fn theme(name: &'static str, family: &str, section: Section, colors: [Rgb; 8]) -> Entry {
+        let mut search = String::from(name);
+        for word in [family, section.title()] {
+            search.push(' ');
+            search.push_str(word);
+        }
+        Entry {
+            command: Command::Theme(name),
+            title: name.to_owned(),
+            keys: Vec::new(),
+            swatch: Some(colors),
+            section: Some(section),
+            search,
             name: "",
         }
     }
@@ -211,6 +270,20 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
     }
 }
 
+/// The key of the config file the palette writes a chosen theme to: the
+/// `theme` of one theme, else the theme in effect for the system
+/// appearance `system` (`theme.light` or `theme.dark`, which keeps the
+/// other appearance's theme and the mode).
+pub fn theme_key(setting: &ThemeSetting, system: Appearance) -> &'static str {
+    match setting {
+        ThemeSetting::Single(_) => "theme",
+        ThemeSetting::ByAppearance { .. } => match setting.appearance(system) {
+            Appearance::Light => "theme.light",
+            Appearance::Dark => "theme.dark",
+        },
+    }
+}
+
 /// What the palette made of a key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteKey {
@@ -236,6 +309,23 @@ struct Match {
     marks: Range<usize>,
 }
 
+/// A line of the list: a header, or a match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Line {
+    Header(Section),
+    /// The match at this index of [`CommandPalette::matches`].
+    Item(usize),
+}
+
+/// What the palette lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Commands to run.
+    Commands,
+    /// Themes, under a Light and a Dark header.
+    Themes,
+}
+
 /// A row as drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowView<'a> {
@@ -245,6 +335,10 @@ pub struct RowView<'a> {
     pub marks: &'a [usize],
     /// Key chips, at the right.
     pub keys: &'a [String],
+    /// A theme's colours, at the right.
+    pub swatch: Option<&'a [Rgb; 8]>,
+    /// A header over the rows under it, not a command.
+    pub header: bool,
 }
 
 /// The palette as drawn.
@@ -258,21 +352,26 @@ pub struct PaletteView<'a> {
     pub selection: Option<Range<usize>>,
     /// Text an input method is composing at the caret.
     pub preedit: Option<&'a str>,
+    /// Shown in the empty query field.
+    pub placeholder: &'static str,
+    /// Shown instead of rows when nothing matches.
+    pub no_matches: &'static str,
     /// The rows shown.
     pub rows: Vec<RowView<'a>>,
     /// The chosen row, among those shown.
     pub selected: Option<usize>,
     /// The row under the pointer, among those shown.
     pub hovered: Option<usize>,
-    /// Matches above the rows shown, and in all.
+    /// Lines above the rows shown.
     pub first: usize,
-    /// How many entries match.
+    /// Lines in all (matches and headers).
     pub total: usize,
 }
 
 /// The palette's state.
 #[derive(Debug, Clone)]
 pub struct CommandPalette {
+    mode: Mode,
     entries: Vec<Entry>,
     /// Characters in each entry's title.
     title_chars: Vec<usize>,
@@ -288,13 +387,15 @@ pub struct CommandPalette {
     /// The marked characters of all matches.
     marks: Vec<usize>,
     scratch: Vec<usize>,
-    /// The chosen match.
+    /// The list: the matches in order, with headers between sections.
+    lines: Vec<Line>,
+    /// The chosen line (a match, unless there is none).
     selected: usize,
-    /// The first match shown.
+    /// The first line shown.
     first: usize,
     /// How many rows are shown.
     shown: usize,
-    /// The match under the pointer.
+    /// The line under the pointer (a match).
     hovered: Option<usize>,
     /// macOS key conventions in the query.
     mac: bool,
@@ -305,8 +406,6 @@ impl CommandPalette {
     /// recently in `recent` (most recent first). `mac` picks the macOS key
     /// conventions for the query.
     pub fn new(entries: Vec<Entry>, recent: &[String], mac: bool) -> CommandPalette {
-        let title_chars = entries.iter().map(|e| e.title.chars().count()).collect();
-        let sort_keys = entries.iter().map(|e| e.title.to_lowercase()).collect();
         let recency = entries
             .iter()
             .map(|e| {
@@ -315,7 +414,36 @@ impl CommandPalette {
                     .unwrap_or(usize::MAX)
             })
             .collect();
+        CommandPalette::with(Mode::Commands, entries, recency, mac)
+    }
+
+    /// A theme picker over `entries` ([`Entry::theme`]), listed under
+    /// their sections' headers in the order given, the theme `current`
+    /// chosen.
+    pub fn themes(entries: Vec<Entry>, current: Option<&str>, mac: bool) -> CommandPalette {
+        let recency = vec![usize::MAX; entries.len()];
+        let mut palette = CommandPalette::with(Mode::Themes, entries, recency, mac);
+        let line = palette.lines.iter().position(|line| match *line {
+            Line::Item(m) => {
+                let entry = &palette.entries[palette.matches[m].entry];
+                Some(entry.title.as_str()) == current
+            }
+            Line::Header(_) => false,
+        });
+        if let Some(line) = line {
+            // In the middle of the rows, with themes around it.
+            palette.selected = line;
+            palette.first = line.saturating_sub(palette.shown / 2);
+            palette.keep_in_view();
+        }
+        palette
+    }
+
+    fn with(mode: Mode, entries: Vec<Entry>, recency: Vec<usize>, mac: bool) -> CommandPalette {
+        let title_chars = entries.iter().map(|e| e.title.chars().count()).collect();
+        let sort_keys = entries.iter().map(|e| e.title.to_lowercase()).collect();
         let mut palette = CommandPalette {
+            mode,
             entries,
             title_chars,
             sort_keys,
@@ -325,6 +453,7 @@ impl CommandPalette {
             matches: Vec::new(),
             marks: Vec::new(),
             scratch: Vec::new(),
+            lines: Vec::new(),
             selected: 0,
             first: 0,
             shown: layout::MAX_ROWS,
@@ -333,6 +462,11 @@ impl CommandPalette {
         };
         palette.refilter();
         palette
+    }
+
+    /// What the palette lists.
+    pub fn mode(&self) -> Mode {
+        self.mode
     }
 
     /// The query.
@@ -350,15 +484,30 @@ impl CommandPalette {
         self.matches.is_empty()
     }
 
-    /// The matching entries, best first.
+    /// How many lines the list has: the matches and the headers.
+    pub fn lines(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// The matching entries, in the order listed.
     pub fn matches(&self) -> impl Iterator<Item = &Entry> {
-        self.matches.iter().map(|m| &self.entries[m.entry])
+        self.lines.iter().filter_map(|line| match *line {
+            Line::Item(m) => Some(&self.entries[self.matches[m].entry]),
+            Line::Header(_) => None,
+        })
     }
 
     /// The chosen entry, if any matches.
     pub fn selected(&self) -> Option<&Entry> {
-        let m = self.matches.get(self.selected)?;
-        Some(&self.entries[m.entry])
+        self.entry_at(self.selected)
+    }
+
+    /// The entry on line `line`, if it is not a header.
+    fn entry_at(&self, line: usize) -> Option<&Entry> {
+        match *self.lines.get(line)? {
+            Line::Item(m) => Some(&self.entries[self.matches[m].entry]),
+            Line::Header(_) => None,
+        }
     }
 
     /// Match the entries against the query again and choose the best.
@@ -378,24 +527,70 @@ impl CommandPalette {
         }
         let (keys, recency) = (&self.sort_keys, &self.recency);
         let alphabetical = |a: &Match, b: &Match| keys[a.entry].cmp(&keys[b.entry]);
-        if self.matcher.is_empty() {
-            self.matches.sort_by(|a, b| {
+        match (self.mode, self.matcher.is_empty()) {
+            (Mode::Commands, true) => self.matches.sort_by(|a, b| {
                 recency[a.entry]
                     .cmp(&recency[b.entry])
                     .then_with(|| alphabetical(a, b))
-            });
-        } else {
-            self.matches.sort_by(|a, b| {
+            }),
+            (Mode::Commands, false) => self.matches.sort_by(|a, b| {
                 b.score
                     .cmp(&a.score)
                     .then_with(|| recency[a.entry].cmp(&recency[b.entry]))
                     .then_with(|| keys[a.entry].len().cmp(&keys[b.entry].len()))
                     .then_with(|| alphabetical(a, b))
-            });
+            }),
+            // Themes stay in their sections, in the order given; a query
+            // puts the best first in each (the shorter of equals: "nord"
+            // finds Nord before Nordfox), and the section of the best
+            // match first.
+            (Mode::Themes, empty) => {
+                let entries = &self.entries;
+                let section = |m: &Match| entries[m.entry].section;
+                let best = |s: Option<Section>| {
+                    self.matches
+                        .iter()
+                        .filter(|m| section(m) == s)
+                        .map(|m| m.score)
+                        .max()
+                        .unwrap_or(i32::MIN)
+                };
+                let (light, dark) = (best(Some(Section::Light)), best(Some(Section::Dark)));
+                let dark_first = !empty && dark > light;
+                let rank = |m: &Match| (section(m) == Some(Section::Light)) == dark_first;
+                self.matches.sort_by(|a, b| {
+                    let by_score = |a: &Match, b: &Match| {
+                        if empty {
+                            std::cmp::Ordering::Equal
+                        } else {
+                            b.score
+                                .cmp(&a.score)
+                                .then_with(|| keys[a.entry].len().cmp(&keys[b.entry].len()))
+                        }
+                    };
+                    rank(a)
+                        .cmp(&rank(b))
+                        .then_with(|| by_score(a, b))
+                        .then_with(|| a.entry.cmp(&b.entry))
+                });
+            }
         }
-        self.selected = 0;
+        self.lines.clear();
+        let mut section = None;
+        for (i, m) in self.matches.iter().enumerate() {
+            let s = self.entries[m.entry].section;
+            if s != section
+                && let Some(s) = s
+            {
+                self.lines.push(Line::Header(s));
+            }
+            section = s;
+            self.lines.push(Line::Item(i));
+        }
         self.first = 0;
         self.hovered = None;
+        self.selected = self.item_from(0, true).unwrap_or(0);
+        self.keep_in_view();
     }
 
     /// The best score of entry `i` (its title, its keywords, its name),
@@ -448,10 +643,11 @@ impl CommandPalette {
         let plain = raw - Modifiers::SHIFT;
         let ctrl = raw == Modifiers::CTRL;
         let command = raw.intersects(Modifiers::CTRL | Modifiers::SUPER);
-        let last = self.matches.len().saturating_sub(1);
+        let last = self.lines.len().saturating_sub(1);
         let page = self.shown.max(1);
         let to_top = (self.mac && raw == Modifiers::SUPER) || ctrl;
-        let to = match key.key {
+        let at = self.selected;
+        let (to, down) = match key.key {
             Key::Named(NamedKey::Escape) => return PaletteKey::Close,
             Key::Char('c' | 'g') if ctrl => return PaletteKey::Close,
             Key::Named(NamedKey::Enter) if plain.is_empty() => {
@@ -460,16 +656,16 @@ impl CommandPalette {
                     None => PaletteKey::Swallowed,
                 };
             }
-            Key::Named(NamedKey::ArrowUp) if plain.is_empty() => self.selected.saturating_sub(1),
-            Key::Named(NamedKey::ArrowDown) if plain.is_empty() => (self.selected + 1).min(last),
-            Key::Char('p') if ctrl => self.selected.saturating_sub(1),
-            Key::Char('n') if ctrl => (self.selected + 1).min(last),
-            Key::Named(NamedKey::PageUp) if plain.is_empty() => self.selected.saturating_sub(page),
-            Key::Named(NamedKey::PageDown) if plain.is_empty() => (self.selected + page).min(last),
-            Key::Named(NamedKey::Home) if raw.is_empty() => 0,
-            Key::Named(NamedKey::End) if raw.is_empty() => last,
-            Key::Named(NamedKey::ArrowUp | NamedKey::Home) if to_top => 0,
-            Key::Named(NamedKey::ArrowDown | NamedKey::End) if to_top => last,
+            Key::Named(NamedKey::ArrowUp) if plain.is_empty() => (at.saturating_sub(1), false),
+            Key::Named(NamedKey::ArrowDown) if plain.is_empty() => ((at + 1).min(last), true),
+            Key::Char('p') if ctrl => (at.saturating_sub(1), false),
+            Key::Char('n') if ctrl => ((at + 1).min(last), true),
+            Key::Named(NamedKey::PageUp) if plain.is_empty() => (at.saturating_sub(page), false),
+            Key::Named(NamedKey::PageDown) if plain.is_empty() => ((at + page).min(last), true),
+            Key::Named(NamedKey::Home) if raw.is_empty() => (0, true),
+            Key::Named(NamedKey::End) if raw.is_empty() => (last, false),
+            Key::Named(NamedKey::ArrowUp | NamedKey::Home) if to_top => (0, true),
+            Key::Named(NamedKey::ArrowDown | NamedKey::End) if to_top => (last, false),
             _ => {
                 return match self.query.key(key, raw, self.mac) {
                     FieldKey::Edited => {
@@ -482,8 +678,26 @@ impl CommandPalette {
                 };
             }
         };
+        // Headers are passed over, in the direction moved.
+        let to = self
+            .item_from(to, down)
+            .or_else(|| self.item_from(to, !down))
+            .unwrap_or(at);
         self.select(to);
         PaletteKey::Redraw
+    }
+
+    /// The first match at or after line `line` (`down`), or at or before
+    /// it.
+    fn item_from(&self, line: usize, down: bool) -> Option<usize> {
+        let is_item = |&i: &usize| matches!(self.lines[i], Line::Item(_));
+        if down {
+            (line..self.lines.len()).find(is_item)
+        } else {
+            (0..=line.min(self.lines.len().checked_sub(1)?))
+                .rev()
+                .find(is_item)
+        }
     }
 
     /// Text an input method committed, or a paste: into the query.
@@ -501,20 +715,24 @@ impl CommandPalette {
         self.query.set_preedit(preedit);
     }
 
-    /// Choose match `i`, scrolling it into view.
+    /// Choose line `i`, scrolling it into view.
     fn select(&mut self, i: usize) {
-        self.selected = i.min(self.matches.len().saturating_sub(1));
+        self.selected = i.min(self.lines.len().saturating_sub(1));
         self.keep_in_view();
     }
 
+    /// Scroll the chosen line into view, with the header right above it.
     fn keep_in_view(&mut self) {
         let shown = self.shown.max(1);
-        if self.selected < self.first {
-            self.first = self.selected;
+        let header_above =
+            self.selected > 0 && matches!(self.lines.get(self.selected - 1), Some(Line::Header(_)));
+        let top = self.selected - usize::from(header_above);
+        if top < self.first {
+            self.first = top;
         } else if self.selected >= self.first + shown {
             self.first = self.selected + 1 - shown;
         }
-        self.first = self.first.min(self.matches.len().saturating_sub(shown));
+        self.first = self.first.min(self.lines.len().saturating_sub(shown));
     }
 
     /// How many rows the window shows (from its layout).
@@ -528,7 +746,7 @@ impl CommandPalette {
     /// Scroll the rows by `lines` (positive is up), keeping the chosen
     /// row. Returns whether they moved.
     pub fn scroll(&mut self, lines: i32) -> bool {
-        let max = self.matches.len().saturating_sub(self.shown.max(1));
+        let max = self.lines.len().saturating_sub(self.shown.max(1));
         let first = if lines > 0 {
             self.first.saturating_sub(lines.unsigned_abs() as usize)
         } else {
@@ -545,37 +763,46 @@ impl CommandPalette {
         let hovered = row
             .filter(|&r| r < self.shown)
             .map(|r| self.first + r)
-            .filter(|&i| i < self.matches.len());
+            .filter(|&i| self.entry_at(i).is_some());
         let changed = hovered != self.hovered;
         self.hovered = hovered;
         changed
     }
 
-    /// A click on shown row `row`: what it runs.
+    /// A click on shown row `row`: what it runs (nothing for a header).
     pub fn click(&mut self, row: usize) -> Option<Command> {
         if row >= self.shown {
             return None;
         }
         let i = self.first + row;
-        let m = self.matches.get(i)?;
-        let command = self.entries[m.entry].command.clone();
+        let command = self.entry_at(i)?.command.clone();
         self.selected = i;
         Some(command)
     }
 
     /// What to draw.
     pub fn view(&self) -> PaletteView<'_> {
-        let shown = self
-            .shown
-            .min(self.matches.len().saturating_sub(self.first));
-        let rows = self.matches[self.first..self.first + shown]
+        let shown = self.shown.min(self.lines.len().saturating_sub(self.first));
+        let rows = self.lines[self.first..self.first + shown]
             .iter()
-            .map(|m| {
-                let entry = &self.entries[m.entry];
-                RowView {
-                    title: &entry.title,
-                    marks: &self.marks[m.marks.clone()],
-                    keys: &entry.keys,
+            .map(|line| match *line {
+                Line::Header(section) => RowView {
+                    title: section.title(),
+                    marks: &[],
+                    keys: &[],
+                    swatch: None,
+                    header: true,
+                },
+                Line::Item(m) => {
+                    let m = &self.matches[m];
+                    let entry = &self.entries[m.entry];
+                    RowView {
+                        title: &entry.title,
+                        marks: &self.marks[m.marks.clone()],
+                        keys: &entry.keys,
+                        swatch: entry.swatch.as_ref(),
+                        header: false,
+                    }
                 }
             })
             .collect();
@@ -584,18 +811,22 @@ impl CommandPalette {
                 .contains(&i)
                 .then(|| i - self.first)
         };
+        let (placeholder, no_matches) = match self.mode {
+            Mode::Commands => (PLACEHOLDER, NO_MATCHES),
+            Mode::Themes => (THEME_PLACEHOLDER, NO_THEMES),
+        };
         PaletteView {
             query: self.query.text(),
             cursor: self.query.cursor(),
             selection: self.query.selection(),
             preedit: self.query.preedit(),
+            placeholder,
+            no_matches,
             rows,
-            selected: (!self.matches.is_empty())
-                .then_some(self.selected)
-                .and_then(row_of),
+            selected: self.selected().and(row_of(self.selected)),
             hovered: self.hovered.and_then(row_of),
             first: self.first,
-            total: self.matches.len(),
+            total: self.lines.len(),
         }
     }
 }
@@ -987,5 +1218,193 @@ mod tests {
         assert_eq!(entry.command, Command::Tab(tab));
         assert_eq!(entry.name(), None);
         assert_eq!(p.view().rows[0].keys, ["⌘", "2"]);
+    }
+
+    /// Themes in the order of the real list: light ones, then dark ones.
+    fn themes(current: Option<&str>) -> CommandPalette {
+        let strip = [Rgb::new(1, 2, 3); 8];
+        let theme = |name, family, section| Entry::theme(name, family, section, strip);
+        let entries = vec![
+            theme("One Light", "One", Section::Light),
+            theme("Solarized Light", "Solarized", Section::Light),
+            theme("Tokyo Night Day", "Tokyo Night", Section::Light),
+            theme("Nordfox", "Nightfox", Section::Dark),
+            theme("Nord", "Nord", Section::Dark),
+            theme("Solarized Dark", "Solarized", Section::Dark),
+        ];
+        CommandPalette::themes(entries, current, true)
+    }
+
+    /// The rows shown: headers in brackets.
+    fn rows(p: &CommandPalette) -> Vec<String> {
+        p.view()
+            .rows
+            .iter()
+            .map(|r| {
+                if r.header {
+                    format!("[{}]", r.title)
+                } else {
+                    r.title.to_owned()
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn themes_are_listed_under_light_and_dark_headers() {
+        let p = themes(Some("Nord"));
+        assert_eq!(p.mode(), Mode::Themes);
+        assert_eq!(
+            rows(&p),
+            [
+                "[Light]",
+                "One Light",
+                "Solarized Light",
+                "Tokyo Night Day",
+                "[Dark]",
+                "Nordfox",
+                "Nord",
+                "Solarized Dark"
+            ]
+        );
+        assert_eq!(p.lines(), 8);
+        assert_eq!(p.len(), 6);
+        // The theme in effect is chosen.
+        assert_eq!(p.selected().unwrap().command, Command::Theme("Nord"));
+        assert_eq!(p.view().selected, Some(6));
+        let view = p.view();
+        assert_eq!(view.placeholder, THEME_PLACEHOLDER);
+        assert_eq!(view.rows[1].swatch, Some(&[Rgb::new(1, 2, 3); 8]));
+        assert!(view.rows[1].keys.is_empty());
+        // Unknown: the first theme.
+        let p = themes(Some("Not Built In"));
+        assert_eq!(p.selected().unwrap().title, "One Light");
+        assert_eq!(p.view().selected, Some(1));
+    }
+
+    #[test]
+    fn the_theme_in_effect_opens_in_the_middle_of_the_rows() {
+        let mut entries = Vec::new();
+        for i in 0..40 {
+            let name: &'static str = Box::leak(format!("Theme {i:02}").into_boxed_str());
+            entries.push(Entry::theme(name, "T", Section::Dark, [Rgb::default(); 8]));
+        }
+        let p = CommandPalette::themes(entries, Some("Theme 20"), true);
+        let view = p.view();
+        // Line 21 (the header is line 0), with 6 rows above it.
+        assert_eq!(view.first, 21 - layout::MAX_ROWS / 2);
+        assert_eq!(view.selected, Some(layout::MAX_ROWS / 2));
+    }
+
+    #[test]
+    fn moving_through_themes_passes_over_headers() {
+        let mut p = themes(Some("Tokyo Night Day"));
+        p.set_shown(3);
+        p.key(&named(NamedKey::ArrowDown), NONE);
+        assert_eq!(p.selected().unwrap().title, "Nordfox", "over [Dark]");
+        p.key(&named(NamedKey::ArrowUp), NONE);
+        assert_eq!(p.selected().unwrap().title, "Tokyo Night Day");
+        p.key(&named(NamedKey::Home), NONE);
+        assert_eq!(p.selected().unwrap().title, "One Light");
+        assert_eq!(p.view().first, 0, "with its header");
+        p.key(&named(NamedKey::ArrowUp), NONE);
+        assert_eq!(p.selected().unwrap().title, "One Light", "the top");
+        assert_eq!(rows(&p), ["[Light]", "One Light", "Solarized Light"]);
+        // Three rows a page: from line 1 to line 4, a header, so line 5.
+        p.key(&named(NamedKey::PageDown), NONE);
+        assert_eq!(p.selected().unwrap().title, "Nordfox");
+        p.key(&named(NamedKey::PageUp), NONE);
+        assert_eq!(p.selected().unwrap().title, "Solarized Light");
+        p.key(&named(NamedKey::End), NONE);
+        assert_eq!(p.selected().unwrap().title, "Solarized Dark");
+        assert_eq!(rows(&p), ["Nordfox", "Nord", "Solarized Dark"]);
+        // From the first dark theme up: the header above it shows.
+        p.key(&named(NamedKey::ArrowUp), NONE);
+        p.key(&named(NamedKey::ArrowUp), NONE);
+        assert_eq!(rows(&p), ["[Dark]", "Nordfox", "Nord"]);
+        // Headers are not hovered or run.
+        assert!(!p.hover(Some(0)));
+        assert_eq!(p.view().hovered, None);
+        assert_eq!(p.click(0), None);
+        assert!(p.hover(Some(2)));
+        assert_eq!(p.click(2), Some(Command::Theme("Nord")));
+        assert_eq!(
+            p.key(&named(NamedKey::Enter), NONE),
+            PaletteKey::Run(Command::Theme("Nord"))
+        );
+    }
+
+    #[test]
+    fn a_query_lists_the_section_of_the_best_theme_first() {
+        let mut p = themes(Some("One Light"));
+        p.insert("nord");
+        assert_eq!(rows(&p), ["[Dark]", "Nord", "Nordfox"], "shorter first");
+        assert_eq!(p.selected().unwrap().title, "Nord");
+        let mut p = themes(None);
+        p.insert("solarized");
+        assert_eq!(
+            rows(&p),
+            ["[Light]", "Solarized Light", "[Dark]", "Solarized Dark"]
+        );
+        p.insert(" dark");
+        assert_eq!(rows(&p)[..2], ["[Dark]", "Solarized Dark"]);
+        // The appearance and the family are search words too.
+        let mut p = themes(None);
+        p.insert("nightfox");
+        assert_eq!(p.selected().unwrap().title, "Nordfox");
+        let mut p = themes(None);
+        p.insert("xyzzy");
+        assert!(rows(&p).is_empty());
+        assert_eq!(p.view().no_matches, NO_THEMES);
+        assert_eq!(p.key(&named(NamedKey::Enter), NONE), PaletteKey::Swallowed);
+    }
+
+    #[test]
+    fn nord_finds_nord_among_the_real_themes() {
+        let entries = crate::settings::themes::choices()
+            .iter()
+            .map(|c| {
+                let section = if c.dark {
+                    Section::Dark
+                } else {
+                    Section::Light
+                };
+                Entry::theme(&c.name, &c.family, section, c.strip)
+            })
+            .collect();
+        let mut p = CommandPalette::themes(entries, None, true);
+        p.insert("nord");
+        assert_eq!(p.selected().unwrap().command, Command::Theme("Nord"));
+        p.insert("\u{0}"); // Control characters do not get in.
+        assert_eq!(p.query(), "nord");
+    }
+
+    #[test]
+    fn a_theme_is_written_where_the_setting_keeps_it() {
+        use meltty_config::ThemeMode;
+        let single = ThemeSetting::Single("Nord".into());
+        assert_eq!(theme_key(&single, Appearance::Light), "theme");
+        let both = |mode| ThemeSetting::ByAppearance {
+            mode,
+            light: "One Light".into(),
+            dark: "Nord".into(),
+        };
+        let system = both(ThemeMode::System);
+        assert_eq!(theme_key(&system, Appearance::Light), "theme.light");
+        assert_eq!(theme_key(&system, Appearance::Dark), "theme.dark");
+        // A fixed mode: the theme it uses.
+        assert_eq!(
+            theme_key(&both(ThemeMode::Light), Appearance::Dark),
+            "theme.light"
+        );
+        assert_eq!(
+            theme_key(&both(ThemeMode::Dark), Appearance::Light),
+            "theme.dark"
+        );
+        // The default follows the system.
+        assert_eq!(
+            theme_key(&ThemeSetting::default(), Appearance::Dark),
+            "theme.dark"
+        );
     }
 }

@@ -249,6 +249,10 @@ integration tests can drive the painter and panes directly):
   opens the settings window (one per app), routes its events and
   scripted steps, and carries out what it asks for: a change it wrote
   is applied like a reload, and every reload refreshes it.
+  `app/palette_theme.rs` previews the theme a command palette theme
+  list has chosen in every window (checked before the loop waits, back
+  to the config in effect once no list is open) and writes the one
+  chosen with the settings window's `Model`.
 - `window/`: one OS window (`TermWindow`): surface, `meltty_mux::Window`,
   the panes it owns (in every tab), its own `FontSystem` (scale and font
   zoom are per window), keyboard/IME state, cursor blink and redraw
@@ -298,7 +302,9 @@ integration tests can drive the painter and panes directly):
   `text_field.rs` is a one-line text field (caret, selection, input
   method text, the platform's editing keys) for boxes meltty draws.
 - `command_palette/`: the command palette's pure state (`mod.rs`: the
-  entries, filtering and ranking, keys, the mouse, what to draw), its
+  entries, filtering and ranking, keys, the mouse, what to draw; the
+  theme list's Light and Dark headers, and which key of the file a
+  chosen theme goes to), its
   fuzzy matcher (`fuzzy.rs`: subsequence scoring by dynamic programming
   in reused buffers, word starts and runs preferred), its geometry
   (`layout.rs`) and the commands run last (`recent.rs`: kept in

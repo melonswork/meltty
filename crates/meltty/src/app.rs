@@ -48,6 +48,7 @@ use crate::triggers;
 use crate::window::TermWindow;
 use crate::window::appearance;
 
+mod palette_theme;
 mod settings_window;
 
 /// Environment variable naming a PNG file that receives every frame
@@ -232,6 +233,8 @@ pub struct App {
     /// The configuration in effect while the terminal windows preview a
     /// theme from the settings window.
     preview_base: Option<Config>,
+    /// The theme the command palette's theme list shows in every window.
+    palette_theme: Option<palette_theme::PaletteTheme>,
     /// The desktop's light or dark appearance where winit does not report
     /// it (Linux).
     appearance_watcher: platform::AppearanceWatcher,
@@ -327,6 +330,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         settings: None,
         script_settings: false,
         preview_base: None,
+        palette_theme: None,
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -584,6 +588,7 @@ impl App {
                     window.set_secure_mark(on);
                 }
             }
+            Request::SaveTheme(name) => self.save_palette_theme(name),
             Request::ReloadConfig => match self.shared.settings.path.clone() {
                 Some(path) => self.reload_config(meltty_config::load(&path)),
                 None => log::warn!("no config file location (no home directory)"),
@@ -627,8 +632,10 @@ impl App {
     }
 
     fn apply_config(&mut self, loaded: LoadedConfig) {
-        // What is loaded replaces a preview.
+        // What is loaded replaces a preview (a theme list open in the
+        // palette previews its theme again, over it).
         self.preview_base = None;
+        self.palette_theme = None;
         if let Some(path) = &self.shared.settings.path {
             config::report(&loaded, path);
             let notice = config::problems_notice(&loaded, path);
@@ -1003,6 +1010,7 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.sync_palette_theme();
         self.update_dock();
         let held = self.windows.values().any(TermWindow::wants_secure_input);
         self.shared.secure_input.set_held(held);

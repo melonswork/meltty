@@ -3,6 +3,12 @@
 //! runs the chosen one in the pane that had the focus when it opened,
 //! through the same [`TermWindow::perform`] as its keys.
 //!
+//! `select_theme` opens it on the built-in themes instead. The
+//! application previews the chosen one in every window
+//! ([`TermWindow::palette_theme`]) and goes back when the list closes;
+//! `enter` asks it to write the theme to the config file
+//! ([`Request::SaveTheme`]).
+//!
 //! While it is open it takes the keys, input method text and pastes
 //! before anything else, and nothing typed reaches a program: keys it
 //! does not use go to the keybindings only (closing it first), and text
@@ -17,11 +23,12 @@ use crate::actions::Request;
 use crate::app::Shared;
 use crate::command_palette::layout::PaletteLayout;
 use crate::command_palette::{
-    Command, CommandPalette, Entry, PaletteKey, Situation, is_useful, shortcut_chips,
+    Command, CommandPalette, Entry, Mode, PaletteKey, Section, Situation, is_useful, shortcut_chips,
 };
 use crate::input::keyboard::Keystroke;
 use crate::paint::command_palette::{PaletteColors, PalettePaint};
 use crate::pane::PaneId;
+use crate::settings::themes;
 
 /// The palette of a window.
 #[derive(Debug)]
@@ -72,6 +79,52 @@ impl TermWindow {
             pressed: None,
         });
         self.window.request_redraw();
+    }
+
+    /// Open the palette on the built-in themes (`select_theme`), the one
+    /// in effect chosen, or close it. Like the command palette it
+    /// replaces the paste history and the password manager.
+    pub fn select_theme(&mut self, shared: &mut Shared) {
+        let open = self.overlays.palette.take();
+        if open.is_some_and(|p| p.palette.mode() == Mode::Themes) {
+            self.window.request_redraw();
+            return;
+        }
+        self.close_history();
+        self.close_passwords();
+        let entries = themes::choices()
+            .iter()
+            .map(|choice| {
+                let section = if choice.dark {
+                    Section::Dark
+                } else {
+                    Section::Light
+                };
+                Entry::theme(&choice.name, &choice.family, section, choice.strip)
+            })
+            .collect();
+        let config = &shared.settings.config;
+        let active = config.theme.active(shared.appearance);
+        let current = meltty_config::builtin_theme_info(active).map(|info| info.name);
+        let mac = Platform::current() == Platform::MacOs;
+        self.overlays.palette = Some(Palette {
+            pane: self.mux.focused_pane(),
+            palette: CommandPalette::themes(entries, current, mac),
+            layout: None,
+            pressed: None,
+        });
+        self.window.request_redraw();
+    }
+
+    /// The theme the open theme list has chosen, for the application to
+    /// show in every window; `None` when no theme list is open (or
+    /// nothing in it matches).
+    pub fn palette_theme(&self) -> Option<&'static str> {
+        let open = self.overlays.palette.as_ref()?;
+        match open.palette.selected()?.command {
+            Command::Theme(name) => Some(name),
+            _ => None,
+        }
     }
 
     /// The palette's commands: every action without an argument, then
@@ -138,8 +191,14 @@ impl TermWindow {
                 match binding.map(|b| &b.action) {
                     // Nothing typed in the palette reaches a program.
                     None | Some(Action::SendText(_)) => {}
-                    // Into the query; its own key closes it.
-                    Some(Action::Paste | Action::PasteSelection | Action::CommandPalette) => {
+                    // Into the query; its own keys close it or switch
+                    // to the other list.
+                    Some(
+                        Action::Paste
+                        | Action::PasteSelection
+                        | Action::CommandPalette
+                        | Action::SelectTheme,
+                    ) => {
                         return OverlayKey::BindingsOnly;
                     }
                     Some(_) => {
@@ -172,6 +231,7 @@ impl TermWindow {
                 let index = self.mux.index_of(tab)?;
                 Action::GotoTab(u16::try_from(index + 1).ok()?)
             }
+            Command::Theme(name) => return Some(Request::SaveTheme(name)),
         };
         log::debug!("command palette → {action}");
         self.perform(&action, shared)
@@ -215,7 +275,7 @@ impl TermWindow {
             self.overlays.palette = None;
             return;
         }
-        let wanted = open.palette.len().max(1);
+        let wanted = open.palette.lines().max(1);
         let cell = (m.cell_width, m.cell_height);
         open.layout = PaletteLayout::new(size, top, cell, scale, wanted);
         if let Some(layout) = &open.layout {
