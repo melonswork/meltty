@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Make the icat and imgcat links to target/{debug,release}/meltty in target/*/meltty-bin"
+# meltty appends the meltty-bin directory next to its binary to the PATH
+# of its shells, so `icat` and `imgcat` work in a meltty run from a
+# checkout too. The build and run tasks make the links; a link stays
+# dangling until that profile is built.
+set -euo pipefail
+
+target=${CARGO_TARGET_DIR:-target}
+for profile in debug release; do
+  dir="$target/$profile/meltty-bin"
+  mkdir -p "$dir"
+  for name in icat imgcat; do
+    ln -sfn ../meltty "$dir/$name"
+  done
+done

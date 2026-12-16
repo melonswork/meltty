@@ -413,6 +413,18 @@ run icon` regenerates `packaging/macos/meltty.icns` and
 `packaging/linux/meltty.png` from `packaging/icon/meltty.svg` (it needs
 `rsvg-convert`).
 
+The image viewer is the same binary under the names `icat` and
+`imgcat`: relative links to it in a directory of meltty's own, never in
+a shared `bin` (The Sleuth Kit installs an `icat` of its own):
+
+| Build | Links |
+| --- | --- |
+| `meltty.app` (`mise run bundle`) | `Contents/Resources/bin/{icat,imgcat}` → `../../MacOS/meltty` |
+| Linux install (`mise run install`) | `PREFIX/lib/meltty/bin/{icat,imgcat}` → `../../../bin/meltty` |
+| a checkout (`mise run build`, `release`, `run`, `run:release`, or `mise run links`) | `target/{debug,release}/meltty-bin/{icat,imgcat}` → `../meltty` |
+
+A package should keep these paths relative to the binary.
+
 On Linux meltty loads these libraries when it starts (desktop installs
 have them): libxkbcommon; libX11, libXcursor, libXrandr, libXi and
 libxkbcommon-x11 on X11; libwayland-client and libwayland-egl on

@@ -5,19 +5,23 @@ rust = { version = "1.100.1", components = "clippy,rustfmt", targets = "x86_64-u
 RUST_BACKTRACE = "1"
 
 [tasks.build]
+depends = ["links"]
 description = "Build the whole workspace (debug)"
 run = "cargo build --workspace --all-targets"
 
 [tasks.release]
+depends = ["links"]
 description = "Build the optimized meltty binary"
 run = "cargo build --release -p meltty"
 
 [tasks.run]
+depends = ["links"]
 description = "Run meltty from a debug build (extra args go to meltty)"
 raw_args = true
 run = "cargo run -p meltty --"
 
 [tasks."run:release"]
+depends = ["links"]
 description = "Run meltty from a release build (extra args go to meltty)"
 raw_args = true
 run = "cargo run --release -p meltty --"

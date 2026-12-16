@@ -121,8 +121,9 @@ no `-dev` packages are needed.
 mise run install                      # PREFIX=~/.local by default
 ```
 
-This installs `bin/meltty`, the desktop entry and the icons under
-`PREFIX` (`DESTDIR` is honoured for packaging). At run time meltty needs
+This installs `bin/meltty`, the `icat` and `imgcat` links to it in
+`lib/meltty/bin`, the desktop entry and the icons under `PREFIX`
+(`DESTDIR` is honoured for packaging). At run time meltty needs
 libxkbcommon, X11 (libX11, libXcursor, libXrandr, libXi,
 libxkbcommon-x11) or Wayland (libwayland-client, libwayland-egl), a
 Vulkan driver or EGL/OpenGL (Mesa), a D-Bus notification service and
@@ -140,6 +141,8 @@ checked is listed in [docs/FEATURES.md](docs/FEATURES.md#linux).
 ```sh
 mise run run              # debug build (extra arguments go to meltty)
 mise run run:release      # optimized build
+mise run links            # the icat and imgcat links (target/*/meltty-bin);
+                          # build and run tasks make them too
 mise run check            # what every commit must pass: fmt, clippy, tests
 mise run bench            # parser and renderer benchmarks
 ```

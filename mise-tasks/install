@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Install meltty, its desktop entry and icons (Linux; PREFIX defaults to ~/.local, DESTDIR for packages)"
+#MISE description="Install meltty, its icat/imgcat links, desktop entry and icons (Linux; PREFIX defaults to ~/.local, DESTDIR for packages)"
 set -euo pipefail
 
 if [[ "$(uname -s)" != "Linux" ]]; then
@@ -15,6 +15,12 @@ cargo build --release -p meltty
 mkdir -p "$root/bin" "$root/share/applications" \
   "$root/share/icons/hicolor/256x256/apps" "$root/share/icons/hicolor/scalable/apps"
 install -m 755 target/release/meltty "$root/bin/meltty"
+# The image viewer, in a directory of meltty's own: meltty appends it to
+# its shells' PATH. Not in bin/: The Sleuth Kit has an `icat` too.
+mkdir -p "$root/lib/meltty/bin"
+for name in icat imgcat; do
+  ln -sfn ../../../bin/meltty "$root/lib/meltty/bin/$name"
+done
 # The entry runs the installed binary, also where PREFIX/bin is not on the
 # PATH of the desktop session (~/.local/bin often is not).
 sed "s|^Exec=meltty$|Exec=$prefix/bin/meltty|" packaging/linux/meltty.desktop \
