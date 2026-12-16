@@ -299,8 +299,6 @@ integration tests can drive the painter and panes directly):
   search bar (query editing, incremental search and match counting with
   a time budget per frame), vi-style copy mode (motions on the grid) and
   the paste history; the window glue only applies what they decide.
-  `text_field.rs` is a one-line text field (caret, selection, input
-  method text, the platform's editing keys) for boxes meltty draws.
 - `command_palette/`: the command palette's pure state (`mod.rs`: the
   entries, filtering and ranking, keys, the mouse, what to draw; the
   theme list's Light and Dark headers, and which key of the file a
@@ -408,8 +406,8 @@ integration tests can drive the painter and panes directly):
   and writes it (`meltty_config::edit`); `rows.rs` turns options into
   rows, values into text and typed text into values; `themes.rs` lists
   the themes of the theme picker (family, light or dark, colours);
-  `text_field.rs` and `keymap.rs` are the text field and the keybinding
-  editor's model;
+  `text_field.rs` and `keymap.rs` are the text field (the command
+  palette's query too) and the keybinding editor's model;
   `window.rs` is the OS window (surface, input method, pointer shape,
   the clipboard; scripted runs get a private one).
   `snapshot.rs`: `meltty --settings-snapshot OUT.png [--size WxH]
