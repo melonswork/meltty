@@ -16,7 +16,8 @@
 //! - Panes move next to other panes, in the same tab or another one
 //!   ([`Window::move_pane`]), into tabs of their own
 //!   ([`Window::move_pane_to_new_tab`]), and a tab's layout turns a
-//!   quarter turn ([`Tab::rotate`]).
+//!   quarter turn ([`Tab::rotate`]). [`Layout::drop_target`] says where
+//!   a pane dragged over another one would go.
 //! - A closed pane can be put back where it was ([`Tab::place_of`],
 //!   [`Tab::reopen`]); a layout can be saved and rebuilt
 //!   ([`Tab::split_tree`], [`Tab::from_split_tree`]).
@@ -44,6 +45,7 @@
 //! # Ok::<(), meltty_mux::MuxError>(())
 //! ```
 
+mod drop;
 mod error;
 mod geometry;
 mod layout;
@@ -51,6 +53,7 @@ mod tab;
 mod tree;
 mod window;
 
+pub use drop::{DropZone, EDGE_SHARE};
 pub use error::MuxError;
 pub use geometry::{Axis, Direction, Point, Rect};
 pub use layout::{Divider, Layout, LayoutParams, PaneLayout, Size};
