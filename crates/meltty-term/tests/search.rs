@@ -334,6 +334,79 @@ fn matches_select_their_text() {
     assert_eq!(found.columns(0, 20), Some(4..9));
 }
 
+// ----- matches found earlier ----------------------------------------------------------------
+
+#[test]
+fn a_match_found_earlier_is_one_with_its_context() {
+    let t = term(20, 4, b"needle dle\r\nx");
+    let r = re(r"\Bdle");
+    let found = t.search(&r, END, Direction::Backward).unwrap();
+    assert_eq!(t.text_between(found.start, found.end), "dle");
+    assert_eq!(
+        found,
+        m(p(0, 3), p(0, 5)),
+        "inside needle, not the word dle"
+    );
+    assert!(t.is_match(&r, found), "the text alone would not match");
+    assert!(!t.is_match(&r, m(p(0, 7), p(0, 9))), "the word dle");
+    assert!(!t.is_match(&r, m(p(0, 3), p(0, 4))), "part of the match");
+    assert!(!t.is_match(&r, m(p(0, 5), p(0, 3))), "backwards");
+}
+
+#[test]
+fn a_match_across_a_wrap_or_ending_in_a_blank_is_one() {
+    // "xa " wraps to "bcd": the blank ends the first row.
+    let t = term(3, 4, b"xa bcd");
+    let r = re("a ");
+    let found = t.search(&r, END, Direction::Backward).unwrap();
+    assert_eq!(found, m(p(0, 1), p(0, 2)));
+    assert!(t.is_match(&r, found));
+    let r = re(" bc");
+    let found = t.search(&r, END, Direction::Backward).unwrap();
+    assert_eq!(found, m(p(0, 2), p(1, 1)));
+    assert!(t.is_match(&r, found));
+}
+
+#[test]
+fn a_match_is_gone_once_its_cells_change_or_leave() {
+    let config = meltty_term::TermConfig {
+        scrollback_lines: 2,
+        ..meltty_term::TermConfig::default()
+    };
+    let mut t = new_term_with(20, 2, config);
+    t.advance(b"error 1\r\nok");
+    let r = re(r"error \d");
+    let found = t.search(&r, END, Direction::Backward).unwrap();
+    assert!(t.is_match(&r, found));
+    // Overwritten in place.
+    t.advance(b"\x1b[1;1Herror x");
+    assert!(!t.is_match(&r, found));
+    t.advance(b"\x1b[1;1Herror 2");
+    assert!(t.is_match(&r, found), "the same cells match again");
+    // Scrolled out of the history.
+    t.advance(b"\x1b[2;1H\r\n1\r\n2\r\n3\r\n4");
+    assert!(t.grid().first_line() > found.start.line);
+    assert!(!t.is_match(&r, found));
+    assert!(!t.is_match(&r, m(p(u64::MAX - 1, 0), p(u64::MAX, 0))));
+}
+
+#[test]
+fn a_match_moved_by_a_reflow_is_not_where_it_was() {
+    let lines: Vec<String> = (0..20)
+        .map(|i| format!("{}error-{i:02}", "x".repeat(26)))
+        .collect();
+    let mut t = term(40, 5, lines.join("\r\n").as_bytes());
+    let r = re(r"error-\d+");
+    let found = t.search(&r, END, Direction::Backward).unwrap();
+    assert_eq!(t.text_between(found.start, found.end), "error-19");
+    t.resize(size(20, 5));
+    let moved = t.search(&r, END, Direction::Backward).unwrap();
+    assert_eq!(t.text_between(moved.start, moved.end), "error-19");
+    assert_ne!(moved, found);
+    assert!(t.is_match(&r, moved));
+    assert!(!t.is_match(&r, found));
+}
+
 // ----- showing matches ---------------------------------------------------------------------
 
 /// Lines "l0" to "l29" on a 5-row terminal.

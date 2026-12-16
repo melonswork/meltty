@@ -494,6 +494,34 @@ impl Terminal {
         }
     }
 
+    /// Whether `m`, a match of `search` found earlier, is one now: the
+    /// pattern still matches exactly those cells of the active screen,
+    /// with the rest of their logical line around them as it was searched
+    /// (so look-arounds like `\b`, `^` and `$` see the same context). For
+    /// a logical line longer than [`MAX_CHUNK_ROWS`] rows the context is
+    /// up to that many rows on either side. Output since, lines that left
+    /// the history and a reflow make it `false`.
+    pub fn is_match(&self, search: &RegexSearch, m: Match) -> bool {
+        let grid = self.grid();
+        if m.start > m.end
+            || m.start.line < grid.first_line()
+            || m.end.line >= grid.end_line()
+            || m.end.line - m.start.line >= MAX_CHUNK_ROWS as u64
+        {
+            return false;
+        }
+        let mut text = LineText::default();
+        text.fill(
+            grid,
+            chunk_start(grid, m.start.line),
+            chunk_end(grid, m.end.line),
+        );
+        search
+            .regex
+            .find_iter(&text.text)
+            .any(|found| text.match_points(grid, found.range()) == Some(m))
+    }
+
     /// Every match that is at least partly in the viewport, in order (at
     /// most [`MAX_VISIBLE_MATCHES`]), for highlighting.
     pub fn visible_matches(&self, search: &RegexSearch) -> Vec<Match> {
