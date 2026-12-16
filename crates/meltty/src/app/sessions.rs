@@ -11,8 +11,8 @@ use winit::window::WindowId;
 
 use super::{App, UserEvent};
 use crate::pane::PaneId;
-use crate::sessions::Details;
 use crate::sessions::probe::probe;
+use crate::sessions::{Details, PickerMode};
 
 /// Tells lookups apart: a picker only takes the details of its own.
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
@@ -21,6 +21,14 @@ impl App {
     /// Open the jump-to-session picker in `window` on the panes of every
     /// window, or close it there.
     pub(super) fn jump_to_session(&mut self, window: WindowId) {
+        self.open_session_picker(window, PickerMode::Jump);
+    }
+
+    /// Open the session picker for `mode` in `window` on the panes of
+    /// every window, or close it there. [`PickerMode::Choose`] lets
+    /// another feature choose a pane ("Swap with…"): the chosen pane comes
+    /// back as the request its `then` makes of it.
+    pub(super) fn open_session_picker(&mut self, window: WindowId, mode: PickerMode) {
         let Some(target) = self.windows.get_mut(&window) else {
             return;
         };
@@ -46,7 +54,7 @@ impl App {
         let Some(target) = self.windows.get_mut(&window) else {
             return;
         };
-        if !target.open_sessions(sessions, count, ticket, &self.shared) {
+        if !target.open_sessions(sessions, count, ticket, mode, &self.shared) {
             return;
         }
         let proxy = self.shared.proxy.clone();

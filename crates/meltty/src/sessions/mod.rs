@@ -36,6 +36,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use meltty_input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use meltty_term::Terminal;
 
+use crate::actions::Request;
 use crate::command_palette::fuzzy::Matcher;
 use crate::pane::PaneId;
 use crate::settings::text_field::{ClipboardAccess, FieldKey, TextField};
@@ -137,16 +138,32 @@ pub struct Details {
 }
 
 /// What the picker is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum PickerMode {
     /// Go to the chosen pane (`jump_to_session`).
     Jump,
     /// Choose a pane for something else (to swap with, to move to): the
-    /// focused pane is not listed, and `prompt` is the placeholder.
+    /// focused pane is not listed, `prompt` is the placeholder, and `then`
+    /// is what the application is asked to do with the chosen pane. A
+    /// feature opens it with `App::open_session_picker`, say with `then:
+    /// Request::SwapPane` for a `SwapPane(PaneId)` request of its own.
     Choose {
         /// Shown in the empty query field ("Swap with…").
         prompt: &'static str,
+        /// The request for the chosen pane.
+        then: fn(PaneId) -> Request,
     },
+}
+
+impl PickerMode {
+    /// What the application is asked to do with chosen `pane`: go there
+    /// ([`Request::FocusPane`]), or what `then` makes of it.
+    pub fn request(self, pane: PaneId) -> Request {
+        match self {
+            PickerMode::Jump => Request::FocusPane(pane),
+            PickerMode::Choose { then, .. } => then(pane),
+        }
+    }
 }
 
 /// What the picker made of a key or a click.
@@ -852,7 +869,7 @@ impl SessionPicker {
         };
         let placeholder = match self.mode {
             PickerMode::Jump => PLACEHOLDER,
-            PickerMode::Choose { prompt } => prompt,
+            PickerMode::Choose { prompt, .. } => prompt,
         };
         SessionsView {
             query: self.query.text(),

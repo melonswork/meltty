@@ -6,7 +6,8 @@
 //! thread finds out about them after it ([`TermWindow::session_details`]).
 //! Enter asks the application to go to the chosen pane
 //! ([`Request::FocusPane`]): its window comes to the front with the pane's
-//! tab and the pane focused ([`TermWindow::focus_session`]).
+//! tab and the pane focused ([`TermWindow::focus_session`]). In
+//! [`PickerMode::Choose`] it asks for what the mode makes of the pane.
 //!
 //! Like the palette it takes the keys, input method text and pastes
 //! before anything else while open: keys it does not use go to the
@@ -137,15 +138,16 @@ impl TermWindow {
         (sessions, probes)
     }
 
-    /// Open the picker on `sessions` (of `windows` windows), waiting for
-    /// the details of lookup `ticket`. It replaces the command palette,
-    /// the paste history and the password manager. Returns whether it
-    /// opened: a window too short for a row does not open it.
+    /// Open the picker for `mode` on `sessions` (of `windows` windows),
+    /// waiting for the details of lookup `ticket`. It replaces the command
+    /// palette, the paste history and the password manager. Returns
+    /// whether it opened: a window too short for a row does not open it.
     pub fn open_sessions(
         &mut self,
         sessions: Vec<Session>,
         windows: usize,
         ticket: u64,
+        mode: PickerMode,
         shared: &Shared,
     ) -> bool {
         if !self.sessions_fit(shared) {
@@ -156,7 +158,7 @@ impl TermWindow {
         self.close_passwords();
         let mac = Platform::current() == Platform::MacOs;
         let current = Some(self.mux.focused_pane());
-        let picker = SessionPicker::new(sessions, current, windows, PickerMode::Jump, mac);
+        let picker = SessionPicker::new(sessions, current, windows, mode, mac);
         self.overlays.sessions = Some(Sessions {
             picker,
             ticket,
@@ -247,18 +249,12 @@ impl TermWindow {
         OverlayKey::Handled(None)
     }
 
-    /// Close the picker on chosen `pane`: going there, for
-    /// `jump_to_session`.
+    /// Close the picker on chosen `pane`: what its mode asks of the
+    /// application for it (going there, for `jump_to_session`).
     fn pick_session(&mut self, pane: PaneId) -> Option<Request> {
         let open = self.overlays.sessions.take()?;
         self.window.request_redraw();
-        match open.picker.mode() {
-            PickerMode::Jump => Some(Request::FocusPane(pane)),
-            PickerMode::Choose { prompt } => {
-                log::debug!("{prompt} {pane}: nothing asked for it");
-                None
-            }
-        }
+        Some(open.picker.mode().request(pane))
     }
 
     /// Text an input method committed (`Some`) or is composing, for the

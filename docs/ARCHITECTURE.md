@@ -328,7 +328,8 @@ icon.
   state (`mod.rs`: the panes of every window as rows, ordered by when
   each last had the focus, matched field by field with the palette's
   matcher, keys, the mouse, what to draw, the preview lines; a mode that
-  chooses a pane for something else instead of going there), its
+  chooses a pane for something else instead of going there, turning it
+  into the request the feature that opened it asks for), its
   geometry (`layout.rs`), what a thread looks up when it opens
   (`probe.rs`: the arguments of the program in the foreground through
   meltty-pty, a directory the shell did not report, branches) and
@@ -336,7 +337,9 @@ icon.
   repository's `HEAD` (through `.git` files of worktrees and submodules,
   bounded reads, no git). `window/sessions.rs` lists a window's panes,
   opens the picker and goes to the chosen pane; `app/sessions.rs`
-  gathers the panes of every window and runs the lookup.
+  gathers the panes of every window and runs the lookup
+  (`open_session_picker`, which other features call with a mode of
+  their own).
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the

@@ -307,20 +307,22 @@ fn rows_scroll_and_clicks_pick() {
 fn choosing_a_pane_leaves_the_focused_one_out() {
     let (sessions, current) = four();
     let prompt = "Swap with…";
-    let mut p = SessionPicker::new(
-        sessions,
-        Some(current),
-        1,
-        PickerMode::Choose { prompt },
-        true,
-    );
+    let then = |_| Request::NewWindow;
+    let mode = PickerMode::Choose { prompt, then };
+    let mut p = SessionPicker::new(sessions, Some(current), 1, mode, true);
     assert_eq!(processes(&p), ["ssh prod-db", "zsh", "htop"]);
     assert_eq!(p.view().placeholder, prompt);
-    assert_eq!(p.mode(), PickerMode::Choose { prompt });
     let first = p.selected().unwrap().pane;
     assert_eq!(
         press(&mut p, &named(NamedKey::Enter), NONE),
         SessionKey::Pick(first)
+    );
+    // The chosen pane goes to the request the mode asks for.
+    assert_eq!(p.mode().request(first), Request::NewWindow);
+    assert_eq!(
+        PickerMode::Jump.request(first),
+        Request::FocusPane(first),
+        "going there"
     );
 }
 
