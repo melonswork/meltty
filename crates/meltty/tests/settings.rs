@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use meltty_app::config;
 use meltty_app::paint::fonts::Fonts;
 use meltty_app::script::key_event;
-use meltty_app::settings::draw::{Canvas, UiFont};
+use meltty_app::settings::draw::{Canvas, Palette, UiFont};
 use meltty_app::settings::model::Model;
 use meltty_app::settings::text_field::MemoryClipboard;
 use meltty_app::settings::view::{Effect, SettingsView, Target};
@@ -18,7 +18,7 @@ use meltty_app::snapshot_mode::render_scene;
 use meltty_config::options::{Page, options};
 use meltty_config::{Action, Config, Platform};
 use meltty_input::KeyCombo;
-use meltty_render::{RenderError, Renderer, RendererOptions, Scene};
+use meltty_render::{Color, RenderError, Renderer, RendererOptions, Scene};
 
 const SCALE: f32 = 2.0;
 const WIDTH: u32 = 1960;
@@ -614,6 +614,60 @@ fn a_broken_file_shows_a_banner_and_is_never_written() {
         h.file(),
         "[window]\nopacity = 0.5\n\n[font]\nligatures = false\n"
     );
+}
+
+#[test]
+fn a_long_error_wraps_in_the_banner() {
+    let Some(fine) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    let theme = Target::Control(row("theme"));
+    let page_top = fine.view.target_rect(theme).unwrap().y;
+    // toml_edit lists every escape it expects: a long message.
+    let src = "[window]\nshell = \"\\q\"\n";
+    let Some(broken) = Harness::new(Some(src), Page::Appearance) else {
+        return;
+    };
+    let message = broken.view.model().file_problem.clone().unwrap().message;
+    assert!(message.len() > 100, "{message}");
+    // A banner of one line is 48 pixels high; this one is higher, so the
+    // message is wrapped rather than cut, and the page moves down by it.
+    let banner = broken.view.target_rect(theme).unwrap().y - page_top;
+    assert!(banner > 48.0 * SCALE, "{banner}");
+    assert!(banner < 100.0 * SCALE, "at most three lines: {banner}");
+}
+
+#[test]
+fn the_field_being_edited_has_the_accent_border() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    let pal = Palette::new(&h.view.model().config().colors);
+    let size = Target::Field(row("font.size"));
+    let field = h.view.target_rect(size).unwrap();
+    // Mid top edge: the border is a pixel (two at this scale) thick.
+    let (x, y) = ((field.x + field.width / 2.0) as u32, field.y.ceil() as u32);
+    let near = |p: [u8; 3], c: Color| {
+        p.iter()
+            .zip([c.r, c.g, c.b])
+            .all(|(a, b)| a.abs_diff(b) <= 6)
+    };
+    assert!(!near(h.pixel(x, y), pal.accent));
+    h.click(size);
+    assert!(near(h.pixel(x, y), pal.accent), "{:?}", h.pixel(x, y));
+}
+
+#[test]
+fn the_font_list_is_wide_enough_for_long_names() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    let family = Target::Control(row("font.family"));
+    let control = h.view.target_rect(family).unwrap();
+    h.click(family);
+    let list = h.view.target_rect(Target::Popup).expect("open");
+    assert!(list.width >= 320.0 * SCALE, "{}", list.width);
+    assert!(list.width > control.width);
 }
 
 #[test]
