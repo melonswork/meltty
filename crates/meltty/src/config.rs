@@ -95,6 +95,16 @@ pub fn error_notice(error: &ConfigError, fallback: &str) -> String {
     }
 }
 
+/// `path` with the links of its directory resolved (`/tmp` is
+/// `/private/tmp` on macOS), so that a config file has one name whether
+/// it exists yet or not; as it is when the directory does not exist.
+pub fn resolved(path: &Path) -> PathBuf {
+    match (path.parent().map(std::fs::canonicalize), path.file_name()) {
+        (Some(Ok(dir)), Some(name)) => dir.join(name),
+        _ => path.to_owned(),
+    }
+}
+
 /// The file name of `path`, for short messages.
 fn file_name(path: &Path) -> String {
     path.file_name()

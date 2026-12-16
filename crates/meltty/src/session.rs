@@ -444,10 +444,10 @@ pub fn session_path(config: Option<&Path>) -> Option<PathBuf> {
 /// so that each config file restores the windows it had and a config
 /// tried out once never saves its window over the usual ones.
 pub fn session_file_name(config: Option<&Path>, default: Option<&Path>) -> String {
-    let Some(config) = config.map(same_file) else {
+    let Some(config) = config.map(crate::config::resolved) else {
         return "session.json".into();
     };
-    if default.map(same_file).as_ref() == Some(&config) {
+    if default.map(crate::config::resolved).as_ref() == Some(&config) {
         return "session.json".into();
     }
     let stem = config
@@ -463,16 +463,6 @@ pub fn session_file_name(config: Option<&Path>, default: Option<&Path>) -> Strin
         })
         .collect();
     format!("session-{stem}-{:08x}.json", fnv1a(config.as_os_str()))
-}
-
-/// `path` with its directory's links resolved (`/tmp` is `/private/tmp`
-/// on macOS), so that the file has one name whether it exists yet or
-/// not; the path as it is when the directory does not exist.
-fn same_file(path: &Path) -> PathBuf {
-    match (path.parent().map(fs::canonicalize), path.file_name()) {
-        (Some(Ok(dir)), Some(name)) => dir.join(name),
-        _ => path.to_owned(),
-    }
 }
 
 /// The 32-bit FNV-1a hash of `text`'s bytes: stable across Rust releases
