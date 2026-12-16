@@ -22,6 +22,7 @@ pub mod file;
 mod setting;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -100,6 +101,19 @@ pub fn builtin_theme(name: &str) -> Option<Colors> {
 /// names), for its display name and appearance.
 pub fn builtin_theme_info(name: &str) -> Option<&'static ThemeInfo> {
     find(name).map(|b| &b.info)
+}
+
+/// The colours of the theme `name` selects, as `theme = "…"` finds it
+/// in the config file in `config_dir`, before `[colors]`: a built-in
+/// theme, else a theme file (a path, a relative one from `config_dir`,
+/// or a file in its `themes` directory). `None` if there is no such
+/// theme or the file cannot be read.
+pub fn theme_colors_by_name(name: &str, config_dir: Option<&Path>) -> Option<Colors> {
+    if let Some(colors) = builtin_theme(name) {
+        return Some(colors);
+    }
+    let path = file::resolve(name, config_dir)?;
+    file::load_theme_file(&path).ok()
 }
 
 /// The built-in theme `name` selects and its colours.
@@ -584,6 +598,36 @@ mod tests {
         assert_eq!(builtin_theme_aliases("light-owl"), ["Night Owl Light"]);
         assert_eq!(builtin_theme_aliases("Nord"), [] as [&str; 0]);
         assert_eq!(builtin_theme_aliases("no such theme"), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn theme_files_are_found_by_name_or_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let nord = builtin_theme("Nord").unwrap();
+        assert_eq!(theme_colors_by_name("nord", None), Some(nord.clone()));
+        assert_eq!(theme_colors_by_name("Ember", Some(dir.path())), None);
+        let themes = dir.path().join(file::THEMES_DIR);
+        std::fs::create_dir(&themes).unwrap();
+        let mut text = format!(
+            "background = {}\nforeground = {}\n",
+            nord.background, nord.foreground
+        );
+        let palette = nord
+            .normal
+            .to_array()
+            .into_iter()
+            .chain(nord.bright.to_array());
+        for (i, c) in palette.enumerate() {
+            text.push_str(&format!("palette = {i}={c}\n"));
+        }
+        std::fs::write(themes.join("Ember"), text).unwrap();
+        for name in ["Ember", "ember", "themes/Ember"] {
+            let colors = theme_colors_by_name(name, Some(dir.path())).expect(name);
+            assert_eq!(colors.background, nord.background, "{name}");
+        }
+        assert_eq!(theme_colors_by_name("Ember", None), None, "no directory");
+        std::fs::write(themes.join("Broken"), "nothing = 1").unwrap();
+        assert_eq!(theme_colors_by_name("Broken", Some(dir.path())), None);
     }
 
     /// meltty's own themes: AA contrast for text colours and UI text.

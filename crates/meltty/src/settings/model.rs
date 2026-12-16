@@ -9,7 +9,7 @@
 //! settings window never applies anything the file does not say.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use meltty_config::edit::{ConfigEditor, EditError, edit_config_file};
 use meltty_config::load::read_config_text;
@@ -148,7 +148,8 @@ impl Model {
         self.config.set_system_appearance(self.appearance);
         let config = &self.config;
         self.values = OptionValues::new(config, self.platform);
-        self.default_config = defaults_for(config, self.platform, self.appearance);
+        self.default_config =
+            defaults_for(config, self.path.as_deref(), self.platform, self.appearance);
         self.defaults = OptionValues::new(&self.default_config, self.platform);
         self.problems.clear();
         self.kept.clear();
@@ -427,11 +428,19 @@ fn same_part(a: Option<&toml::Value>, b: Option<&toml::Value>) -> bool {
     }
 }
 
-/// The defaults an option of `config` goes back to: the platform's, with
-/// the colours of the theme in effect for the system `appearance`.
-pub fn defaults_for(config: &Config, platform: Platform, appearance: Appearance) -> Config {
+/// The defaults an option of `config`, stored at `path`, goes back to:
+/// the platform's, with the colours of the theme in effect for the
+/// system `appearance` (a built-in theme or a theme file).
+pub fn defaults_for(
+    config: &Config,
+    path: Option<&Path>,
+    platform: Platform,
+    appearance: Appearance,
+) -> Config {
     let mut defaults = Config::default_for(platform);
-    if let Some(colors) = meltty_config::builtin_theme(config.theme.active(appearance)) {
+    let dir = path.and_then(Path::parent);
+    let name = config.theme.active(appearance);
+    if let Some(colors) = meltty_config::theme_colors_by_name(name, dir) {
         defaults.colors = colors;
     }
     defaults
@@ -749,6 +758,27 @@ mod tests {
             .unwrap();
         assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
         assert_eq!(loaded.config.colors.background, light.background);
+        // Its colours are what the colours go back to.
+        model.refresh(&loaded.config);
+        let background = option("colors.background").unwrap();
+        assert_eq!(
+            model.default("colors.background"),
+            Some(&toml::Value::String(light.background.to_string()))
+        );
+        assert!(!model.is_modified(background));
+        assert!(!model.is_modified(option("colors.normal.red").unwrap()));
+        // A colour set to the theme's is not written as one of its own.
+        let value = toml::Value::String(light.background.to_string());
+        assert!(
+            model
+                .commit(set("colors.background", value))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "theme = \"Ember\"\n\n[window]\nopacity = 0.5\n"
+        );
     }
 
     fn ansi(colors: &meltty_config::AnsiColors) -> String {
