@@ -93,6 +93,8 @@ pub enum Command {
     RenameTab,
     /// Ask for a name for the focused pane.
     RenamePane,
+    /// Open the palette on colours for the focused pane.
+    PaneColor,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
@@ -209,6 +211,7 @@ pub fn command(action: &Action) -> Command {
         Action::PasteHistory => C::PasteHistory,
         Action::RenameTab => C::RenameTab,
         Action::RenamePane => C::RenamePane,
+        Action::PaneColor => C::PaneColor,
     }
 }
 
@@ -236,6 +239,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::PasteHistory => window.paste_history(shared),
         Command::RenameTab => window.rename_tab(),
         Command::RenamePane => window.rename_pane(),
+        Command::PaneColor => window.pane_color(shared),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
         Command::SetMark => window.update_focused(shared, |term| term.set_mark()),
@@ -355,6 +359,7 @@ mod tests {
             (Action::PasteHistory, Command::PasteHistory),
             (Action::RenameTab, Command::RenameTab),
             (Action::RenamePane, Command::RenamePane),
+            (Action::PaneColor, Command::PaneColor),
             (Action::MovePaneToNewWindow, Command::MovePaneToNewWindow),
             (
                 Action::FindNext,

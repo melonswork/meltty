@@ -234,7 +234,8 @@ impl TermWindow {
         let cell = self.cell_size();
         let tab = self.mux.active_tab();
         let state = TitleState::of(pane == tab.focused(), tab.is_broadcasting());
-        let (background, foreground) = TitleColors::new(config).of(state);
+        let color = self.panes.get(&pane).and_then(|p| p.chrome.tab_color);
+        let (background, foreground) = TitleColors::new(config).tinted(state, color);
         let hot = self
             .pointer
             .position()

@@ -25,7 +25,7 @@ pub mod title;
 use std::path::PathBuf;
 
 use meltty_config::Config;
-use meltty_term::{Progress, Rgb};
+use meltty_term::{Progress, Rgb, TermEvent};
 
 use crate::config::term_rgb;
 
@@ -45,7 +45,10 @@ pub struct PaneChrome {
     /// title (in its title bar, and the tab's and window's while it has
     /// the focus).
     pub name: Option<String>,
-    /// The tab colour its program set (OSC 6, OSC 1337 `SetColors=tab`).
+    /// The pane's colour: picked with `pane_color` or set by its program
+    /// (OSC 6, OSC 1337 `SetColors=tab`), whichever came last. Its title
+    /// bar or handle has it, and its tab while it is the tab's focused
+    /// pane.
     pub tab_color: Option<Rgb>,
     /// It printed something while its tab was in the background.
     pub activity: bool,
@@ -71,6 +74,20 @@ impl PaneChrome {
     pub fn set_name(&mut self, name: &str) {
         let name = name.trim();
         self.name = (!name.is_empty()).then(|| name.to_owned());
+    }
+
+    /// Take the colour the pane's program set ([`TermEvent::TabColorChanged`]:
+    /// OSC 6, OSC 1337 `SetColors=tab`) as the pane's colour, in place of
+    /// one picked before. Returns whether `event` was that; other events
+    /// change nothing.
+    pub fn take_color(&mut self, event: &TermEvent) -> bool {
+        match event {
+            TermEvent::TabColorChanged(color) => {
+                self.tab_color = *color;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The mark this pane puts on its tab.
@@ -191,7 +208,7 @@ fn luminance(c: Rgb) -> f32 {
 }
 
 /// The candidate with the most contrast against `fill`.
-fn readable_on(fill: Rgb, candidates: [Rgb; 2]) -> Rgb {
+pub(crate) fn readable_on(fill: Rgb, candidates: [Rgb; 2]) -> Rgb {
     let contrast = |c: Rgb| {
         let (a, b) = (luminance(fill), luminance(c));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)

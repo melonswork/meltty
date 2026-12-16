@@ -346,6 +346,7 @@ impl TermWindow {
             launches,
             names,
             pane_names,
+            pane_colors,
             frame,
         } = setup;
         let config = &shared.settings.config;
@@ -515,6 +516,11 @@ impl TermWindow {
         for (pane, name) in pane_names {
             if let Some(pane) = this.panes.get_mut(&pane) {
                 pane.chrome.set_name(&name);
+            }
+        }
+        for (pane, color) in pane_colors {
+            if let Some(pane) = this.panes.get_mut(&pane) {
+                pane.chrome.tab_color = Some(color);
             }
         }
         this.relayout();
@@ -711,11 +717,13 @@ impl TermWindow {
                     self.refresh_pointer(shared);
                 }
                 TermEvent::ProgressChanged(progress) => self.on_progress(id, progress),
-                TermEvent::TabColorChanged(color) => {
+                event @ TermEvent::TabColorChanged(_) => {
                     if let Some(pane) = self.panes.get_mut(&id) {
-                        pane.chrome.tab_color = color;
+                        pane.chrome.take_color(&event);
                     }
-                    if self.names_a_tab(id) {
+                    // Its tab, title bar or handle may show it.
+                    self.layout_changed = true;
+                    if self.names_a_tab(id) || self.visible(id) {
                         self.window.request_redraw();
                     }
                 }

@@ -7,8 +7,8 @@ use super::TermWindow;
 
 impl TermWindow {
     /// The window as the session saves it: where it is, its tabs with
-    /// their names, splits and focus, and each pane's working directory
-    /// and name.
+    /// their names, splits and focus, and each pane's working directory,
+    /// name and colour.
     /// Closed panes kept for `undo_close` are not part of it.
     pub fn session_state(&self) -> WindowState {
         let scale = self.window.scale_factor();
@@ -34,6 +34,7 @@ impl TermWindow {
                     SavedPane {
                         cwd: pane.and_then(Pane::current_dir),
                         name: pane.and_then(|p| p.chrome.name.clone()),
+                        color: pane.and_then(|p| p.chrome.tab_color),
                     }
                 });
                 TabState {

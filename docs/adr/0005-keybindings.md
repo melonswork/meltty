@@ -79,7 +79,9 @@ macOS's Command as the user asked, and also follows them
 (ctrl+alt+shift+p): GNOME and KDE Plasma switch displays with super+p
 and take it before meltty sees it, ctrl+shift+p is Terminator's previous
 pane and ctrl+p reaches programs.
-ctrl+alt+a is Terminator's and stays. Prompt jumps sit on alt+shift+arrows,
+ctrl+alt+a is Terminator's and stays. Picking a pane's colour
+(`pane_color`) has no key on either platform: it is rare, and the
+command palette has it. Prompt jumps sit on alt+shift+arrows,
 next to the alt+arrows pane focus, because Terminator's ctrl+shift+arrows
 resize panes.
 

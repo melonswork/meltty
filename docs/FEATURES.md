@@ -51,6 +51,9 @@ not done (with the reason).
    - [x] name a pane (`rename_pane`, cmd+i / ctrl+alt+shift+x, or a
      double click on its title bar): over its program's title, kept in
      the session
+   - [x] colour a pane (`pane_color`: a list of the theme's colours, or
+     the program's OSC 6): its title bar or handle and its tab take it,
+     kept in the session
    - [x] drag a pane by the handle in its corner (shown on hover) or its
      title bar, or with cmd+alt+shift (macOS) / ctrl+alt+shift (Linux)
      from anywhere: onto another pane's edge or middle, a tab, "+" or out
@@ -116,7 +119,7 @@ not done (with the reason).
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it cannot raise the window |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [x] |
-| Tab colors (OSC 6 tab color escape) | [x] |
+| Tab colors (OSC 6 tab color escape) | [x] (per pane: its title bar or handle too) |
 | Name a tab (Terminator's edit tab title) | [x] |
 | Tab shortcuts shown on the tabs (⌘1 …) | [x] `tabs.show_shortcuts`, on by default on macOS |
 | Titles from escape sequences, cwd tracking (OSC 7, OSC 1337 CurrentDir) | [x] |

@@ -1,7 +1,9 @@
 //! Pane handles (`panes.handles`): the grab handle in a pane's corner or
 //! Terminator-style title bars, and their colours with Terminator's
 //! meaning (see `[colors.pane_title]`): the focused pane, panes that get
-//! broadcast input, the rest.
+//! broadcast input, the rest. A pane's own colour (`pane_color`, or its
+//! program's OSC 6) takes the place of those, faded unless it has the
+//! focus; [`color_choices`] are what `pane_color` offers.
 //!
 //! The window shows the corner handle while the pointer is near its
 //! corner (`window/pointer.rs`) and paints it on the UI layer
@@ -11,11 +13,16 @@
 //! (`paint/tab_bar.rs`). Pressing either picks the pane up
 //! (`window/pane_drag.rs`).
 
-use meltty_config::Config;
+use meltty_config::{Colors, Config};
 use meltty_mux::{Point, Rect, Size};
 use meltty_term::Rgb;
 
 use crate::config::term_rgb;
+use crate::tabs::readable_on;
+
+/// How much the title bar or handle of a pane with its own colour fades
+/// into its state's background while the pane does not have the focus.
+const COLOR_FADE: f32 = 0.45;
 
 /// How many handle sides the corner where the pointer shows the handle
 /// reaches to the left of the pane's right edge.
@@ -60,6 +67,9 @@ pub struct TitleColors {
     active: (Rgb, Rgb),
     receiving: (Rgb, Rgb),
     inactive: (Rgb, Rgb),
+    /// The terminal's text and background colours: one reads on a pane's
+    /// own colour.
+    text: [Rgb; 2],
 }
 
 impl TitleColors {
@@ -76,6 +86,10 @@ impl TitleColors {
                 term_rgb(c.inactive_background),
                 term_rgb(c.inactive_foreground),
             ),
+            text: [
+                term_rgb(config.colors.foreground),
+                term_rgb(config.colors.background),
+            ],
         }
     }
 
@@ -87,6 +101,44 @@ impl TitleColors {
             TitleState::Inactive => self.inactive,
         }
     }
+
+    /// Background and text colour of a handle in `state` of a pane with
+    /// its own `color`: that colour, faded into the state's background
+    /// unless the pane has the focus, with the terminal's text or
+    /// background colour, whichever reads better on it. Without one,
+    /// [`TitleColors::of`].
+    pub fn tinted(&self, state: TitleState, color: Option<Rgb>) -> (Rgb, Rgb) {
+        let (background, foreground) = self.of(state);
+        let Some(color) = color else {
+            return (background, foreground);
+        };
+        let fill = match state {
+            TitleState::Active => color,
+            TitleState::Receiving | TitleState::Inactive => color.mix(background, COLOR_FADE),
+        };
+        (fill, readable_on(fill, self.text))
+    }
+}
+
+/// The colours `pane_color` offers, from the theme's `colors`: none (the
+/// pane goes back to its state's colours), then red, orange, yellow,
+/// green, blue, purple, pink and grey as the theme has them.
+pub fn color_choices(colors: &Colors) -> [(&'static str, Option<meltty_config::Rgb>); 9] {
+    let (n, b) = (&colors.normal, &colors.bright);
+    [
+        ("None", None),
+        ("Red", Some(n.red)),
+        ("Orange", Some(n.red.mix(n.yellow, 0.5))),
+        ("Yellow", Some(n.yellow)),
+        ("Green", Some(n.green)),
+        ("Blue", Some(n.blue)),
+        ("Purple", Some(n.magenta)),
+        (
+            "Pink",
+            Some(n.magenta.mix(n.red, 0.4).mix(colors.foreground, 0.35)),
+        ),
+        ("Grey", Some(b.black)),
+    ]
 }
 
 /// The side of a corner handle and its distance from the pane's edges,
@@ -193,5 +245,51 @@ mod tests {
         assert_eq!(bg(true, true), Rgb::new(0xc8, 0, 3), "the one sending");
         assert_eq!(bg(false, true), Rgb::new(0, 0x76, 0xc9));
         assert_eq!(bg(false, false), Rgb::new(0xc0, 0xbe, 0xbf));
+    }
+
+    #[test]
+    fn a_pane_colour_shows_full_only_while_focused() {
+        let colors = TitleColors::new(&Config::default());
+        let red = Rgb::new(0xc8, 0, 3);
+        let (active, text) = colors.tinted(TitleState::Active, Some(red));
+        assert_eq!(active, red);
+        let config = Config::default();
+        assert_eq!(
+            text,
+            term_rgb(config.colors.foreground),
+            "light text on red"
+        );
+        let green = Rgb::new(0x98, 0xc3, 0x79);
+        let (_, text) = colors.tinted(TitleState::Active, Some(green));
+        assert_eq!(
+            text,
+            term_rgb(config.colors.background),
+            "dark on light green"
+        );
+        let (inactive, _) = colors.tinted(TitleState::Inactive, Some(red));
+        let background = colors.of(TitleState::Inactive).0;
+        assert_eq!(inactive, red.mix(background, COLOR_FADE));
+        let (receiving, _) = colors.tinted(TitleState::Receiving, Some(red));
+        assert_ne!(receiving, inactive, "broadcast still shows");
+        assert_eq!(
+            colors.tinted(TitleState::Inactive, None),
+            colors.of(TitleState::Inactive)
+        );
+    }
+
+    #[test]
+    fn colour_choices_come_from_the_theme() {
+        let colors = Colors::default();
+        let choices = color_choices(&colors);
+        assert_eq!(choices[0], ("None", None));
+        assert_eq!(choices[1], ("Red", Some(colors.normal.red)));
+        assert_eq!(choices[8], ("Grey", Some(colors.bright.black)));
+        let names: Vec<_> = choices.iter().map(|c| c.0).collect();
+        assert_eq!(
+            names,
+            [
+                "None", "Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink", "Grey"
+            ]
+        );
     }
 }

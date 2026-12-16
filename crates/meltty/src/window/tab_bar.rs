@@ -432,6 +432,17 @@ impl TermWindow {
         }
     }
 
+    /// Give `pane` its own `color` (`None`: none), as its program can
+    /// with OSC 6: its title bar or handle, and its tab while it has the
+    /// focus, take it.
+    pub(super) fn set_pane_color(&mut self, pane: PaneId, color: Option<Rgb>) {
+        if let Some(pane) = self.panes.get_mut(&pane) {
+            pane.chrome.tab_color = color;
+        }
+        self.layout_changed = true;
+        self.window.request_redraw();
+    }
+
     /// What `pane`'s title bar says (see [`title::pane_title`]).
     pub(super) fn pane_bar_title<'a>(&self, pane: &'a Pane) -> std::borrow::Cow<'a, str> {
         title::pane_title(

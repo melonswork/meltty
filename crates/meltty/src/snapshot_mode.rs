@@ -281,7 +281,7 @@ fn run_layout(
         })
         .collect();
     // Pane title bars (`panes.handles = "title_bars"`).
-    let bar_titles: Vec<(Rect, Rect, String, TitleState)> = layout
+    let bar_titles: Vec<(Rect, Rect, String, TitleState, Option<Rgb>)> = layout
         .panes
         .iter()
         .filter_map(|place| {
@@ -295,14 +295,15 @@ fn run_layout(
                 layout::rect(bar),
                 title,
                 state,
+                term.tab_color(),
             ))
         })
         .collect();
     let title_colors = TitleColors::new(config);
     let title_bars: Vec<TitleBarPaint<'_>> = bar_titles
         .iter()
-        .map(|(rect, bar, title, state)| {
-            let (background, foreground) = title_colors.of(*state);
+        .map(|(rect, bar, title, state, color)| {
+            let (background, foreground) = title_colors.tinted(*state, *color);
             TitleBarPaint {
                 rect: *rect,
                 bar: *bar,

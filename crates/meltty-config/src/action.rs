@@ -161,6 +161,8 @@ actions! {
         => "Rename Tab" ["name", "title", "label"],
     RenamePane = "rename_pane": "Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title)"
         => "Rename Pane" ["name", "title", "label"],
+    PaneColor = "pane_color": "Pick a colour for the focused pane from a list: its title bar or handle has it, and its tab while it has the focus"
+        => "Set Pane Colour…" ["colour", "color", "tint", "red", "terminator"],
     Copy = "copy": "Copy the selection to the clipboard"
         => "Copy" ["clipboard"],
     Paste = "paste": "Paste from the clipboard"

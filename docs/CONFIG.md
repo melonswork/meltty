@@ -253,8 +253,8 @@ opens them again when it starts without `-e`/`--command`,
 `-d`/`--working-directory` or `--no-restore`: the same windows (where they
 were and how big, maximized or fullscreen), tabs (with the names given
 with `rename_tab`), splits and focus, with a fresh login shell in each
-pane (with the name given with `rename_pane`), started in the directory
-the pane was in (as OSC 7 reported it,
+pane (with the name given with `rename_pane` and its colour), started in
+the directory the pane was in (as OSC 7 reported it,
 else its program's). Scrollback, command lines and the programs that ran
 are never saved, and nothing but the shell is started again.
 
@@ -300,9 +300,14 @@ colour) or the bell (in `colors.progress.paused`).
 Programs can colour their tab like in iTerm2, with `OSC 6 ; 1 ; bg ;
 red|green|blue ; brightness ; N ST` (one component at a time, `* ;
 default` to remove it) or `OSC 1337 ; SetColors=tab=RRGGBB ST`. The
-active tab is filled with the colour, other tabs with a faded version;
-the title is drawn in whichever of `active_foreground` and the bar's
-`background` reads better on it.
+colour belongs to the pane that sent it: the tab has it while that pane
+has the focus, and the pane's title bar or handle has it (see
+[`[colors.pane_title]`](#colorspane_title)). `pane_color` picks one
+from a list instead (none, or the theme's red, orange, yellow, green,
+blue, purple, pink or grey); whichever came last stays, and it is kept
+in the session. The active tab is filled with the colour, other tabs
+with a faded version; the title is drawn in whichever of
+`active_foreground` and the bar's `background` reads better on it.
 
 Progress (OSC 9;4) is a thin bar under the tab's title, in
 `[colors.progress]`: filled to the percentage, a whole bar for an error
@@ -395,7 +400,10 @@ the focused pane ("transmit", red in Terminator), panes that get its
 input while it is broadcast (`toggle_broadcast_input`, "receive", blue)
 and the rest. The defaults mix the theme's red and blue into its
 background, so every theme gets muted ones; the other panes take the tab
-bar's colours.
+bar's colours. A pane with a colour of its own (`pane_color`, or its
+program's OSC 6) has that instead, faded into these while it does not
+have the focus, its title in the terminal's text or background colour,
+whichever reads better.
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -1031,6 +1039,7 @@ unbound like the rest. Without inherited defaults
 | `move_tab_right` | Move the current tab one position right |
 | `rename_tab` | Name the current tab (an empty name goes back to the automatic title) |
 | `rename_pane` | Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title) |
+| `pane_color` | Pick a colour for the focused pane from a list: its title bar or handle has it, and its tab while it has the focus |
 | `copy` | Copy the selection to the clipboard |
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
