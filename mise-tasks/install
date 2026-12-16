@@ -11,10 +11,12 @@ prefix=${PREFIX:-$HOME/.local}
 root=${DESTDIR:-}$prefix
 
 cargo build --release -p meltty
+# Where cargo put it (the Linux test container builds to /target).
+binary=${CARGO_TARGET_DIR:-target}/release/meltty
 
 mkdir -p "$root/bin" "$root/share/applications" \
   "$root/share/icons/hicolor/256x256/apps" "$root/share/icons/hicolor/scalable/apps"
-install -m 755 target/release/meltty "$root/bin/meltty"
+install -m 755 "$binary" "$root/bin/meltty"
 # The image viewer, in a directory of meltty's own: meltty appends it to
 # its shells' PATH. Not in bin/: The Sleuth Kit has an `icat` too.
 mkdir -p "$root/lib/meltty/bin"
