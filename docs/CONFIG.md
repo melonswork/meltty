@@ -12,7 +12,7 @@ macOS, `ctrl+shift+,` on Linux) writes when the file does not exist yet, and wha
 | | |
 | --- | --- |
 | Location | `$XDG_CONFIG_HOME/meltty/meltty.toml`, or `~/.config/meltty/meltty.toml` when `XDG_CONFIG_HOME` is unset, empty or not an absolute path. The same on macOS and Linux (not `~/Library`), so one dotfile works on both. |
-| Override | `meltty --config PATH` reads `PATH` instead. |
+| Override | `meltty --config PATH` reads `PATH` instead (a leading `~` is the home directory, also where no shell expands it: `--config=~/…`, a desktop entry's `Exec`). |
 | Missing file | The defaults. Not an error. |
 | Encoding | UTF-8 TOML ([TOML 1.0](https://toml.io/en/v1.0.0)), at most 4 MiB. |
 | Live reload | The file is watched. Saving it (also by editors that write a new file and rename it over the old one, and through a symlink) applies the new configuration to running windows within about 100 ms. Creating the file (and its directory) later is picked up too; deleting it returns to the defaults. The `reload_config` action re-reads it on demand. Options that only matter when something is created (window size and startup mode, shell, `TERM`, environment, working directory) apply to windows and panes opened afterwards. |

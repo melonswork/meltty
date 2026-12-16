@@ -13,8 +13,10 @@ pub const CONFIG_DIR_NAME: &str = "meltty";
 /// File name of the config file.
 pub const CONFIG_FILE_NAME: &str = "meltty.toml";
 
-/// The config file to use: `explicit` (from `--config`) if given, made
-/// absolute against the current directory; else [`default_config_path`].
+/// The config file to use: `explicit` (from `--config`) if given, with a
+/// leading `~` expanded (a launcher's command line or `--config=~/…`
+/// gets none from a shell) and made absolute against the current
+/// directory; else [`default_config_path`].
 ///
 /// `None` only when no home directory can be determined; run with
 /// defaults then.
@@ -39,7 +41,8 @@ pub fn resolve_config_path(
     home: Option<PathBuf>,
 ) -> Option<PathBuf> {
     if let Some(path) = explicit {
-        return Some(std::path::absolute(path).unwrap_or_else(|_| path.to_owned()));
+        let path = expand_tilde(path, home.as_deref());
+        return Some(std::path::absolute(&path).unwrap_or(path));
     }
     let xdg = env("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -125,6 +128,13 @@ mod tests {
         let relative = resolve_config_path(Some(Path::new("my.toml")), env(&[]), home()).unwrap();
         assert!(relative.is_absolute());
         assert!(relative.ends_with("my.toml"));
+        // `--config=~/…` and launchers pass the `~` on.
+        assert_eq!(
+            resolve_config_path(Some(Path::new("~/work.toml")), env(&[]), home()),
+            Some(PathBuf::from("/home/me/work.toml"))
+        );
+        let no_home = resolve_config_path(Some(Path::new("~/work.toml")), env(&[]), None).unwrap();
+        assert!(no_home.ends_with("~/work.toml"), "{no_home:?}");
     }
 
     #[test]
