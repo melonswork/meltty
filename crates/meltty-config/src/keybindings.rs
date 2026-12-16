@@ -257,6 +257,8 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+up", FocusPaneUp),
         ("alt+down", FocusPaneDown),
         ("super+t", ToggleBroadcastInput),
+        ("super+r", RotatePanes),
+        ("shift+super+r", RotatePanesBack),
         ("ctrl+alt+a", RenameTab),
         ("ctrl+shift+a", SelectAll),
         ("shift+insert", PasteSelection),
@@ -335,6 +337,10 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+ctrl+right", ResizePaneRight),
         ("cmd+ctrl+up", ResizePaneUp),
         ("cmd+ctrl+down", ResizePaneDown),
+        ("cmd+alt+shift+left", SwapPaneLeft),
+        ("cmd+alt+shift+right", SwapPaneRight),
+        ("cmd+alt+shift+up", SwapPaneUp),
+        ("cmd+alt+shift+down", SwapPaneDown),
         ("cmd+f", Find),
         ("cmd+g", FindNext),
         ("cmd+shift+g", FindPrevious),
@@ -459,6 +465,8 @@ mod tests {
             ("alt+up", FocusPaneUp),
             ("alt+down", FocusPaneDown),
             ("super+t", ToggleBroadcastInput),
+            ("super+r", RotatePanes),
+            ("shift+super+r", RotatePanesBack),
             ("ctrl+alt+a", RenameTab),
             ("ctrl+shift+r", ResetTerminal),
             ("ctrl+shift+a", SelectAll),
@@ -484,11 +492,11 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 65);
+        assert_eq!(t.len(), 67);
         // Super is left to the desktop but for Terminator's broadcast
-        // toggle and the palette, Super standing in for macOS's Command
-        // (GNOME and KDE Plasma take super+p; ctrl+alt+shift+p is there
-        // for them).
+        // toggle and rotation and the palette, Super standing in for
+        // macOS's Command (GNOME and KDE Plasma take super+p;
+        // ctrl+alt+shift+p is there for them).
         let super_combos: HashSet<_> = t
             .iter()
             .filter(|b| b.combo.mods.contains(Modifiers::SUPER))
@@ -496,7 +504,12 @@ mod tests {
             .collect();
         assert_eq!(
             super_combos,
-            HashSet::from([combo("super+t"), combo("super+p")])
+            HashSet::from([
+                combo("super+t"),
+                combo("super+r"),
+                combo("shift+super+r"),
+                combo("super+p")
+            ])
         );
     }
 
@@ -513,8 +526,15 @@ mod tests {
                     // Text editing keys, line scrolling (the
                     // ctrl+shift+up/down of other terminals resize panes
                     // in Terminator), the search bar's own Enter and
-                    // Shift+Enter, and macOS app conventions.
+                    // Shift+Enter, and macOS app conventions. Swapping
+                    // panes has no Linux key: GNOME moves windows
+                    // between workspaces with ctrl+alt+shift+arrows and
+                    // super+shift+arrows, Terminator has none.
                     Action::SendText(_)
+                        | Action::SwapPaneLeft
+                        | Action::SwapPaneRight
+                        | Action::SwapPaneUp
+                        | Action::SwapPaneDown
                         | Action::ScrollLineUp
                         | Action::ScrollLineDown
                         | Action::FindNext
@@ -565,6 +585,10 @@ mod tests {
             ("cmd+ctrl+right", ResizePaneRight),
             ("cmd+ctrl+up", ResizePaneUp),
             ("cmd+ctrl+down", ResizePaneDown),
+            ("cmd+alt+shift+left", SwapPaneLeft),
+            ("cmd+alt+shift+right", SwapPaneRight),
+            ("cmd+alt+shift+up", SwapPaneUp),
+            ("cmd+alt+shift+down", SwapPaneDown),
             ("cmd+f", Find),
             ("cmd+g", FindNext),
             ("cmd+shift+g", FindPrevious),
@@ -607,7 +631,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 68);
+        assert_eq!(t.len(), 32 + 72);
     }
 
     #[test]

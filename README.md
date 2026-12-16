@@ -21,8 +21,9 @@ reports an error. Made with `meltty --snapshot` by
   quads, its own VT parser with a fast path for plain text, and no drawing
   at all while nothing changes.
 - **Splits and tabs**: split right or down, focus by direction, resize
-  with keys or by dragging a divider, zoom a pane, equalize, broadcast
-  input to every pane of a tab, several windows. New panes start in the
+  with keys or by dragging a divider, zoom a pane, equalize, swap panes,
+  rotate the layout as Terminator does, move a pane into a tab of its
+  own, broadcast input to every pane of a tab, several windows. New panes start in the
   focused pane's directory.
 - **Minimal chrome**: no toolbars or scrollbars, a tab bar only once there
   are two tabs, thin dividers, dimmed inactive panes; a title bar unified
@@ -285,6 +286,8 @@ removed in `[keybindings]`.
 | Next / previous pane | `cmd+]` / `cmd+[` | `ctrl+shift+n` / `ctrl+shift+p`, `ctrl+tab` / `ctrl+shift+tab` |
 | Resize pane | `cmd+ctrl+arrows` | `ctrl+shift+arrows` |
 | Zoom pane | `cmd+shift+enter` | `ctrl+shift+x`, `ctrl+shift+z` |
+| Swap pane left/right/up/down | `cmd+alt+shift+arrows` | |
+| Rotate the layout clockwise / back | | `super+r` / `shift+super+r` |
 | Broadcast input to the tab | `cmd+alt+i` | `super+t` |
 | New tab / window | `cmd+t` / `cmd+n` | `ctrl+shift+t` / `ctrl+shift+i` |
 | Next / previous tab | `cmd+shift+]` / `cmd+shift+[` | `ctrl+pagedown` / `ctrl+pageup` |

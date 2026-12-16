@@ -42,6 +42,9 @@ not done (with the reason).
      commands are ignored, so programs detect the feature as missing
 6. **Pane splits with Terminator shortcuts**
    - [x] split right/down, close, directional focus, resize, zoom, tabs — ADR 0005
+   - [x] swap panes by direction, rotate a tab's layout (Terminator's
+     rotate, super+r / shift+super+r on Linux), move a pane into a tab
+     of its own
    - [x] Terminator's keys on both platforms (ctrl+shift+o/e/w/t/x/z …), its
      alt+arrows focus and super+t broadcast on Linux; macOS uses iTerm2's
      cmd+d / cmd+shift+d / cmd+alt+arrows instead

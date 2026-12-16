@@ -312,6 +312,18 @@ pub enum LayoutCommand {
     ToggleZoom,
     /// Give all panes of the tab equal space.
     Equalize,
+    /// Swap the focused pane with its neighbour in a direction; the
+    /// focus moves with it.
+    Swap(Direction),
+    /// Turn the active tab's layout a quarter turn (Terminator's rotate).
+    Rotate {
+        /// Clockwise: panes side by side end up stacked, the left one on
+        /// top.
+        clockwise: bool,
+    },
+    /// Move the focused pane into a tab of its own, right of the active
+    /// one.
+    MovePaneToNewTab,
     /// Send input to every pane of the tab, or only the focused one.
     ToggleBroadcast,
     /// Activate the next tab (wrapping).
@@ -408,6 +420,18 @@ pub fn apply(mux: &mut Mux, command: LayoutCommand, params: &LayoutParams) -> Ou
         LayoutCommand::Equalize => {
             mux.active_tab_mut().equalize();
             Outcome::Changed
+        }
+        LayoutCommand::Swap(direction) => changed(
+            mux.active_tab_mut()
+                .swap_direction(direction, params)
+                .is_some(),
+        ),
+        LayoutCommand::Rotate { clockwise } => changed(mux.active_tab_mut().rotate(clockwise)),
+        LayoutCommand::MovePaneToNewTab => {
+            if mux.active_tab().len() < 2 {
+                return Outcome::Unchanged;
+            }
+            changed(mux.move_pane_to_new_tab(focused, mux.active() + 1).is_ok())
         }
         LayoutCommand::ToggleBroadcast => {
             let on = mux.active_tab_mut().toggle_broadcast();
@@ -780,6 +804,51 @@ mod tests {
             apply(&mut mux, LayoutCommand::ClosePane, &p),
             Outcome::Close(vec![split])
         );
+    }
+
+    #[test]
+    fn swap_and_rotate_rearrange_the_active_tab() {
+        let p = params();
+        let first = PaneId::next();
+        let mut mux = Mux::new(Tab::new(first));
+        let right = spawned(apply(&mut mux, LayoutCommand::Split(Direction::Right), &p));
+        let swap = |mux: &mut Mux, d| apply(mux, LayoutCommand::Swap(d), &p);
+        assert_eq!(swap(&mut mux, Direction::Right), Outcome::Unchanged);
+        assert_eq!(swap(&mut mux, Direction::Left), Outcome::Changed);
+        assert_eq!(mux.active_tab().panes(), [right, first]);
+        assert_eq!(mux.focused_pane(), right);
+        let rotate = |mux: &mut Mux, clockwise| apply(mux, LayoutCommand::Rotate { clockwise }, &p);
+        assert_eq!(rotate(&mut mux, true), Outcome::Changed);
+        let layout = mux.active_tab().layout(&p);
+        // Side by side turned into stacked, the left one on top.
+        assert_eq!(layout.pane(right).unwrap().rect.y, 0);
+        assert!(layout.pane(first).unwrap().rect.y > 0);
+        assert_eq!(layout.pane(first).unwrap().rect.x, 0);
+        assert_eq!(rotate(&mut mux, false), Outcome::Changed);
+        assert_eq!(mux.active_tab().panes(), [right, first]);
+        let mut single = Mux::new(Tab::new(PaneId::next()));
+        assert_eq!(rotate(&mut single, true), Outcome::Unchanged);
+        assert_eq!(swap(&mut single, Direction::Up), Outcome::Unchanged);
+    }
+
+    #[test]
+    fn move_pane_to_new_tab_goes_right_of_the_active_tab() {
+        let p = params();
+        let first = PaneId::next();
+        let mut mux = Mux::new(Tab::new(first));
+        let last = spawned(apply(&mut mux, LayoutCommand::NewTab, &p));
+        mux.select(0).unwrap();
+        let right = spawned(apply(&mut mux, LayoutCommand::Split(Direction::Right), &p));
+        let outcome = apply(&mut mux, LayoutCommand::MovePaneToNewTab, &p);
+        assert_eq!(outcome, Outcome::Changed);
+        let order: Vec<_> = mux.tabs().iter().map(Tab::panes).collect();
+        assert_eq!(order, [vec![first], vec![right], vec![last]]);
+        assert_eq!(mux.active(), 1);
+        assert_eq!(mux.focused_pane(), right);
+        // A pane alone in its tab stays.
+        let outcome = apply(&mut mux, LayoutCommand::MovePaneToNewTab, &p);
+        assert_eq!(outcome, Outcome::Unchanged);
+        assert_eq!(mux.len(), 3);
     }
 
     #[test]

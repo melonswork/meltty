@@ -257,6 +257,13 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         | A::ResizePaneDown
         | A::ToggleZoom
         | A::EqualizePanes
+        | A::SwapPaneLeft
+        | A::SwapPaneRight
+        | A::SwapPaneUp
+        | A::SwapPaneDown
+        | A::RotatePanes
+        | A::RotatePanesBack
+        | A::MovePaneToNewTab
         | A::ToggleBroadcastInput => panes,
         A::NextTab | A::PreviousTab => tabs,
         A::MoveTabLeft => tabs && s.active_tab > 0,

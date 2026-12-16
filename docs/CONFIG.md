@@ -805,6 +805,8 @@ bar).
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
 | `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
+| `super+r` | `rotate_panes` | Terminator's "rotate clockwise" |
+| `shift+super+r` | `rotate_panes_back` | Terminator's "rotate counterclockwise" |
 | `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
 | `ctrl+shift+a` | `select_all` | |
 | `shift+insert` | `paste_selection` | The primary selection, as in xterm and VTE |
@@ -884,6 +886,10 @@ unbound like the rest. Without inherited defaults
 | `cmd+ctrl+right` | `resize_pane_right` | |
 | `cmd+ctrl+up` | `resize_pane_up` | |
 | `cmd+ctrl+down` | `resize_pane_down` | |
+| `cmd+alt+shift+left` | `swap_pane_left` | Cmd+Alt+arrows with Shift: move the focused pane that way |
+| `cmd+alt+shift+right` | `swap_pane_right` | |
+| `cmd+alt+shift+up` | `swap_pane_up` | |
+| `cmd+alt+shift+down` | `swap_pane_down` | |
 | `cmd+f` | `find` | |
 | `cmd+g` | `find_next` | |
 | `cmd+shift+g` | `find_previous` | |
@@ -943,6 +949,13 @@ unbound like the rest. Without inherited defaults
 | `resize_pane_down` | Move the focused pane's nearest horizontal divider down |
 | `toggle_zoom` | Maximize the focused pane within its tab, or restore the layout |
 | `equalize_panes` | Give all panes in the tab equal space |
+| `swap_pane_left` | Swap the focused pane with the pane to the left (the focus moves with it) |
+| `swap_pane_right` | Swap the focused pane with the pane to the right |
+| `swap_pane_up` | Swap the focused pane with the pane above |
+| `swap_pane_down` | Swap the focused pane with the pane below |
+| `rotate_panes` | Turn the tab's layout a quarter turn clockwise: panes side by side end up stacked (Terminator's rotate), each keeping its share of the space |
+| `rotate_panes_back` | Turn the tab's layout a quarter turn counterclockwise |
+| `move_pane_to_new_tab` | Move the focused pane into a new tab of its own, right of the current one |
 | `next_tab` | Go to the next tab |
 | `previous_tab` | Go to the previous tab |
 | `move_tab_left` | Move the current tab one position left |
