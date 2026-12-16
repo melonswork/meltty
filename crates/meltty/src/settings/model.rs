@@ -306,9 +306,9 @@ impl Model {
 
     /// Set `key` of `theme` (`mode`, `light` or `dark`) to `value`, or to
     /// its default when `None` or the same. A theme set as one name
-    /// (`theme = "Nord"`) first becomes the table it amounts to, as in
-    /// Zed: that theme in its appearance's place and mode; a table keeps
-    /// its other keys as they are written.
+    /// (`theme = "Nord"`) becomes the table it amounts to, as in Zed: that
+    /// theme in its appearance's place and mode, but only when `key`
+    /// changes; a table keeps its other keys as they are written.
     fn apply_theme(&self, editor: &mut ConfigEditor, key: &str, value: Option<&toml::Value>) {
         let is_default = |key: &str, value: Option<&toml::Value>| {
             let default = self.default(&format!("{THEME_PREFIX}{key}"));
@@ -341,6 +341,11 @@ impl Model {
                     *v =
                         Some(toml::Value::String(name.clone())).filter(|v| !is_default(k, Some(v)));
                 }
+            }
+            // The one theme already says so: it stays as written.
+            let says = parts.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
+            if says.is_some_and(|says| same_part(says.as_ref(), value.as_ref())) {
+                return;
             }
         }
         if let Some((_, v)) = parts.iter_mut().find(|(k, _)| *k == key) {
@@ -394,6 +399,18 @@ const THEME_PREFIX: &str = "theme.";
 
 /// The keys of `theme = { … }`, in the order they are written.
 const THEME_KEYS: [&str; 3] = ["mode", "light", "dark"];
+
+/// Whether two values of a key of `theme` (`None`: left out) say the
+/// same, theme names as the loader matches them.
+fn same_part(a: Option<&toml::Value>, b: Option<&toml::Value>) -> bool {
+    match (
+        a.and_then(toml::Value::as_str),
+        b.and_then(toml::Value::as_str),
+    ) {
+        (Some(a), Some(b)) => same_theme(a, b),
+        _ => a == b,
+    }
+}
 
 /// The defaults an option of `config` goes back to: the platform's, with
 /// the colours of the theme in effect for the system `appearance`.
@@ -787,6 +804,34 @@ mod tests {
             ),
             "theme = { mode = \"dark\" }\n",
             "the default under another name"
+        );
+    }
+
+    #[test]
+    fn one_theme_stays_as_written_until_a_row_changes() {
+        let src = "# mine\ntheme = \"Nord\" # cold\n";
+        // What the rows show of it: always dark, Nord, meltty Light.
+        for (key, value) in [
+            ("theme.mode", Some("dark")),
+            ("theme.dark", Some("Nord")),
+            ("theme.dark", Some("nord")),
+            ("theme.light", Some("meltty-light")),
+            ("theme.light", None),
+        ] {
+            assert_eq!(theme_written(src, key, value), src, "{key} = {value:?}");
+        }
+        let src = "theme = \"meltty-dark\"\n";
+        assert_eq!(theme_written(src, "theme.dark", None), src);
+        assert_eq!(theme_written(src, "theme.mode", Some("dark")), src);
+        // A change makes it the table.
+        assert_eq!(
+            theme_written("theme = \"Nord\" # cold\n", "theme.mode", Some("system")),
+            "theme = { dark = \"Nord\" } # cold\n"
+        );
+        assert_eq!(
+            theme_written(src, "theme.mode", None),
+            "",
+            "the default themes, following the system"
         );
     }
 

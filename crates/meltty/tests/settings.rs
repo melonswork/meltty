@@ -578,6 +578,13 @@ fn the_theme_mode_is_a_dropdown() {
             ("Always dark".to_owned(), true),
         ]
     );
+    // Choosing what the one theme already says leaves it as written.
+    h.click(popup_row(&h, "Always dark"));
+    h.click(Target::Control(row("theme.dark")));
+    h.key("enter");
+    assert_eq!(h.file(), "theme = \"Nord\"\n");
+    assert_eq!(h.applied(), 0);
+    h.click(Target::Control(mode));
     h.click(popup_row(&h, "Follow the system"));
     assert_eq!(h.file(), "theme = { dark = \"Nord\" }\n");
     // Back to meltty's own themes: nothing is left to write.
