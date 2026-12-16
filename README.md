@@ -82,8 +82,10 @@ meltty's own (`meltty.app/Contents/Resources/bin`, `PREFIX/lib/meltty/bin`,
 or `target/*/meltty-bin` in a checkout), which meltty appends to the
 `PATH` of the programs it runs: an `icat` or `imgcat` of your own earlier
 in `PATH` (kitty's, iTerm2's, The Sleuth Kit's) still wins, and nothing
-lands in your `bin`. Elsewhere, `meltty icat` and `meltty imgcat` do the
-same. `icat` takes the options of kitty's `icat` and `imgcat` those of
+lands in your `bin`. A startup file that sets `PATH` outright (Debian's
+`/etc/profile` in login shells) would drop it, so the shell integration
+appends it again after them (zsh, bash, fish and sh). Elsewhere, `meltty
+icat` and `meltty imgcat` do the same. `icat` takes the options of kitty's `icat` and `imgcat` those of
 iTerm2's `imgcat` (`icat --help`). PNG, JPEG, GIF, WebP,
 BMP and TIFF of up to 67 megapixels (8192 × 8192); images are never
 scaled up unless asked (`--scale-up`), and shown with at most 33
@@ -315,7 +317,8 @@ still types characters such as `ą` or `ć`.
 
 For zsh, bash (4.4 or later) and fish meltty loads its shell integration
 by itself, without changes to your startup files (turn it off with
-`terminal.shell_integration = false`). The shell then marks its prompts,
+`terminal.shell_integration = false`); for sh it only keeps `icat` on
+`PATH`. The shell then marks its prompts,
 commands and their exit status (OSC 133) and reports its working
 directory (OSC 7), which gives you:
 

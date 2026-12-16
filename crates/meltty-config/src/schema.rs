@@ -882,7 +882,8 @@ pub struct TerminalConfig {
     #[serde(deserialize_with = "deserialize_env")]
     pub env: BTreeMap<String, String>,
     /// Load meltty's shell integration into zsh, bash and fish started as
-    /// the shell (prompt marks, exit status, working directory).
+    /// the shell (prompt marks, exit status, working directory), and keep
+    /// `icat` on `PATH` in them and sh.
     pub shell_integration: bool,
     /// Mark prompts (OSC 133) in the left padding, red after a failed
     /// command.

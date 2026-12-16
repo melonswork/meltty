@@ -16,6 +16,10 @@
 (( ${+_meltty_hooked} )) && return 0
 typeset -gi _meltty_hooked=1 _meltty_running=0
 typeset -g _meltty_cwd=''
+# The directories meltty appended to PATH (those of its icat and imgcat),
+# put back at the end at the first prompt if a startup file dropped them.
+typeset -ga _meltty_path_append=(${(s.:.)MELTTY_PATH_APPEND-})
+unset MELTTY_PATH_APPEND
 
 # Percent-encode $1 for a URL (bytes outside A-Z a-z 0-9 / . _ ~ -) into
 # REPLY.
@@ -71,10 +75,15 @@ _meltty_bind_keys() {
 }
 
 # Run once at the first prompt, when .zshrc has added its own hooks and
-# key bindings: move _meltty_precmd behind them.
+# key bindings (and set PATH): move _meltty_precmd behind them.
 _meltty_first_prompt() {
     precmd_functions=(${precmd_functions:#(_meltty_precmd|_meltty_first_prompt)} _meltty_precmd)
     _meltty_bind_keys
+    local dir
+    for dir in $_meltty_path_append; do
+        (( ${path[(Ie)$dir]} )) || path+=($dir)
+    done
+    unset _meltty_path_append
     _meltty_precmd
 }
 

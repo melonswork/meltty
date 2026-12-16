@@ -486,8 +486,8 @@ the values a reset returns to.
 | `shell` | string | unset | Program to run. Unset: the login shell (`$SHELL`, else the user database), started as a login shell. A leading `~` is expanded; a name without `/` is looked up in `PATH`. |
 | `shell_args` | array of strings | `[]` | Arguments for `shell` (ignored when `shell` is unset). |
 | `term` | string | `"xterm-256color"` | Value of `TERM`. `COLORTERM=truecolor`, `TERM_PROGRAM=meltty` and `TERM_PROGRAM_VERSION` are always set. No spaces or control characters. |
-| `env` | table of strings | `{}` | Extra environment variables for the shell: `env = { EDITOR = "nvim" }`. Names must be non-empty without `=`; neither may contain NUL. meltty then appends the directory of its `icat` and `imgcat` links to `PATH` (also to a `PATH` set here), so programs of your own with those names, earlier in `PATH`, still win; see [Viewing images](../README.md#viewing-images). |
-| `shell_integration` | bool | `true` | Load meltty's shell integration when the shell (not `-e` or a `shell` with `shell_args`) is zsh, bash or fish: it marks prompts, commands and their output with the exit status (OSC 133) and reports the working directory (OSC 7). Your own startup files are still read. See [Shell integration](#shell-integration). |
+| `env` | table of strings | `{}` | Extra environment variables for the shell: `env = { EDITOR = "nvim" }`. Names must be non-empty without `=`; neither may contain NUL. meltty then appends the directory of its `icat` and `imgcat` links to `PATH` (also to a `PATH` set here), so programs of your own with those names, earlier in `PATH`, still win, and the shell integration appends it again after startup files that set `PATH`; see [Viewing images](../README.md#viewing-images). |
+| `shell_integration` | bool | `true` | Load meltty's shell integration when the shell (not `-e` or a `shell` with `shell_args`) is zsh, bash or fish: it marks prompts, commands and their output with the exit status (OSC 133) and reports the working directory (OSC 7). Your own startup files are still read. It also appends the directory of `icat` and `imgcat` to `PATH` again after them, in case one set `PATH` outright (Debian's `/etc/profile` does in login shells); that is all it does in sh. See [Shell integration](#shell-integration). |
 | `prompt_marks` | bool | `true` | Mark prompts (OSC 133, see `shell_integration`) with a short bar in the left padding of panes at the window's left edge; red when the command run from that prompt failed. |
 | `working_directory` | string | unset | Directory the first shell of a window starts in. Unset: the home directory. A leading `~` is expanded. |
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. A narrower pane keeps the same lines in more rows (until it is wider again). |
@@ -502,9 +502,9 @@ the values a reset returns to.
 
 ### Shell integration
 
-meltty ships scripts for zsh, bash and fish in `shell-integration/` and,
-with `shell_integration = true`, loads them without any change to your
-startup files. They are written to
+meltty ships scripts for zsh, bash, fish and sh in `shell-integration/`
+and, with `shell_integration = true`, loads them without any change to
+your startup files. They are written to
 `~/Library/Caches/meltty/shell-integration/` (macOS) or
 `$XDG_CACHE_HOME/meltty/shell-integration/` (Linux).
 
@@ -524,6 +524,19 @@ startup files. They are written to
 - **fish**: meltty adds its directory to `XDG_DATA_DIRS`, so fish loads
   `vendor_conf.d/meltty-shell-integration.fish`. fish 4 marks prompts and
   reports the directory itself, so the script only acts on fish 3.
+- **sh** (dash, or bash run as `sh`): `ENV` points at meltty's
+  `sh/meltty.sh`, which an interactive sh reads after `/etc/profile` and
+  `~/.profile`; it puts your own `ENV` back and reads it. sh has no hooks
+  for marks: the script only looks after `PATH` (below). A `~/.profile`
+  that sets `ENV` itself wins over meltty's.
+
+meltty appends the directory of its `icat` and `imgcat` to the shell's
+`PATH`, and a startup file may set `PATH` outright: Debian's
+`/etc/profile` does in every login shell, which bash and sh are on Linux.
+So the scripts append that directory again (if it is not in `PATH` any
+more) once your startup files ran: bash and sh right after them, zsh and
+fish at the first prompt. Without the integration, or in other shells,
+`meltty icat` and `meltty imgcat` still work.
 
 To use the integration elsewhere (over ssh, or with `-e`), source
 `zsh/meltty-integration.zsh`, `bash/meltty.bash` or

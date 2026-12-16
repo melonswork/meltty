@@ -370,7 +370,9 @@ icon.
 - `shell_integration.rs`: writes the scripts of `shell-integration/`
   (built into the binary) to the cache directory and changes a shell's
   spawn options so it loads them (zsh `ZDOTDIR`, bash `--posix` + `ENV`,
-  fish `XDG_DATA_DIRS`) without touching the user's startup files.
+  fish `XDG_DATA_DIRS`, sh `ENV`) without touching the user's startup
+  files. It passes `path_append` to the scripts (`MELTTY_PATH_APPEND`),
+  which append it to `PATH` again after the startup files.
 - `paint/`: `snapshot.rs` copies changed rows (keyed by absolute line and
   row generation) with resolved colours under the lock; `cells.rs` builds
   and caches per-row instances (merged backgrounds, glyphs, decorations);

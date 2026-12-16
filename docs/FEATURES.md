@@ -27,7 +27,8 @@ not done (with the reason).
    - [x] sixel
    - [x] one image store with a per-pane memory quota and LRU eviction
    - [x] an image viewer in the binary (ADR 0006): `icat` and `imgcat` in every
-     meltty shell (links in meltty's own directory, appended to `PATH`),
+     meltty shell (links in meltty's own directory, appended to `PATH`, and
+     by the shell integration again after startup files that set `PATH`),
      `meltty icat` / `meltty imgcat` elsewhere (`meltty-icat`): kitty
      icat's and iTerm2 imgcat's options, support
      detected by asking the terminal (with a timeout), file, temp file,

@@ -270,7 +270,8 @@
 
 # Load meltty's shell integration into zsh, bash and fish when one of
 # them is the shell: prompt marks, exit status and working directory.
-# Your own startup files are still read.
+# Your own startup files are still read; after them it puts icat and
+# imgcat back on PATH if they dropped them (also in sh).
 # shell_integration = true
 
 # Mark prompts (OSC 133, see shell_integration) with a short bar in the
