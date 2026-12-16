@@ -530,9 +530,11 @@ fn show_kitty<W: Write>(
     let still;
     let first = match &animation {
         Some(a) => Pixels::Rgba(&a.frames[0].image),
+        // A PNG that needs no change goes as it is, if it is whole.
         None if header.format == ::image::ImageFormat::Png
             && !header.oriented
-            && size == (header.width, header.height) =>
+            && size == (header.width, header.height)
+            && image::png_decodes(&source.data) =>
         {
             Pixels::Png {
                 data: &source.data,
@@ -977,6 +979,19 @@ mod tests {
         let (out, status) = run_with(Flavor::Icat, &[&bad, &missing, &good], kitty(false, false));
         assert_eq!(status, 1);
         assert_eq!(drawn(&out).2, 10.0);
+    }
+
+    #[test]
+    fn a_truncated_png_is_reported_not_sent() {
+        // Its header is whole, the rest is not: it shows at its own size,
+        // which would have sent it as it is.
+        let whole = png(200, 100);
+        let truncated = scratch("truncated.png", &whole[..300]);
+        for support in [kitty(false, false), kitty(true, false)] {
+            let (out, status) = run_with(Flavor::Icat, &[&truncated], support);
+            assert_eq!(status, 1);
+            assert!(out.is_empty(), "{}", text(&out));
+        }
     }
 
     #[test]

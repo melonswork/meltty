@@ -283,6 +283,24 @@ pub fn decode(data: &[u8], size: (u32, u32)) -> Result<RgbaImage, Error> {
     Ok(image.into_rgba8())
 }
 
+/// Whether the PNG `data` decodes: its image data is read row by row,
+/// nothing kept but a row. A PNG goes to the terminal as it is only when
+/// it does; the terminal's answer to a broken one goes unread (`q=2`),
+/// so a truncated file showed nothing, and icat exited 0.
+pub fn png_decodes(data: &[u8]) -> bool {
+    let decoder = png::Decoder::new(Cursor::new(data));
+    let Ok(mut reader) = decoder.read_info() else {
+        return false;
+    };
+    loop {
+        match reader.next_row() {
+            Ok(Some(_)) => {}
+            Ok(None) => return true,
+            Err(_) => return false,
+        }
+    }
+}
+
 /// Scale `image` to `size`: averaging where it shrinks, a smooth filter
 /// where it grows. Shrinking comes first, so the filter's buffer (the
 /// source's width by the new height, 16 bytes a pixel) never has more
@@ -564,6 +582,27 @@ pub(crate) mod tests {
         bomb.extend_from_slice(b",\x00\x00\x00\x00\xff\xff\xff\xff\x00\x02\x02\x44\x01\x00;");
         assert!(decode_animation(&bomb, ImageFormat::Gif, (10, 10)).is_err());
         assert!(decode(&bomb, (10, 10)).is_err());
+    }
+
+    #[test]
+    fn broken_pngs_do_not_decode() {
+        let data = png(200, 100);
+        assert!(png_decodes(&data));
+        for cut in [300, data.len() / 2, data.len() - 20] {
+            assert!(!png_decodes(&data[..cut]), "the first {cut} bytes");
+        }
+        // A flipped bit in the image data.
+        let mut flipped = data.clone();
+        let at = flipped.len() / 2;
+        flipped[at] ^= 0x10;
+        assert!(!png_decodes(&flipped));
+        assert!(!png_decodes(b"\x89PNG\r\n\x1a\n"));
+        // Grey 16-bit ones decode too.
+        let mut grey = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut grey)
+            .write_image(&[7; 10 * 3 * 2], 10, 3, image::ExtendedColorType::L16)
+            .unwrap();
+        assert!(png_decodes(&grey));
     }
 
     #[test]

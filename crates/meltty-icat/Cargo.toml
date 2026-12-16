@@ -16,6 +16,8 @@ workspace = true
 libc = "0.2.191"
 thiserror.workspace = true
 miniz_oxide = "0.8.9"
+# The image crate's PNG decoder, used directly to read a PNG row by row.
+png = "0.18.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
 
 [dev-dependencies]
