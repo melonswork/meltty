@@ -449,7 +449,9 @@ icon.
   send_text=ls\r,move=400x300,press=left,release=left,wheel=-3,
   key=enter,type=hello,drop=/tmp/f,quit"` (`script.rs`) runs actions and
   simulated mouse, keyboard and file drop input in the window, which then
-  opens without taking the keyboard focus.
+  opens without taking the keyboard focus. `MELTTY_TEST_CLIPBOARD=memory`
+  (debug builds) keeps the clipboard and the primary selection in memory,
+  so such runs never read or replace what the user copied.
 
 ## Building and installing
 

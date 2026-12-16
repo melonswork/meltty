@@ -300,7 +300,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             settings,
             renderer: None,
             font_index: None,
-            clipboard: Clipboard::new(),
+            clipboard: Clipboard::from_env(),
             debug_frame,
             background,
             notifier: Notifier::new(notification_sink(event_loop.create_proxy())),
