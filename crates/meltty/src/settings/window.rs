@@ -64,8 +64,9 @@ impl std::fmt::Debug for SettingsWindow {
     }
 }
 
-/// The system clipboard as the text fields use it.
-struct SystemClipboard<'a>(&'a mut Clipboard);
+/// The system clipboard as the text fields use it (the command palette's
+/// query too).
+pub(crate) struct SystemClipboard<'a>(pub(crate) &'a mut Clipboard);
 
 impl ClipboardAccess for SystemClipboard<'_> {
     fn get(&mut self) -> Option<String> {

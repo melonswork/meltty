@@ -29,6 +29,7 @@ use crate::input::keyboard::Keystroke;
 use crate::paint::command_palette::{PaletteColors, PalettePaint};
 use crate::pane::PaneId;
 use crate::settings::themes;
+use crate::settings::window::SystemClipboard;
 
 /// The palette of a window.
 #[derive(Debug)]
@@ -179,7 +180,8 @@ impl TermWindow {
         let Some(open) = &mut self.overlays.palette else {
             return OverlayKey::Pass;
         };
-        match open.palette.key(key, raw) {
+        let mut clipboard = SystemClipboard(&mut shared.clipboard);
+        match open.palette.key(key, raw, &mut clipboard) {
             PaletteKey::Redraw => self.window.request_redraw(),
             PaletteKey::Swallowed => {}
             PaletteKey::Close => self.close_palette(),

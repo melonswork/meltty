@@ -1025,7 +1025,7 @@ Linux, the primary selection on macOS).
 
 | Key | Does |
 | --- | --- |
-| typing, pasting, an input method | edit the query (`left`, `right`, selecting with shift, and the platform's word and line keys work as in a text field) |
+| typing, pasting, an input method | edit the query (`left`, `right`, selecting with shift, and the platform's word and line keys work as in a text field, as in the settings window's; `cmd+c` `cmd+x` `cmd+v` on macOS, `ctrl+shift+c` `ctrl+shift+x` `ctrl+v` on Linux copy, cut and paste) |
 | `up` `down` (`ctrl+p` `ctrl+n`), `page_up` `page_down`, `home` `end` (`cmd+up` `cmd+down` on macOS, `ctrl+home` `ctrl+end` on Linux) | choose |
 | `enter`, a click | run the chosen command in the pane that had the focus, as its keys would |
 | `escape`, `ctrl+c`, `ctrl+g`, the palette's key again, a click outside | close |

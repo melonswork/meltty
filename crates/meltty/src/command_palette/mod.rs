@@ -15,9 +15,10 @@
 //! their matched characters marked. With an empty query the recently run
 //! commands come first, most recent on top, then the rest alphabetically.
 //!
-//! The query is a [`TextField`]; the list moves with up and down
-//! (`ctrl+p`, `ctrl+n`), page up and down, home and end, and the mouse.
-//! Nothing typed here ever reaches a pane.
+//! The query is the settings window's [`TextField`] (copy, cut and paste
+//! with the platform's keys); the list moves with up and down (`ctrl+p`,
+//! `ctrl+n`), page up and down, home and end, and the mouse. Nothing
+//! typed here ever reaches a pane.
 
 use std::ops::Range;
 
@@ -25,16 +26,13 @@ use meltty_config::{Action, Appearance, Keybindings, Platform, Rgb, ThemeSetting
 use meltty_input::{Key, KeyCombo, KeyEvent, KeyState, Modifiers, NamedKey};
 use meltty_mux::TabId;
 
+use crate::settings::text_field::{ClipboardAccess, FieldKey, TextField};
 use crate::tabs::title::{key_name, modifier_names};
-use crate::text_field::{FieldKey, TextField};
 use fuzzy::Matcher;
 
 pub mod fuzzy;
 pub mod layout;
 pub mod recent;
-
-/// Longest query, in bytes.
-pub const MAX_QUERY: usize = 256;
 
 /// Longest tab title in a "Go to Tab" entry, in characters.
 const MAX_TAB_TITLE: usize = 200;
@@ -448,7 +446,7 @@ impl CommandPalette {
             title_chars,
             sort_keys,
             recency,
-            query: TextField::new(MAX_QUERY),
+            query: TextField::default(),
             matcher: Matcher::new(),
             matches: Vec::new(),
             marks: Vec::new(),
@@ -634,8 +632,14 @@ impl CommandPalette {
         best
     }
 
-    /// Handle a key; `raw` are the modifiers held.
-    pub fn key(&mut self, key: &KeyEvent, raw: Modifiers) -> PaletteKey {
+    /// Handle a key; `raw` are the modifiers held. Copying, cutting and
+    /// pasting in the query use `clipboard`.
+    pub fn key(
+        &mut self,
+        key: &KeyEvent,
+        raw: Modifiers,
+        clipboard: &mut dyn ClipboardAccess,
+    ) -> PaletteKey {
         if key.state == KeyState::Release {
             return PaletteKey::Swallowed;
         }
@@ -667,12 +671,18 @@ impl CommandPalette {
             Key::Named(NamedKey::ArrowUp | NamedKey::Home) if to_top => (0, true),
             Key::Named(NamedKey::ArrowDown | NamedKey::End) if to_top => (last, false),
             _ => {
-                return match self.query.key(key, raw, self.mac) {
+                // With every modifier held: Option moves by words even
+                // where it composes characters.
+                let mut held = key.clone();
+                held.mods = raw;
+                return match self.query.key(&held, self.mac, clipboard) {
                     FieldKey::Edited => {
                         self.refilter();
                         PaletteKey::Redraw
                     }
                     FieldKey::Moved => PaletteKey::Redraw,
+                    // Enter and Escape are the palette's, above.
+                    FieldKey::Submit | FieldKey::Cancel => PaletteKey::Swallowed,
                     FieldKey::NotMine if command => PaletteKey::Bindings,
                     FieldKey::NotMine => PaletteKey::Swallowed,
                 };
@@ -703,7 +713,10 @@ impl CommandPalette {
     /// Text an input method committed, or a paste: into the query.
     /// Returns whether it changed.
     pub fn insert(&mut self, text: &str) -> bool {
-        let changed = self.query.insert(text);
+        let before = (self.query.text().len(), self.query.cursor());
+        let replaced = self.query.selection().is_some();
+        self.query.insert(text);
+        let changed = replaced || before != (self.query.text().len(), self.query.cursor());
         if changed {
             self.refilter();
         }
@@ -834,6 +847,7 @@ impl CommandPalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::text_field::MemoryClipboard;
 
     const NONE: Modifiers = Modifiers::empty();
     const CTRL: Modifiers = Modifiers::CTRL;
@@ -852,6 +866,11 @@ mod tests {
             text: Some(c.to_string()),
             ..KeyEvent::default()
         }
+    }
+
+    /// A key pressed with `mods` held, the clipboard a test's own.
+    fn press(p: &mut CommandPalette, key: &KeyEvent, mods: Modifiers) -> PaletteKey {
+        p.key(key, mods, &mut MemoryClipboard::default())
     }
 
     fn every_action() -> Vec<Entry> {
@@ -958,54 +977,107 @@ mod tests {
     fn keys_choose_and_enter_runs() {
         let mut p = CommandPalette::new(every_action(), &[], true);
         p.set_shown(5);
-        assert_eq!(p.key(&named(NamedKey::ArrowUp), NONE), PaletteKey::Redraw);
+        assert_eq!(
+            press(&mut p, &named(NamedKey::ArrowUp), NONE),
+            PaletteKey::Redraw
+        );
         assert_eq!(p.view().selected, Some(0), "stops at the top");
-        p.key(&named(NamedKey::ArrowDown), NONE);
-        p.key(&char_key('n'), CTRL);
+        press(&mut p, &named(NamedKey::ArrowDown), NONE);
+        press(&mut p, &char_key('n'), CTRL);
         assert_eq!(p.view().selected, Some(2));
-        p.key(&char_key('p'), CTRL);
+        press(&mut p, &char_key('p'), CTRL);
         assert_eq!(p.view().selected, Some(1));
-        p.key(&named(NamedKey::PageDown), NONE);
+        press(&mut p, &named(NamedKey::PageDown), NONE);
         let view = p.view();
         assert_eq!((view.first, view.selected), (2, Some(4)), "scrolled");
-        p.key(&named(NamedKey::End), NONE);
+        press(&mut p, &named(NamedKey::End), NONE);
         let view = p.view();
         assert_eq!(view.first + view.selected.unwrap(), view.total - 1);
         assert_eq!(view.rows.len(), 5);
-        p.key(&named(NamedKey::Home), NONE);
+        press(&mut p, &named(NamedKey::Home), NONE);
         assert_eq!((p.view().first, p.view().selected), (0, Some(0)));
-        p.key(&named(NamedKey::ArrowDown), CMD);
+        press(&mut p, &named(NamedKey::ArrowDown), CMD);
         assert_eq!(p.view().first + p.view().selected.unwrap(), p.len() - 1);
-        p.key(&named(NamedKey::ArrowUp), CMD);
+        press(&mut p, &named(NamedKey::ArrowUp), CMD);
         assert_eq!(p.view().selected, Some(0));
         let first = p.selected().unwrap().command.clone();
-        assert_eq!(p.key(&named(NamedKey::Enter), NONE), PaletteKey::Run(first));
+        assert_eq!(
+            press(&mut p, &named(NamedKey::Enter), NONE),
+            PaletteKey::Run(first)
+        );
     }
 
     #[test]
     fn typing_filters_and_other_keys() {
         let mut p = CommandPalette::new(every_action(), &[], true);
         for c in "nt".chars() {
-            assert_eq!(p.key(&char_key(c), NONE), PaletteKey::Redraw);
+            assert_eq!(press(&mut p, &char_key(c), NONE), PaletteKey::Redraw);
         }
         assert_eq!(p.query(), "nt");
         assert_eq!(p.selected().unwrap().title, "New Tab");
-        assert_eq!(p.key(&named(NamedKey::Backspace), NONE), PaletteKey::Redraw);
+        assert_eq!(
+            press(&mut p, &named(NamedKey::Backspace), NONE),
+            PaletteKey::Redraw
+        );
         assert_eq!(p.query(), "n");
-        assert_eq!(p.key(&named(NamedKey::Escape), NONE), PaletteKey::Close);
-        assert_eq!(p.key(&char_key('g'), CTRL), PaletteKey::Close);
-        assert_eq!(p.key(&char_key('t'), CMD), PaletteKey::Bindings);
-        assert_eq!(p.key(&named(NamedKey::F(5)), NONE), PaletteKey::Swallowed);
+        assert_eq!(
+            press(&mut p, &named(NamedKey::Escape), NONE),
+            PaletteKey::Close
+        );
+        assert_eq!(press(&mut p, &char_key('g'), CTRL), PaletteKey::Close);
+        assert_eq!(press(&mut p, &char_key('t'), CMD), PaletteKey::Bindings);
+        assert_eq!(
+            press(&mut p, &named(NamedKey::F(5)), NONE),
+            PaletteKey::Swallowed
+        );
         let mut release = char_key('x');
         release.state = KeyState::Release;
-        assert_eq!(p.key(&release, NONE), PaletteKey::Swallowed);
+        assert_eq!(press(&mut p, &release, NONE), PaletteKey::Swallowed);
         assert_eq!(p.query(), "n");
         p.insert("othing matches this");
         assert!(p.is_empty());
-        assert_eq!(p.key(&named(NamedKey::Enter), NONE), PaletteKey::Swallowed);
-        assert_eq!(p.key(&named(NamedKey::ArrowDown), NONE), PaletteKey::Redraw);
+        assert_eq!(
+            press(&mut p, &named(NamedKey::Enter), NONE),
+            PaletteKey::Swallowed
+        );
+        assert_eq!(
+            press(&mut p, &named(NamedKey::ArrowDown), NONE),
+            PaletteKey::Redraw
+        );
         assert_eq!(p.view().selected, None);
-        assert_eq!(p.key(&named(NamedKey::Enter), CMD), PaletteKey::Bindings);
+        assert_eq!(
+            press(&mut p, &named(NamedKey::Enter), CMD),
+            PaletteKey::Bindings
+        );
+    }
+
+    #[test]
+    fn the_query_edits_like_the_settings_windows_fields() {
+        let mut p = CommandPalette::new(every_action(), &[], true);
+        let mut clipboard = MemoryClipboard(Some("split".into()));
+        assert_eq!(
+            p.key(&char_key('v'), CMD, &mut clipboard),
+            PaletteKey::Redraw
+        );
+        assert_eq!(p.query(), "split");
+        assert_eq!(p.selected().unwrap().title, "Split Pane Down");
+        p.insert(" right");
+        // Option deletes a word, even where it composes characters.
+        let mut option_backspace = named(NamedKey::Backspace);
+        option_backspace.mods = Modifiers::empty();
+        press(&mut p, &option_backspace, Modifiers::ALT);
+        assert_eq!(p.query(), "split ");
+        // Select all and copy; cut empties the query.
+        press(&mut p, &char_key('a'), CMD);
+        p.key(&char_key('c'), CMD, &mut clipboard);
+        assert_eq!(clipboard.0.as_deref(), Some("split "));
+        p.key(&char_key('x'), CMD, &mut clipboard);
+        assert_eq!(p.query(), "");
+        assert_eq!(p.len(), Action::simple().count(), "everything again");
+        // A paste is one line, control characters left out.
+        assert!(p.insert("new\ttab\u{7}"));
+        assert_eq!(p.query(), "new tab");
+        assert!(!p.insert("\u{7}"), "nothing changed");
     }
 
     #[test]
@@ -1087,7 +1159,7 @@ mod tests {
                 let chips = shortcut_chips(&keys, action, platform);
                 let entry = Entry::action(action.clone(), chips);
                 let mut p = CommandPalette::new(vec![entry], &[], true);
-                let run = p.key(&named(NamedKey::Enter), NONE);
+                let run = press(&mut p, &named(NamedKey::Enter), NONE);
                 assert_eq!(run, PaletteKey::Run(Command::Action(action.clone())));
                 // The keys it shows run the same action.
                 if let Some(combo) = shown_shortcut(&keys, action, platform) {
@@ -1105,13 +1177,16 @@ mod tests {
         let mut cmd_p = char_key('p');
         cmd_p.text = None;
         // The window looks the key up: `command_palette` closes it.
-        assert_eq!(p.key(&cmd_p, CMD), PaletteKey::Bindings);
+        assert_eq!(press(&mut p, &cmd_p, CMD), PaletteKey::Bindings);
         let keys = Keybindings::defaults(Platform::MacOs);
         let mut bound = cmd_p.clone();
         bound.mods = CMD;
         let action = keys.lookup(&bound).map(|b| &b.action);
         assert_eq!(action, Some(&Action::CommandPalette));
-        assert_eq!(p.key(&named(NamedKey::Escape), NONE), PaletteKey::Close);
+        assert_eq!(
+            press(&mut p, &named(NamedKey::Escape), NONE),
+            PaletteKey::Close
+        );
     }
 
     #[test]
@@ -1300,27 +1375,27 @@ mod tests {
     fn moving_through_themes_passes_over_headers() {
         let mut p = themes(Some("Tokyo Night Day"));
         p.set_shown(3);
-        p.key(&named(NamedKey::ArrowDown), NONE);
+        press(&mut p, &named(NamedKey::ArrowDown), NONE);
         assert_eq!(p.selected().unwrap().title, "Nordfox", "over [Dark]");
-        p.key(&named(NamedKey::ArrowUp), NONE);
+        press(&mut p, &named(NamedKey::ArrowUp), NONE);
         assert_eq!(p.selected().unwrap().title, "Tokyo Night Day");
-        p.key(&named(NamedKey::Home), NONE);
+        press(&mut p, &named(NamedKey::Home), NONE);
         assert_eq!(p.selected().unwrap().title, "One Light");
         assert_eq!(p.view().first, 0, "with its header");
-        p.key(&named(NamedKey::ArrowUp), NONE);
+        press(&mut p, &named(NamedKey::ArrowUp), NONE);
         assert_eq!(p.selected().unwrap().title, "One Light", "the top");
         assert_eq!(rows(&p), ["[Light]", "One Light", "Solarized Light"]);
         // Three rows a page: from line 1 to line 4, a header, so line 5.
-        p.key(&named(NamedKey::PageDown), NONE);
+        press(&mut p, &named(NamedKey::PageDown), NONE);
         assert_eq!(p.selected().unwrap().title, "Nordfox");
-        p.key(&named(NamedKey::PageUp), NONE);
+        press(&mut p, &named(NamedKey::PageUp), NONE);
         assert_eq!(p.selected().unwrap().title, "Solarized Light");
-        p.key(&named(NamedKey::End), NONE);
+        press(&mut p, &named(NamedKey::End), NONE);
         assert_eq!(p.selected().unwrap().title, "Solarized Dark");
         assert_eq!(rows(&p), ["Nordfox", "Nord", "Solarized Dark"]);
         // From the first dark theme up: the header above it shows.
-        p.key(&named(NamedKey::ArrowUp), NONE);
-        p.key(&named(NamedKey::ArrowUp), NONE);
+        press(&mut p, &named(NamedKey::ArrowUp), NONE);
+        press(&mut p, &named(NamedKey::ArrowUp), NONE);
         assert_eq!(rows(&p), ["[Dark]", "Nordfox", "Nord"]);
         // Headers are not hovered or run.
         assert!(!p.hover(Some(0)));
@@ -1329,7 +1404,7 @@ mod tests {
         assert!(p.hover(Some(2)));
         assert_eq!(p.click(2), Some(Command::Theme("Nord")));
         assert_eq!(
-            p.key(&named(NamedKey::Enter), NONE),
+            press(&mut p, &named(NamedKey::Enter), NONE),
             PaletteKey::Run(Command::Theme("Nord"))
         );
     }
@@ -1356,7 +1431,10 @@ mod tests {
         p.insert("xyzzy");
         assert!(rows(&p).is_empty());
         assert_eq!(p.view().no_matches, NO_THEMES);
-        assert_eq!(p.key(&named(NamedKey::Enter), NONE), PaletteKey::Swallowed);
+        assert_eq!(
+            press(&mut p, &named(NamedKey::Enter), NONE),
+            PaletteKey::Swallowed
+        );
     }
 
     #[test]
