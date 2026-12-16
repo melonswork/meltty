@@ -138,8 +138,11 @@ struct Picture {
     colors: PaletteColors,
 }
 
+/// Wide enough for the menu and its submenu side by side with either
+/// platform's default font: Linux's DejaVu Sans Mono is wider than
+/// Menlo, and a submenu with no room left moves over its parent.
 fn render(theme: &str, scale: f32) -> Option<Picture> {
-    render_scene_of(context_scene(), theme, scale, (760.0, 340.0))
+    render_scene_of(context_scene(), theme, scale, (960.0, 340.0))
 }
 
 fn render_scene_of(scene: Scene, theme: &str, scale: f32, (w, h): (f32, f32)) -> Option<Picture> {
