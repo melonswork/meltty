@@ -1,5 +1,6 @@
-//! AppKit glue: the application menu's Quit item, Secure Keyboard Entry
-//! item and key equivalents, the alert sound and hiding the app (hotkey).
+//! AppKit glue: the application menu's Quit, Settings… and Secure Keyboard
+//! Entry items and their key equivalents, the alert sound and hiding the
+//! app (hotkey).
 
 use std::sync::OnceLock;
 
@@ -19,6 +20,12 @@ static ON_QUIT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 /// What the menu's Secure Keyboard Entry item does.
 static ON_SECURE_INPUT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// What the menu's Settings… item does.
+static ON_SETTINGS: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// The title of the Settings… item (macOS 13 and later name it so).
+const SETTINGS_TITLE: &str = "Settings…";
 
 /// The title of the Secure Keyboard Entry item (iTerm2's and Terminal's).
 const SECURE_INPUT_TITLE: &str = "Secure Keyboard Entry";
@@ -43,6 +50,13 @@ define_class!(
         fn toggle_secure_input(&self, _sender: Option<&AnyObject>) {
             if let Some(on_toggle) = ON_SECURE_INPUT.get() {
                 on_toggle();
+            }
+        }
+
+        #[unsafe(method(melttyOpenSettings:))]
+        fn open_settings(&self, _sender: Option<&AnyObject>) {
+            if let Some(on_open) = ON_SETTINGS.get() {
+                on_open();
             }
         }
     }
@@ -144,6 +158,48 @@ pub fn add_secure_input_item(on_toggle: Box<dyn Fn() + Send + Sync>) {
     std::mem::forget(target);
 }
 
+/// Add a Settings… item to the application menu after About, where every
+/// Mac app has it; choosing it calls `on_open`. Its key equivalent comes
+/// from the keybindings ([`sync_menu_keys`]). Call on the main thread
+/// once the menu exists; later calls do nothing.
+pub fn add_settings_item(on_open: Box<dyn Fn() + Send + Sync>) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if ON_SETTINGS.set(on_open).is_err() {
+        return;
+    }
+    let Some(menu) = app_menu(mtm) else {
+        return;
+    };
+    let about = menu
+        .itemArray()
+        .iter()
+        .position(|item| item.action() == Some(sel!(orderFrontStandardAboutPanel:)));
+    // After About and its separator, else at the top.
+    let at = about.map_or(0, |i| i + 2).min(menu.itemArray().count());
+    let Ok(at) = isize::try_from(at) else {
+        return;
+    };
+    let target = MenuTarget::new(mtm);
+    // SAFETY: `melttyOpenSettings:` is a method of `MenuTarget`.
+    let item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(SETTINGS_TITLE),
+            Some(sel!(melttyOpenSettings:)),
+            &NSString::from_str(""),
+        )
+    };
+    // SAFETY: `target` responds to the item's action and stays alive
+    // (below).
+    unsafe { item.setTarget(Some(&target)) };
+    menu.insertItem_atIndex(&item, at);
+    menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), at + 1);
+    // Menu items hold their target weakly: it lives as long as the app.
+    std::mem::forget(target);
+}
+
 /// Tick (or untick) the Secure Keyboard Entry item.
 pub fn check_secure_input_item(on: bool) {
     let Some(mtm) = MainThreadMarker::new() else {
@@ -164,12 +220,12 @@ pub fn check_secure_input_item(on: bool) {
     }
 }
 
-/// Give the application menu's Hide, Hide Others and Quit items the key
-/// equivalents of their actions in `keybindings` ([`menu_key`]). AppKit
-/// offers a key to the menu before the window sees it, so winit's fixed
-/// cmd+h, cmd+alt+h and cmd+q would win over any rebinding or `"none"`.
-/// Call on the main thread after [`intercept_quit`] and whenever the
-/// keybindings change.
+/// Give the application menu's Settings…, Hide, Hide Others and Quit
+/// items the key equivalents of their actions in `keybindings`
+/// ([`menu_key`]). AppKit offers a key to the menu before the window sees
+/// it, so winit's fixed cmd+h, cmd+alt+h and cmd+q would win over any
+/// rebinding or `"none"`. Call on the main thread after [`intercept_quit`]
+/// and [`add_settings_item`], and whenever the keybindings change.
 pub fn sync_menu_keys(keybindings: &Keybindings) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -196,7 +252,7 @@ pub fn sync_menu_keys(keybindings: &Keybindings) {
 
 /// The key equivalent of the menu item for `action`: the first Command
 /// combo bound to it, else the item's own macOS key (cmd+h, cmd+alt+h,
-/// cmd+q) while `keybindings` neither binds nor unbinds that combo, so
+/// cmd+q, cmd+,) while `keybindings` neither binds nor unbinds that combo, so
 /// the menu still hides and quits without inherited defaults
 /// (`keybindings_inherit_defaults = false`). `None`: no key.
 fn menu_key(keybindings: &Keybindings, action: &Action) -> Option<(String, NSEventModifierFlags)> {
@@ -217,6 +273,7 @@ fn standard_combo(action: &Action) -> Option<KeyCombo> {
         Action::Hide => "cmd+h",
         Action::HideOthers => "cmd+alt+h",
         Action::Quit => "cmd+q",
+        Action::OpenSettings => "cmd+,",
         _ => return None,
     };
     combo.parse().ok()
@@ -230,6 +287,8 @@ fn menu_action(selector: Sel) -> Option<Action> {
         Some(Action::Hide)
     } else if selector == sel!(hideOtherApplications:) {
         Some(Action::HideOthers)
+    } else if selector == sel!(melttyOpenSettings:) {
+        Some(Action::OpenSettings)
     } else {
         None
     }
@@ -326,6 +385,10 @@ mod tests {
             menu_key(&table, &Action::HideOthers),
             Some(("h".into(), cmd | NSEventModifierFlags::Option))
         );
+        assert_eq!(
+            menu_key(&table, &Action::OpenSettings),
+            Some((",".into(), cmd))
+        );
         // Unbound: the menu leaves cmd+q to the keybinding table.
         table.unbind("cmd+q".parse().unwrap());
         assert_eq!(menu_key(&table, &Action::Quit), None);
@@ -374,6 +437,10 @@ mod tests {
         assert_eq!(
             menu_action(sel!(hideOtherApplications:)),
             Some(Action::HideOthers)
+        );
+        assert_eq!(
+            menu_action(sel!(melttyOpenSettings:)),
+            Some(Action::OpenSettings)
         );
         assert_eq!(menu_action(sel!(unhideAllApplications:)), None);
     }

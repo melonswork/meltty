@@ -11,6 +11,11 @@
 //! Events are debounced: the file is re-read [`DEBOUNCE`] after the last
 //! event of a burst, and a new config is delivered only when the file's
 //! contents actually changed.
+//!
+//! Theme files count too: the `themes` directory next to the config file
+//! and the directories of the theme files the config named are watched,
+//! and a change there re-reads the config, delivered when the result
+//! differs (a theme edited, or a missing theme file created).
 
 use std::fs;
 use std::io;
@@ -22,7 +27,7 @@ use std::time::{Duration, Instant};
 use notify::event::{AccessKind, EventKindMask};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
-use crate::load::{ConfigError, LoadedConfig, parse_for, read_config_file};
+use crate::load::{ConfigError, LoadedConfig, parse_at, read_config_file};
 use crate::platform::Platform;
 
 /// Quiet time after the last file system event before the file is re-read.
@@ -75,8 +80,9 @@ pub struct ConfigWatcher {
 }
 
 enum Msg {
-    /// Something happened in a watched directory.
-    Event,
+    /// Something happened in a watched directory: to these paths, or
+    /// `None` when the backend lost track.
+    Event(Option<Vec<PathBuf>>),
     /// The watcher is being dropped.
     Stop,
 }
@@ -104,14 +110,17 @@ impl ConfigWatcher {
         let (tx, rx) = mpsc::channel();
         let event_tx = tx.clone();
         let handler = move |event: notify::Result<notify::Event>| {
-            match event {
+            let paths = match event {
                 // Our own reads must not trigger re-reads.
                 Ok(event) if matches!(event.kind, EventKind::Access(AccessKind::Open(_))) => return,
-                Ok(_) => {}
+                Ok(event) => Some(event.paths),
                 // An overflowed or failed backend: re-check to be safe.
-                Err(e) => log::warn!("config watcher: {e}"),
-            }
-            let _ = event_tx.send(Msg::Event);
+                Err(e) => {
+                    log::warn!("config watcher: {e}");
+                    None
+                }
+            };
+            let _ = event_tx.send(Msg::Event(paths));
         };
         let notify_config = notify::Config::default()
             .with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
@@ -121,6 +130,8 @@ impl ConfigWatcher {
             path: path.clone(),
             platform,
             watched: Vec::new(),
+            loaded: None,
+            theme_dirs: Vec::new(),
         };
         state.rearm(&mut watcher);
         if state.watched.is_empty() {
@@ -162,9 +173,14 @@ fn run<F: FnMut(ConfigUpdate)>(
     rx: Receiver<Msg>,
     mut on_change: F,
 ) {
+    // Which theme files the config names, so they are watched too; read
+    // here, off the thread that loads the config at startup.
+    state.prime();
+    state.rearm(&mut watcher);
     loop {
+        let mut touched = Touched::default();
         match rx.recv() {
-            Ok(Msg::Event) => {}
+            Ok(Msg::Event(paths)) => touched.add(paths),
             Ok(Msg::Stop) | Err(_) => return,
         }
         let first = Instant::now();
@@ -175,7 +191,10 @@ fn run<F: FnMut(ConfigUpdate)>(
                 break;
             }
             match rx.recv_timeout(deadline - now) {
-                Ok(Msg::Event) => deadline = (Instant::now() + DEBOUNCE).min(first + MAX_DELAY),
+                Ok(Msg::Event(paths)) => {
+                    touched.add(paths);
+                    deadline = (Instant::now() + DEBOUNCE).min(first + MAX_DELAY);
+                }
                 Err(RecvTimeoutError::Timeout) => break,
                 Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -183,9 +202,11 @@ fn run<F: FnMut(ConfigUpdate)>(
         // Re-arm before reading, so a file created between the directory
         // appearing and the new watch is still seen.
         state.rearm(&mut watcher);
-        if let Some(update) = state.check() {
+        if let Some(update) = state.check(&touched) {
             on_change(update);
         }
+        // The theme files of the new config are watched from now on.
+        state.rearm(&mut watcher);
     }
 }
 
@@ -212,18 +233,63 @@ impl Snapshot {
     }
 }
 
+/// The paths events were about during one debounce.
+#[derive(Debug, Default)]
+struct Touched {
+    paths: Vec<PathBuf>,
+    /// The backend lost track: anything may have changed.
+    all: bool,
+}
+
+/// At most this many paths are kept per debounce; past it, anything may
+/// have changed.
+const MAX_TOUCHED: usize = 1024;
+
+impl Touched {
+    fn add(&mut self, paths: Option<Vec<PathBuf>>) {
+        match paths {
+            Some(paths) if self.paths.len() + paths.len() <= MAX_TOUCHED => {
+                self.paths.extend(paths)
+            }
+            _ => self.all = true,
+        }
+    }
+
+    /// Whether something in one of `dirs` (canonical) changed.
+    fn any_in(&self, dirs: &[PathBuf]) -> bool {
+        self.all
+            || self.paths.iter().any(|p| {
+                p.parent()
+                    .map(|parent| fs::canonicalize(parent).unwrap_or_else(|_| parent.to_owned()))
+                    .is_some_and(|parent| dirs.contains(&parent))
+            })
+    }
+}
+
 struct State {
     path: PathBuf,
     platform: Platform,
     /// Directories currently watched (canonical).
     watched: Vec<PathBuf>,
     last: Snapshot,
+    /// The last config read, to tell whether a theme change changed it.
+    loaded: Option<LoadedConfig>,
+    /// The directories of theme files (canonical): `themes/` and those
+    /// of the files the last config read.
+    theme_dirs: Vec<PathBuf>,
 }
 
 impl State {
-    /// Watch exactly the directories [`dirs_to_watch`] names now.
+    /// Watch exactly the directories [`dirs_to_watch`] names now, and the
+    /// theme directories.
     fn rearm(&mut self, watcher: &mut RecommendedWatcher) {
-        let wanted = dirs_to_watch(&self.path);
+        self.theme_dirs = theme_dirs(&self.path, self.loaded.as_ref());
+        let mut wanted = dirs_to_watch(&self.path);
+        for dir in &self.theme_dirs {
+            if !wanted.contains(dir) {
+                wanted.push(dir.clone());
+            }
+        }
         self.watched.retain(|dir| {
             if wanted.contains(dir) {
                 return true;
@@ -243,20 +309,63 @@ impl State {
         }
     }
 
-    /// Re-read the file; the update to deliver if its contents changed.
-    fn check(&mut self) -> Option<ConfigUpdate> {
+    /// Read the config once, without delivering it, to know its theme
+    /// files.
+    fn prime(&mut self) {
+        if let Ok(Some(src)) = read_config_file(&self.path) {
+            self.loaded = parse_at(&src, self.platform, &self.path).ok();
+        }
+    }
+
+    /// Re-read the file; the update to deliver if its contents changed,
+    /// or if a theme file changed what it gives.
+    fn check(&mut self, touched: &Touched) -> Option<ConfigUpdate> {
         let read = read_config_file(&self.path);
         let snapshot = Snapshot::from_result(&read);
-        if snapshot == self.last {
+        let themes = touched.any_in(&self.theme_dirs);
+        if snapshot == self.last && !themes {
             return None;
         }
+        let changed = snapshot != self.last;
         self.last = snapshot;
-        Some(match read {
+        let update = match read {
             Ok(None) => Ok(LoadedConfig::defaults(self.platform)),
-            Ok(Some(src)) => parse_for(&src, self.platform).map_err(|e| e.with_path(&self.path)),
+            Ok(Some(src)) => parse_at(&src, self.platform, &self.path),
             Err(e) => Err(e),
-        })
+        };
+        if let Ok(loaded) = &update {
+            // Only a theme changed: deliver if the config is different
+            // (the first time there is nothing to compare with).
+            if !changed && self.loaded.as_ref() == Some(loaded) {
+                return None;
+            }
+            self.loaded = Some(loaded.clone());
+        } else if !changed {
+            return None;
+        }
+        Some(update)
     }
+}
+
+/// The theme directories for the config file `file` (canonical, existing
+/// ones): `themes/` next to it and those of the theme files `loaded`
+/// named.
+fn theme_dirs(file: &Path, loaded: Option<&LoadedConfig>) -> Vec<PathBuf> {
+    let themes = crate::theme::file::themes_dir(file);
+    let named = loaded
+        .into_iter()
+        .flat_map(|l| &l.theme_files)
+        .filter_map(|f| f.parent().map(Path::to_owned));
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for dir in themes.into_iter().chain(named) {
+        if let Ok(dir) = fs::canonicalize(&dir)
+            && dir.is_dir()
+            && !dirs.contains(&dir)
+        {
+            dirs.push(dir);
+        }
+    }
+    dirs
 }
 
 /// The directories whose changes can affect `file`: its directory (or the
@@ -466,6 +575,55 @@ mod tests {
         fs::write(&tmp, "[font]\nsize = 22\n").unwrap();
         fs::rename(&tmp, &target).unwrap();
         assert_eq!(size(&h.next()), 22.0);
+    }
+
+    /// A kitty theme file with this background.
+    fn kitty_theme(background: &str) -> String {
+        let mut text = format!("foreground #ffffff\nbackground {background}\n");
+        for i in 0..16 {
+            text.push_str(&format!("color{i} #808080\n"));
+        }
+        text
+    }
+
+    fn background(loaded: &LoadedConfig) -> String {
+        loaded.config.colors.background.to_string()
+    }
+
+    #[test]
+    fn theme_files_are_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&themes).unwrap();
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(themes.join("Mine.conf"), kitty_theme("#101010")).unwrap();
+        fs::write(elsewhere.join("other.conf"), kitty_theme("#303030")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "theme = \"mine\"\n").unwrap();
+        let h = Harness::watch(dir, path);
+
+        // An edit of the theme in themes/.
+        fs::write(themes.join("Mine.conf"), kitty_theme("#111111")).unwrap();
+        assert_eq!(background(&h.next()), "#111111");
+        // Other files there change nothing.
+        fs::write(themes.join("notes.txt"), "x").unwrap();
+        h.quiet();
+
+        // A theme file elsewhere, by path: watched once the config names it.
+        let other = elsewhere.join("other.conf");
+        fs::write(&h.path, format!("theme = \"{}\"\n", other.display())).unwrap();
+        assert_eq!(background(&h.next()), "#303030");
+        fs::write(&other, kitty_theme("#313131")).unwrap();
+        assert_eq!(background(&h.next()), "#313131");
+
+        // A theme named before its file exists.
+        fs::write(&h.path, "theme = \"later\"\n").unwrap();
+        assert!(h.next().has_errors());
+        fs::write(themes.join("later.conf"), kitty_theme("#404040")).unwrap();
+        let loaded = h.next();
+        assert!(!loaded.has_errors());
+        assert_eq!(background(&loaded), "#404040");
     }
 
     #[test]

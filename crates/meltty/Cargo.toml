@@ -47,6 +47,11 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Passwords in memory are wiped when dropped (the password manager).
 zeroize = "1.9.2"
+# Option values of the settings window, as the config file has them.
+toml = "1.2.3"
+
+[dev-dependencies]
+tempfile = "3.27.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The password manager's store: Keychain generic passwords.
@@ -101,6 +106,10 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = "4.19.0"
+# The desktop's light or dark preference (the XDG settings portal); the
+# same D-Bus library notify-rust uses.
+zbus = { version = "6.6.0", default-features = false, features = ["proxy", "default-rt"] }
+futures-lite = "2.7.0"
 # The password manager's store: the Secret Service over D-Bus, with
 # pure-Rust session encryption.
 secret-service = { version = "5.2.0", features = ["rt-async-io-crypto-rust"] }

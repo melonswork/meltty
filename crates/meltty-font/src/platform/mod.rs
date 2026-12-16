@@ -34,6 +34,11 @@ pub(crate) fn default_families() -> &'static [&'static str] {
     imp::DEFAULT_FAMILIES
 }
 
+/// Proportional families for user interface text, tried in order.
+pub(crate) fn ui_families() -> &'static [&'static str] {
+    imp::UI_FAMILIES
+}
+
 /// Families with colour emoji, tried first for emoji presentation.
 pub(crate) fn emoji_families() -> &'static [&'static str] {
     imp::EMOJI_FAMILIES

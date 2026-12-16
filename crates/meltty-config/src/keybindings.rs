@@ -287,6 +287,7 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+7", GotoTab(7)),
         ("alt+8", GotoTab(8)),
         ("alt+9", GotoTab(9)),
+        ("ctrl+,", OpenSettings),
         ("ctrl+shift+,", OpenConfigFile),
     ])
 }
@@ -359,7 +360,8 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+shift+i", RenameTab),
         ("cmd+ctrl+f", ToggleFullscreen),
         ("cmd+m", Minimize),
-        ("cmd+,", OpenConfigFile),
+        ("cmd+,", OpenSettings),
+        ("cmd+alt+,", OpenConfigFile),
         ("cmd+h", Hide),
         ("cmd+alt+h", HideOthers),
         ("cmd+q", Quit),
@@ -475,11 +477,12 @@ mod tests {
             ("ctrl+alt+shift+f", PasswordManager),
             ("alt+1", GotoTab(1)),
             ("alt+9", GotoTab(9)),
+            ("ctrl+,", OpenSettings),
             ("ctrl+shift+,", OpenConfigFile),
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 63);
+        assert_eq!(t.len(), 64);
         // Super is left to the desktop but for Terminator's broadcast
         // toggle and the command palette (Super as macOS's Command, and
         // no Ctrl or Alt combo is left that programs do not get).
@@ -585,7 +588,8 @@ mod tests {
             ("cmd+shift+i", RenameTab),
             ("cmd+ctrl+f", ToggleFullscreen),
             ("cmd+m", Minimize),
-            ("cmd+,", OpenConfigFile),
+            ("cmd+,", OpenSettings),
+            ("cmd+alt+,", OpenConfigFile),
             ("cmd+h", Hide),
             ("cmd+alt+h", HideOthers),
             ("cmd+q", Quit),
@@ -600,7 +604,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 67);
+        assert_eq!(t.len(), 32 + 68);
     }
 
     #[test]

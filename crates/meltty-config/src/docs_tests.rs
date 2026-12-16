@@ -196,8 +196,55 @@ fn actions_table_matches_the_code() {
 #[test]
 fn themes_table_matches_the_code() {
     let body = section("Themes");
-    for name in theme::builtin_theme_names() {
-        assert!(row(&body, name).is_some(), "theme `{name}` missing");
+    let rows: Vec<&str> = body
+        .lines()
+        .filter(|l| l.starts_with("| "))
+        .skip(2)
+        .collect();
+    let mut families: Vec<&str> = theme::builtin_themes().iter().map(|t| t.family).collect();
+    families.dedup();
+    assert_eq!(rows.len(), families.len(), "one row per family");
+    for (row, family) in rows.iter().zip(&families) {
+        let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+        assert_eq!(cells.get(1), Some(family), "{row}");
+        for t in theme::builtin_themes()
+            .iter()
+            .filter(|t| t.family == *family)
+        {
+            let cell = match t.appearance {
+                theme::Appearance::Light => cells[2],
+                theme::Appearance::Dark => cells[3],
+            };
+            assert!(
+                cell.contains(&format!("`{}`", t.name)),
+                "`{}` missing from its {} column: {row}",
+                t.name,
+                t.appearance.name()
+            );
+        }
+        let listed = row.matches('`').count() / 2;
+        let themes = theme::builtin_themes()
+            .iter()
+            .filter(|t| t.family == *family)
+            .count();
+        assert_eq!(listed, themes, "extra names: {row}");
     }
-    assert_eq!(table_rows(&body), theme::builtin_theme_names().count());
+}
+
+#[test]
+fn theme_aliases_table_matches_the_code() {
+    let body = section("Other theme names");
+    let rows: Vec<(String, String)> = body
+        .lines()
+        .filter(|l| l.starts_with("| `"))
+        .map(|row| {
+            let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+            let name = |cell: &str| cell.trim_matches('`').to_owned();
+            (name(cells[1]), name(cells[2]))
+        })
+        .collect();
+    let aliases: Vec<(String, String)> = theme::builtin_aliases()
+        .map(|(alias, name)| (alias.to_owned(), name.to_owned()))
+        .collect();
+    assert_eq!(rows, aliases);
 }

@@ -31,6 +31,8 @@ pub enum Request {
     Hide,
     /// Hide the other applications (macOS).
     HideOthers,
+    /// Open the settings window, or bring it to the front.
+    OpenSettings,
     /// Open the config file in an editor (created if missing).
     OpenConfigFile,
     /// Read the config file again.
@@ -160,6 +162,7 @@ pub fn command(action: &Action) -> Command {
         Action::ToggleFullscreen => C::ToggleFullscreen,
         Action::Minimize => C::Minimize,
         Action::ReloadConfig => C::App(Request::ReloadConfig),
+        Action::OpenSettings => C::App(Request::OpenSettings),
         Action::OpenConfigFile => C::App(Request::OpenConfigFile),
         Action::ToggleSecureInput => C::App(Request::ToggleSecureInput),
         Action::ToggleTimestamps => C::ToggleTimestamps,
@@ -295,6 +298,7 @@ mod tests {
                 Action::OpenConfigFile,
                 Command::App(Request::OpenConfigFile),
             ),
+            (Action::OpenSettings, Command::App(Request::OpenSettings)),
             (Action::ScrollLineUp, Command::Scroll(Scroll::Delta(1))),
             (Action::ScrollPageDown, Command::Scroll(Scroll::PageDown)),
             (Action::PasteSelection, Command::Paste(Selection::Primary)),

@@ -193,6 +193,20 @@ main thread ── winit event loop (App)
   overrides. Missing file = defaults. Unknown keys warn, never fail.
 - Live reload: a file watcher re-reads the file; changes apply to running
   windows (colors, fonts, keybindings, opacity …).
+- Themes (`theme.rs`, the table in `theme/data.rs`): `theme` names one
+  theme or a light and a dark one. The loader derives the colours of both
+  (only the themes named are built) with `[colors]` applied to each and
+  keeps them in `Config::theme_colors`; `Config::colors` is the pair's
+  member for the current appearance, which the app sets
+  (`Config::set_system_appearance`) when it starts, reloads and when the
+  system's appearance changes (winit's `ThemeChanged` on macOS, the XDG
+  settings portal on Linux: `platform/appearance_linux.rs`).
+- Theme files (`theme/file.rs`): a `theme` that is a path, or the name of
+  a file in `themes/` next to the config file, is read in meltty's,
+  Alacritty's, iTerm2's, kitty's or Ghostty's format (capped at 1 MiB,
+  never panicking on a bad file). The loader lists the files it read
+  (`LoadedConfig::theme_files`) and the watcher watches their
+  directories, so an edited theme reloads the config.
 - Keybindings map key combos (`"cmd+shift+d"`, `"ctrl+shift+o"`) to actions
   or `{ send_text = "…" }`. Defaults are per platform (see ADR 0005);
   every default is rebindable or unbindable (`"none"`).
@@ -231,7 +245,10 @@ integration tests can drive the painter and panes directly):
   every window; a broken file keeps the config in effect. Problems in
   the file are shown in the active window (`window/notice.rs`). When
   the GPU device is lost it moves every window to a new device
-  (`Renderer::recover`), keeping the panes.
+  (`Renderer::recover`), keeping the panes. `app/settings_window.rs`
+  opens the settings window (one per app), routes its events and
+  scripted steps, and carries out what it asks for: a change it wrote
+  is applied like a reload, and every reload refreshes it.
 - `window/`: one OS window (`TermWindow`): surface, `meltty_mux::Window`,
   the panes it owns (in every tab), its own `FontSystem` (scale and font
   zoom are per window), keyboard/IME state, cursor blink and redraw
@@ -261,8 +278,10 @@ integration tests can drive the painter and panes directly):
   basics: clipboard access (`osc52.rs`, as `terminal.osc52` allows) and
   desktop notifications (`notifications.rs`); `shell.rs` what the OSC 133
   marks drive (copying the last output, notifying about long commands);
-  `bell.rs` the bell; `appearance.rs` the dark or light appearance that
-  programs ask for (`CSI ? 996 n`, mode 2031).
+  `bell.rs` the bell; `appearance.rs` the dark or light appearance: the
+  system's, which a theme with `mode = "system"` follows (the app keeps
+  it and re-applies the config when it changes), and the background's,
+  which programs ask for (`CSI ? 996 n`, mode 2031).
 - `session.rs`: session restoration: the state file's format (serde,
   checked when read back: sizes, counts, ratios, names, directories),
   where it is (`platform::state_dir`, `MELTTY_SESSION_FILE`), when it is
@@ -325,8 +344,9 @@ integration tests can drive the painter and panes directly):
   system's window buttons in a unified row: where they are, the taller
   title bar a big font gets, and a content view that does not let tab
   drags move the window), `macos_app.rs` (the application menu with its
-  Quit, Hide and Secure Keyboard Entry items and their key equivalents,
-  the alert sound, hiding the app) and `secure_input_macos.rs`;
+  Settings…, Quit, Hide and Secure Keyboard Entry items and their key
+  equivalents, the alert sound, hiding the app) and
+  `secure_input_macos.rs`;
   `notify_{macos,linux}.rs` are below.
 - `hotkey.rs`: the global `hotkey` (the `global-hotkey` crate: Carbon on
   macOS, a key grab on the X11 root window; nothing on Wayland).
@@ -371,6 +391,24 @@ integration tests can drive the painter and panes directly):
   and draws them by z-index; `decor.rs` prompt marks, trigger
   highlights, the visual bell and the banner of questions and notices;
   `contrast.rs` `colors.minimum_contrast`.
+- `settings/`: the settings window (ADR 0006), a page of controls for
+  every option that edits `meltty.toml` in place. `view.rs` is an
+  immediate-mode view (layout, hit testing, focus, scrolling, popups,
+  the keybinding editor) fed pointer, key and text input; `widgets.rs`
+  and `draw.rs` paint its controls into clipped layers of quads and
+  glyphs in the platform's interface font and the theme's colours;
+  `model.rs` holds the values and defaults (from
+  `meltty_config::options`), checks a change by loading the edited text
+  and writes it (`meltty_config::edit`); `rows.rs` turns options into
+  rows, values into text and typed text into values; `themes.rs` lists
+  the themes of the theme picker (family, light or dark, colours);
+  `text_field.rs` and `keymap.rs` are the text field and the keybinding
+  editor's model;
+  `window.rs` is the OS window (surface, input method, pointer shape,
+  the clipboard; scripted runs get a private one).
+  `snapshot.rs`: `meltty --settings-snapshot OUT.png [--size WxH]
+  [--settings-page NAME] [--steps STEPS]` draws it headlessly after
+  playing scripted input (writing to the `--config` file).
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
   [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]
   [--timestamps]`

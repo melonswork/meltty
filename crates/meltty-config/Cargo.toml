@@ -15,10 +15,13 @@ log.workspace = true
 thiserror.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
+toml_edit = "0.25.21"
 serde_ignored = "0.1.14"
 serde_path_to_error = "0.1.20"
 notify = "9.0.0"
 regex = "1.13.2"
+# iTerm2's .itermcolors theme files (XML property lists).
+roxmltree = "0.21.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"

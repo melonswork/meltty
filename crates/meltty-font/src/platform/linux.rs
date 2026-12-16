@@ -24,6 +24,22 @@ pub(super) const DEFAULT_FAMILIES: &[&str] = &[
     "Inconsolata",
 ];
 
+/// Families for user interface text (the settings window), in order:
+/// the faces GNOME, KDE, Ubuntu and most distributions ship for their
+/// interface.
+pub(super) const UI_FAMILIES: &[&str] = &[
+    "Inter",
+    "Cantarell",
+    "Adwaita Sans",
+    "Noto Sans",
+    "Ubuntu",
+    "Roboto",
+    "Open Sans",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "FreeSans",
+];
+
 pub(super) const EMOJI_FAMILIES: &[&str] = &[
     "Noto Color Emoji",
     "Twemoji",

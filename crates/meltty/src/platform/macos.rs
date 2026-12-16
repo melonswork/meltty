@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use meltty_config::Config;
 use meltty_config::schema::{Decorations, OptionAsAlt as ConfigOptionAsAlt};
+use meltty_config::{Appearance, Config};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSUserDefaults, ns_string};
@@ -45,6 +45,12 @@ pub fn window_attributes(attributes: WindowAttributes, config: &Config) -> Windo
             .with_fullsize_content_view(true),
         Decorations::Full | Decorations::None => attributes,
     }
+}
+
+/// Window attributes of the settings window: a standard window, Option
+/// composing characters in its text fields as everywhere on macOS.
+pub fn settings_window_attributes(attributes: WindowAttributes) -> WindowAttributes {
+    attributes
 }
 
 /// Nothing to add for the first window: macOS has no startup tokens.
@@ -213,6 +219,22 @@ pub fn lock_modifiers(_raw: &RawKey<'_>, _modifiers: ModifiersState) -> meltty_i
 /// (seen for a moment while it starts the shell), not a program to name.
 pub fn is_session_helper(name: &str) -> bool {
     name == "login"
+}
+
+/// The system appearance on macOS comes from winit (`system_theme` and
+/// `ThemeChanged`); there is nothing to watch.
+pub struct AppearanceWatcher;
+
+impl AppearanceWatcher {
+    /// A watcher that never reports.
+    pub fn spawn(_on_change: impl Fn(Appearance) + Send + 'static) -> AppearanceWatcher {
+        AppearanceWatcher
+    }
+
+    /// Always `None`: winit knows.
+    pub fn initial(&self, _wait: Duration) -> Option<Appearance> {
+        None
+    }
 }
 
 /// The directory for files meltty can recreate: `~/Library/Caches/meltty`.

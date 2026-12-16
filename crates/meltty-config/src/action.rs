@@ -211,6 +211,8 @@ actions! {
         => "Show Command Palette" ["commands", "actions", "run", "search"],
     ReloadConfig = "reload_config": "Re-read the config file now"
         => "Reload Config" ["configuration", "settings", "refresh"],
+    OpenSettings = "open_settings": "Open the settings window, or bring it to the front"
+        => "Open Settings" ["preferences", "options"],
     OpenConfigFile = "open_config_file": "Open the config file in the default editor (created if missing)"
         => "Open Config File" ["configuration", "settings", "preferences", "edit", "toml"],
 }
@@ -394,6 +396,7 @@ mod tests {
         assert_eq!(parse("\"split_right\""), Ok(Action::SplitRight));
         assert_eq!(parse("\"focus_pane_left\""), Ok(Action::FocusPaneLeft));
         assert_eq!(parse("\"open_config_file\""), Ok(Action::OpenConfigFile));
+        assert_eq!(parse("\"open_settings\""), Ok(Action::OpenSettings));
     }
 
     #[test]

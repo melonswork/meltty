@@ -17,7 +17,9 @@
 //!   questions such as "Quit meltty?": only real keys answer those, and a
 //!   scripted key goes past them to the pane), and `type=TEXT` types
 //!   text as an input method commits it (escapes as in `send_text`);
-//! - `drop=PATH` drops a file on the window, as from a file manager.
+//! - `drop=PATH` drops a file on the window, as from a file manager;
+//! - `appearance=light|dark` acts as if the system's appearance changed
+//!   to it (a theme with `mode = "system"` follows).
 //!
 //! Steps are [`STEP_GAP`] apart so each one is drawn. With
 //! `MELTTY_DEBUG_FRAME_PNG` this makes splits, tabs, font zoom, the
@@ -28,7 +30,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use meltty_config::Action;
+use meltty_config::{Action, Appearance};
 use meltty_input::{Key, KeyCombo, KeyEvent, Modifiers};
 
 /// Environment variable with the steps.
@@ -53,6 +55,8 @@ pub enum Step {
     Type(String),
     /// Drop a file on the window.
     Drop(PathBuf),
+    /// Pretend the system appearance changed.
+    Appearance(Appearance),
     /// Wait this long before the next step.
     Sleep(Duration),
 }
@@ -150,6 +154,11 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
             ),
             Some(("type", text)) => Step::Type(unescape(text)),
             Some(("drop", path)) => Step::Drop(PathBuf::from(unescape(path))),
+            Some(("appearance", a)) => Step::Appearance(match a.trim() {
+                "light" => Appearance::Light,
+                "dark" => Appearance::Dark,
+                other => return Err(format!("unknown appearance {other:?}")),
+            }),
             Some(("move", at)) => {
                 let bad = || format!("bad position {at:?}");
                 let (x, y) = at.split_once('x').ok_or_else(bad)?;
@@ -261,13 +270,15 @@ mod tests {
             ]
         );
         assert_eq!(
-            parse("key=shift+n,type=a\\tb,drop=/tmp/a b").unwrap(),
+            parse("key=shift+n,type=a\\tb,drop=/tmp/a b,appearance=light").unwrap(),
             [
                 Step::Key(KeyCombo::new(Key::Char('n'), Modifiers::SHIFT)),
                 Step::Type("a\tb".into()),
                 Step::Drop("/tmp/a b".into()),
+                Step::Appearance(Appearance::Light),
             ]
         );
+        assert!(parse("appearance=dusk").is_err());
         assert!(parse("key=shift+nope").is_err());
         assert!(parse("move=10").is_err());
         assert!(parse("press=thumb").is_err());
