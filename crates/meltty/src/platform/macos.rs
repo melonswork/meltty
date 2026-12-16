@@ -110,6 +110,10 @@ pub const DRAWS_WINDOW_BUTTONS: bool = false;
 /// program that reports the mouse gets it instead).
 pub const CONTROL_CLICK_OPENS_MENU: bool = true;
 
+/// The application has a menu bar to keep up to date
+/// ([`update_menu_bar`](super::update_menu_bar)).
+pub const MENU_BAR: bool = true;
+
 /// The longest time between the clicks of a double click, as set in the
 /// system settings.
 pub fn double_click_interval() -> Duration {

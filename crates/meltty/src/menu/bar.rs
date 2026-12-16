@@ -9,6 +9,8 @@
 //! new action goes in with one line. Tests check that every action is
 //! somewhere.
 
+use std::time::{Duration, Instant};
+
 use meltty_config::{Action, Platform};
 
 use super::modes::{TermState, terminal_state_menu};
@@ -259,6 +261,68 @@ impl BarState {
     }
 }
 
+/// How long a pane's output may wait before the macOS menu bar shows
+/// what it changed (the tab titles, Terminal State).
+pub const OUTPUT_REFRESH: Duration = Duration::from_millis(250);
+
+/// When the menu bar's [`BarState`] is worth gathering again (macOS):
+/// at once after anything but a pane's output, and while only output
+/// arrives at most every [`OUTPUT_REFRESH`]. Gathering it locks the
+/// focused pane's terminal and collects the tab titles, which a burst
+/// of output would otherwise do on every wakeup of the event loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refresh {
+    /// Something other than output happened.
+    now: bool,
+    /// Output arrived: when it is shown at the latest.
+    output: Option<Instant>,
+}
+
+impl Refresh {
+    /// Due at once (nothing gathered yet).
+    pub fn new() -> Refresh {
+        Refresh {
+            now: true,
+            output: None,
+        }
+    }
+
+    /// Something happened that may change what the bar shows: an input
+    /// event, an action, a window or a tab coming or going.
+    pub fn changed(&mut self) {
+        self.now = true;
+    }
+
+    /// A pane's output arrived at `at`.
+    pub fn output(&mut self, at: Instant) {
+        self.output.get_or_insert(at + OUTPUT_REFRESH);
+    }
+
+    /// Whether to gather the state at `now`; once it is, nothing is due
+    /// until something happens again.
+    pub fn due(&mut self, now: Instant) -> bool {
+        let due = self.now || self.output.is_some_and(|at| at <= now);
+        if due {
+            *self = Refresh {
+                now: false,
+                output: None,
+            };
+        }
+        due
+    }
+
+    /// When output waits to be shown, for the event loop to wake then.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.output
+    }
+}
+
+impl Default for Refresh {
+    fn default() -> Refresh {
+        Refresh::new()
+    }
+}
+
 /// Whether `action` exists on `platform` (macOS has no primary
 /// selection; only macOS hides apps and has secure keyboard entry).
 pub fn on_platform(action: &Action, platform: Platform) -> bool {
@@ -464,6 +528,31 @@ mod tests {
                 assert!(entries.iter().any(|e| e.command == goto), "tab {n}");
             }
         }
+    }
+
+    #[test]
+    fn the_bar_state_is_gathered_after_events_and_seldom_for_output() {
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let mut refresh = Refresh::new();
+        assert!(refresh.due(start), "nothing gathered yet");
+        assert!(!refresh.due(ms(1)), "nothing happened");
+        assert_eq!(refresh.deadline(), None);
+        // A burst of output: once, OUTPUT_REFRESH after its start.
+        for n in 0..100 {
+            refresh.output(ms(10 + n));
+            assert!(!refresh.due(ms(10 + n)), "output {n}");
+        }
+        let at = ms(10) + OUTPUT_REFRESH;
+        assert_eq!(refresh.deadline(), Some(at));
+        assert!(refresh.due(at));
+        assert!(!refresh.due(at), "once");
+        assert_eq!(refresh.deadline(), None);
+        // Anything else: at once, output waiting or not.
+        refresh.output(ms(1000));
+        refresh.changed();
+        assert!(refresh.due(ms(1001)));
+        assert_eq!(refresh.deadline(), None, "the output is shown too");
     }
 
     #[test]

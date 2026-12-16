@@ -122,6 +122,10 @@ pub const DRAWS_WINDOW_BUTTONS: bool = true;
 /// Only the right button (and the Menu key) opens the context menu.
 pub const CONTROL_CLICK_OPENS_MENU: bool = false;
 
+/// There is no menu bar to keep up to date (the menu button's menus are
+/// built as they open).
+pub const MENU_BAR: bool = false;
+
 /// The longest time between the clicks of a double click (meltty's, as
 /// for selecting words).
 pub fn double_click_interval() -> Duration {

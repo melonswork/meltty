@@ -35,7 +35,7 @@ use crate::command_palette::recent::{self, RecentCommands};
 use crate::config::{self, Changes, Settings};
 use crate::hotkey::{self, Hotkey};
 use crate::io::Notify;
-use crate::menu::bar::BarState;
+use crate::menu::bar::{self, BarState};
 use crate::menu::{MenuChoice, MenuCommand};
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
@@ -231,6 +231,8 @@ pub struct App {
     gpu_failures: u32,
     /// When to try replacing the lost GPU device again.
     gpu_retry: Option<Instant>,
+    /// When the menu bar's state is next gathered (macOS).
+    bar_refresh: bar::Refresh,
     /// Problems in the config file found at startup, for the first window.
     config_notice: Option<String>,
     /// The settings window, while open.
@@ -332,6 +334,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         hotkeys_supported: false,
         gpu_failures: 0,
         gpu_retry: None,
+        bar_refresh: bar::Refresh::new(),
         config_notice,
         appearance_watcher,
         settings: None,
@@ -776,6 +779,7 @@ impl App {
     /// window.
     fn run_script(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
         while let Some(step) = self.script.due(now) {
+            self.bar_refresh.changed();
             if let Step::Appearance(appearance) = step {
                 log::info!("{}: {step:?}", script::DEBUG_ACTIONS_ENV);
                 self.set_system_appearance(appearance);
@@ -1016,6 +1020,10 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
+            UserEvent::Wake(_) | UserEvent::SyncHold(..) => self.bar_refresh.output(Instant::now()),
+            _ => self.bar_refresh.changed(),
+        }
+        match event {
             UserEvent::Wake(pane) => {
                 if let Some(window) = self.window_of(pane) {
                     window.on_wake(pane);
@@ -1070,6 +1078,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            self.bar_refresh.changed();
+        }
         if self.is_settings(id) {
             self.settings_event(event_loop, event);
             return;
@@ -1103,11 +1114,14 @@ impl ApplicationHandler<UserEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_palette_theme();
         self.update_dock();
-        platform::update_menu_bar(|| self.bar_state());
+        let now = Instant::now();
+        if platform::MENU_BAR && self.bar_refresh.due(now) {
+            platform::update_menu_bar(|| self.bar_state());
+        }
         let held = self.windows.values().any(TermWindow::wants_secure_input);
         self.shared.secure_input.set_held(held);
-        let now = Instant::now();
         let session = self.session_timer(now);
+        let bar_due = self.bar_refresh.deadline().filter(|_| platform::MENU_BAR);
         let next = self
             .windows
             .values_mut()
@@ -1115,6 +1129,7 @@ impl ApplicationHandler<UserEvent> for App {
             .chain(self.script.deadline())
             .chain(self.gpu_retry)
             .chain(session)
+            .chain(bar_due)
             .min();
         event_loop.set_control_flow(match next {
             Some(deadline) => ControlFlow::WaitUntil(deadline),
