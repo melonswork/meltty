@@ -16,6 +16,9 @@ use crate::script::{self, Step};
 /// Usage text for `--help` and argument errors.
 pub const USAGE: &str = "\
 usage: meltty [OPTIONS] [-e COMMAND [ARGS...]]
+       meltty icat [OPTIONS] IMAGE...     Show images in the terminal
+       meltty imgcat [OPTIONS] IMAGE...   The same, with iTerm2 imgcat's
+                                          options
 
 Options:
   -e, --command COMMAND [ARGS...]  Run COMMAND instead of the shell (takes

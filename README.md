@@ -35,7 +35,8 @@ reports an error. Made with `meltty --snapshot` by
   `.itermcolors`, kitty, Ghostty and Alacritty themes as they are.
 - **Images**: the kitty graphics protocol (including Unicode placeholders
   and animation), iTerm2 inline images (`imgcat`) and sixel, in one image
-  store with a memory limit.
+  store with a memory limit; and an image viewer of its own
+  ([below](#viewing-images)).
 - **Text sizing**: kitty's OSC 66 (scaled, wide, fractional and aligned
   text), as presenterm uses for large headings.
 - **Progress bars** from OSC 9;4 on the tab, on the pane when the tab bar
@@ -62,6 +63,30 @@ reports an error. Made with `meltty --snapshot` by
 
 The full checklist, with what is deliberately left out, is in
 [docs/FEATURES.md](docs/FEATURES.md).
+
+## Viewing images
+
+The `meltty` binary is also an image viewer, so there is nothing else to
+install:
+
+```sh
+meltty icat photo.png              # as wide as the window at most, centred
+meltty icat --align left *.jpg     # several, one below the other
+meltty icat --place 40x10@0x0 a.gif  # in a box of 40x10 cells; GIFs play
+curl -s https://example.com/a.png | meltty icat
+meltty imgcat -W 50% photo.jpg     # iTerm2 imgcat's options
+```
+
+`meltty icat` takes the options of kitty's `icat` and `meltty imgcat`
+those of iTerm2's `imgcat` (`meltty icat --help`). PNG, JPEG, GIF, WebP,
+BMP and TIFF; images are never scaled up unless asked (`--scale-up`). It
+asks the terminal what it supports and shows images with the kitty
+graphics protocol, by file or shared memory when the terminal is on the
+same machine and in the escape codes otherwise, so it works in kitty,
+Ghostty, WezTerm and Konsole too. In tmux it uses Unicode placeholders,
+which needs `set -g allow-passthrough on` in `~/.tmux.conf`. A terminal
+without the kitty protocol that says it is iTerm2 gets iTerm2 inline
+images.
 
 ## Install
 

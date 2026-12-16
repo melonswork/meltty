@@ -240,7 +240,12 @@ main thread ── winit event loop (App)
 ## The application (meltty)
 
 The binary is a thin `main.rs` over the `meltty_app` library (so
-integration tests can drive the painter and panes directly):
+integration tests can drive the painter and panes directly). Its first
+step is `meltty_icat::multicall`: run as `meltty icat …` or `meltty
+imgcat …` (or through a link named `icat` or `imgcat`) the binary is the
+image viewer and returns before the logger, the event loop, AppKit or
+the GPU are touched, so the viewer starts quickly and never shows a Dock
+icon.
 
 - `cli.rs`: the command line (hand-rolled; `-e` takes the rest).
   `config.rs`: loads the config and turns it into the other crates'

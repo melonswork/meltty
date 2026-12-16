@@ -28,6 +28,7 @@ meltty-render.workspace = true
 meltty-config.workspace = true
 meltty-pty.workspace = true
 meltty-mux.workspace = true
+meltty-icat.workspace = true
 log.workspace = true
 anyhow.workspace = true
 # No regex filters: plain `RUST_LOG=meltty=debug` style directives only.

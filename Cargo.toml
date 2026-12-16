@@ -19,6 +19,7 @@ meltty-render = { path = "crates/meltty-render" }
 meltty-config = { path = "crates/meltty-config" }
 meltty-pty = { path = "crates/meltty-pty" }
 meltty-mux = { path = "crates/meltty-mux" }
+meltty-icat = { path = "crates/meltty-icat" }
 
 # Shared third-party crates. Crate-specific dependencies go in the crate's
 # own Cargo.toml instead, to keep this table conflict-free.

@@ -26,6 +26,13 @@ not done (with the reason).
    - [x] iTerm2 inline images (OSC 1337 File=, multipart), so `imgcat` works
    - [x] sixel
    - [x] one image store with a per-pane memory quota and LRU eviction
+   - [x] an image viewer in the binary, `meltty icat` / `meltty imgcat`
+     (`meltty-icat`): kitty icat's and iTerm2 imgcat's options, support
+     detected by asking the terminal (with a timeout), file, temp file,
+     shared memory or direct transfer, animated GIF/PNG/WebP, tmux
+     passthrough with Unicode placeholders, iTerm2 inline images as the
+     fallback
+   - [ ] sixel output in the viewer (for terminals with neither protocol)
 5. **kitty text sizing protocol** (OSC 66, as used by presenterm)
    - [x] scaled text (s=1–7), width (w=), fractional scale (n/d), alignment (v/h)
    - [ ] drawing part of a character (keys x, y, c, r of protocol 1.0): such

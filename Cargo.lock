@@ -1689,6 +1689,7 @@ dependencies = [
  "log",
  "meltty-config",
  "meltty-font",
+ "meltty-icat",
  "meltty-input",
  "meltty-mux",
  "meltty-pty",
