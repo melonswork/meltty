@@ -332,7 +332,7 @@ fn silent_terminal_is_waited_for_briefly() {
 }
 
 /// The `meltty` binary installed under `prefix` as `mise run install`
-/// does: `bin/meltty` (a hard link to the build, or a copy) and the
+/// does: `bin/meltty` (a copy of the build) and the
 /// links `lib/meltty/bin/{icat,imgcat}`. Returns the binary and the links'
 /// directory.
 fn install(prefix: &Path) -> (PathBuf, PathBuf) {
@@ -341,9 +341,11 @@ fn install(prefix: &Path) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&bin).expect("bin");
     std::fs::create_dir_all(&links).expect("lib/meltty/bin");
     let exe = bin.join("meltty");
-    if std::fs::hard_link(env!("CARGO_BIN_EXE_meltty"), &exe).is_err() {
-        std::fs::copy(env!("CARGO_BIN_EXE_meltty"), &exe).expect("copy of meltty");
-    }
+    // A copy (a clone on APFS), not a hard link: on macOS, running one
+    // file under two paths while one of them is removed (the scratch
+    // directories of tests running in parallel) gets processes killed
+    // with SIGKILL now and then.
+    std::fs::copy(env!("CARGO_BIN_EXE_meltty"), &exe).expect("copy of meltty");
     for name in ["icat", "imgcat"] {
         std::os::unix::fs::symlink("../../../bin/meltty", links.join(name)).expect("symlink");
     }
