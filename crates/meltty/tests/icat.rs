@@ -215,20 +215,31 @@ fn pty() -> (OwnedFd, OwnedFd) {
 /// Run `program args` in a pseudo-terminal it controls, as a shell in
 /// meltty runs it.
 fn spawn_in(slave: &OwnedFd, program: &Path, args: &[&str]) -> Child {
+    spawn_in_reading(slave, program, args, None)
+}
+
+/// [`spawn_in`] with standard input from `stdin` instead of the
+/// terminal (`icat … < file`).
+fn spawn_in_reading(
+    slave: &OwnedFd,
+    program: &Path,
+    args: &[&str],
+    stdin: Option<std::fs::File>,
+) -> Child {
     let stdio = || Stdio::from(slave.try_clone().expect("dup"));
     let mut cmd = Command::new(program);
     cmd.args(args)
-        .stdin(stdio())
+        .stdin(stdin.map_or_else(stdio, Stdio::from))
         .stdout(stdio())
         .stderr(stdio())
         .env_remove("TMUX");
-    // SAFETY: `setsid` and `ioctl` are async-signal-safe; stdin is the
+    // SAFETY: `setsid` and `ioctl` are async-signal-safe; stdout is the
     // slave by then, which becomes the controlling terminal.
     unsafe {
         cmd.pre_exec(|| {
             libc::setsid();
             #[allow(clippy::useless_conversion)] // u64 on macOS, i32/u64 on Linux.
-            libc::ioctl(0, libc::TIOCSCTTY.into(), 0);
+            libc::ioctl(1, libc::TIOCSCTTY.into(), 0);
             Ok(())
         });
     }
@@ -301,6 +312,30 @@ fn meltty_answers_and_shows_the_image() {
     assert_eq!((d[0].dst.x, d[0].dst.y), (0.0, 0.0));
     assert_eq!((d[0].dst.width, d[0].dst.height), (200.0, 100.0));
     assert_eq!((term.cursor().row, term.cursor().col), (5, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `icat /dev/stdin < file`: on macOS the path resolves into `/dev/fd`,
+/// which terminals do not read from, so the image goes another way.
+#[test]
+fn an_image_read_through_dev_stdin_is_shown() {
+    let dir = scratch("dev-stdin");
+    let (icat, _) = links(&dir);
+    let image = dir.join("photo.png");
+    png_file(&image, 200, 100);
+    let (master, slave) = pty();
+    let reader = terminal(master, true);
+    let stdin = std::fs::File::open(&image).expect("open");
+    let child = spawn_in_reading(&slave, &icat, &["--align=left", "/dev/stdin"], Some(stdin));
+    drop(slave);
+    let (status, _, _) = finish(child, Duration::from_secs(20));
+    let (mut term, seen) = reader.join().expect("terminal");
+    let seen = text(&seen);
+    assert_eq!(status, 0, "{seen:?}");
+    assert!(!seen.contains("/dev/"), "no path in /dev sent: {seen:?}");
+    let d = draws(&mut term);
+    assert_eq!(d.len(), 1, "{seen:?}");
+    assert_eq!((d[0].dst.width, d[0].dst.height), (200.0, 100.0));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

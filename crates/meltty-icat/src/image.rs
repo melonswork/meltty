@@ -6,10 +6,11 @@
 //! decoded once at its own size, in its own colour type, and scaled
 //! before anything else (rotating, converting to RGBA) touches it.
 
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{Cursor, Read};
 use std::num::NonZeroU32;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use image::codecs::gif::GifDecoder;
@@ -62,7 +63,7 @@ pub struct Source {
     /// The contents.
     pub data: Vec<u8>,
     /// The file's absolute path, when it is a regular file a terminal on
-    /// this machine could read itself.
+    /// this machine could read itself (see [`terminal_path`]).
     pub path: Option<PathBuf>,
 }
 
@@ -76,8 +77,26 @@ pub fn read_file(path: &Path) -> Result<Source, Error> {
         return Err(Error::Read(name, "is a directory".into()));
     }
     let data = read_capped(file, &name)?;
-    let path = meta.is_file().then(|| path.canonicalize().ok()).flatten();
+    let path = meta.is_file().then(|| terminal_path(path, &meta)).flatten();
     Ok(Source { name, data, path })
+}
+
+/// The path a terminal on this machine reads the file opened as `path`
+/// (with `meta`) by: absolute with links resolved, still that file, and
+/// outside `/dev`, `/proc` and `/sys`, which terminals refuse to read
+/// from (kitty, meltty). `None` for `/dev/stdin` and the like (on macOS
+/// `/dev/fd/0`), whose data then goes another way.
+pub fn terminal_path(path: &Path, meta: &Metadata) -> Option<PathBuf> {
+    let real = path.canonicalize().ok()?;
+    let top = real.components().find_map(|c| match c {
+        Component::Normal(part) => Some(part),
+        _ => None,
+    })?;
+    if ["dev", "proc", "sys"].iter().any(|refused| top == *refused) {
+        return None;
+    }
+    let found = std::fs::metadata(&real).ok()?;
+    ((found.dev(), found.ino()) == (meta.dev(), meta.ino())).then_some(real)
 }
 
 /// Read an image from standard input.
@@ -413,6 +432,7 @@ pub(crate) mod tests {
     use super::*;
     use image::codecs::gif::{GifEncoder, Repeat};
     use image::{ImageEncoder, Rgba};
+    use std::os::fd::AsRawFd;
 
     /// A `w × h` PNG with a gradient.
     pub(crate) fn png(w: u32, h: u32) -> Vec<u8> {
@@ -690,6 +710,20 @@ pub(crate) mod tests {
         std::fs::write(&file, png(2, 2)).unwrap();
         let source = read_file(&file).unwrap();
         assert_eq!(source.path, Some(file.canonicalize().unwrap()));
+        // As `/dev/stdin` gives it: the data, and no path in /dev (Linux
+        // resolves it to the file's own).
+        let open = File::open(&file).unwrap();
+        let by_fd = PathBuf::from(format!("/dev/fd/{}", open.as_raw_fd()));
+        let source = read_file(&by_fd).unwrap();
+        assert_eq!(source.data, png(2, 2));
+        assert!(
+            source
+                .path
+                .as_deref()
+                .is_none_or(|p| p == file.canonicalize().unwrap()),
+            "{:?}",
+            source.path
+        );
         assert!(matches!(read_file(&dir), Err(Error::Read(..))));
         assert!(matches!(
             read_file(&dir.join("missing")),
