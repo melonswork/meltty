@@ -1752,6 +1752,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "meltty-icat"
+version = "0.1.0"
+
+[[package]]
 name = "meltty-input"
 version = "0.1.0"
 dependencies = [

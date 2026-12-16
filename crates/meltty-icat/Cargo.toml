@@ -1,0 +1,15 @@
+[package]
+name = "meltty-icat"
+description = "Image viewer for the terminal (icat, imgcat): the kitty graphics protocol, no GUI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# No GUI dependencies and no other meltty crate: this is linked into the
+# `meltty` binary (`icat` and `imgcat` are links to it) and stays buildable
+# on its own, for a static binary to copy to other machines.
+[dependencies]

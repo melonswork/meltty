@@ -38,6 +38,10 @@ crates/
                   cwd/name lookup.
   meltty-mux      Window/tab/pane model: split layout tree, geometry,
                   directional focus, resize, zoom. Pure data, no IO.
+  meltty-icat     The image viewer `icat` / `imgcat` / `meltty icat`:
+                  kitty graphics protocol client (chunks, files, shared
+                  memory, animation, tmux, Unicode placeholders), terminal
+                  queries over /dev/tty, image decoding and sizing.
   meltty          The binary: winit event loop, wires everything, painter
                   (terminal snapshot + font → Scene), clipboard, IME,
                   notifications, platform glue.
@@ -46,14 +50,18 @@ crates/
 Allowed dependency direction (arrow = "may depend on"):
 
 ```
-meltty ──► mux, config, pty, render, font, term, input, vt
+meltty ──► mux, config, pty, render, font, term, input, vt, icat
 config ──► input
 term   ──► vt, input
-vt, input, font, render, pty, mux ──► (no meltty crates)
+vt, input, font, render, pty, mux, icat ──► (no meltty crates)
 ```
 
 `term` must never depend on `winit`, `wgpu`, a font library or the PTY.
 `render` must never depend on `term` or `font`: the binary translates.
+`icat` has no GUI dependencies (no `winit`, `wgpu`, AppKit) and no
+other meltty crate, so it builds on its own (a static binary to copy
+to other machines); its tests check its output with `term` (a
+dev-dependency).
 
 ## Threading model
 
