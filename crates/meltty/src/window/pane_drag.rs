@@ -71,6 +71,43 @@ pub(super) struct PaneDrag {
     moving: bool,
     /// Where it would land now.
     drop: Option<Landing>,
+    /// A frame has been asked for since it started moving.
+    drawn: bool,
+}
+
+impl PaneDrag {
+    /// `pane` pressed at `point`.
+    fn new(pane: PaneId, point: Point) -> PaneDrag {
+        PaneDrag {
+            pane,
+            press: point,
+            at: point,
+            moving: false,
+            drop: None,
+            drawn: false,
+        }
+    }
+
+    /// The pointer moved to `point`. Returns whether the pane is being
+    /// dragged: the pointer went [`DRAG_THRESHOLD`] from the press.
+    fn follow(&mut self, point: Point) -> bool {
+        self.at = point;
+        let far = (point.x - self.press.x)
+            .abs()
+            .max((point.y - self.press.y).abs());
+        self.moving |= far >= DRAG_THRESHOLD;
+        self.moving
+    }
+
+    /// It would land at `drop` now. Returns whether a frame must show
+    /// that: the first time, as the pane dims when the drag starts even
+    /// over itself (where it lands nowhere), and when `drop` changed.
+    fn land(&mut self, drop: Option<Landing>) -> bool {
+        let redraw = !self.drawn || drop != self.drop;
+        self.drawn = true;
+        self.drop = drop;
+        redraw
+    }
 }
 
 /// What of a window a pane can be dropped on.
@@ -255,13 +292,7 @@ impl TermWindow {
             return false;
         }
         self.pointer.corner = None;
-        self.pointer.pane_drag = Some(PaneDrag {
-            pane,
-            press: point,
-            at: point,
-            moving: false,
-            drop: None,
-        });
+        self.pointer.pane_drag = Some(PaneDrag::new(pane, point));
         true
     }
 
@@ -277,15 +308,10 @@ impl TermWindow {
             self.cancel_pane_drag();
             return false;
         }
-        drag.at = point;
-        let far = (point.x - drag.press.x)
-            .abs()
-            .max((point.y - drag.press.y).abs());
-        if !drag.moving && far < DRAG_THRESHOLD {
+        if !drag.follow(point) {
             self.pointer.pane_drag = Some(drag);
             return true;
         }
-        drag.moving = true;
         let config = &shared.settings.config;
         let params = self.layout_params(config);
         let layout = self.mux.active_tab().layout(&params);
@@ -303,10 +329,9 @@ impl TermWindow {
             alone: tab.len() == 1,
         };
         let drop = target(&drops, drag.pane, point);
-        if drop != drag.drop {
+        if drag.land(drop) {
             self.window.request_redraw();
         }
-        drag.drop = drop;
         self.pointer.pane_drag = Some(drag);
         self.set_pointer_icon(if drop.is_some() {
             CursorIcon::Grabbing
@@ -558,6 +583,25 @@ mod tests {
             assert_eq!(drop.target, DropTarget::NewWindow, "({x}, {y})");
             assert_eq!(drop.preview, None);
         }
+    }
+
+    #[test]
+    fn a_drag_is_drawn_as_soon_as_it_starts() {
+        let w = world();
+        let d = drops(&w);
+        let mut drag = PaneDrag::new(w.left, Point::new(100, 190));
+        assert!(!drag.follow(Point::new(103, 192)), "not past the threshold");
+        assert!(drag.follow(Point::new(110, 195)));
+        // Every drag starts over its own pane, which takes nothing.
+        let over_itself = target(&d, w.left, drag.at);
+        assert_eq!(over_itself, None);
+        assert!(drag.land(over_itself), "the pane dims at once");
+        assert!(!drag.land(None), "nothing new");
+        assert!(drag.follow(Point::new(101, 190)), "back at the press");
+        let over_right = target(&d, w.left, Point::new(310, 190));
+        assert!(drag.land(over_right));
+        assert!(!drag.land(over_right));
+        assert!(drag.land(None), "back over itself");
     }
 
     #[test]
