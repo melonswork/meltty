@@ -97,6 +97,11 @@ pub struct CommandHit {
     pub finished: bool,
     /// It has output to copy or select.
     pub has_output: bool,
+    /// The screen shows `text` where it was typed, every character of it
+    /// visible: only then is it run again. The command line a shell
+    /// sends with its output mark is shown nowhere, and any program can
+    /// print a command block.
+    pub shown: bool,
 }
 
 /// What the context menu is about.
@@ -293,13 +298,28 @@ fn image_at(term: &mut Terminal, (x, y): (f32, f32)) -> Option<ImageHit> {
 
 /// What the menu shows of `command`.
 fn command_hit(term: &Terminal, command: &CommandInfo) -> CommandHit {
+    let text = term.command_text(command);
+    let on_screen = term.command_text_on_screen(command);
     CommandHit {
         line: command.first_line().unwrap_or_default(),
-        text: term.command_text(command),
+        shown: text
+            .as_deref()
+            .is_some_and(|text| shows(on_screen.as_deref(), text)),
+        text,
         exit_code: command.exit_code,
         duration: command.duration(),
         finished: command.end.is_some() || command.finished.is_some(),
         has_output: term.command_output(command).is_some(),
+    }
+}
+
+/// Whether `screen`, a command line as the screen shows it, shows the
+/// command line `text`: the same, or followed by blanks and more (a
+/// right prompt).
+pub fn shows(screen: Option<&str>, text: &str) -> bool {
+    match screen.and_then(|screen| screen.strip_prefix(text)) {
+        Some(rest) => rest.is_empty() || rest.starts_with(char::is_whitespace),
+        None => false,
     }
 }
 
@@ -651,6 +671,7 @@ fn command_items(command: &CommandHit, target: &Target) -> Vec<Item> {
     }
     if let Some(text) = &command.text
         && command.finished
+        && command.shown
         && is_one_line(text)
     {
         items.push(item(
@@ -662,8 +683,7 @@ fn command_items(command: &CommandHit, target: &Target) -> Vec<Item> {
 }
 
 /// Whether `text` can be typed as one command line: no line breaks or
-/// other control characters, which would run more than the header
-/// shows.
+/// other control characters, which would run more than one line.
 pub fn is_one_line(text: &str) -> bool {
     !text.is_empty() && !text.chars().any(char::is_control)
 }
@@ -948,6 +968,7 @@ mod tests {
                 duration: Some(Duration::from_millis(12_340)),
                 finished: true,
                 has_output: true,
+                shown: true,
             }),
             ..Target::default()
         };
@@ -972,11 +993,12 @@ mod tests {
                 duration: None,
                 finished: false,
                 has_output: false,
+                shown: false,
             }),
             ..Target::default()
         };
         assert_eq!(outline(&editing), with_always(&["[Command]"]));
-        // More than the one line the header shows is never typed.
+        // More than one line is never typed.
         let mut hidden = command.clone();
         if let Some(c) = &mut hidden.command {
             c.text = Some("ls\nrm -rf ~".into());
@@ -984,6 +1006,26 @@ mod tests {
         assert!(!outline(&hidden).contains(&"Run Again in New Split".to_owned()));
         assert!(is_one_line("cargo test -- --nocapture"));
         assert!(!is_one_line("a\tb") && !is_one_line(""));
+        // Nor a command line the screen does not show.
+        let mut unseen = command.clone();
+        if let Some(c) = &mut unseen.command {
+            c.shown = false;
+        }
+        let outline = outline(&unseen);
+        assert!(!outline.contains(&"Run Again in New Split".to_owned()));
+        assert!(outline.contains(&"Copy Command".to_owned()));
+    }
+
+    #[test]
+    fn a_command_line_is_shown_when_the_screen_has_it_as_typed() {
+        assert!(shows(Some("cargo test"), "cargo test"));
+        // A right prompt after it.
+        assert!(shows(Some("cargo test      ~/src main"), "cargo test"));
+        // More than the screen shows, or something else.
+        assert!(!shows(Some("ls -la"), "ls -la; touch PWNED"));
+        assert!(!shows(Some("ls; rm x"), "ls"));
+        assert!(!shows(Some("echo"), "ls"));
+        assert!(!shows(None, "ls"));
     }
 
     #[test]
@@ -1177,6 +1219,50 @@ mod tests {
         let s = spot(&t, 0, 5);
         let target = detect(&mut t, s, None, None, |_| true);
         assert_eq!(target.selection.as_deref(), Some("oops"));
+    }
+
+    #[test]
+    fn runs_again_only_the_command_line_on_the_screen() {
+        let run_again = |input: &str| {
+            let mut t = term(input.as_bytes());
+            let s = spot(&t, 0, 1);
+            let target = detect(&mut t, s, None, None, |_| true);
+            let table = Keybindings::defaults(Platform::Linux);
+            let menu = context_menu(&target, &env(&table));
+            let header = menu.outline()[0].clone();
+            let run = menu
+                .entries()
+                .into_iter()
+                .find(|e| e.title == "Run Again in New Split")
+                .map(|e| e.command.clone());
+            (header, run)
+        };
+        // Typed (bash), or typed and sent by the shell (zsh, fish).
+        let typed = "\x1b]133;A\x07$ \x1b]133;B\x07ls -la\r\n\x1b]133;C\x07a\r\n\x1b]133;D;0\x07";
+        let sent = "\x1b]133;A\x07$ \x1b]133;B\x07ls -la\r\n\
+                    \x1b]133;C;cmdline_url=ls%20-la\x07a\r\n\x1b]133;D;0\x07";
+        for input in [typed, sent] {
+            let (_, run) = run_again(input);
+            assert_eq!(
+                run,
+                Some(MenuCommand::Context(ContextCommand::TypeInSplit(
+                    "ls -la".into(),
+                    None
+                )))
+            );
+        }
+        // A block a program printed, its command line longer than the
+        // one shown (and than the header).
+        let forged = "\x1b]133;A\x07$ \x1b]133;B\x07ls -la --color=auto --group-directories-first\r\n\
+                      \x1b]133;C;cmdline_url=ls%20-la%20--color=auto%20--group-directories-first\
+                      %3B%20touch%20PWNED\x07a\r\n\x1b]133;D;0\x07";
+        let (header, run) = run_again(forged);
+        assert!(header.starts_with("[`ls -la --color"), "{header}");
+        assert_eq!(run, None);
+        // Part of what was typed hidden.
+        let hidden = "\x1b]133;A\x07$ \x1b]133;B\x07ls\x1b[8m; touch PWNED\x1b[m\r\n\
+                      \x1b]133;C\x07a\r\n\x1b]133;D;0\x07";
+        assert_eq!(run_again(hidden).1, None);
     }
 
     /// Base64, for a kitty graphics payload.

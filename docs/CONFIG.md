@@ -687,7 +687,7 @@ group of items for each thing found:
 | a directory | New Split Here, New Tab Here, Copy Path |
 | a git hash (7 to 40 hex digits, when the pane's directory is in a git work tree) | Copy Hash, Show in New Split (`git show HASH` typed into a new split's shell) |
 | an image (kitty graphics, iTerm2, sixel) | Copy Image, Save Image As…, Open in Default Viewer |
-| a command block (shell integration) | Copy Command, Copy Output, Copy Command and Output, Select Output, Run Again in New Split (typed into a new split's shell in the same directory, which stays open after) |
+| a command block (shell integration) | Copy Command, Copy Output, Copy Command and Output, Select Output, Run Again in New Split (typed into a new split's shell in the same directory, which stays open after; only when the screen shows the command line where it was typed, every character of it visible: the command line a shell sends with its output mark is shown nowhere, and any program can print a command block) |
 | a selection | Copy, Copy with Colours, Search the Web |
 
 Open in Editor runs `$VISUAL` (else `$EDITOR`) in a new split, at the
