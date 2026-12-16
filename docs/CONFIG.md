@@ -98,10 +98,12 @@ removes one, ↺ restores the action's defaults. The global hotkey is
 recorded the same way; Backspace and then Enter clear it, and a combo
 bound to an action is named, as the hotkey would take it from that
 action. Options whose value is a table (`terminal.env`, `[[triggers]]`)
-have an "Edit in meltty.toml" button, as does the sidebar. Tab and
-Shift+Tab move between the controls, arrows change the page or step a
-number, Enter and Space press, typing searches, and `cmd+w`
-(`ctrl+shift+w`) closes the window.
+have an "Edit in meltty.toml" button (named after the file the window
+edits), as does the sidebar, which shows that file's path above it; the
+window's title names the file too when it is not the default one
+(`meltty --config PATH`). Tab and Shift+Tab move between the controls,
+arrows change the page or step a number, Enter and Space press, typing
+searches, and `cmd+w` (`ctrl+shift+w`) closes the window.
 
 The file stays the only place settings are stored, so it can be kept in
 a dotfiles repository or synchronized between machines:

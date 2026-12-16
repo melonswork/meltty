@@ -72,6 +72,19 @@ pub fn expand_tilde(path: &Path, home: Option<&Path>) -> PathBuf {
     }
 }
 
+/// `path` as people read it: `~/…` under `home` (not the root
+/// directory), else as it is.
+pub fn tilde_path(path: &Path, home: Option<&Path>) -> String {
+    let rest = home
+        .filter(|home| home.parent().is_some())
+        .and_then(|home| path.strip_prefix(home).ok());
+    match rest {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +181,25 @@ mod tests {
         assert_eq!(
             expand_tilde(Path::new("~/src"), None),
             PathBuf::from("~/src")
+        );
+    }
+
+    #[test]
+    fn paths_under_home_are_shown_with_a_tilde() {
+        let home = Some(Path::new("/home/me"));
+        let shown = |p: &str| tilde_path(Path::new(p), home);
+        assert_eq!(
+            shown("/home/me/.config/meltty/work.toml"),
+            "~/.config/meltty/work.toml"
+        );
+        assert_eq!(shown("/home/me"), "~");
+        assert_eq!(shown("/home/meg/work.toml"), "/home/meg/work.toml");
+        assert_eq!(shown("/etc/meltty.toml"), "/etc/meltty.toml");
+        assert_eq!(tilde_path(Path::new("/home/me/x"), None), "/home/me/x");
+        // A home of `/` would make every path `~/…`.
+        assert_eq!(
+            tilde_path(Path::new("/etc/x"), Some(Path::new("/"))),
+            "/etc/x"
         );
     }
 

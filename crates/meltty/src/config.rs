@@ -105,6 +105,17 @@ pub fn resolved(path: &Path) -> PathBuf {
     }
 }
 
+/// Whether `path` is the default config file (not one named with
+/// `--config`), by whatever path.
+pub fn is_default_file(path: &Path) -> bool {
+    meltty_config::default_config_path().is_some_and(|default| resolved(&default) == resolved(path))
+}
+
+/// `path` for people: with `~` for the home directory.
+pub fn shown_path(path: &Path) -> String {
+    meltty_config::path::tilde_path(path, meltty_config::path::home_dir().as_deref())
+}
+
 /// The file name of `path`, for short messages.
 fn file_name(path: &Path) -> String {
     path.file_name()
