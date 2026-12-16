@@ -238,7 +238,7 @@ impl SettingsWindow {
                     Ime::Preedit(text, _) => self.view.preedit(Some(&text)),
                     Ime::Commit(text) => {
                         self.view.preedit(None);
-                        self.view.text(&text, now);
+                        self.view.text(&text);
                     }
                     Ime::Disabled => self.view.preedit(None),
                     Ime::Enabled => {}
@@ -325,7 +325,7 @@ impl SettingsWindow {
                 effects
             }
             Step::Type(text) => {
-                self.view.text(text, now);
+                self.view.text(text);
                 Vec::new()
             }
             Step::Mouse(_) | Step::Action(_) | Step::Drop(_) | Step::Sleep(_) => Vec::new(),
@@ -357,18 +357,6 @@ impl SettingsWindow {
             };
             self.window.set_cursor(icon);
         }
-    }
-
-    /// When [`on_timer`](Self::on_timer) has something to do.
-    pub fn next_deadline(&self) -> Option<Instant> {
-        self.view.next_deadline()
-    }
-
-    /// Timers: write a field the user stopped typing in.
-    pub fn on_timer(&mut self, now: Instant) -> Vec<Effect> {
-        let mut effects = self.view.tick(now);
-        self.after_input(&mut effects);
-        effects
     }
 
     /// Write what is being typed (the window closes, the app quits).

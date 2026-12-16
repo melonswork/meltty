@@ -41,8 +41,6 @@ const ROW_PAD_Y: f32 = 12.0;
 const ROW_MIN_H: f32 = 56.0;
 /// Space between the text of a row and its control.
 const GAP: f32 = 16.0;
-/// How long typing pauses before a field's value is written.
-const TYPING_DEBOUNCE: Duration = Duration::from_millis(400);
 /// A second click within this time is a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Pixels per wheel line, logical.
@@ -146,8 +144,6 @@ struct Editing {
     field: TextField,
     /// The text when editing started (or was last written).
     original: String,
-    /// Typing since, not written yet.
-    dirty: Option<Instant>,
     scroll: f32,
 }
 
@@ -462,34 +458,14 @@ impl SettingsView {
         self.scroll.current = self.scroll.target;
     }
 
-    /// When [`tick`](Self::tick) has something to do.
-    pub fn next_deadline(&self) -> Option<Instant> {
-        self.editing
-            .as_ref()
-            .and_then(|e| e.dirty)
-            .map(|t| t + TYPING_DEBOUNCE)
-    }
-
-    /// Write a field the user stopped typing in.
-    pub fn tick(&mut self, now: Instant) -> Vec<Effect> {
-        let mut out = Vec::new();
-        if self
-            .editing
-            .as_ref()
-            .and_then(|e| e.dirty)
-            .is_some_and(|t| now >= t + TYPING_DEBOUNCE)
-        {
-            self.commit_field(&mut out);
-        }
-        out
-    }
-
-    /// Write whatever is being typed now (before a snapshot or closing).
+    /// Write what was typed in the field being edited (the window closes
+    /// or loses the focus). A field is written only then, on Enter and
+    /// when it is left, never while typing: a value typed halfway (`2` on
+    /// the way to `20000` scrollback lines) would be applied, and could
+    /// drop the scrollback or the images of every pane.
     pub fn flush(&mut self) -> Vec<Effect> {
         let mut out = Vec::new();
-        if self.editing.as_ref().is_some_and(|e| e.dirty.is_some()) {
-            self.commit_field(&mut out);
-        }
+        self.commit_field(&mut out);
         out
     }
 
@@ -619,7 +595,7 @@ impl SettingsView {
             self.record_key(key, &mut out);
             return out;
         }
-        if self.popup.is_some() && self.popup_key(key, clipboard, now, &mut out) {
+        if self.popup.is_some() && self.popup_key(key, clipboard, &mut out) {
             return out;
         }
         // The focused text field first: it takes cmd+a, cmd+c …
@@ -628,7 +604,7 @@ impl SettingsView {
         {
             match field.key(key, mac, clipboard) {
                 FieldKey::Edited => {
-                    self.edited(target, now);
+                    self.edited(target);
                     return out;
                 }
                 FieldKey::Moved => return out,
@@ -699,7 +675,7 @@ impl SettingsView {
                     if let Some(field) = self.field_mut(target) {
                         field.insert(text);
                     }
-                    self.edited(target, now);
+                    self.edited(target);
                 }
             }
         }
@@ -707,13 +683,13 @@ impl SettingsView {
     }
 
     /// Text an input method committed.
-    pub fn text(&mut self, text: &str, now: Instant) {
+    pub fn text(&mut self, text: &str) {
         let Some(target) = self.focus.filter(|t| t.is_text()) else {
             return;
         };
         if let Some(field) = self.field_mut(target) {
             field.insert(text);
-            self.edited(target, now);
+            self.edited(target);
         }
     }
 
@@ -819,7 +795,7 @@ impl SettingsView {
         }
     }
 
-    fn edited(&mut self, target: Target, now: Instant) {
+    fn edited(&mut self, target: Target) {
         self.dirty = true;
         match target {
             Target::Search => self.scroll.jump(0.0),
@@ -834,9 +810,6 @@ impl SettingsView {
                 }
             }
             Target::Field(i) => {
-                if let Some(e) = self.editing.as_mut().filter(|e| e.option == i) {
-                    e.dirty = Some(now);
-                }
                 self.errors.remove(&i);
                 self.model.clear_rejected(&options()[i]);
             }
@@ -1043,7 +1016,6 @@ impl SettingsView {
                 option: i,
                 field,
                 original: text,
-                dirty: None,
                 scroll: 0.0,
             });
         }
@@ -1065,7 +1037,6 @@ impl SettingsView {
                     let original = e.original.clone();
                     e.field.set_text(&original);
                     e.field.select_all();
-                    e.dirty = None;
                 }
                 self.errors.remove(&i);
             }
@@ -1087,10 +1058,9 @@ impl SettingsView {
 
     /// Write the field being edited, if it changed and is valid.
     fn commit_field(&mut self, out: &mut Vec<Effect>) {
-        let Some(e) = &mut self.editing else {
+        let Some(e) = &self.editing else {
             return;
         };
-        e.dirty = None;
         let i = e.option;
         let text = e.field.text().to_owned();
         if text == e.original {
@@ -1399,7 +1369,6 @@ impl SettingsView {
         &mut self,
         key: &KeyEvent,
         clipboard: &mut dyn ClipboardAccess,
-        now: Instant,
         out: &mut Vec<Effect>,
     ) -> bool {
         let Some(popup) = &self.popup else {
@@ -1472,7 +1441,7 @@ impl SettingsView {
                 let taken = popup.search.key(key, mac, clipboard);
                 if taken == FieldKey::Edited {
                     self.focus = Some(Target::PopupSearch);
-                    self.edited(Target::PopupSearch, now);
+                    self.edited(Target::PopupSearch);
                 }
                 return taken != FieldKey::NotMine;
             }

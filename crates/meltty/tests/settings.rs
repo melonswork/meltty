@@ -178,15 +178,14 @@ impl Harness {
     /// Type text into the focused field.
     fn type_text(&mut self, text: &str) {
         self.later();
-        self.view.text(text, self.now);
+        self.view.text(text);
         self.frame();
     }
 
-    /// Let the typing pause pass, so the field is written.
+    /// Stop typing for a second.
     fn pause(&mut self) {
         self.now += Duration::from_secs(1);
-        let effects = self.view.tick(self.now);
-        self.take(effects);
+        self.frame();
     }
 
     fn file(&self) -> String {
@@ -256,7 +255,7 @@ fn a_missing_file_is_created_on_the_first_change() {
 }
 
 #[test]
-fn typing_in_a_number_field_is_written_after_a_pause() {
+fn a_number_field_is_written_on_enter_not_while_typing() {
     let Some(mut h) = Harness::new(None, Page::Appearance) else {
         return;
     };
@@ -265,13 +264,14 @@ fn typing_in_a_number_field_is_written_after_a_pause() {
     assert_eq!(h.view.focus(), Some(Target::Field(size)));
     h.key(&format!("{}+a", primary()));
     h.type_text("15");
-    assert!(!h.path.exists(), "not while typing");
     h.pause();
+    assert!(!h.path.exists(), "not while typing, pause or not");
+    h.key("enter");
     assert!(h.file().ends_with("[font]\nsize = 15.0\n"), "{}", h.file());
     // Out of range: shown on the row, not written.
     h.key(&format!("{}+a", primary()));
     h.type_text("2");
-    h.pause();
+    h.key("enter");
     assert!(h.file().ends_with("size = 15.0\n"));
     // Escape puts the written value back; the steppers step from it.
     h.key("escape");
@@ -279,6 +279,45 @@ fn typing_in_a_number_field_is_written_after_a_pause() {
     assert!(h.file().ends_with("size = 16.0\n"), "{}", h.file());
     h.click(Target::Reset(size));
     assert!(!h.file().contains("size"), "{}", h.file());
+}
+
+#[test]
+fn a_number_typed_halfway_is_never_applied() {
+    // `2` on the way to 20000 scrollback lines would drop the scrollback
+    // of every pane.
+    let Some(mut h) = Harness::new(None, Page::Terminal) else {
+        return;
+    };
+    let lines = row("terminal.scrollback_lines");
+    h.reveal(Target::Field(lines));
+    let select_all = format!("{}+a", primary());
+    h.click(Target::Field(lines));
+    h.key(&select_all);
+    h.type_text("2");
+    h.pause();
+    h.type_text("0000");
+    h.pause();
+    assert_eq!(h.applied(), 0);
+    assert!(!h.path.exists());
+    // Escape gives back the value from before the typing, so leaving the
+    // field writes nothing.
+    h.key("escape");
+    h.click_at(5.0, (HEIGHT - 5) as f32);
+    assert_ne!(h.view.focus(), Some(Target::Field(lines)));
+    assert!(!h.path.exists(), "{}", h.file());
+    // Leaving the field writes what it says, once.
+    h.click(Target::Field(lines));
+    h.key(&select_all);
+    h.type_text("2");
+    h.pause();
+    h.type_text("0000");
+    h.key("tab");
+    assert_eq!(h.applied(), 1);
+    assert!(
+        h.file().ends_with("[terminal]\nscrollback_lines = 20000\n"),
+        "{}",
+        h.file()
+    );
 }
 
 #[test]

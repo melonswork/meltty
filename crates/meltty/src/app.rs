@@ -824,7 +824,6 @@ impl ApplicationHandler<UserEvent> for App {
             for window in self.windows.values_mut() {
                 window.on_timer(now);
             }
-            self.settings_timer(event_loop, now);
             self.run_script(event_loop, now);
         }
     }
@@ -943,11 +942,6 @@ impl ApplicationHandler<UserEvent> for App {
             .chain(self.script.deadline())
             .chain(self.gpu_retry)
             .chain(session)
-            .chain(
-                self.settings
-                    .as_ref()
-                    .and_then(SettingsWindow::next_deadline),
-            )
             .min();
         event_loop.set_control_flow(match next {
             Some(deadline) => ControlFlow::WaitUntil(deadline),

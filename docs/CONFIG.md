@@ -85,9 +85,11 @@ searches, and `cmd+w` (`ctrl+shift+w`) closes the window.
 The file stays the only place settings are stored, so it can be kept in
 a dotfiles repository or synchronized between machines:
 
-- A change is written at once (typing after a short pause), and only
-  that key changes: comments, ordering, formatting and everything the
-  window does not show stay as written. A value set back to its default
+- A change is written at once, a typed one when Enter is pressed or the
+  field is left (never halfway through typing, so `2` on the way to
+  `20000` scrollback lines is not applied), and only that key changes:
+  comments, ordering, formatting and everything the window does not
+  show stay as written. A value set back to its default
   is removed instead of written, so the file only holds what differs
   from the defaults.
 - Keybindings go to the table of this platform (`[keybindings.macos]` or

@@ -48,8 +48,9 @@ the shared renderer. Its code lives in `crates/meltty/src/settings/`:
   the real window and `meltty --settings-snapshot`, and tests drive it
   with clicks and keys.
 - Every change is checked by loading the edited text before it is
-  written, then written at once (typing is debounced), changing only that
-  key and keeping the user's comments, ordering and formatting. A value
+  written, then written at once (a typed value on Enter or when its
+  field is left, never halfway through typing), changing only that key
+  and keeping the user's comments, ordering and formatting. A value
   set back to its default is removed, so the file stays a minimal diff
   from the defaults. Writes are atomic and go through symlinks. A file
   that does not parse is never written; the window shows the error.

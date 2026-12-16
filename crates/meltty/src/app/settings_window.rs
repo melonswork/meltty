@@ -90,14 +90,6 @@ impl App {
         }
     }
 
-    /// The settings window's timers.
-    pub(super) fn settings_timer(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
-        if let Some(settings) = &mut self.settings {
-            let effects = settings.on_timer(now);
-            self.settings_effects(event_loop, effects);
-        }
-    }
-
     /// A `MELTTY_DEBUG_ACTIONS` step for the settings window.
     pub(super) fn settings_step(&mut self, event_loop: &ActiveEventLoop, step: Step) {
         let effects = match &step {

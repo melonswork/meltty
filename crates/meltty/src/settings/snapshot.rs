@@ -94,12 +94,12 @@ pub fn run(args: &SettingsSnapshotArgs, settings: &Settings) -> anyhow::Result<(
                 effects
             }
             Step::Type(text) => {
-                view.text(text, now);
+                view.text(text);
                 Vec::new()
             }
             Step::Sleep(pause) => {
                 now += *pause;
-                view.tick(now)
+                Vec::new()
             }
             Step::Action(action) => {
                 log::info!("settings snapshot: {action} is not run headless");
@@ -118,7 +118,6 @@ pub fn run(args: &SettingsSnapshotArgs, settings: &Settings) -> anyhow::Result<(
             frame(&mut view, &mut font, now);
         }
     }
-    report(view.tick(now + Duration::from_secs(1)));
     view.settle();
     frame(&mut view, &mut font, now);
     write_scene_png(&mut renderer, &scene, width, height, &args.out)?;
