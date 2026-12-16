@@ -13,3 +13,8 @@ workspace = true
 # `meltty` binary (`icat` and `imgcat` are links to it) and stays buildable
 # on its own, for a static binary to copy to other machines.
 [dependencies]
+libc = "0.2.191"
+
+[dev-dependencies]
+# The queries are answered by meltty's own terminal in tests.
+meltty-term.workspace = true

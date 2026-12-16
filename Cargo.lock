@@ -1754,6 +1754,10 @@ dependencies = [
 [[package]]
 name = "meltty-icat"
 version = "0.1.0"
+dependencies = [
+ "libc",
+ "meltty-term",
+]
 
 [[package]]
 name = "meltty-input"

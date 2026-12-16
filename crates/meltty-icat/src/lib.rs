@@ -5,9 +5,15 @@
 //! dependencies and depends on no other meltty crate, so it builds on
 //! its own for a standalone binary.
 //!
-//! - [`kitty`]: the kitty graphics protocol (chunks, files, shared
-//!   memory, animation, tmux passthrough, Unicode placeholders);
+//! - [`tty`], [`query`], [`reply`]: asking the terminal over `/dev/tty`
+//!   what it supports, with a timeout;
+//! - [`kitty`], [`transfer`]: the kitty graphics protocol (chunks, files,
+//!   shared memory, animation, tmux passthrough, Unicode placeholders);
 //! - [`base64`]: how binary data travels in escape sequences.
 
 pub mod base64;
 pub mod kitty;
+pub mod query;
+pub mod reply;
+pub mod transfer;
+pub mod tty;
