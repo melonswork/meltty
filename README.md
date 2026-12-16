@@ -126,7 +126,10 @@ An installed copy is replaced only once the new one is complete next to
 it: a failed install leaves it as it was. A meltty running from there
 keeps running; its windows have the old version until meltty is quit
 and started again. `APPDIR=~/Applications` installs without writing to
-`/Applications`.
+`/Applications`. Run it as yourself, not with `sudo` (cargo would build
+as root in the checkout, so the task refuses): where only an
+administrator can write to `APPDIR`, run `mise run bundle`, then
+`sudo packaging/macos/install-app target/release/meltty.app`.
 
 `BINDIR/meltty` becomes a link to the app's binary, so `meltty` (and
 `meltty --config …`) runs from a shell; a file of your own there, or a

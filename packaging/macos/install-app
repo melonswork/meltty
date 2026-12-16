@@ -71,7 +71,14 @@ trap 'rm -rf "$new"' EXIT
 if ! ditto "$src" "$new"; then
   echo "install: cannot copy meltty.app to $appdir; nothing changed there" >&2
   if [[ ! -w $appdir ]]; then
-    echo "install: $appdir is not writable: run with sudo, or install elsewhere (APPDIR=~/Applications)" >&2
+    # Not `sudo mise run install`: cargo would build as root in the
+    # checkout, and files of root's in target/ break later builds.
+    {
+      echo "install: $appdir is not writable for you. Install into a folder of yours:"
+      echo "    APPDIR=~/Applications mise run install"
+      echo "or have an administrator install the bundle built here (not with sudo mise run install, which would build as root):"
+      echo "    sudo $(printf '%q %q' "$0" "$src")"
+    } >&2
   fi
   exit 1
 fi
@@ -122,9 +129,13 @@ fi
 # `meltty` for shells: a link to the bundle's binary, which finds the
 # bundle (notifications, icat) through it. Only a missing file or an
 # earlier link to a meltty.app is (re)placed, never a file of the user's.
+# Not under sudo: a link, or a BINDIR, of root's in the user's home would
+# be in their way.
 link=$bindir/meltty
 target=$exe
-if [[ -L $link ]]; then
+if [[ $(id -u) -eq 0 && -n ${SUDO_USER:-} ]]; then
+  echo "not linking $link under sudo: as $SUDO_USER, run  ln -s $(printf %q "$target") ~/.local/bin/meltty"
+elif [[ -L $link ]]; then
   current=$(readlink "$link")
   if [[ $current == "$target" ]]; then
     echo "$link links to $target"

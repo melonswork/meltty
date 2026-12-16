@@ -354,6 +354,35 @@ fn an_old_copy_that_cannot_be_removed_never_stops_an_install() {
 }
 
 #[test]
+fn under_sudo_the_link_in_bindir_is_left_to_the_user() {
+    let s = Scratch::new("sudo");
+    let built = s.bundle();
+    // `id -u` says root, as under sudo (the rest runs as the test).
+    let fake = s.dir.join("fake");
+    std::fs::create_dir_all(&fake).expect("fake bin");
+    std::fs::write(fake.join("id"), "#!/bin/sh\necho 0\n").expect("id");
+    chmod(&fake.join("id"), 0o755);
+    let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", fake.display());
+    let out = Command::new(packaging("install-app"))
+        .arg(&built)
+        .env("APPDIR", s.appdir())
+        .env("BINDIR", s.bindir())
+        .env("LSREGISTER", s.dir.join("lsregister"))
+        .env("PATH", path)
+        .env("SUDO_USER", "someone")
+        .output()
+        .expect("install-app");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(signature_holds(&s.app()));
+    assert!(
+        stdout.contains("not linking") && stdout.contains("as someone, run  ln -s"),
+        "{stdout}"
+    );
+    assert!(!s.bindir().exists(), "BINDIR is not made");
+}
+
+#[test]
 fn a_failed_copy_keeps_the_installed_app() {
     // SAFETY: `geteuid` has no preconditions.
     if unsafe { libc::geteuid() } == 0 {
@@ -375,6 +404,15 @@ fn a_failed_copy_keeps_the_installed_app() {
     assert!(!out.status.success(), "{stderr}");
     assert!(stderr.contains("nothing changed"), "{stderr}");
     assert!(stderr.contains("is not writable"), "{stderr}");
+    // Advice that does not build as root in the checkout.
+    assert!(
+        stderr.contains("APPDIR=~/Applications mise run install"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("sudo {}", packaging("install-app").display())),
+        "{stderr}"
+    );
     assert_eq!(inode(), before, "the installed app is untouched");
     assert!(signature_holds(&s.app()));
     assert_eq!(s.applications(), ["meltty.app"], "nothing left beside it");

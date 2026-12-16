@@ -4,6 +4,13 @@ set -euo pipefail
 
 case "$(uname -s)" in
   Darwin)
+    # Under sudo cargo would build as root in this checkout, and files of
+    # root's in target/ break the builds after it.
+    if [[ $(id -u) -eq 0 && -n ${SUDO_USER:-} ]]; then
+      echo "install: run mise run install as yourself, not with sudo (it would build as root here)." >&2
+      echo "install: Where only an administrator can write to APPDIR, run mise run bundle, then sudo packaging/macos/install-app with the bundle it built." >&2
+      exit 1
+    fi
     # Build meltty.app, then swap it in for the installed copy. It is
     # where cargo builds (CARGO_TARGET_DIR, build.target-dir), as in
     # mise-tasks/bundle.
