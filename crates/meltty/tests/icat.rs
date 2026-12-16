@@ -387,11 +387,29 @@ fn install(prefix: &Path) -> (PathBuf, PathBuf) {
     (exe, links.canonicalize().expect("links"))
 }
 
+/// Run `command`, a copy made by [`install`], and again while Linux says
+/// the file is busy: a test thread that forks while another one writes
+/// its copy leaves that copy open for writing in the child until the
+/// child execs, and running the copy then fails with ETXTBSY.
+fn output_of_copy(command: &mut Command) -> std::process::Output {
+    let mut tries = 0;
+    loop {
+        match command.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result.expect("running meltty"),
+        }
+    }
+}
+
 /// Run `meltty --snapshot` with `PATH` set to `path`; `None` (skip) on
 /// machines without a GPU.
 fn snapshot(exe: &Path, path: &str, out: &Path, args: &[&str]) -> Option<()> {
     let missing = out.with_file_name("missing.toml");
-    let output = Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .arg("--config")
         .arg(&missing)
         .arg("--snapshot")
@@ -399,9 +417,8 @@ fn snapshot(exe: &Path, path: &str, out: &Path, args: &[&str]) -> Option<()> {
         .args(args)
         .env("PATH", path)
         .env("RUST_LOG", "warn")
-        .env_remove("TMUX")
-        .output()
-        .expect("running meltty");
+        .env_remove("TMUX");
+    let output = output_of_copy(&mut command);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() && stderr.contains("adapter") {
         eprintln!("skipping: {stderr}");
