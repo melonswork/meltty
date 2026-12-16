@@ -219,6 +219,20 @@ impl Harness {
         let [r, g, b, _] = image.pixel(x, y).expect("inside");
         [r, g, b]
     }
+
+    /// How many pixels of the area from `top` to `bottom` and `left` to
+    /// `right` (physical pixels) differ from its first one: whether
+    /// something is drawn there.
+    fn ink(&mut self, top: f32, bottom: f32, left: f32, right: f32) -> usize {
+        let image = render_scene(&mut self.renderer, &self.scene, WIDTH, HEIGHT).expect("render");
+        let (x0, x1) = (left.ceil() as u32, right.floor() as u32);
+        let (y0, y1) = (top.ceil() as u32, bottom.floor() as u32);
+        let first = image.pixel(x0, y0).expect("inside");
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .filter(|&(x, y)| image.pixel(x, y) != Some(first))
+            .count()
+    }
 }
 
 fn row(path: &str) -> usize {
@@ -599,6 +613,29 @@ fn the_theme_search_finds_aliases_variants_and_other_spellings() {
         h.file(),
         format!("{HEADER}theme = {{ dark = \"Light Owl\" }}\n")
     );
+}
+
+#[test]
+fn a_theme_search_that_finds_nothing_says_so() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("theme.dark")));
+    // Below the search field.
+    let below = |h: &Harness| {
+        let popup = h.view.target_rect(Target::Popup).expect("open");
+        let search = h.view.target_rect(Target::PopupSearch).expect("a search");
+        (
+            search.bottom() + 4.0,
+            popup.bottom() - 4.0,
+            search.x,
+            search.right(),
+        )
+    };
+    h.type_text("zzz");
+    assert!(h.view.popup_rows().is_empty());
+    let (top, bottom, left, right) = below(&h);
+    assert!(h.ink(top, bottom, left, right) > 50, "a note");
 }
 
 #[test]

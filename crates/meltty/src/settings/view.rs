@@ -2548,11 +2548,21 @@ impl SettingsView {
             self.fields.push((Target::PopupSearch, layout));
             self.hit_add(Target::PopupSearch, field);
             top += search_h;
-            if popup.kind == PopupKind::Font && self.families.is_none() {
+            let note = if popup.kind == PopupKind::Font && self.families.is_none() {
+                Some("Looking for fonts…")
+            } else if entries.is_empty() {
+                Some(match popup.kind {
+                    PopupKind::Theme => "No theme matches",
+                    _ => "No font matches",
+                })
+            } else {
+                None
+            };
+            if let Some(note) = note {
                 p.text(
                     field.x,
                     top + pad,
-                    "Looking for fonts…",
+                    note,
                     TextOpts::new(TextStyle::Small, pal.dim),
                 )?;
             }
