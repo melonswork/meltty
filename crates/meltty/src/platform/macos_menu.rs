@@ -176,11 +176,11 @@ define_class!(
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
             let app = NSApplication::sharedApplication(self.mtm());
-            if app.keyWindow().is_some_and(|w| is_winit(&w)) && !is_fallback(event) {
-                false
-            } else {
+            if bar_takes_key(app.keyWindow().as_deref(), event) {
                 // SAFETY: NSMenu's own implementation, with the same event.
                 unsafe { msg_send![super(self), performKeyEquivalent: event] }
+            } else {
+                false
             }
         }
     }
@@ -235,7 +235,7 @@ define_class!(
             };
             let app = NSApplication::sharedApplication(self.mtm());
             if let Some(action) = responder_action(&command)
-                && app.keyWindow().is_some_and(|w| !is_winit(&w))
+                && app.keyWindow().is_some_and(|w| !is_winit_window(&w))
             {
                 // SAFETY: a standard responder action, which takes the
                 // sender, sent along the responder chain.
@@ -301,8 +301,17 @@ impl MelttyBarMenu {
 
 /// Whether `window` is one of winit's (a terminal or the settings
 /// window), which take their keys from the keybinding table.
-fn is_winit(window: &NSWindow) -> bool {
+pub fn is_winit_window(window: &NSWindow) -> bool {
     AnyClass::get(WINIT_WINDOW).is_some_and(|class| window.isKindOfClass(class))
+}
+
+/// Whether the menu bar answers the key `event` while `key_window` has
+/// the keyboard. Not while a terminal window does, whose keys are the
+/// keybinding table's (each runs once, not again as the item it shows
+/// on), apart from the standard keys nothing there claims; with another
+/// window in front (a panel) or none, the bar answers its keys.
+pub fn bar_takes_key(key_window: Option<&NSWindow>, event: &NSEvent) -> bool {
+    !key_window.is_some_and(is_winit_window) || is_fallback(event)
 }
 
 /// Whether `event` is one of the standard keys the bar answers itself.
@@ -473,8 +482,9 @@ pub fn update_menu_bar(state: impl FnOnce() -> BarState) {
 }
 
 /// Choose the menu bar item at `path` (titles from the bar down, such as
-/// `["Pane", "Broadcast Input"]`) as a click would (for scripted checks).
-/// `None` where there is no native menu bar.
+/// `["Pane", "Broadcast Input"]`) as a click would (for scripted checks):
+/// a disabled item does nothing. `Some(false)` when there is no such
+/// item, `None` where there is no native menu bar.
 pub fn choose_menu_bar_item(path: &[&str]) -> Option<bool> {
     let mtm = MainThreadMarker::new()?;
     let mut menu = NSApplication::sharedApplication(mtm).mainMenu()?;
@@ -512,7 +522,11 @@ pub fn choose_menu_bar_item(path: &[&str]) -> Option<bool> {
         item.isEnabled(),
         item.state() == NSControlStateValueOn
     );
-    menu.performActionForItemAtIndex(isize::try_from(index).ok()?);
+    // A click does nothing on a disabled item (AppKit would carry it
+    // out all the same).
+    if item.isEnabled() {
+        menu.performActionForItemAtIndex(isize::try_from(index).ok()?);
+    }
     Some(true)
 }
 

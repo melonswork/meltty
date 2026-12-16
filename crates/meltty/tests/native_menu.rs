@@ -2,8 +2,9 @@
 //! menu: titles, headers, separators, submenus, check marks, disabled
 //! items, the keys shown, and items that never act on those keys. The
 //! menu bar: the model's menus and items, the system's Window, Help and
-//! Services menus, live keys and states, and items chosen reaching the
-//! event loop.
+//! Services menus, live keys and states, items chosen reaching the event
+//! loop (disabled ones not), and keys left to a terminal window's
+//! keybinding table.
 //!
 //! AppKit's menus belong to the main thread, so this test has its own
 //! `main` (no test harness) and runs there. On Linux there is nothing to
@@ -11,10 +12,101 @@
 
 #[cfg(target_os = "macos")]
 fn main() {
+    // First: winit's application class must be the application's.
+    let event_loop = winit::event_loop::EventLoop::new().expect("an event loop");
     let mtm = objc2::MainThreadMarker::new().expect("runs on the main thread");
     context_menu(mtm);
     menu_bar(mtm);
+    terminal_windows_keep_their_keys(mtm, &event_loop);
     println!("native_menu: ok");
+}
+
+/// A key event for `key` with `mods`.
+#[cfg(target_os = "macos")]
+fn key_event(
+    key: &str,
+    mods: objc2_app_kit::NSEventModifierFlags,
+) -> objc2::rc::Retained<objc2_app_kit::NSEvent> {
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSEvent, NSEventType};
+    use objc2_foundation::{NSPoint, NSString};
+
+    // SAFETY: AppKit's key event constructor with plain arguments (no
+    // graphics context, as documented).
+    let event: Option<objc2::rc::Retained<NSEvent>> = unsafe {
+        objc2::msg_send![
+            objc2::class!(NSEvent),
+            keyEventWithType: NSEventType::KeyDown,
+            location: NSPoint::new(0.0, 0.0),
+            modifierFlags: mods,
+            timestamp: 0.0f64,
+            windowNumber: 0isize,
+            context: None::<&AnyObject>,
+            characters: &*NSString::from_str(key),
+            charactersIgnoringModifiers: &*NSString::from_str(key),
+            isARepeat: false,
+            keyCode: 0u16
+        ]
+    };
+    event.expect("a key event")
+}
+
+/// The menu bar answers its keys in panels (and with no window), never
+/// in a terminal window, whose keys are its keybinding table's: winit's
+/// windows are still of the class the bar looks for.
+#[cfg(target_os = "macos")]
+fn terminal_windows_keep_their_keys(
+    mtm: objc2::MainThreadMarker,
+    event_loop: &winit::event_loop::EventLoop<()>,
+) {
+    use meltty_app::platform::macos_menu::{bar_takes_key, is_winit_window};
+    use objc2::MainThreadOnly;
+    use objc2_app_kit::{
+        NSBackingStoreType, NSEventModifierFlags, NSView, NSWindow, NSWindowStyleMask,
+    };
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    // A terminal window, never shown.
+    #[allow(deprecated)]
+    let window = event_loop
+        .create_window(winit::window::Window::default_attributes().with_visible(false))
+        .expect("a window");
+    let RawWindowHandle::AppKit(handle) = window.window_handle().unwrap().as_raw() else {
+        panic!("an AppKit window")
+    };
+    // SAFETY: winit's AppKit handle points to the window's live content
+    // view, on the main thread.
+    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+    let terminal = view.window().expect("the view's window");
+    assert!(is_winit_window(&terminal), "winit's window class");
+    // A panel (the About panel, a save panel), never shown either.
+    // SAFETY: NSWindow's designated initializer with plain values; the
+    // window is not released when closed, so the Retained owns it.
+    let panel = unsafe {
+        let panel = NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(100.0, 100.0)),
+            NSWindowStyleMask::Titled,
+            NSBackingStoreType::Buffered,
+            true,
+        );
+        panel.setReleasedWhenClosed(false);
+        panel
+    };
+    assert!(!is_winit_window(&panel));
+
+    let cmd = NSEventModifierFlags::Command;
+    let broadcast = key_event("i", cmd | NSEventModifierFlags::Option);
+    let quit = key_event("q", cmd);
+    assert!(!bar_takes_key(Some(&terminal), &broadcast), "the table's");
+    assert!(!bar_takes_key(Some(&terminal), &quit), "bound in the table");
+    assert!(bar_takes_key(Some(&panel), &broadcast));
+    assert!(bar_takes_key(None, &quit));
+    // Without inherited defaults nothing claims cmd+q: the bar quits.
+    meltty_app::platform::set_menu_keys(&meltty_config::Keybindings::empty());
+    assert!(bar_takes_key(Some(&terminal), &quit), "a standard key");
+    assert!(!bar_takes_key(Some(&terminal), &broadcast));
 }
 
 #[cfg(target_os = "macos")]
@@ -22,13 +114,9 @@ fn context_menu(mtm: objc2::MainThreadMarker) {
     use meltty_app::menu::modes::ModeToggle;
     use meltty_app::menu::{Entry, Item, Menu, MenuCommand, Submenu};
     use meltty_config::Action;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
     use objc2_app_kit::{
-        NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags, NSEventType,
-        NSMenu,
+        NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSMenu,
     };
-    use objc2_foundation::{NSPoint, NSString};
 
     let entry = |title: &str, action: Action, combo: Option<&str>| {
         let mut entry = Entry::new(title, MenuCommand::Action(action));
@@ -112,24 +200,7 @@ fn context_menu(mtm: objc2::MainThreadMarker) {
 
     // Cmd+C is shown on Copy but goes to the keybinding table, not to
     // the item.
-    // SAFETY: AppKit's key event constructor with plain arguments (no
-    // graphics context, as documented).
-    let event: Option<Retained<NSEvent>> = unsafe {
-        objc2::msg_send![
-            objc2::class!(NSEvent),
-            keyEventWithType: NSEventType::KeyDown,
-            location: NSPoint::new(0.0, 0.0),
-            modifierFlags: NSEventModifierFlags::Command,
-            timestamp: 0.0f64,
-            windowNumber: 0isize,
-            context: None::<&AnyObject>,
-            characters: &*NSString::from_str("c"),
-            charactersIgnoringModifiers: &*NSString::from_str("c"),
-            isARepeat: false,
-            keyCode: 8u16
-        ]
-    };
-    let event = event.expect("a key event");
+    let event = key_event("c", NSEventModifierFlags::Command);
     let menu_ref: &NSMenu = &ns;
     assert!(!menu_ref.performKeyEquivalent(&event), "keys do not act");
 }
@@ -276,6 +347,12 @@ fn menu_bar(mtm: objc2::MainThreadMarker) {
     assert_eq!(
         platform::choose_menu_bar_item(&["Pane", "Nothing"]),
         Some(false)
+    );
+    // Disabled (nothing closed to bring back): found, but a click does
+    // nothing.
+    assert_eq!(
+        platform::choose_menu_bar_item(&["Shell", "Undo Close"]),
+        Some(true)
     );
     // Keybindings changed: the keys shown follow.
     let mut table = table.clone();
