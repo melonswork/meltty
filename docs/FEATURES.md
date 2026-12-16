@@ -26,7 +26,7 @@ not done (with the reason).
    - [x] iTerm2 inline images (OSC 1337 File=, multipart), so `imgcat` works
    - [x] sixel
    - [x] one image store with a per-pane memory quota and LRU eviction
-   - [x] an image viewer in the binary (ADR 0006): `icat` and `imgcat` in every
+   - [x] an image viewer in the binary (ADR 0007): `icat` and `imgcat` in every
      meltty shell (links in meltty's own directory, appended to `PATH`, and
      by the shell integration again after startup files that set `PATH`),
      `meltty icat` / `meltty imgcat` elsewhere (`meltty-icat`): kitty

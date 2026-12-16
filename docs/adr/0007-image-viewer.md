@@ -1,4 +1,4 @@
-# ADR 0006: An image viewer in the binary
+# ADR 0007: An image viewer in the binary
 
 Status: accepted
 
