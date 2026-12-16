@@ -790,8 +790,9 @@ impl TermWindow {
         self.window.set_visible(visible);
     }
 
-    /// Bring the window to the front with the keyboard focus (on Wayland,
-    /// ask for attention: see [`platform::focus_window`]).
+    /// Bring the window to the front with the keyboard focus, restored
+    /// when it is minimized (on Wayland, ask for attention: see
+    /// [`platform::focus_window`]).
     pub fn focus(&self) {
         platform::focus_window(&self.window);
     }

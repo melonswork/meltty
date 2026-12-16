@@ -1159,7 +1159,7 @@ program's name.
 | --- | --- |
 | typing, pasting, an input method | edit the query, as in the palette |
 | `up` `down` (`ctrl+p` `ctrl+n`), `page_up` `page_down`, `home` `end` (`cmd+up` `cmd+down` on macOS, `ctrl+home` `ctrl+end` on Linux) | choose |
-| `enter`, a click | go to the chosen pane: its window comes to the front with its tab, the pane focused (out of a zoom that hides it) |
+| `enter`, a click | go to the chosen pane: its window comes to the front (out of the Dock or taskbar when minimized) with its tab, the pane focused (out of a zoom that hides it) |
 | `escape`, `ctrl+c`, `ctrl+g`, its key again, a click outside | close |
 
 Other key combos close it and work as usual, as with the palette.

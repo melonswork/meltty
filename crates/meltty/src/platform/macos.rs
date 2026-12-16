@@ -61,9 +61,18 @@ pub fn startup_token(
     attributes
 }
 
-/// Bring `window` to the front with the keyboard focus.
+/// Bring `window` to the front with the keyboard focus, out of the Dock
+/// when it is minimized.
 pub fn focus_window(window: &Window) {
-    window.focus_window();
+    let Some(ns) = titlebar::ns_window(window).filter(|ns| ns.isMiniaturized()) else {
+        window.focus_window();
+        return;
+    };
+    // winit's `focus_window` does nothing for a minimized window, which
+    // stays minimized while it comes out of the Dock.
+    super::show_application();
+    ns.deminiaturize(None);
+    ns.makeKeyAndOrderFront(None);
 }
 
 /// Undecorated windows keep their resize edges.
