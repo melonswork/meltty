@@ -1180,8 +1180,10 @@ pane: `up` and `down` (or `ctrl+p`, `ctrl+n`), `page_up`, `page_down`,
 program asked for it) and `escape` closes. `delete`, `shift+delete`,
 `ctrl+delete`, `cmd+backspace` or `ctrl+d` forgets the chosen text.
 Under the texts, **Clear History** (`enter` on it, or a click) forgets
-them all, as the `clear_paste_history` action does. Other key combos
-close the list and work as usual.
+them all, as the `clear_paste_history` action does. The history is
+meltty's, not a window's: a text forgotten in one window is gone from
+the list open in another too. Other key combos close the list and work
+as usual.
 
 ### Password manager
 

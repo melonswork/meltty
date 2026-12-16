@@ -3,7 +3,10 @@
 //! or clears them all.
 //!
 //! The history lives in memory only, shared by all windows, and holds at
-//! most [`MAX_ENTRIES`] texts of at most [`MAX_ENTRY_BYTES`] each.
+//! most [`MAX_ENTRIES`] texts of at most [`MAX_ENTRY_BYTES`] each. A
+//! picker is a copy of it: one open while texts are forgotten elsewhere
+//! (in another window) knows it ([`Picker::is_stale`]) and shows what is
+//! left ([`Picker::refresh`]) before it pastes anything.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -29,6 +32,8 @@ pub const CLEAR_HISTORY: &str = "Clear History";
 #[derive(Debug, Default, Clone)]
 pub struct PasteHistory {
     entries: VecDeque<Arc<str>>,
+    /// How many times texts were forgotten.
+    forgotten: u64,
 }
 
 impl PasteHistory {
@@ -69,12 +74,23 @@ impl PasteHistory {
             return false;
         };
         self.entries.remove(i);
+        self.forgotten = self.forgotten.wrapping_add(1);
         true
     }
 
     /// Forget every text.
     pub fn clear(&mut self) {
-        self.entries.clear();
+        if !self.entries.is_empty() {
+            self.entries.clear();
+            self.forgotten = self.forgotten.wrapping_add(1);
+        }
+    }
+
+    /// How many times texts were forgotten ([`PasteHistory::remove`],
+    /// [`PasteHistory::clear`]): a picker made at another count may show
+    /// some of them.
+    pub fn forgotten(&self) -> u64 {
+        self.forgotten
     }
 }
 
@@ -125,6 +141,8 @@ pub struct Picker {
     previews: Vec<String>,
     /// An entry, or `entries.len()` for [`CLEAR_HISTORY`].
     selected: usize,
+    /// The history's [`PasteHistory::forgotten`] when it was copied.
+    forgotten: u64,
 }
 
 impl Picker {
@@ -136,7 +154,29 @@ impl Picker {
             entries,
             previews,
             selected: 0,
+            forgotten: history.forgotten(),
         }
+    }
+
+    /// Whether texts were forgotten in `history` since the picker copied
+    /// it (in another window): it may show some of them.
+    pub fn is_stale(&self, history: &PasteHistory) -> bool {
+        self.forgotten != history.forgotten()
+    }
+
+    /// Copy `history` again, the chosen entry still chosen when it is
+    /// there, else the row it was on (or the last).
+    pub fn refresh(&mut self, history: &PasteHistory) {
+        let chosen = self.entries.get(self.selected).cloned();
+        let row = self.selected;
+        *self = Picker::new(history);
+        let found = chosen.and_then(|c| self.entries.iter().position(|e| *e == c));
+        self.selected = match found {
+            Some(i) => i,
+            None if self.entries.is_empty() => 0,
+            // An entry, or the row that clears them.
+            None => row.min(self.entries.len()),
+        };
     }
 
     /// One line per entry, newest first.
@@ -398,6 +438,49 @@ mod tests {
         assert_eq!(p.click(3), PickKey::Swallowed, "past the end");
         assert_eq!(p.click(2), PickKey::Clear);
         assert_eq!(p.click(0), PickKey::Close, "empty");
+    }
+
+    #[test]
+    fn a_picker_knows_when_texts_were_forgotten_elsewhere() {
+        let mut h = PasteHistory::default();
+        for t in ["d", "c", "secret", "a"] {
+            h.record(t);
+        }
+        let mut p = Picker::new(&h);
+        let none = Modifiers::empty();
+        p.key(&named(NamedKey::ArrowDown), none);
+        p.key(&named(NamedKey::ArrowDown), none);
+        assert_eq!(p.previews(), ["a", "secret", "c", "d"]);
+        // New texts are no reason to copy it again.
+        h.record("e");
+        assert!(!p.is_stale(&h));
+        // Forgetting is.
+        assert!(h.remove("secret"));
+        assert!(p.is_stale(&h));
+        p.refresh(&h);
+        assert!(!p.is_stale(&h));
+        assert_eq!(p.previews(), ["e", "a", "c", "d"]);
+        assert_eq!(p.selected(), 2, "c, still chosen");
+        // The chosen one gone: the row it was on.
+        h.remove("c");
+        p.refresh(&h);
+        assert_eq!((p.previews().len(), p.selected()), (3, 2));
+        // Clear History stays chosen; all gone, nothing is.
+        p.key(&named(NamedKey::End), none);
+        h.remove("e");
+        p.refresh(&h);
+        assert_eq!(p.selected(), 2, "Clear History");
+        h.clear();
+        assert!(p.is_stale(&h));
+        p.refresh(&h);
+        assert_eq!(
+            (p.previews().len(), p.selected(), p.command()),
+            (0, 0, None)
+        );
+        // Nothing to forget, nothing forgotten.
+        h.clear();
+        assert!(!h.remove("x"));
+        assert!(!p.is_stale(&h));
     }
 
     #[test]

@@ -1,7 +1,10 @@
 //! The paste history picker in a window (`paste_history`): a list in the
 //! middle of the focused pane; `enter` or a click pastes the chosen text
 //! there, delete keys forget it, and the row under the texts clears them
-//! all (as `clear_paste_history` does).
+//! all (as `clear_paste_history` does). Texts forgotten in one window are
+//! gone from the pickers of the others too: they are told
+//! ([`TermWindow::paste_history_forgotten`]), and one that was not yet
+//! shows what is left before it pastes anything.
 
 use meltty_config::Platform;
 use meltty_input::KeyEvent;
@@ -70,13 +73,40 @@ impl TermWindow {
     /// Forget every text of the paste history (`clear_paste_history`),
     /// in the picker too when it shows.
     pub fn clear_paste_history(&mut self, shared: &mut Shared) {
-        shared.clipboard.clear_history();
+        shared.clear_paste_history();
         if let Some(history) = &mut self.overlays.history {
             history.picker = Picker::new(shared.clipboard.history());
             self.window.request_redraw();
         } else {
             self.show_notice("Paste history cleared".into());
         }
+    }
+
+    /// Texts were forgotten in the paste history, maybe in another
+    /// window: the picker shows what is left.
+    pub fn paste_history_forgotten(&mut self, shared: &Shared) {
+        if let Some(history) = &mut self.overlays.history
+            && history.picker.is_stale(shared.clipboard.history())
+        {
+            history.picker.refresh(shared.clipboard.history());
+            self.window.request_redraw();
+        }
+    }
+
+    /// Show what is left of the paste history if texts were forgotten
+    /// since the picker copied it. Returns whether they were: the key or
+    /// click that found out is for the list as it was, and is dropped.
+    fn refresh_stale_history(&mut self, shared: &Shared) -> bool {
+        let Some(history) = &mut self.overlays.history else {
+            return false;
+        };
+        if !history.picker.is_stale(shared.clipboard.history()) {
+            return false;
+        }
+        history.picker.refresh(shared.clipboard.history());
+        history.pressed = None;
+        self.window.request_redraw();
+        true
     }
 
     /// Close the picker.
@@ -93,6 +123,9 @@ impl TermWindow {
     /// A key while the picker has the keyboard.
     pub(super) fn history_key(&mut self, key: &KeyEvent, shared: &mut Shared) -> OverlayKey {
         let raw = self.mouse_mods() | key.mods;
+        if self.refresh_stale_history(shared) {
+            return OverlayKey::Handled(None);
+        }
         let Some(history) = &mut self.overlays.history else {
             return OverlayKey::Pass;
         };
@@ -117,14 +150,23 @@ impl TermWindow {
                 self.paste_text(&text, shared);
             }
             PickKey::Delete(text) => {
-                shared.clipboard.forget_paste(&text);
-                self.window.request_redraw();
+                shared.forget_paste(&text);
+                self.history_forgot(shared);
             }
             PickKey::Clear => {
-                shared.clipboard.clear_history();
-                self.window.request_redraw();
+                shared.clear_paste_history();
+                self.history_forgot(shared);
             }
         }
+    }
+
+    /// The picker forgot texts in the paste history: it shows the history
+    /// as it is now (no longer stale).
+    fn history_forgot(&mut self, shared: &Shared) {
+        if let Some(history) = &mut self.overlays.history {
+            history.picker.refresh(shared.clipboard.history());
+        }
+        self.window.request_redraw();
     }
 
     /// A mouse button over the window at `(x, y)` while the picker shows:
@@ -139,6 +181,9 @@ impl TermWindow {
         shared: &mut Shared,
     ) -> bool {
         let m = *self.fonts.metrics();
+        if self.refresh_stale_history(shared) {
+            return true;
+        }
         let Some(history) = &mut self.overlays.history else {
             return false;
         };

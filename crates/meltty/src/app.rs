@@ -97,6 +97,9 @@ pub enum UserEvent {
     /// panes the jump-to-session picker of this window lists; a lookup
     /// sends what it finds in several parts.
     SessionDetails(WindowId, u64, Vec<(PaneId, crate::sessions::Details)>),
+    /// Texts were forgotten in the paste history: the pickers open in
+    /// other windows still show them.
+    PasteHistoryForgotten,
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -192,6 +195,20 @@ impl Shared {
             proxy: self.proxy.clone(),
             pane,
         })
+    }
+
+    /// Forget `text` in the paste history, in the pickers of the other
+    /// windows too.
+    pub fn forget_paste(&mut self, text: &str) {
+        self.clipboard.forget_paste(text);
+        let _ = self.proxy.send_event(UserEvent::PasteHistoryForgotten);
+    }
+
+    /// Forget the whole paste history, in the pickers of the other
+    /// windows too.
+    pub fn clear_paste_history(&mut self) {
+        self.clipboard.clear_history();
+        let _ = self.proxy.send_event(UserEvent::PasteHistoryForgotten);
     }
 }
 
@@ -988,6 +1005,11 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::FontFamilies(families) => self.font_families(families),
             UserEvent::SessionDetails(window, ticket, details) => {
                 self.session_details(window, ticket, details);
+            }
+            UserEvent::PasteHistoryForgotten => {
+                for window in self.windows.values_mut() {
+                    window.paste_history_forgotten(&self.shared);
+                }
             }
             UserEvent::Request(request) => {
                 let window = self
