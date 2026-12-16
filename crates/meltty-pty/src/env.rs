@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Inherited variables that are removed from the child's environment.
 ///
@@ -82,7 +82,13 @@ pub(crate) struct EnvSpec<'a> {
     pub remove: &'a [OsString],
     /// Set when none of `LC_ALL`, `LC_CTYPE` and `LANG` is set.
     pub locale_fallback: Option<(&'a str, &'a OsStr)>,
+    /// Appended to `PATH` last.
+    pub path_append: &'a [PathBuf],
 }
+
+/// The search path a child gets when there is no `PATH` to append to:
+/// what launchd gives apps on macOS, and the usual one on Linux.
+pub const DEFAULT_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// Builds the child's environment from the `inherited` one:
 ///
@@ -92,7 +98,8 @@ pub(crate) struct EnvSpec<'a> {
 ///    `TERM_PROGRAM_VERSION` and `PWD` (the logical working directory, so
 ///    shells keep symlinked paths);
 /// 3. apply the locale fallback if no locale variable is set;
-/// 4. remove `spec.remove`, then set `spec.extra`.
+/// 4. remove `spec.remove`, then set `spec.extra`;
+/// 5. append `spec.path_append` to `PATH` (see [`append_path`]).
 ///
 /// The result is sorted by name.
 pub(crate) fn build_env(
@@ -130,7 +137,38 @@ pub(crate) fn build_env(
     for (name, value) in spec.extra {
         env.insert(name.clone(), value.clone());
     }
+    if !spec.path_append.is_empty() {
+        let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
+        let path = append_path(path, spec.path_append);
+        env.insert("PATH".into(), path);
+    }
     env.into_iter().collect()
+}
+
+/// `path` with `dirs` added at the end, so programs earlier in the
+/// search path win over them. Directories already in it, empty ones and
+/// ones with a `:` (which would split them) are left out. Without a
+/// `path`, [`DEFAULT_PATH`] comes first.
+pub(crate) fn append_path(path: Option<&OsStr>, dirs: &[PathBuf]) -> OsString {
+    let mut out = OsString::from(path.unwrap_or(OsStr::new(DEFAULT_PATH)));
+    for dir in dirs {
+        let dir = dir.as_os_str().as_bytes();
+        if dir.is_empty() || dir.contains(&b':') {
+            continue;
+        }
+        if out
+            .as_bytes()
+            .split(|&b| b == b':')
+            .any(|entry| entry == dir)
+        {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(":");
+        }
+        out.push(OsStr::from_bytes(dir));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -145,6 +183,7 @@ mod tests {
             extra: &[],
             remove: &[],
             locale_fallback: None,
+            path_append: &[],
         }
     }
 
@@ -272,5 +311,61 @@ mod tests {
         assert_eq!(get(&out, "LANG"), None);
         let out = build_env(env(&[("LC_ALL", "C")]), &spec);
         assert_eq!(get(&out, "LANG"), None);
+    }
+
+    #[test]
+    fn path_append_goes_last() {
+        let dirs = [PathBuf::from("/opt/meltty/bin")];
+        let spec = EnvSpec {
+            path_append: &dirs,
+            ..spec()
+        };
+        let out = build_env(env(&[("PATH", "/usr/local/bin:/usr/bin")]), &spec);
+        assert_eq!(
+            get(&out, "PATH"),
+            Some("/usr/local/bin:/usr/bin:/opt/meltty/bin")
+        );
+    }
+
+    #[test]
+    fn path_append_after_the_configured_path() {
+        let dirs = [PathBuf::from("/m/bin")];
+        let extra = env(&[("PATH", "/mine")]);
+        let spec = EnvSpec {
+            extra: &extra,
+            path_append: &dirs,
+            ..spec()
+        };
+        let out = build_env(env(&[("PATH", "/inherited")]), &spec);
+        assert_eq!(get(&out, "PATH"), Some("/mine:/m/bin"));
+    }
+
+    #[test]
+    fn path_append_without_path_starts_from_the_default() {
+        let dirs = [PathBuf::from("/m/bin")];
+        let appending = EnvSpec {
+            path_append: &dirs,
+            ..spec()
+        };
+        let out = build_env(env(&[]), &appending);
+        let expected = format!("{DEFAULT_PATH}:/m/bin");
+        assert_eq!(get(&out, "PATH"), Some(expected.as_str()));
+        // Nothing to append: no PATH is made up.
+        let out = build_env(env(&[]), &spec());
+        assert_eq!(get(&out, "PATH"), None);
+    }
+
+    #[test]
+    fn path_append_skips_present_and_unusable_directories() {
+        let path = |p: &str, dirs: &[&str]| {
+            let dirs: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
+            append_path(Some(OsStr::new(p)), &dirs)
+        };
+        assert_eq!(path("/a:/b", &["/b"]), "/a:/b");
+        assert_eq!(path("/a:/b", &["/a", "/c", "/c"]), "/a:/b:/c");
+        assert_eq!(path("/a", &["", "/x:/y"]), "/a");
+        assert_eq!(path("", &["/c"]), "/c");
+        // A prefix of an entry is not the entry.
+        assert_eq!(path("/a/bin", &["/a"]), "/a/bin:/a");
     }
 }

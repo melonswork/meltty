@@ -55,6 +55,11 @@ pub struct SpawnOptions {
     /// Variables to remove from the environment (applied before `env`, after
     /// meltty's defaults, so `COLORTERM` can be removed too).
     pub env_remove: Vec<OsString>,
+    /// Directories appended to `PATH` after everything else (`env`
+    /// included), unless already in it: programs that come with meltty,
+    /// found after the user's own. Without a `PATH`,
+    /// [`DEFAULT_PATH`](crate::DEFAULT_PATH) is searched first.
+    pub path_append: Vec<PathBuf>,
     /// Initial size.
     pub size: PtySize,
 }
@@ -70,6 +75,7 @@ impl Default for SpawnOptions {
             term_program_version: env!("CARGO_PKG_VERSION").to_owned(),
             env: Vec::new(),
             env_remove: Vec::new(),
+            path_append: Vec::new(),
             size: PtySize::default(),
         }
     }
@@ -167,7 +173,8 @@ impl SpawnOptions {
     }
 
     /// The complete environment the child starts with, see
-    /// [`SCRUBBED_VARS`](crate::SCRUBBED_VARS) for what is removed. On
+    /// [`SCRUBBED_VARS`](crate::SCRUBBED_VARS) for what is removed and
+    /// [`SpawnOptions::path_append`] for what is added to `PATH`. On
     /// macOS, when no locale variable is inherited, `LANG` is set from the
     /// system's language and region (or `LC_CTYPE=UTF-8`), as Terminal.app
     /// does.
@@ -195,6 +202,7 @@ impl SpawnOptions {
                 locale_fallback: locale
                     .as_ref()
                     .map(|(name, value)| (*name, value.as_os_str())),
+                path_append: &self.path_append,
             },
         )
     }
