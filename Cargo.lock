@@ -1755,8 +1755,10 @@ dependencies = [
 name = "meltty-icat"
 version = "0.1.0"
 dependencies = [
+ "image",
  "libc",
  "meltty-term",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

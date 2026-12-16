@@ -14,6 +14,8 @@ workspace = true
 # on its own, for a static binary to copy to other machines.
 [dependencies]
 libc = "0.2.191"
+thiserror.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff"] }
 
 [dev-dependencies]
 # The queries are answered by meltty's own terminal in tests.
