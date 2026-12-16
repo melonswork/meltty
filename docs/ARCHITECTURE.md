@@ -324,6 +324,20 @@ icon.
   (`layout.rs`) and the commands run last (`recent.rs`: kept in
   `command-history.json` in the state directory through `state_file.rs`,
   `MELTTY_COMMAND_HISTORY_FILE`, read back as untrusted input).
+- `menu/`: menus as data (ADR 0008). `mod.rs` the model (entries
+  running an action, titled as in the palette with its keys as chips,
+  headers, separators, submenus, check marks), `bar.rs` the menu bar's
+  tree (every action in some menu) and the Linux menu button's menus,
+  `context.rs` the context menu: what is under the pointer (a link, an
+  existing file or directory, a git hash, an image, a command block, the
+  selection), the items for it and the user's own actions with their
+  placeholders, `modes.rs` Terminal State (the modes a program left on
+  and the sequences that turn them off), `drawn.rs` the menus meltty
+  draws (layout, submenus, keys, pointer), painted by `paint/menu.rs`.
+  `window/context_menu.rs` opens a context menu and carries out what is
+  chosen, `window/menu_bar.rs` gives the menu bar the state of the
+  window in front and opens the menu button's menus; on macOS
+  `platform/macos_menu.rs` makes `NSMenu`s of the model.
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
