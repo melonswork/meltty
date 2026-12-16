@@ -155,17 +155,14 @@ pub fn detect(
     // A file named by a link opens like a path in the text.
     let path = match &link {
         Some(LinkHit {
-            opens: Some(LinkTarget::Open(path) | LinkTarget::Reveal(path)),
+            opens: Some(target),
             ..
-        }) => path_hit(path.clone(), None, None),
+        }) => path_hit(target.clone(), None, None),
         Some(_) => None,
         None => smart::path_at(term, point).and_then(|(_, _, text)| {
             let target = links::path_target(&text, cwd, home)?;
             let (line, column) = line_suffix(&text);
-            match target {
-                LinkTarget::Open(path) | LinkTarget::Reveal(path) => path_hit(path, line, column),
-                LinkTarget::Url(_) => None,
-            }
+            path_hit(target, line, column)
         }),
     };
     let hash = if link.is_none() && path.is_none() {
@@ -204,13 +201,16 @@ fn cut(mut text: String, max: usize) -> String {
     text
 }
 
-/// A [`PathHit`] for `path`, if it exists.
-fn path_hit(path: PathBuf, line: Option<u32>, column: Option<u32>) -> Option<PathHit> {
+/// A [`PathHit`] for the file or directory `target` opens or reveals
+/// (only revealed: opening it would run something), if it exists.
+/// `None` for a URL.
+fn path_hit(target: LinkTarget, line: Option<u32>, column: Option<u32>) -> Option<PathHit> {
+    let (path, runs) = match target {
+        LinkTarget::Open(path) => (path, false),
+        LinkTarget::Reveal(path) => (path, true),
+        LinkTarget::Url(_) => return None,
+    };
     let meta = std::fs::metadata(&path).ok()?;
-    let runs = matches!(
-        links::path_target(&path.to_string_lossy(), None, None),
-        Some(LinkTarget::Reveal(_))
-    );
     Some(PathHit {
         dir: meta.is_dir(),
         runs: runs && !meta.is_dir(),
@@ -1215,6 +1215,46 @@ mod tests {
             detect(&mut t, s, Some(elsewhere.path()), None, |_| true).path,
             None
         );
+    }
+
+    #[test]
+    fn a_file_that_would_run_is_only_revealed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
+        let cwd = Some(dir.path());
+        let mut t = term(b"run.sh notes.txt");
+        let s = spot(&t, 2, 0);
+        let path = detect(&mut t, s, cwd, None, |_| true).path.unwrap();
+        assert!(path.runs, "an executable file");
+        let s = spot(&t, 9, 0);
+        let path = detect(&mut t, s, cwd, None, |_| true).path.unwrap();
+        assert!(!path.runs);
+    }
+
+    /// Whether a file runs is the check's that found it, not that of its
+    /// name made UTF-8 (which may be another file). Linux file systems
+    /// take any bytes in a name; macOS's take only UTF-8.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_with_a_name_that_is_not_utf8_runs_as_itself() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join(std::ffi::OsStr::from_bytes(b"run\xff"));
+        std::fs::write(&real, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // What the lossy name would find instead: a file that opens.
+        std::fs::write(dir.path().join("run\u{FFFD}"), "x").unwrap();
+        let uri = format!("file://{}/run%FF", dir.path().display());
+        let mut t = term(format!("\x1b]8;;{uri}\x1b\\here\x1b]8;;\x1b\\").as_bytes());
+        let s = spot(&t, 1, 0);
+        let path = detect(&mut t, s, None, None, |_| true).path.unwrap();
+        assert_eq!(path.path, real);
+        assert!(path.runs);
     }
 
     #[test]
