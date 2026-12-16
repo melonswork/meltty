@@ -11,7 +11,7 @@
 //! watcher thread sends reloaded configurations the same way.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,7 @@ use crate::hotkey::{self, Hotkey};
 use crate::io::Notify;
 use crate::menu::bar::{self, BarState};
 use crate::menu::{MenuChoice, MenuCommand};
+use crate::named_layouts;
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
 use crate::passwords::{self, worker};
@@ -229,8 +230,11 @@ pub struct App {
     script: Script,
     /// What the first window runs (`-e`, `--working-directory`).
     first_launch: Option<PaneLaunch>,
+    /// `--layout NAME`: the named layout opened instead of the first
+    /// window.
+    first_layout: Option<String>,
     /// The saved session may be opened instead of the first window (no
-    /// `-e`, `-d` or `--no-restore`).
+    /// `-e`, `-d`, `--layout` or `--no-restore`).
     restore: bool,
     /// Where the session is saved; `None` without a home directory, while
     /// another meltty process has the session, and in scripted runs
@@ -321,7 +325,10 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         cli.working_directory.clone(),
         &settings.config,
     );
-    let restore = cli.command.is_none() && cli.working_directory.is_none() && !cli.no_restore;
+    let restore = cli.command.is_none()
+        && cli.working_directory.is_none()
+        && cli.layout.is_none()
+        && !cli.no_restore;
     let session = session_file(background, settings.path.as_deref())
         .and_then(|path| SessionFile::claim(path, Instant::now()));
     let mut app = App {
@@ -344,6 +351,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         active_window: None,
         script,
         first_launch: Some(launch),
+        first_layout: cli.layout.clone(),
         restore,
         session,
         started,
@@ -443,6 +451,39 @@ impl App {
             event_loop.exit();
         } else if let Some(session) = &mut self.session {
             session.changed(Instant::now());
+        }
+    }
+
+    /// Open the windows of the layout `name`, the first one on top; its
+    /// panes without a `cwd` start in `cwd`. Returns how many opened, or
+    /// what is wrong.
+    fn open_layout(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        name: &str,
+        cwd: Option<&Path>,
+    ) -> Result<usize, String> {
+        let config = &self.shared.settings.config;
+        let Some(layout) = config.layouts.get(name) else {
+            return Err(named_layouts::unknown(name, config));
+        };
+        let mut setups = named_layouts::window_setups(layout, &config.colors);
+        let mut opened = 0;
+        for mut setup in setups.drain(..).rev() {
+            for (_, launch) in &mut setup.launches {
+                if launch.cwd.is_none() {
+                    launch.cwd = cwd.map(Path::to_path_buf);
+                }
+            }
+            match self.open_window(event_loop, setup) {
+                Ok(_) => opened += 1,
+                Err(e) => log::error!("layout {name}: cannot open a window: {e:#}"),
+            }
+        }
+        log::info!("layout {name}: opened {opened} windows");
+        match opened {
+            0 => Err(format!("layout \"{name}\": no window could open")),
+            n => Ok(n),
         }
     }
 
@@ -1115,14 +1156,26 @@ impl ApplicationHandler<UserEvent> for App {
             .settings
             .config
             .set_system_appearance(appearance);
-        if !self.restore_session(event_loop)
-            && let Err(e) = self.open_window(event_loop, WindowSetup::new(launch))
-        {
+        let mut layout_notice = None;
+        let opened = match self.first_layout.take() {
+            Some(name) => match self.open_layout(event_loop, &name, launch.cwd.as_deref()) {
+                Ok(_) => true,
+                Err(problem) => {
+                    log::error!("{problem}");
+                    layout_notice = Some(problem);
+                    false
+                }
+            },
+            None => self.restore_session(event_loop),
+        };
+        if !opened && let Err(e) = self.open_window(event_loop, WindowSetup::new(launch)) {
             self.error = Some(e);
             event_loop.exit();
             return;
         }
-        let notice = self.config_notice.take();
+        // A problem with the config file may be why the layout is not
+        // there: that one first.
+        let notice = self.config_notice.take().or(layout_notice);
         if notice.is_some() {
             self.show_config_notice(notice);
         }

@@ -62,7 +62,9 @@ reports an error. Made with `meltty --snapshot` by
   as Meta, minimum contrast, secure keyboard entry, timestamps (when each
   line was written), a global hotkey, fullscreen, transparency and blur,
   file drops, confirm before closing a running program, undo close,
-  session restoration (windows, tabs, splits and directories), a password
+  session restoration (windows, tabs, splits and directories), named
+  layouts (windows, tabs and splits with each pane's directory and
+  program, opened with `meltty --layout NAME`), a password
   manager on the Keychain or the Secret Service.
 - **Menus**: every action is in the menu bar on macOS, with its keys,
   so even unbound ones can be found (Help's search finds any item); on
@@ -194,14 +196,17 @@ mise run bench            # parser and renderer benchmarks
 
 ```
 meltty [-e COMMAND [ARGS...]] [-d DIR] [--config PATH] [--no-restore]
+meltty --layout NAME [-d DIR] [--config PATH]
 meltty --print-default-config
 meltty --snapshot OUT.png [--size COLSxROWS] (--input FILE | -e COMMAND ...)
 meltty --settings-snapshot OUT.png [--size WxH] [--settings-page NAME] [--steps STEPS]
 ```
 
-Started without `-e`, `-d` or `--no-restore`, meltty opens the windows,
-tabs and splits that were open when it quit, with fresh shells in the
-same directories (`window.restore_session`; nothing else is saved).
+Started without `-e`, `-d`, `--layout` or `--no-restore`, meltty opens
+the windows, tabs and splits that were open when it quit, with fresh
+shells in the same directories (`window.restore_session`; nothing else is
+saved). `--layout NAME` opens the windows of a named layout
+(`[layouts.NAME]`, see [CONFIG.md](docs/CONFIG.md#layouts)) instead.
 `--snapshot` renders headlessly into a PNG (see `meltty --help`).
 `--settings-snapshot` does the same for the settings window, after
 playing `--steps` (clicks, keys, typing and `appearance=light|dark`

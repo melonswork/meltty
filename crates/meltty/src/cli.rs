@@ -30,6 +30,11 @@ Options:
   -d, --working-directory DIR      Start in DIR (default: the current
                                    directory)
       --config PATH                Read the configuration from PATH
+  -l, --layout NAME                Open the windows of the layout NAME
+                                   ([layouts.NAME] in the configuration)
+                                   instead of restoring the last session;
+                                   -d is where its panes without a cwd
+                                   start
       --no-restore                 Open a new window instead of the windows
                                    open when meltty last quit
       --print-default-config       Print the default configuration and exit
@@ -49,6 +54,10 @@ Headless rendering (no window):
                                    split_right,split_down,focus_pane_left;
                                    every pane gets the --input bytes or
                                    runs -e
+      --layout NAME                Render the active tab of the first
+                                   window of a named layout: panes with a
+                                   command run it, the others get the
+                                   --input bytes or run -e
       --timestamps                 Show when each line was written
                                    (toggle_timestamps)
       --settings-snapshot OUT.png  Render the settings window to a PNG and
@@ -76,6 +85,8 @@ pub struct Cli {
     pub config: Option<PathBuf>,
     /// `--no-restore`: do not restore the session.
     pub no_restore: bool,
+    /// `--layout NAME`: open the windows of a named layout.
+    pub layout: Option<String>,
     /// `--print-default-config`.
     pub print_default_config: bool,
     /// `--version`.
@@ -214,6 +225,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
                 cli.working_directory = Some(PathBuf::from(value(&name)?));
             }
             "--config" => cli.config = Some(PathBuf::from(value(&name)?)),
+            "-l" | "--layout" => {
+                let v = value(&name)?;
+                let layout = v
+                    .into_string()
+                    .map_err(|v| CliError(format!("{name}: invalid text {v:?}")))?;
+                cli.layout = Some(layout);
+            }
             "--print-default-config" => cli.print_default_config = true,
             "--no-restore" => cli.no_restore = true,
             "-V" | "--version" => cli.version = true,
@@ -264,6 +282,16 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
             "--snapshot and --settings-snapshot cannot be used together".into(),
         ));
     }
+    if cli.layout.is_some() && layout.is_some() {
+        return Err(CliError(
+            "--layout and --snapshot-layout cannot be used together".into(),
+        ));
+    }
+    if cli.layout.is_some() && cli.command.is_some() && snapshot_out.is_none() {
+        return Err(CliError(
+            "--layout and -e cannot be used together (a layout says what its panes run)".into(),
+        ));
+    }
     let settings_only = [
         ("--settings-page", settings_page.is_some()),
         ("--steps", steps.is_some()),
@@ -278,6 +306,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
             ("--input", input.is_some()),
             ("--wait-ms", wait.is_some()),
             ("--snapshot-layout", layout.is_some()),
+            ("--layout", cli.layout.is_some()),
             ("--timestamps", timestamps),
             ("-e", cli.command.is_some()),
         ];
@@ -428,6 +457,33 @@ mod tests {
         assert!(args(&["-h"]).unwrap().help);
         assert!(args(&["--bogus"]).is_err());
         assert!(args(&["--config"]).is_err());
+    }
+
+    #[test]
+    fn named_layouts() {
+        let cli = args(&["--layout", "dev", "-d", "/src"]).unwrap();
+        assert_eq!(cli.layout.as_deref(), Some("dev"));
+        assert!(cli.snapshot.is_none());
+        assert_eq!(
+            args(&["-l", "my layout"]).unwrap().layout.as_deref(),
+            Some("my layout")
+        );
+        assert_eq!(args(&["--layout=x"]).unwrap().layout.as_deref(), Some("x"));
+        assert!(args(&["--layout"]).is_err());
+        assert!(args(&["--layout", "dev", "-e", "ls"]).is_err());
+        let cli = args(&["--snapshot", "o.png", "--layout", "dev", "-e", "ls"]).unwrap();
+        assert_eq!(cli.layout.as_deref(), Some("dev"));
+        assert!(cli.snapshot.is_some());
+        let both = [
+            "--snapshot",
+            "o",
+            "--layout",
+            "dev",
+            "--snapshot-layout",
+            "split_right",
+        ];
+        assert!(args(&both).is_err());
+        assert!(args(&["--settings-snapshot", "o", "--layout", "dev"]).is_err());
     }
 
     #[test]

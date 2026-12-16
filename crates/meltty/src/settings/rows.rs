@@ -88,6 +88,9 @@ pub fn value_text(option: &OptionInfo, value: Option<&toml::Value>, platform: Pl
                 _ => String::new(),
             }
         }
+        (OptionKind::Table, Some(V::Table(t))) if option.path == "layouts" => {
+            count(t.len(), "layout", "layouts")
+        }
         (OptionKind::Table, Some(V::Table(t))) => count(t.len(), "entry", "entries"),
         (OptionKind::Table, Some(V::Array(a))) => count(a.len(), "trigger", "triggers"),
         (OptionKind::List { .. }, Some(V::Array(items))) => list_text(items),

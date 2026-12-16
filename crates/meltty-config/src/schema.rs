@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::color::Rgb;
 use crate::keybindings::Keybindings;
+use crate::layouts::Layout;
 use crate::platform::Platform;
 use crate::theme::{self, Appearance, ThemeColors, ThemeSetting};
 
@@ -63,6 +64,10 @@ pub struct Config {
     /// Regular expressions run on every line of output (`[[triggers]]`).
     #[serde(deserialize_with = "triggers")]
     pub triggers: Vec<Trigger>,
+    /// Named layouts (`[layouts.NAME]`), by name. Filled in by the
+    /// loader, which leaves out the ones that are not valid.
+    #[serde(skip)]
+    pub layouts: BTreeMap<String, Layout>,
     /// The effective keybinding table: defaults (if inherited) plus the
     /// user's `[keybindings]`. Filled in by the loader.
     #[serde(skip)]
@@ -93,6 +98,7 @@ impl Config {
             macos: MacosConfig::default(),
             hotkey: String::new(),
             triggers: Vec::new(),
+            layouts: BTreeMap::new(),
             keybindings: Keybindings::defaults(platform),
             theme_colors: ThemeColors::default(),
         }

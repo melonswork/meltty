@@ -19,6 +19,7 @@
 //! The file is merged over the platform defaults (and the selected theme),
 //! so every option is optional.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
@@ -34,6 +35,7 @@ use toml::{Table, Value};
 use crate::action::Action;
 use crate::keybindings::Keybindings;
 use crate::keys;
+use crate::layouts::{self, Layout, RawLayout};
 use crate::path::{expand_tilde, home_dir};
 use crate::platform::Platform;
 use crate::schema::{Colors, Config};
@@ -343,12 +345,12 @@ fn syntax_error(src: &str, e: &toml::de::Error) -> ConfigError {
 
 /// One step of a path into the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Seg {
+pub(crate) enum Seg {
     Key(String),
     Index(usize),
 }
 
-fn key(k: &str) -> Seg {
+pub(crate) fn key(k: &str) -> Seg {
     Seg::Key(k.to_owned())
 }
 
@@ -619,7 +621,11 @@ impl Loader<'_> {
         }
         base.keybindings_inherit_defaults = inherit;
 
+        let layouts = user.remove(keys::LAYOUTS);
         let mut config = self.deserialize(base, user);
+        if let Some(value) = layouts {
+            config.layouts = self.layouts(value);
+        }
         config.theme_colors = self.colors(themes, colors);
         config.set_system_appearance(Appearance::Dark);
         config.keybindings = self.keybindings(bindings, inherit, platform);
@@ -667,6 +673,45 @@ impl Loader<'_> {
             )
             .colors;
         ThemeColors { light, dark }
+    }
+
+    /// `[layouts]`: each layout read on its own, the invalid ones
+    /// reported and left out.
+    fn layouts(&mut self, value: Value) -> BTreeMap<String, Layout> {
+        let mut problems = Vec::new();
+        let mut unknown = Vec::new();
+        let mut read = |value: Value, at: &[Seg]| -> Option<RawLayout> {
+            let mut on_ignored = |path: serde_ignored::Path<'_>| {
+                let mut full = at.to_vec();
+                full.extend(ignored_path(&path));
+                unknown.push(full);
+            };
+            let de = serde_ignored::Deserializer::new(value, &mut on_ignored);
+            match serde_path_to_error::deserialize::<_, RawLayout>(de) {
+                Ok(raw) => Some(raw),
+                Err(err) => {
+                    let mut full = at.to_vec();
+                    full.extend(error_path(err.path()));
+                    let message = tidy_message(err.inner().message());
+                    problems.push((full, format!("{message}; layout left out")));
+                    None
+                }
+            }
+        };
+        let mut reported = Vec::new();
+        let layouts = layouts::read_all(
+            value,
+            &mut |path, message| reported.push((path, message)),
+            &mut read,
+            home_dir().as_deref(),
+        );
+        for (path, message) in problems.into_iter().chain(reported) {
+            self.invalid(&path, message);
+        }
+        for path in unknown {
+            self.unknown_key(&path);
+        }
+        layouts
     }
 
     fn bool_or(&mut self, path: &[Seg], value: Value, default: bool) -> bool {
@@ -1228,6 +1273,40 @@ mod tests {
                 crate::schema::DEFAULT_SEARCH_URL
             );
         }
+    }
+
+    #[test]
+    fn a_bad_layout_is_left_out_alone() {
+        let loaded = ok(concat!(
+            "[layouts.dev]\ncwd = \"/src\"\n",
+            "[[layouts.dev.tabs]]\nsplit = \"down\"\npanes = [{ command = [\"vim\"] }, {}]\n",
+            "[layouts.bad]\ntabs = [{ split = \"sideways\", panes = [{}, {}] }]\n",
+            "[layouts.typed]\ntabs = [{ command = \"vim\" }]\n",
+            "[layouts.odd]\ntabs = [{ comand = [\"x\"] }]\n",
+        ));
+        let names: Vec<&str> = loaded.config.layouts.keys().map(String::as_str).collect();
+        assert_eq!(names, ["dev", "odd"]);
+        let dev = &loaded.config.layouts["dev"];
+        let panes: Vec<_> = dev.panes().collect();
+        assert_eq!(panes.len(), 2);
+        assert_eq!(panes[1].cwd.as_deref(), Some(Path::new("/src")));
+        let text = messages(&loaded).join("\n");
+        assert!(
+            text.contains("line 7, column 19: layouts.bad.tabs[0].split: unknown split"),
+            "{text}"
+        );
+        assert!(text.contains("layouts.typed.tabs[0].command"), "{text}");
+        assert!(
+            text.contains("unknown key `layouts.odd.tabs[0].comand`"),
+            "{text}"
+        );
+        assert_eq!(loaded.diagnostics.len(), 3, "{text}");
+
+        let loaded = ok("layouts = 3\n");
+        assert!(loaded.config.layouts.is_empty() && loaded.has_errors());
+        let loaded = ok("[layouts.\" x\"]\ntabs = [{}]\n");
+        assert!(loaded.config.layouts.is_empty() && loaded.has_errors());
+        assert!(ok("layouts = {}\n").diagnostics.is_empty());
     }
 
     #[test]

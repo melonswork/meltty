@@ -312,7 +312,7 @@ mode draws the plain tab bar, not the row.
 
 With `restore_session` on, meltty saves its windows to a state file and
 opens them again when it starts without `-e`/`--command`,
-`-d`/`--working-directory` or `--no-restore`: the same windows (where they
+`-d`/`--working-directory`, `--layout` or `--no-restore`: the same windows (where they
 were and how big, maximized or fullscreen), tabs (with the names given
 with `rename_tab`), splits and focus, with a fresh login shell in each
 pane (with the name given with `rename_pane` and its colour), started in
@@ -392,6 +392,57 @@ the progress of all windows the same way, combined into one bar
 | `focus_follows_mouse` | bool | `false` | Focus the pane under the mouse pointer without clicking. |
 | `cwd` | `"inherit"`, `"home"` | `"inherit"` | Working directory of new panes, tabs and windows (`new_window`). `inherit`: the focused pane's directory (reported by the shell with OSC 7, else its foreground process's directory). `home`: `terminal.working_directory`, else the home directory. |
 | `handles` | `"corner"`, `"title_bars"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `title_bars`: a bar on top of every pane of a tab with several, as Terminator has (a lone pane or a zoomed one has none): the pane's title (the one its program set, else the program in it and its directory), a dot after the bell rang in it until it gets the focus, in the colours of `[colors.pane_title]`; a click focuses the pane, a drag moves it, a double click names it (`rename_pane`). The bars are a line of the terminal font high and the terminals get the rows they leave. `none`: only `mouse.move_pane_modifiers` drags panes. |
+
+## `[layouts]`
+
+Named layouts, as Terminator's layouts and iTerm2's arrangements: windows,
+their tabs and each tab's splits, with the directory each pane starts in
+and the program it runs. `meltty --layout NAME` (`-l NAME`) opens one
+instead of restoring the last session, `-d DIR` saying where its panes
+without a `cwd` start.
+
+Each layout is a table `[layouts.NAME]` (write them at the end of the
+file); the name is one line of at most 64 characters. A layout holds
+`tabs` (one window) or `windows = [{ tabs = [ … ] }, …]` (at most 16).
+A tab is a pane or a split:
+
+| Key | Type | On | Description |
+| --- | --- | --- | --- |
+| `cwd` | path | layout, window, tab, split, pane | Where the panes inside start. `~` is your home; a relative path is relative to the `cwd` around it (else to your home). Unset everywhere: where a new window starts. A directory that does not exist is left out (logged). |
+| `color` | colour name or `"#rrggbb"` | layout, window, tab, split, pane | The colour of the panes inside that set none, as `pane_color` gives it: `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `grey` (the theme's colours of those names) or a colour of its own. A tab takes the colour of its focused pane. |
+| `name` | string | tab, pane | The tab's name (as `rename_tab` gives it) or the pane's (`rename_pane`). |
+| `command` | array of strings | pane (or a tab of one pane) | The program and its arguments, run without a shell (no `~`, `$VAR`, pipes or `&&`: write `["sh", "-c", "npm run dev"]` for those). The pane closes when it ends. Unset: your shell. |
+| `focus` | bool | pane | The pane that has the focus when the layout opens; its tab is the one shown. Default: the first pane of the first tab. |
+| `split` | `"right"`, `"down"` | tab, split | The tab or split is panes side by side (`right`, the first on the left) or stacked (`down`, the first on top). Default with `panes`: `"right"`. |
+| `panes` | array of tables | tab, split | The parts of the split, left to right or top to bottom: panes, or splits again (at most 8 deep). |
+| `size` | number | a part of a split | Its share of the split in percent. Parts without one share what the others leave equally; sizes that leave nothing are weights. |
+
+```toml
+[layouts.dev]
+cwd = "~/src/app"
+
+[[layouts.dev.tabs]]
+name = "code"
+split = "right"
+panes = [
+  { command = ["nvim", "."], size = 60, focus = true },
+  { split = "down", panes = [
+      { name = "tests", command = ["cargo", "watch", "-x", "test"] },
+      { },                               # a shell
+  ] },
+]
+
+[[layouts.dev.tabs]]
+name = "server"
+color = "green"
+command = ["sh", "-c", "npm run dev"]
+```
+
+Layouts are checked like the rest of the file: a layout with an invalid
+value (an unknown `split`, a `command` that is not a list, a colour that
+is not one, sizes over 100, more than 32 panes in a tab or 128 in all) is
+reported and left out, the other layouts still load; unknown keys are
+reported and ignored. Opening a layout always opens new windows.
 
 ## `[colors]`
 

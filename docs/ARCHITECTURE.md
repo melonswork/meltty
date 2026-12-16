@@ -220,6 +220,10 @@ main thread ── winit event loop (App)
 - Keybindings map key combos (`"cmd+shift+d"`, `"ctrl+shift+o"`) to actions
   or `{ send_text = "…" }`. Defaults are per platform (see ADR 0005);
   every default is rebindable or unbindable (`"none"`).
+- Named layouts (`layouts.rs`): the loader reads each `[layouts.NAME]`
+  on its own (serde into a raw form, then checked and resolved: `cwd`
+  expanded and inherited, colours parsed, sizes made shares), so an
+  invalid layout is reported and left out alone.
 
 ## Multiplexing (meltty-mux)
 
@@ -329,7 +333,9 @@ icon.
   written (`SessionFile`: a second after a change, every 30 s, on quit,
   atomically) and `WindowSetup`, what a new or restored window opens
   with. `window/session.rs` captures a window; `app.rs` saves and, at
-  launch, restores. `state_file.rs` reads and writes such state files:
+  launch, restores. `named_layouts.rs` makes the `WindowSetup`s of a
+  named layout (`--layout NAME`): splits of several parts become chains
+  of two-part splits. `state_file.rs` reads and writes such state files:
   only regular files, never waiting on one, written atomically through a
   temporary file, readable by the user only.
 - `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the
