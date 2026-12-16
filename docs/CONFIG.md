@@ -80,8 +80,11 @@ Starting one:
   matters: without it `open` brings a running meltty to the front and
   drops the arguments. To have that in the Dock, make it an app
   (Automator's Application with a Run Shell Script action, or a
-  shortcut). meltty.app's own icon starts the default file. `open`
-  starts programs in `/`, so give the path from `~` or `/`.
+  shortcut). `open` starts programs in `/`, so give the path from `~`
+  or `/`. meltty.app's own icon (Dock, Finder, Spotlight) starts the
+  default file only while no meltty runs: like `open` without `-n`, it
+  brings a running one to the front, whichever file that one has.
+  `open -na meltty` starts one with the default file beside it.
 - From a Linux desktop: a desktop entry of its own with
   `Exec=meltty --config ~/.config/meltty/work.toml`.
 
