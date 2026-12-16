@@ -14,11 +14,12 @@
 //! the palette does: keys it does not use go to the keybindings only
 //! (closing it first), and text a binding would send is dropped.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use meltty_config::{Action, Platform};
 use meltty_mux::LayoutParams;
-use meltty_term::{Match, Scroll, SelectionType};
+use meltty_term::{Match, RegexSearch, Scroll, SelectionType, Terminal};
 
 use super::TermWindow;
 use super::overlays::OverlayKey;
@@ -238,29 +239,31 @@ impl TermWindow {
     }
 
     /// Close find in all panes to go to `found`: what to ask of the
-    /// application, with the match's text if its cells still match.
+    /// application, with the search that found it.
     fn go_from_find_all(&mut self, found: Found) -> Request {
-        let text = self
+        let search = self
             .overlays
             .find_all
             .as_ref()
-            .and_then(|open| match_text(&open.state, &found));
+            .and_then(|open| open.state.pattern())
+            .map(|(search, _)| search);
         self.close_find_all_but(Some(found.pane));
         log::debug!("find in all panes → {}", found.pane);
         Request::GoToMatch {
             pane: found.pane,
-            found: text.map(|text| (found.found, text)),
+            found: search.map(|search| (found.found, search)),
         }
     }
 
     /// Go to `found`, a match of find in all panes in `pane` of this
-    /// window: focus the pane (its tab) and, if its cells still hold the
-    /// text matched, select the match, scroll to it and copy it
-    /// (`find.copy_on_find`). Without it the pane is only focused.
+    /// window, with the search that found it: focus the pane (its tab)
+    /// and, if the match is still one ([`select_match`]), select it,
+    /// scroll to it and copy it (`find.copy_on_find`). Without it the
+    /// pane is only focused.
     pub fn go_to_match(
         &mut self,
         pane: PaneId,
-        found: Option<(Match, String)>,
+        found: Option<(Match, Arc<RegexSearch>)>,
         shared: &mut Shared,
     ) {
         if !self.panes.contains_key(&pane) {
@@ -270,28 +273,21 @@ impl TermWindow {
             self.relayout();
             self.sync_focus();
         }
-        if let Some((m, text)) = found
+        if let Some((m, search)) = found
             && let Some(p) = self.panes.get(&pane)
         {
             let mut term = p.term().lock();
-            let grid = term.grid();
-            let there = m.start.line >= grid.first_line()
-                && m.end.line < grid.end_line()
-                && term.text_between(m.start, m.end) == text;
-            if there {
-                term.select(SelectionType::Simple, m.start, m.end);
-                term.reveal_line(m.start.line);
-                let selected = term.selection_text();
-                drop(term);
-                if let Some(selected) = selected {
+            match select_match(&mut term, &search, m) {
+                Some(selected) => {
+                    term.reveal_line(m.start.line);
+                    drop(term);
                     copy_found(
                         &mut shared.clipboard,
                         &shared.settings.config.find,
                         &selected,
                     );
                 }
-            } else {
-                log::debug!("find in all panes: the match moved, {pane} only focused");
+                None => log::debug!("find in all panes: the match is gone, {pane} only focused"),
             }
         }
         self.window.request_redraw();
@@ -553,28 +549,73 @@ fn preview_top(line: u64, top: u64, rows: u64, hidden: u64) -> Option<u64> {
     Some(line.saturating_sub(hidden + shown / 2))
 }
 
-/// The text of `found` in its pane, if its cells still match the
-/// pattern of `state` (lines may have left the history since).
-fn match_text(state: &FindAll, found: &Found) -> Option<String> {
-    let (regex, _) = state.pattern()?;
-    let pane = state
-        .search()
-        .panes()
-        .iter()
-        .find(|p| p.pane() == found.pane)?;
-    let term = pane.term().lock();
-    let grid = term.grid();
-    let m = found.found;
-    if m.start.line < grid.first_line() || m.end.line >= grid.end_line() {
+/// Select `m`, a match `search` found in `term` earlier, if it is still
+/// one there (the search finds those cells, with the rest of their line
+/// around them: lines may have changed or left the history since), and
+/// return the text selected.
+fn select_match(term: &mut Terminal, search: &RegexSearch, m: Match) -> Option<String> {
+    if !term.is_match(search, m) {
         return None;
     }
-    let text = term.text_between(m.start, m.end);
-    regex.regex().is_match(&text).then_some(text)
+    term.select(SelectionType::Simple, m.start, m.end);
+    term.selection_text()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::preview_top;
+    use meltty_term::{Direction, Point, TermConfig, TermSize};
+
+    use super::*;
+
+    fn term(cols: u16, text: &str) -> Terminal {
+        let size = TermSize {
+            cols,
+            rows: 4,
+            cell_width: 10,
+            cell_height: 20,
+        };
+        let mut t = Terminal::new(size, TermConfig::default());
+        t.advance(text.as_bytes());
+        t
+    }
+
+    /// The newest match of `search` in `t`.
+    fn newest(t: &Terminal, search: &RegexSearch) -> Match {
+        t.search(search, Point::new(u64::MAX, 0), Direction::Backward)
+            .expect("a match")
+    }
+
+    #[test]
+    fn a_match_that_needs_its_line_around_it_is_selected() {
+        // "dle" inside "needle": the text alone does not match \Bdle.
+        let mut t = term(20, "needle\r\nok");
+        let search = RegexSearch::new(r"\Bdle").unwrap();
+        let m = newest(&t, &search);
+        assert_eq!(select_match(&mut t, &search, m).as_deref(), Some("dle"));
+        assert_eq!(t.selection_text().as_deref(), Some("dle"));
+    }
+
+    #[test]
+    fn a_match_ending_in_the_blank_of_a_wrapped_row_is_selected() {
+        // "xa " wraps to "bcd": the blank ends the first row.
+        let mut t = term(3, "xa bcd");
+        let search = RegexSearch::new("a ").unwrap();
+        let m = newest(&t, &search);
+        assert!(select_match(&mut t, &search, m).is_some());
+        assert!(t.selection_range().is_some());
+    }
+
+    #[test]
+    fn a_match_whose_cells_changed_is_not_selected() {
+        let mut t = term(20, "error 1\r\nok");
+        let search = RegexSearch::new(r"error \d").unwrap();
+        let m = newest(&t, &search);
+        t.advance(b"\x1b[1;1Herror x");
+        assert_eq!(select_match(&mut t, &search, m), None);
+        assert!(t.selection_range().is_none(), "nothing selected");
+        t.advance(b"\x1b[1;1Herror 2");
+        assert_eq!(select_match(&mut t, &search, m).as_deref(), Some("error 2"));
+    }
 
     #[test]
     fn a_match_below_the_box_stays_where_it_is() {

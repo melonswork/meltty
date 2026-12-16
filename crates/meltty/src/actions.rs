@@ -7,9 +7,11 @@
 //! does not exist yet all go through [`not_available_yet`], so they are
 //! easy to find.
 
+use std::sync::Arc;
+
 use meltty_config::Action;
 use meltty_mux::Direction;
-use meltty_term::{Direction as SearchDirection, Match, Scroll};
+use meltty_term::{Direction as SearchDirection, Match, RegexSearch, Scroll};
 
 use crate::app::Shared;
 use crate::clipboard::Selection;
@@ -47,13 +49,13 @@ pub enum Request {
     /// the panes of every window.
     FindInAllPanes,
     /// Go to a match find in all panes found: focus its pane (its tab,
-    /// its window) and, if the match is still there (its cells and their
-    /// text), select it.
+    /// its window) and, if the match is still one (the search finds
+    /// those cells), select it.
     GoToMatch {
         /// The pane.
         pane: PaneId,
-        /// The match and the text it was, if it is still there.
-        found: Option<(Match, String)>,
+        /// The match and the search that found it.
+        found: Option<(Match, Arc<RegexSearch>)>,
     },
 }
 
