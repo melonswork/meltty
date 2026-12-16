@@ -18,6 +18,7 @@ pub mod input;
 pub mod io;
 pub mod layout;
 pub mod links;
+pub mod menu;
 pub mod notify;
 pub mod paint;
 pub mod pane;

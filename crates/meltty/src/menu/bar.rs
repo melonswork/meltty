@@ -1,0 +1,599 @@
+//! The menu bar: every action in menus, so each can be found (and run
+//! when nothing is bound to it), with the keys bound to it. macOS shows
+//! it as the application's menu bar (with the system's About, Services,
+//! window list and Help search); Linux has no menu bar, so the unified
+//! title row's menu button opens the same menus, drawn by meltty
+//! ([`linux_menu`]).
+//!
+//! The tree is data: [`BAR`] lists the menus and their [`Node`]s, so a
+//! new action goes in with one line. Tests check that every action is
+//! somewhere.
+
+use meltty_config::{Action, Platform};
+
+use super::modes::{TermState, terminal_state_menu};
+use super::{Entry, Item, Keys, Menu, MenuCommand, Role, Standard, Submenu};
+use crate::command_palette::{Situation, is_useful};
+
+/// A node of the menu bar's tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Node {
+    /// An action, with its title and keys.
+    Action(Action),
+    /// A macOS item AppKit carries out (left out elsewhere).
+    Standard(Standard),
+    /// Help ▸ Keyboard Shortcuts.
+    KeyboardShortcuts,
+    /// A line between groups.
+    Separator,
+    /// A submenu.
+    Submenu(&'static str, &'static [Node]),
+    /// The focused pane's terminal modes ([`terminal_state_menu`]).
+    TerminalState,
+    /// Go to each tab of the window, by title.
+    Tabs,
+}
+
+use Action as A;
+use Node::{Action as N, Separator as S, Standard as Std};
+
+/// The application menu (macOS), named after the app.
+pub const APP: &[Node] = &[
+    Std(Standard::About),
+    S,
+    N(A::OpenSettings),
+    N(A::OpenConfigFile),
+    N(A::ReloadConfig),
+    S,
+    N(A::ToggleSecureInput),
+    S,
+    Std(Standard::Services),
+    S,
+    N(A::Hide),
+    N(A::HideOthers),
+    Std(Standard::ShowAll),
+    S,
+    N(A::Quit),
+];
+
+/// Shell: windows, tabs and panes come and go.
+pub const SHELL: &[Node] = &[
+    N(A::NewWindow),
+    N(A::NewTab),
+    S,
+    N(A::SplitRight),
+    N(A::SplitDown),
+    S,
+    N(A::ClosePane),
+    N(A::CloseTab),
+    N(A::CloseWindow),
+    S,
+    N(A::UndoClose),
+];
+
+/// Edit: the clipboard, the selection, search and clearing.
+pub const EDIT: &[Node] = &[
+    N(A::Copy),
+    N(A::Paste),
+    N(A::PasteSelection),
+    N(A::PasteHistory),
+    S,
+    N(A::SelectAll),
+    N(A::SelectLastCommandOutput),
+    S,
+    N(A::Find),
+    N(A::FindNext),
+    N(A::FindPrevious),
+    S,
+    N(A::ClearScrollback),
+    N(A::ResetTerminal),
+    N(A::ResetAndClear),
+    S,
+    N(A::PasswordManager),
+];
+
+/// View: what the window shows and how.
+pub const VIEW: &[Node] = &[
+    N(A::CommandPalette),
+    S,
+    N(A::IncreaseFontSize),
+    N(A::DecreaseFontSize),
+    N(A::ResetFontSize),
+    S,
+    N(A::ToggleFullscreen),
+    N(A::ToggleTimestamps),
+    N(A::CopyMode),
+    S,
+    N(A::SelectTheme),
+    S,
+    Node::Submenu("Scroll", SCROLL),
+];
+
+/// View ▸ Scroll.
+pub const SCROLL: &[Node] = &[
+    N(A::ScrollLineUp),
+    N(A::ScrollLineDown),
+    N(A::ScrollPageUp),
+    N(A::ScrollPageDown),
+    S,
+    N(A::ScrollToTop),
+    N(A::ScrollToBottom),
+];
+
+/// Pane: the focused pane.
+pub const PANE: &[Node] = &[
+    N(A::ToggleZoom),
+    N(A::ToggleBroadcastInput),
+    S,
+    Node::Submenu("Focus", FOCUS),
+    Node::Submenu("Resize", RESIZE),
+    S,
+    N(A::JumpToPreviousPrompt),
+    N(A::JumpToNextPrompt),
+    N(A::SetMark),
+    S,
+    Node::TerminalState,
+];
+
+/// Pane ▸ Focus.
+pub const FOCUS: &[Node] = &[
+    N(A::FocusPaneLeft),
+    N(A::FocusPaneRight),
+    N(A::FocusPaneUp),
+    N(A::FocusPaneDown),
+    S,
+    N(A::NextPane),
+    N(A::PreviousPane),
+];
+
+/// Pane ▸ Resize.
+pub const RESIZE: &[Node] = &[
+    N(A::ResizePaneLeft),
+    N(A::ResizePaneRight),
+    N(A::ResizePaneUp),
+    N(A::ResizePaneDown),
+    S,
+    N(A::EqualizePanes),
+];
+
+/// Window: the window and its tabs (macOS lists the windows after it).
+pub const WINDOW: &[Node] = &[
+    N(A::Minimize),
+    Std(Standard::ZoomWindow),
+    S,
+    N(A::NextTab),
+    N(A::PreviousTab),
+    N(A::MoveTabLeft),
+    N(A::MoveTabRight),
+    N(A::RenameTab),
+    Node::Tabs,
+    S,
+    Std(Standard::BringAllToFront),
+];
+
+/// Help (macOS adds its search field, which finds any item).
+pub const HELP: &[Node] = &[
+    Node::KeyboardShortcuts,
+    N(A::OpenSettings),
+    N(A::OpenConfigFile),
+];
+
+/// The menus of the bar, left to right.
+pub const BAR: &[(&str, Option<Role>, &[Node])] = &[
+    ("meltty", Some(Role::App), APP),
+    ("Shell", None, SHELL),
+    ("Edit", None, EDIT),
+    ("View", None, VIEW),
+    ("Pane", None, PANE),
+    ("Window", Some(Role::Window), WINDOW),
+    ("Help", Some(Role::Help), HELP),
+];
+
+/// The most tabs Window ▸ Go to Tab lists (the number keys go to 9).
+const MAX_TABS: usize = 9;
+
+/// What the menus show about the window in front: what is useful there,
+/// what is on, its tabs, its focused pane's modes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BarState {
+    /// The terminal window in front, if one is (else the items about a
+    /// window are disabled).
+    pub situation: Option<Situation>,
+    /// The focused pane is zoomed.
+    pub zoomed: bool,
+    /// Typed input goes to every pane of the tab.
+    pub broadcasting: bool,
+    /// Timestamps are shown.
+    pub timestamps: bool,
+    /// The window is fullscreen.
+    pub fullscreen: bool,
+    /// Copy mode is on in the focused pane.
+    pub copy_mode: bool,
+    /// Secure keyboard entry is on.
+    pub secure_input: bool,
+    /// The window's tab titles.
+    pub tabs: Vec<String>,
+    /// The focused pane's terminal modes.
+    pub terminal: Option<TermState>,
+}
+
+impl BarState {
+    /// Whether `action` is checked, for actions that switch something.
+    fn checked(&self, action: &Action) -> Option<bool> {
+        Some(match action {
+            A::ToggleZoom => self.zoomed,
+            A::ToggleBroadcastInput => self.broadcasting,
+            A::ToggleTimestamps => self.timestamps,
+            A::ToggleFullscreen => self.fullscreen,
+            A::CopyMode => self.copy_mode,
+            A::ToggleSecureInput => self.secure_input,
+            _ => return None,
+        })
+    }
+
+    /// Whether `action` can do something now.
+    fn enabled(&self, action: &Action) -> bool {
+        match (action, &self.situation) {
+            // The application's own, with or without a window.
+            (
+                A::Quit
+                | A::Hide
+                | A::HideOthers
+                | A::OpenSettings
+                | A::OpenConfigFile
+                | A::ReloadConfig
+                | A::ToggleSecureInput
+                | A::NewWindow,
+                _,
+            ) => true,
+            // The palette opens even though it lists nothing about
+            // itself.
+            (A::CommandPalette, Some(_)) => true,
+            (_, Some(situation)) => is_useful(action, situation),
+            (_, None) => false,
+        }
+    }
+}
+
+/// Whether `action` exists on `platform` (macOS has no primary
+/// selection; only macOS hides apps and has secure keyboard entry).
+pub fn on_platform(action: &Action, platform: Platform) -> bool {
+    let mac = platform == Platform::MacOs;
+    match action {
+        A::Hide | A::HideOthers | A::ToggleSecureInput => mac,
+        A::PasteSelection => !mac,
+        _ => true,
+    }
+}
+
+/// The menu bar of `platform` with `keys`, in `state`: a submenu per
+/// menu of [`BAR`].
+pub fn menu_bar(keys: &Keys<'_>, state: &BarState) -> Menu {
+    let mut bar = Menu::new();
+    for &(title, role, nodes) in BAR {
+        bar.push(Item::Submenu(Submenu {
+            title: title.to_owned(),
+            menu: build(nodes, keys, state),
+            role,
+        }));
+    }
+    bar
+}
+
+/// The menu the Linux menu button opens: the menus of the bar as
+/// submenus, then the application menu's items (Settings…, Quit), which
+/// have no menu of their own there.
+pub fn linux_menu(keys: &Keys<'_>, state: &BarState) -> Menu {
+    let mut menu = Menu::new();
+    let mut app = Menu::new();
+    for &(title, role, nodes) in BAR {
+        let built = build(nodes, keys, state);
+        if role == Some(Role::App) {
+            app = built;
+            continue;
+        }
+        menu.push(Item::Submenu(Submenu {
+            title: title.to_owned(),
+            menu: built,
+            role,
+        }));
+    }
+    menu.section(app.items);
+    menu
+}
+
+/// The items of `nodes`, separators only between groups that have items.
+pub fn build(nodes: &[Node], keys: &Keys<'_>, state: &BarState) -> Menu {
+    let mut menu = Menu::new();
+    let mut group = Vec::new();
+    for node in nodes {
+        match node {
+            Node::Separator => menu.section(std::mem::take(&mut group)),
+            Node::Action(action) => {
+                if on_platform(action, keys.platform) {
+                    let mut entry = keys.entry(action.clone());
+                    entry.checked = state.checked(action);
+                    entry.enabled = state.enabled(action);
+                    group.push(Item::Entry(entry));
+                }
+            }
+            &Node::Standard(standard) => {
+                if keys.platform == Platform::MacOs {
+                    group.push(Item::Entry(Entry::new(
+                        standard.title(),
+                        MenuCommand::Standard(standard),
+                    )));
+                }
+            }
+            Node::KeyboardShortcuts => group.push(Item::Entry(Entry::new(
+                "Keyboard Shortcuts",
+                MenuCommand::KeyboardShortcuts,
+            ))),
+            &Node::Submenu(title, nodes) => group.push(Item::Submenu(Submenu {
+                title: title.to_owned(),
+                menu: build(nodes, keys, state),
+                role: None,
+            })),
+            Node::TerminalState => {
+                let menu = state
+                    .terminal
+                    .as_ref()
+                    .map(terminal_state_menu)
+                    .unwrap_or_default();
+                group.push(Item::Submenu(Submenu {
+                    title: "Terminal State".to_owned(),
+                    menu,
+                    role: None,
+                }));
+            }
+            Node::Tabs => group.push(Item::Submenu(Submenu {
+                title: "Go to Tab".to_owned(),
+                menu: tabs_menu(keys, state),
+                role: None,
+            })),
+        }
+    }
+    menu.section(group);
+    menu
+}
+
+/// Window ▸ Go to Tab: the tabs by title, with their keys (`goto_tab`),
+/// the active one checked.
+fn tabs_menu(keys: &Keys<'_>, state: &BarState) -> Menu {
+    let mut menu = Menu::new();
+    let active = state.situation.map(|s| s.active_tab);
+    for (i, title) in state.tabs.iter().take(MAX_TABS).enumerate() {
+        let Ok(n) = u16::try_from(i + 1) else {
+            break;
+        };
+        let mut entry = keys.entry(Action::GotoTab(n));
+        entry.title = if title.trim().is_empty() {
+            format!("Tab {n}")
+        } else {
+            super::shorten(title, super::MAX_TITLE)
+        };
+        entry.checked = Some(active == Some(i));
+        menu.push(Item::Entry(entry));
+    }
+    menu
+}
+
+/// Every action a node of `nodes` (and its submenus) runs.
+pub fn actions_in(nodes: &[Node], out: &mut Vec<Action>) {
+    for node in nodes {
+        match node {
+            Node::Action(action) => out.push(action.clone()),
+            Node::Submenu(_, nodes) => actions_in(nodes, out),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meltty_config::Keybindings;
+
+    use super::*;
+
+    fn situation() -> Situation {
+        Situation {
+            panes: 2,
+            tabs: 3,
+            active_tab: 1,
+            can_undo_close: false,
+            has_selection: false,
+            font_size: 13.0,
+            configured_font_size: 13.0,
+            font_sizes: (4.0, 256.0),
+            mac: true,
+        }
+    }
+
+    fn state() -> BarState {
+        BarState {
+            situation: Some(situation()),
+            broadcasting: true,
+            tabs: vec!["zsh".into(), "vim notes.md".into(), "htop".into()],
+            ..BarState::default()
+        }
+    }
+
+    #[test]
+    fn every_action_is_in_the_menu_bar() {
+        let mut listed = Vec::new();
+        for (_, _, nodes) in BAR {
+            actions_in(nodes, &mut listed);
+        }
+        for action in Action::simple() {
+            assert!(listed.contains(action), "{action} is in no menu");
+        }
+        for platform in Platform::ALL {
+            let table = Keybindings::defaults(platform);
+            let keys = Keys {
+                keybindings: &table,
+                platform,
+            };
+            let bar = match platform {
+                Platform::MacOs => menu_bar(&keys, &state()),
+                Platform::Linux => linux_menu(&keys, &state()),
+            };
+            let entries = bar.entries();
+            for action in Action::simple().filter(|a| on_platform(a, platform)) {
+                let found = entries
+                    .iter()
+                    .any(|e| e.command == MenuCommand::Action(action.clone()));
+                assert!(found, "{platform}: {action} is in no menu");
+            }
+            // And the tabs, by number.
+            for n in 1..=3 {
+                let goto = MenuCommand::Action(Action::GotoTab(n));
+                assert!(entries.iter().any(|e| e.command == goto), "tab {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_macos_bar_has_the_system_menus() {
+        let table = Keybindings::defaults(Platform::MacOs);
+        let keys = Keys {
+            keybindings: &table,
+            platform: Platform::MacOs,
+        };
+        let bar = menu_bar(&keys, &state());
+        let titles: Vec<String> = bar.outline();
+        assert_eq!(
+            titles,
+            [
+                "meltty ▸",
+                "Shell ▸",
+                "Edit ▸",
+                "View ▸",
+                "Pane ▸",
+                "Window ▸",
+                "Help ▸"
+            ]
+        );
+        let Item::Submenu(app) = &bar.items[0] else {
+            panic!()
+        };
+        assert_eq!(app.role, Some(Role::App));
+        assert_eq!(app.menu.outline()[0], "About meltty");
+        assert!(app.menu.outline().contains(&"Quit meltty".to_owned()));
+        let help = bar.submenu(&[6]).unwrap();
+        assert_eq!(
+            help.outline(),
+            ["Keyboard Shortcuts", "Settings…", "Open Config File"]
+        );
+        // Live keys and states.
+        let pane = bar.submenu(&[4]).unwrap();
+        let broadcast = pane
+            .entries()
+            .into_iter()
+            .find(|e| e.command == MenuCommand::Action(Action::ToggleBroadcastInput))
+            .unwrap();
+        assert_eq!(broadcast.checked, Some(true));
+        assert_eq!(broadcast.keys, ["⌥", "⌘", "I"]);
+        let shell = bar.submenu(&[1]).unwrap();
+        let undo = shell
+            .entries()
+            .into_iter()
+            .find(|e| e.command == MenuCommand::Action(Action::UndoClose))
+            .unwrap();
+        assert!(!undo.enabled, "nothing to bring back");
+        // Go to Tab lists the tabs by title, the active one checked.
+        let window = bar.submenu(&[5]).unwrap();
+        let goto = window
+            .items
+            .iter()
+            .position(|i| i.title() == Some("Go to Tab"))
+            .unwrap();
+        let tabs = window.submenu(&[goto]).unwrap();
+        assert_eq!(tabs.outline(), ["zsh", "✓ vim notes.md", "htop"]);
+        assert_eq!(tabs.entries()[0].keys, ["⌘", "1"]);
+    }
+
+    #[test]
+    fn without_a_terminal_window_only_the_application_items_work() {
+        let table = Keybindings::defaults(Platform::MacOs);
+        let keys = Keys {
+            keybindings: &table,
+            platform: Platform::MacOs,
+        };
+        let bar = menu_bar(&keys, &BarState::default());
+        for entry in bar.entries() {
+            let app = matches!(
+                &entry.command,
+                MenuCommand::Action(
+                    A::Quit
+                        | A::Hide
+                        | A::HideOthers
+                        | A::OpenSettings
+                        | A::OpenConfigFile
+                        | A::ReloadConfig
+                        | A::ToggleSecureInput
+                        | A::NewWindow
+                ) | MenuCommand::Standard(_)
+                    | MenuCommand::KeyboardShortcuts
+            );
+            assert_eq!(entry.enabled, app, "{}", entry.title);
+        }
+    }
+
+    #[test]
+    fn the_linux_menu_has_no_macos_items() {
+        let table = Keybindings::defaults(Platform::Linux);
+        let keys = Keys {
+            keybindings: &table,
+            platform: Platform::Linux,
+        };
+        let menu = linux_menu(&keys, &state());
+        let outline = menu.outline();
+        assert_eq!(
+            &outline[..6],
+            [
+                "Shell ▸",
+                "Edit ▸",
+                "View ▸",
+                "Pane ▸",
+                "Window ▸",
+                "Help ▸"
+            ]
+        );
+        assert_eq!(outline[6], "---");
+        assert!(outline.contains(&"Settings…".to_owned()));
+        assert_eq!(outline.last().map(String::as_str), Some("Quit meltty"));
+        for entry in menu.entries() {
+            assert!(
+                !matches!(entry.command, MenuCommand::Standard(_)),
+                "{}",
+                entry.title
+            );
+            assert!(
+                !matches!(
+                    entry.command,
+                    MenuCommand::Action(A::Hide | A::HideOthers | A::ToggleSecureInput)
+                ),
+                "{}",
+                entry.title
+            );
+        }
+        let edit = menu.submenu(&[1]).unwrap();
+        assert!(
+            edit.outline()
+                .contains(&"Paste Primary Selection".to_owned())
+        );
+        // No separator at either end of any menu, nor two in a row.
+        fn tidy(menu: &Menu) {
+            let outline = menu.outline();
+            assert_ne!(outline.first().map(String::as_str), Some("---"));
+            assert_ne!(outline.last().map(String::as_str), Some("---"));
+            assert!(!outline.windows(2).any(|w| w[0] == "---" && w[1] == "---"));
+            for item in &menu.items {
+                if let Item::Submenu(s) = item {
+                    tidy(&s.menu);
+                }
+            }
+        }
+        tidy(&menu);
+    }
+}
