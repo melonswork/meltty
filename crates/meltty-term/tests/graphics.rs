@@ -517,6 +517,40 @@ fn temporary_files_are_deleted() {
 }
 
 #[test]
+fn refused_transmissions_delete_their_temporary_files() {
+    // Room for one small image: a 100 × 100 one is refused before its
+    // file is read.
+    let mut t = small_quota(1);
+    let temp = scratch("tty-graphics-protocol-refused.rgba");
+    std::fs::write(&temp, rgba(100, 100)).unwrap();
+    let name = temp.to_str().unwrap().as_bytes();
+    let reply = send(&mut t, "a=T,t=t,f=32,s=100,v=100,i=1", name);
+    assert!(reply.contains("ENOSPC"), "{reply:?}");
+    assert!(!temp.exists());
+    // Too large for the protocol.
+    std::fs::write(&temp, rgba(1, 1)).unwrap();
+    let reply = send(&mut t, "a=T,t=t,f=32,s=20000,v=1,i=2", name);
+    assert!(reply.contains("EINVAL"), "{reply:?}");
+    assert!(!temp.exists());
+    // A file sent by path is the client's own.
+    let kept = scratch("tty-graphics-protocol-by-path.rgba");
+    std::fs::write(&kept, rgba(100, 100)).unwrap();
+    let name = kept.to_str().unwrap().as_bytes();
+    let reply = send(&mut t, "a=T,t=f,f=32,s=100,v=100,i=3", name);
+    assert!(reply.contains("ENOSPC"), "{reply:?}");
+    assert!(kept.exists());
+    // Shared memory is unlinked: sent again, it is not there.
+    let shm = format!("/meltty-it-refused-{}", std::process::id());
+    shared_memory(&shm, &rgba(100, 100));
+    let reply = send(&mut t, "a=T,t=s,f=32,s=100,v=100,i=4", shm.as_bytes());
+    assert!(reply.contains("ENOSPC"), "{reply:?}");
+    assert_eq!(
+        send(&mut t, "a=t,t=s,f=32,s=1,v=1,i=5", shm.as_bytes()),
+        ans("i=5;EBADF:Failed to read image file")
+    );
+}
+
+#[test]
 fn png_file() {
     let mut t = new_term(80, 24);
     let path = scratch("image.png");
@@ -528,12 +562,9 @@ fn png_file() {
     assert_eq!(pixels(&mut t, &d[0]), px);
 }
 
-#[test]
-fn shared_memory_transmission() {
-    let mut t = new_term(80, 24);
-    let name = format!("/meltty-it-{}", std::process::id());
-    let data = rgb(2, 2);
-    let c = std::ffi::CString::new(name.clone()).unwrap();
+/// A new POSIX shared memory object `name` holding `data`.
+fn shared_memory(name: &str, data: &[u8]) {
+    let c = std::ffi::CString::new(name).unwrap();
     // SAFETY: plain FFI calls on a valid name; the descriptor and mapping
     // are released before the block ends.
     unsafe {
@@ -557,6 +588,13 @@ fn shared_memory_transmission() {
         libc::munmap(addr, data.len());
         libc::close(fd);
     }
+}
+
+#[test]
+fn shared_memory_transmission() {
+    let mut t = new_term(80, 24);
+    let name = format!("/meltty-it-{}", std::process::id());
+    shared_memory(&name, &rgb(2, 2));
     assert_eq!(
         send(&mut t, "a=T,t=s,f=24,s=2,v=2,i=1", name.as_bytes()),
         ans("i=1;OK")
