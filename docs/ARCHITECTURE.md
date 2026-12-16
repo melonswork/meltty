@@ -452,11 +452,30 @@ icon.
 ## Building and installing
 
 `mise run release` builds `target/release/meltty`. On macOS `mise run
-bundle` wraps it in `target/release/meltty.app`, which the notification
-centre needs. On Linux `mise run install` builds it and installs the
-binary, `meltty.desktop` and the icons (`packaging/linux`,
-`packaging/icon`) under `PREFIX` (default `~/.local`; `DESTDIR` for
-packages). The desktop entry gives meltty its name and icon in
+bundle` wraps it in `target/release/meltty.app`
+(`packaging/macos/make-app`), which the notification centre needs, and
+`mise run install` installs that (`packaging/macos/install-app`): it
+copies the bundle next to the installed one, as
+`APPDIR/.meltty.app.new.NNNN` (`APPDIR` defaults to `/Applications`;
+`ditto` keeps the links, and the copy's signature is checked), then
+swaps the two, so a failed copy never leaves a broken or missing app (an
+old copy that cannot be removed stays as `.meltty.app.old.NNNN`, with
+a warning, until an install can remove it); registers
+the new one with `lsregister -f`; and links `BINDIR/meltty` (default
+`~/.local/bin`) to its binary, unless a file or a link of the user's is
+there. Programs running the old binary (`lsof` finds them) keep it until
+they end: a file removed while it runs lives on. macOS finds a program's
+bundle from the path it was started by, without resolving links, so a
+meltty started through a link to `meltty.app/Contents/MacOS/meltty`
+(from a shell, as `meltty`) runs that binary again by its own path
+before it opens a window (`platform::run_from_bundle`); otherwise it
+would have no icon in the Dock and no notification centre.
+`crates/meltty/tests/install_macos.rs` runs both scripts on the test
+build, into scratch directories.
+
+On Linux `mise run install` builds it and installs the binary,
+`meltty.desktop` and the icons (`packaging/linux`, `packaging/icon`)
+under `PREFIX` (default `~/.local`; `DESTDIR` for packages). The desktop entry gives meltty its name and icon in
 launchers, taskbars and notifications; on Wayland, where a window only
 carries the app id `meltty`, it is the only source of the icon. `mise
 run icon` regenerates `packaging/macos/meltty.icns` and
@@ -469,7 +488,7 @@ a shared `bin` (The Sleuth Kit installs an `icat` of its own):
 
 | Build | Links |
 | --- | --- |
-| `meltty.app` (`mise run bundle`) | `Contents/Resources/bin/{icat,imgcat}` → `../../MacOS/meltty` |
+| `meltty.app` (`mise run bundle`, `mise run install`) | `Contents/Resources/bin/{icat,imgcat}` → `../../MacOS/meltty` |
 | Linux install (`mise run install`) | `PREFIX/lib/meltty/bin/{icat,imgcat}` → `../../../bin/meltty` |
 | a checkout (`mise run build`, `release`, `run`, `run:release`, or `mise run links`) | `target/{debug,release}/meltty-bin/{icat,imgcat}` → `../meltty` |
 

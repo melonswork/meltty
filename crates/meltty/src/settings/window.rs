@@ -3,6 +3,7 @@
 //! window's pointer, keyboard and input method events. What the view asks
 //! of the application comes back as [`Effect`]s (see `app/settings.rs`).
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -32,8 +33,8 @@ use crate::snapshot_mode::write_scene_png;
 const TITLE: &str = "meltty Settings";
 /// The size it opens with, logical pixels.
 const SIZE: (f64, f64) = (980.0, 680.0);
-/// The smallest it gets.
-const MIN_SIZE: (f64, f64) = (640.0, 420.0);
+/// The smallest it gets, logical pixels.
+pub const MIN_SIZE: (f64, f64) = (640.0, 420.0);
 
 /// The settings window.
 pub struct SettingsWindow {
@@ -78,6 +79,17 @@ impl ClipboardAccess for SystemClipboard<'_> {
     }
 }
 
+/// The window's title for the config file at `path`: with that file
+/// when it is not the default one (`--config`).
+fn title(path: Option<&Path>) -> String {
+    match path {
+        Some(path) if !config::is_default_file(path) => {
+            format!("{TITLE} — {}", config::shown_path(path))
+        }
+        _ => TITLE.to_owned(),
+    }
+}
+
 impl SettingsWindow {
     /// Open the settings window on `page`. The renderer and the font index
     /// exist: a terminal window opened first.
@@ -88,7 +100,7 @@ impl SettingsWindow {
     ) -> anyhow::Result<SettingsWindow> {
         let config = &shared.settings.config;
         let attributes = Window::default_attributes()
-            .with_title(TITLE)
+            .with_title(title(shared.settings.path.as_deref()))
             .with_inner_size(LogicalSize::new(SIZE.0, SIZE.1))
             .with_min_inner_size(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1))
             .with_active(!shared.background);
@@ -457,5 +469,30 @@ impl SettingsWindow {
             PhysicalPosition::new(area.x as f64, area.y as f64),
             PhysicalSize::new(area.width.max(1.0) as f64, area.height as f64),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_title_names_a_file_other_than_the_default_one() {
+        assert_eq!(title(None), "meltty Settings");
+        let default = meltty_config::default_config_path();
+        assert_eq!(title(default.as_deref()), "meltty Settings");
+        assert_eq!(
+            title(Some(Path::new("/etc/meltty/work.toml"))),
+            "meltty Settings — /etc/meltty/work.toml"
+        );
+        if let Some(home) = meltty_config::path::home_dir()
+            && home.parent().is_some()
+        {
+            let work = home.join(".config/meltty/work.toml");
+            assert_eq!(
+                title(Some(&work)),
+                "meltty Settings — ~/.config/meltty/work.toml"
+            );
+        }
     }
 }

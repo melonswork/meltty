@@ -12,8 +12,8 @@ macOS, `ctrl+shift+,` on Linux) writes when the file does not exist yet, and wha
 | | |
 | --- | --- |
 | Location | `$XDG_CONFIG_HOME/meltty/meltty.toml`, or `~/.config/meltty/meltty.toml` when `XDG_CONFIG_HOME` is unset, empty or not an absolute path. The same on macOS and Linux (not `~/Library`), so one dotfile works on both. |
-| Override | `meltty --config PATH` reads `PATH` instead. |
-| Missing file | The defaults. Not an error. |
+| Override | `meltty --config PATH` reads `PATH` instead (a leading `~` is the home directory, also where no shell expands it: `--config=~/…`, a desktop entry's `Exec`). Several files serve as [profiles](#profiles). |
+| Missing file | The defaults. Not an error. A file named with `--config` that does not exist is a warning, also shown in the window (`--config file not found, using the defaults: ~/…`), so a typo in a profile's path does not go unnoticed; creating it later (the settings window does with its first change) is picked up. |
 | Encoding | UTF-8 TOML ([TOML 1.0](https://toml.io/en/v1.0.0)), at most 4 MiB. |
 | Live reload | The file is watched. Saving it (also by editors that write a new file and rename it over the old one, and through a symlink) applies the new configuration to running windows within about 100 ms. Creating the file (and its directory) later is picked up too; deleting it returns to the defaults. The `reload_config` action re-reads it on demand. Options that only matter when something is created (window size and startup mode, shell, `TERM`, environment, working directory) apply to windows and panes opened afterwards. |
 
@@ -55,6 +55,63 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
   into that section.
 - A leading `~` in `terminal.shell` and `terminal.working_directory` is
   the home directory.
+
+### Profiles
+
+Profiles are config files: one for work, one for a talk with a big font,
+each a whole configuration of its own (there are no includes: copy what
+they share). `meltty --config ~/.config/meltty/work.toml` starts a meltty
+that runs with `work.toml` and nothing else: it watches that file, its
+settings window and `open_config_file` edit it, theme files come from
+the `themes` directory next to it, and relative theme paths are relative
+to it. Every `meltty --config` is a meltty of its own, also while
+another one runs: there is no single-instance socket that would hand it
+to the running one and lose the file.
+
+Starting one:
+
+- From a shell: `meltty --config ~/.config/meltty/work.toml`, or an
+  alias (`alias mwork='meltty --config ~/.config/meltty/work.toml'`). On
+  macOS `mise run install` links `~/.local/bin/meltty` to meltty.app's
+  binary, and meltty started through that link runs as the app (its
+  Dock icon, notifications).
+- From Finder, the Dock or Spotlight on macOS:
+  `open -na meltty --args --config ~/.config/meltty/work.toml`. The `-n`
+  matters: without it `open` brings a running meltty to the front and
+  drops the arguments. To have that in the Dock, make it an app
+  (Automator's Application with a Run Shell Script action, or a
+  shortcut). `open` starts programs in `/`, so give the path from `~`
+  or `/`. meltty.app's own icon (Dock, Finder, Spotlight) starts the
+  default file only while no meltty runs: like `open` without `-n`, it
+  brings a running one to the front, whichever file that one has.
+  `open -na meltty` starts one with the default file beside it.
+- From a Linux desktop: a desktop entry of its own, say
+  `~/.local/share/applications/meltty-work.desktop`, a copy of the
+  installed `meltty.desktop` with a `Name=` of its own and
+  `Exec=/home/you/.local/bin/meltty --config "~/.config/meltty/work.toml"`.
+  Give the binary by its whole path, as `mise run install` does in its
+  entry: the desktop session's `PATH` often lacks `~/.local/bin`. Quote
+  an argument with `~` in it (the desktop entry format reserves the
+  character; meltty expands it itself), or write the whole path.
+
+Running side by side:
+
+| | |
+| --- | --- |
+| Windows | Each process opens its windows, tabs and splits with its own file; `new_window` and the keybindings stay in that process. On macOS each has its own Dock icon and menu bar, and `cmd+q` quits the one in front. |
+| Settings window | Edits the file of its process: its sidebar shows the path, its title too when it is not the default file. |
+| Session | One per config file (`session-NAME-HASH.json`), see [Session restoration](#session-restoration). Two processes with the same file: the second one opens a new window and leaves the session alone. |
+| Theme files | Per directory: files in one directory share its `themes/`. |
+| `hotkey` | System-wide: the first meltty to register a combo has it, another one logs `hotkey …: cannot register` and goes without. Set it in one file, or a different combo in each. |
+| Command palette | Its list of the commands run last is shared: each process adds to `command-history.json`. |
+| Paste history | Per process (kept in memory only). |
+| Notifications | Each process knows its own: a click never reaches the wrong meltty's pane. |
+
+A running meltty does not switch to another config file, on purpose:
+everything it has (its windows, keybindings, the hotkey, live reload,
+the session, the settings window) follows one file, and a window half
+under one file's options and half under another's would be neither
+profile. Start another meltty with the other file instead.
 
 ## The settings window
 
@@ -98,10 +155,12 @@ removes one, ↺ restores the action's defaults. The global hotkey is
 recorded the same way; Backspace and then Enter clear it, and a combo
 bound to an action is named, as the hotkey would take it from that
 action. Options whose value is a table (`terminal.env`, `[[triggers]]`)
-have an "Edit in meltty.toml" button, as does the sidebar. Tab and
-Shift+Tab move between the controls, arrows change the page or step a
-number, Enter and Space press, typing searches, and `cmd+w`
-(`ctrl+shift+w`) closes the window.
+have an "Edit in meltty.toml" button (named after the file the window
+edits), as does the sidebar, which shows that file's path above it; the
+window's title names the file too when it is not the default one
+(`meltty --config PATH`). Tab and Shift+Tab move between the controls,
+arrows change the page or step a number, Enter and Space press, typing
+searches, and `cmd+w` (`ctrl+shift+w`) closes the window.
 
 The file stays the only place settings are stored, so it can be kept in
 a dotfiles repository or synchronized between machines:
@@ -260,7 +319,8 @@ are never saved, and nothing but the shell is started again.
 | | |
 | --- | --- |
 | File | `~/Library/Application Support/meltty/session.json` on macOS; `$XDG_STATE_HOME/meltty/session.json` on Linux, or `~/.local/state/meltty/session.json` when `XDG_STATE_HOME` is unset or not absolute. Only the user can read it. |
-| One process | The first meltty process to start has the session: it locks `session.json.lock` next to the file until it quits. Another started while it runs (from a launcher or the command line, or with `open -n` on macOS) opens one new window, does not restore the session (that would open the first one's windows twice) and does not save its own windows over it. |
+| Per config file | meltty started with `--config` naming another file than the default one keeps its session in the same directory, in `session-NAME-HASH.json` (`NAME` the config file's name without `.toml`, `HASH` from its path): each config file opens the windows it had, and one tried out once never saves its window over the usual ones. |
+| One process | The first meltty process to start with a config file has its session: it locks the session file with `.lock` added until it quits. Another started with the same config file while it runs (from a launcher or the command line, or with `open -n` on macOS) opens one new window, does not restore the session (that would open the first one's windows twice) and does not save its own windows over it. |
 | Override | The environment variable `MELTTY_SESSION_FILE` names another file (meant for tests and scripted runs). Scripted runs (`MELTTY_DEBUG_ACTIONS`) neither read nor write a session file unless it is set. |
 | When it is saved | About a second after windows, tabs or splits change, every 30 seconds (directories change without that), and when meltty quits. Closing the last window keeps it in the session like quitting does; when the last pane of the last window closes or its program exits, the saved session is emptied, so the next launch opens one new window. |
 | Restoring | Directories that no longer exist start in the configured or home directory; windows whose saved place is on no display go where new windows go. A file that is corrupt, of another version, larger than 1 MiB or not a regular file (a FIFO, a device) is ignored (logged) and one new window opens; at most 32 windows of 64 tabs of 32 panes each, and 128 panes in all, are restored (each pane starts a shell on a pseudo-terminal, of which the system has a few hundred). |

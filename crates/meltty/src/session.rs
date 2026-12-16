@@ -12,7 +12,9 @@
 //!
 //! The file is `session.json` in the state directory
 //! (`~/Library/Application Support/meltty` on macOS,
-//! `$XDG_STATE_HOME/meltty` on Linux), or [`SESSION_FILE_ENV`].
+//! `$XDG_STATE_HOME/meltty` on Linux), or [`SESSION_FILE_ENV`]. A config
+//! file other than the default one (`--config`, a "profile") has a
+//! session of its own there (see [`session_path`]).
 //!
 //! One meltty process has the session at a time: the first to lock
 //! `session.json.lock` next to it (see [`SessionFile::claim`]). Others
@@ -425,13 +427,52 @@ impl WindowSetup {
     }
 }
 
-/// Where the session is saved: [`SESSION_FILE_ENV`], else `session.json`
-/// in the state directory. `None` without a home directory.
-pub fn session_path() -> Option<PathBuf> {
-    match std::env::var_os(SESSION_FILE_ENV).filter(|v| !v.is_empty()) {
-        Some(path) => Some(PathBuf::from(path)),
-        None => Some(platform::state_dir()?.join("session.json")),
+/// Where the session of meltty with the config file `config` is saved:
+/// [`SESSION_FILE_ENV`], else in the state directory the file
+/// [`session_file_name`] gives. `None` without a home directory.
+pub fn session_path(config: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(SESSION_FILE_ENV).filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(path));
     }
+    let default = meltty_config::default_config_path();
+    Some(platform::state_dir()?.join(session_file_name(config, default.as_deref())))
+}
+
+/// The name of the session file for the config file `config`, `default`
+/// being the default one: `session.json` for that, and for another
+/// (`--config work.toml`) `session-work-HASH.json`, HASH from its path,
+/// so that each config file restores the windows it had and a config
+/// tried out once never saves its window over the usual ones.
+pub fn session_file_name(config: Option<&Path>, default: Option<&Path>) -> String {
+    let Some(config) = config.map(crate::config::resolved) else {
+        return "session.json".into();
+    };
+    if default.map(crate::config::resolved).as_ref() == Some(&config) {
+        return "session.json".into();
+    }
+    let stem = config
+        .file_stem()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default();
+    let stem: String = stem
+        .chars()
+        .take(32)
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' => c,
+            _ => '_',
+        })
+        .collect();
+    format!("session-{stem}-{:08x}.json", fnv1a(config.as_os_str()))
+}
+
+/// The 32-bit FNV-1a hash of `text`'s bytes: stable across Rust releases
+/// and runs, unlike the standard library's hasher.
+fn fnv1a(text: &std::ffi::OsStr) -> u32 {
+    text.as_encoded_bytes()
+        .iter()
+        .fold(0x811c_9dc5, |hash, &b| {
+            (hash ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        })
 }
 
 /// Read the session saved at `path`. `None` if there is none, or it is
@@ -1012,8 +1053,57 @@ mod tests {
         // Read only: tests run in parallel, so the variable is not set
         // here; with it unset the state directory is used.
         if std::env::var_os(SESSION_FILE_ENV).is_none() {
-            let path = session_path().unwrap();
+            let default = meltty_config::default_config_path();
+            let path = session_path(default.as_deref()).unwrap();
             assert!(path.ends_with("meltty/session.json"), "{}", path.display());
         }
+    }
+
+    #[test]
+    fn each_config_file_has_a_session_of_its_own() {
+        let dir = temp_dir("profiles");
+        let default = dir.join("meltty/meltty.toml");
+        fs::create_dir_all(dir.join("meltty")).unwrap();
+        let name = |config: &Path| session_file_name(Some(config), Some(&default));
+        assert_eq!(name(&default), "session.json");
+        assert_eq!(session_file_name(None, Some(&default)), "session.json");
+        // Without a default (no home directory), any file is another.
+        let lone = session_file_name(Some(&default), None);
+        assert!(lone.starts_with("session-meltty-"), "{lone}");
+        // The default file by another path, existing or not.
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(dir.join("meltty"), &link).unwrap();
+        assert_eq!(name(&link.join("meltty.toml")), "session.json");
+        fs::write(&default, "").unwrap();
+        assert_eq!(name(&link.join("meltty.toml")), "session.json");
+        // Others, by name and path.
+        let work = name(&dir.join("meltty/work.toml"));
+        assert!(
+            work.starts_with("session-work-") && work.ends_with(".json"),
+            "{work}"
+        );
+        assert_eq!(work.len(), "session-work-01234567.json".len());
+        let other = name(&dir.join("elsewhere/work.toml"));
+        assert_ne!(work, other, "a file of the same name elsewhere");
+        assert_eq!(name(&link.join("work.toml")), work);
+        // Whatever the file is called, the name stays a plain file name.
+        let odd = name(Path::new(
+            "/x/../My Profile ✨ with a long name of many words.toml",
+        ));
+        assert!(
+            odd.starts_with("session-My_Profile___with_a_long_name_of-"),
+            "{odd}"
+        );
+        assert!(!odd.contains('/'));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_hash_of_a_path_stays_the_same() {
+        // FNV-1a's published test vectors: a session file keeps its name
+        // across releases.
+        assert_eq!(fnv1a("".as_ref()), 0x811c_9dc5);
+        assert_eq!(fnv1a("a".as_ref()), 0xe40c_292c);
+        assert_eq!(fnv1a("foobar".as_ref()), 0xbf9c_f968);
     }
 }

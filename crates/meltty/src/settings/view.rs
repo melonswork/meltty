@@ -25,6 +25,7 @@ use super::rows::{self, Item};
 use super::text_field::{ClipboardAccess, FieldKey, TextField};
 use super::themes::{self, ThemeChoice};
 use super::widgets::{CONTROL_H, FieldLayout, Painter, RADIUS, State, wrap};
+use crate::config;
 use crate::tabs::title::shortcut_label;
 
 /// Width of the sidebar, logical pixels.
@@ -80,7 +81,8 @@ pub enum Target {
     Pages,
     /// A page in the sidebar.
     Page(Page),
-    /// "Edit in meltty.toml".
+    /// "Edit in meltty.toml" (the config file's name), in the sidebar
+    /// or the banner.
     EditFile,
     /// The control of an option row (switch, dropdown, picker, recorder).
     Control(usize),
@@ -94,7 +96,7 @@ pub enum Target {
     Swatch(usize),
     /// A row's reset button.
     Reset(usize),
-    /// "Edit in meltty.toml" of a table row.
+    /// "Edit in meltty.toml" (the config file's name) of a table row.
     RowEdit(usize),
     /// The open popup, outside its entries (takes clicks and the wheel).
     Popup,
@@ -300,6 +302,10 @@ struct Hit {
 /// The settings window's state.
 pub struct SettingsView {
     model: Model,
+    /// The config file's name, for "Edit in meltty.toml".
+    file_name: String,
+    /// Its path, with `~` for the home directory, shown in the sidebar.
+    file_shown: Option<String>,
     page: Page,
     search: TextField,
     search_scroll: f32,
@@ -352,8 +358,16 @@ impl SettingsView {
     /// A view of `model` showing `page`.
     pub fn new(model: Model, page: Page) -> SettingsView {
         let keymap_rows = keymap::rows(model.config(), model.platform());
+        let path = model.path();
+        let file_name = path.and_then(|p| p.file_name()).map_or_else(
+            || "meltty.toml".to_owned(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let file_shown = path.map(|p| config::shown_path(p));
         SettingsView {
             model,
+            file_name,
+            file_shown,
             page,
             search: TextField::default(),
             search_scroll: 0.0,
@@ -1698,12 +1712,8 @@ impl SettingsView {
             )?;
             top += line_h;
         }
-        p.button(
-            button,
-            "Edit in meltty.toml",
-            self.state(Target::EditFile),
-            false,
-        )?;
+        let label = self.edit_label(p, button.width);
+        p.button(button, &label, self.state(Target::EditFile), false)?;
         self.hit_add(Target::EditFile, button);
         Ok(rect.bottom())
     }
@@ -1742,7 +1752,17 @@ impl SettingsView {
         let query = self.search.text().trim().to_owned();
         let matching = rows::pages_matching(&query);
         let mut y = field.bottom() + p.px(14.0);
-        let item_h = p.px(ITEM_H);
+        // The footer (the file this window edits and the button that
+        // opens it) always shows: in a short window the page list gets
+        // tighter to leave it room, down to a line of text and a little.
+        let bh = p.px(CONTROL_H);
+        let path_h = p.px(6.0) + p.line(TextStyle::Small);
+        let footer_h = pad + path_h + bh + pad;
+        let pages = Page::ALL.len() as f32;
+        let room = (rect.bottom() - footer_h - y) / pages;
+        let most = p.px(ITEM_H);
+        let least = (p.line(TextStyle::Body) + p.px(6.0)).min(most);
+        let item_h = room.floor().clamp(least, most);
         let pages_focused = self.focus == Some(Target::Pages);
         for page in Page::ALL {
             let item = Rect::new(rect.x + pad / 2.0, y, rect.width - pad, item_h);
@@ -1775,24 +1795,43 @@ impl SettingsView {
             }
             y += item_h;
         }
-        let bh = p.px(CONTROL_H);
         let button = Rect::new(
             rect.x + pad,
             rect.bottom() - pad - bh,
             rect.width - 2.0 * pad,
             bh,
         );
-        if button.y > y + pad {
-            p.button(
-                button,
-                "Edit in meltty.toml",
-                self.state(Target::EditFile),
-                false,
-            )?;
+        // Only a snapshot smaller than the window can get has no room.
+        if button.y >= y {
+            let label = self.edit_label(p, button.width);
+            p.button(button, &label, self.state(Target::EditFile), false)?;
             self.hit_add(Target::EditFile, button);
             self.focusable(Target::EditFile, button);
+            // Above it, the file this window edits (`--config` may name
+            // another than the usual one).
+            let top = button.y - path_h;
+            if let Some(shown) = &self.file_shown
+                && top >= y
+            {
+                let x = button.x + p.px(2.0);
+                let width = button.right() - x;
+                let text = fit_path(shown, width, |t| p.width(t, TextStyle::Small));
+                let opts = TextOpts::new(TextStyle::Small, pal.dim).max_width(width);
+                p.text(x, top, &text, opts)?;
+            }
         }
         Ok(())
+    }
+
+    /// "Edit in meltty.toml", with the config file's name, for a button
+    /// `width` wide; "Edit the file" when the name does not fit.
+    fn edit_label(&self, p: &mut Painter<'_>, width: f32) -> String {
+        let label = format!("Edit in {}", self.file_name);
+        if p.width(&label, TextStyle::Body) + 2.0 * p.px(10.0) <= width {
+            label
+        } else {
+            "Edit the file".to_owned()
+        }
     }
 
     fn scrollbar(&mut self, p: &mut Painter<'_>, total: f32) {
@@ -2107,12 +2146,8 @@ impl SettingsView {
                 self.hit_add(Target::Control(i), rect);
             }
             OptionKind::Table => {
-                p.button(
-                    rect,
-                    "Edit in meltty.toml",
-                    self.state(Target::RowEdit(i)),
-                    false,
-                )?;
+                let label = self.edit_label(p, rect.width);
+                p.button(rect, &label, self.state(Target::RowEdit(i)), false)?;
                 self.hit_add(Target::RowEdit(i), rect);
                 let w = p.width(&text, TextStyle::Small);
                 let r = Rect::new(rect.x - p.px(12.0) - w, rect.y, w, rect.height);
@@ -2221,7 +2256,10 @@ impl SettingsView {
             Platform::MacOs => "[keybindings.macos]",
             Platform::Linux => "[keybindings.linux]",
         };
-        let subtitle = format!("Click a key to change it. Changes go to {table} in meltty.toml.");
+        let subtitle = format!(
+            "Click a key to change it. Changes go to {table} in {}.",
+            self.file_name
+        );
         let mut y = self.title(p, x0, origin + p.px(28.0), "Keybindings", Some(&subtitle))?;
         // The search field.
         let field = Rect::new(
@@ -2783,4 +2821,41 @@ fn contains(rect: Rect, x: f32, y: f32) -> bool {
 /// A key combo as the file writes it, for logs and tests.
 pub fn combo_text(combo: &KeyCombo, platform: Platform) -> String {
     format_combo(combo, platform)
+}
+
+/// `path` shortened from the front, a directory at a time
+/// (`…/meltty/work.toml`), to fit `width` as `measure` measures text; the
+/// file name alone when even that does not fit (drawing cuts it).
+fn fit_path(path: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -> String {
+    if measure(path) <= width {
+        return path.to_owned();
+    }
+    let mut rest = path;
+    while let Some((i, _)) = rest.char_indices().skip(1).find(|&(_, c)| c == '/') {
+        rest = &rest[i..];
+        let cut = format!("…{rest}");
+        if measure(&cut) <= width {
+            return cut;
+        }
+    }
+    rest.trim_start_matches('/').to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_are_shortened_a_directory_at_a_time() {
+        let chars = |t: &str| t.chars().count() as f32;
+        let path = "~/.config/meltty/work.toml";
+        assert_eq!(fit_path(path, 40.0, chars), path);
+        assert_eq!(fit_path(path, 26.0, chars), path);
+        assert_eq!(fit_path(path, 25.0, chars), "…/meltty/work.toml");
+        assert_eq!(fit_path("/Users/me/a.toml", 12.0, chars), "…/me/a.toml");
+        assert_eq!(fit_path(path, 12.0, chars), "…/work.toml");
+        assert_eq!(fit_path(path, 5.0, chars), "work.toml");
+        assert_eq!(fit_path("/é/ü/x.toml", 8.0, chars), "…/x.toml");
+        assert_eq!(fit_path("work.toml", 3.0, chars), "work.toml");
+    }
 }

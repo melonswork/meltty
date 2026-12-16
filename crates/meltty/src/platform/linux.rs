@@ -203,6 +203,10 @@ pub fn state_dir() -> Option<PathBuf> {
     Some(base.join("meltty"))
 }
 
+/// Started through a link, meltty runs as it is: Linux has no app
+/// bundles to find.
+pub fn run_from_bundle() {}
+
 /// Shells too old for meltty's bash integration: none known by path.
 pub const OLD_BASH: &[&str] = &[];
 

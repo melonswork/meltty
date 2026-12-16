@@ -116,9 +116,25 @@ macOS 12 or later, with the Xcode command line tools
 (`xcode-select --install`).
 
 ```sh
-mise run bundle                       # builds target/release/meltty.app
-cp -R target/release/meltty.app /Applications/
+mise run install                      # APPDIR=/Applications, BINDIR=~/.local/bin
 ```
+
+This builds `target/release/meltty.app` (`mise run bundle` alone stops
+there), installs it as `APPDIR/meltty.app` and registers it with Launch
+Services, so Spotlight, Launchpad and the Dock show the new version.
+An installed copy is replaced only once the new one is complete next to
+it: a failed install leaves it as it was. A meltty running from there
+keeps running; its windows have the old version until meltty is quit
+and started again. `APPDIR=~/Applications` installs without writing to
+`/Applications`. Run it as yourself, not with `sudo` (cargo would build
+as root in the checkout, so the task refuses): where only an
+administrator can write to `APPDIR`, run `mise run bundle`, then
+`sudo packaging/macos/install-app target/release/meltty.app`.
+
+`BINDIR/meltty` becomes a link to the app's binary, so `meltty` (and
+`meltty --config …`) runs from a shell; a file of your own there, or a
+link to something else, is left alone. `icat` and `imgcat` stay inside
+the app: meltty puts them on the `PATH` of its shells.
 
 The app bundle is what the notification centre needs: started outside it
 (`mise run run`), meltty shows notifications through `osascript` instead.
@@ -266,6 +282,13 @@ regex = '\b(error|FAILED)\b'
 color = "#ec6a72"
 ```
 
+Profiles are config files of their own: `meltty --config
+~/.config/meltty/work.toml` runs a meltty with that file (its own
+windows, session and settings window, beside one with the usual file);
+on macOS `open -na meltty --args --config ~/.config/meltty/work.toml`
+does that from Finder or the Dock. See
+[Profiles](docs/CONFIG.md#profiles) for what the two share.
+
 Every option, action and default binding is in
 [docs/CONFIG.md](docs/CONFIG.md).
 
@@ -404,7 +427,9 @@ several busy panes shows the most urgent state.
   protocol (wlroots compositors, KDE) or XWayland.
 - Window blur is macOS only, and only macOS shows progress outside the
   window (on the Dock icon).
-- No profiles, tmux control mode integration, badges or status bar.
+- No profiles within one config file (one file per profile, each its
+  own meltty process), tmux control mode integration, badges or status
+  bar.
   Session restoration brings back the layout and directories with new
   shells, not the programs or their output.
 - Text sizing does not draw parts of a character (the protocol's `x`,

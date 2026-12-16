@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Assemble the macOS app bundle APP (target/release/meltty.app for `mise
+# run bundle`) around the meltty binary BINARY: Info.plist with VERSION,
+# the icon, the icat and imgcat links and an ad-hoc signature. `mise run
+# bundle` builds the binary and runs this; the install tests run it on
+# their own build.
+#
+# usage: packaging/macos/make-app BINARY VERSION APP
+set -euo pipefail
+
+if [[ $# -ne 3 ]]; then
+  echo "usage: $0 BINARY VERSION APP" >&2
+  exit 2
+fi
+binary=$1
+version=$2
+app=$3
+here=$(cd "$(dirname "$0")" && pwd)
+
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+sed "s/@VERSION@/$version/g" "$here/Info.plist" >| "$app/Contents/Info.plist"
+cp "$binary" "$app/Contents/MacOS/meltty"
+# The image viewer: meltty appends Contents/Resources/bin to its shells'
+# PATH (after the user's own directories, so their icat or imgcat wins).
+mkdir -p "$app/Contents/Resources/bin"
+for name in icat imgcat; do
+  ln -s ../../MacOS/meltty "$app/Contents/Resources/bin/$name"
+done
+if [[ -f $here/meltty.icns ]]; then
+  cp "$here/meltty.icns" "$app/Contents/Resources/meltty.icns"
+fi
+# Ad-hoc signature so macOS APIs that need a bundle identity (notifications,
+# secure input) accept the app.
+codesign --force --sign - "$app" >/dev/null 2>&1 || echo "bundle: codesign failed (continuing)" >&2

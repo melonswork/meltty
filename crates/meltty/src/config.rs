@@ -31,13 +31,24 @@ pub struct Settings {
 /// Load the configuration from `--config PATH` or the default location,
 /// logging every problem.
 pub fn load(explicit: Option<&Path>) -> Settings {
-    load_from(meltty_config::config_path(explicit)).0
+    load_from(meltty_config::config_path(explicit), explicit.is_some()).0
 }
 
 /// Load the configuration from `path` (`None`: no home directory),
 /// logging every problem. Also returns what the window shows about them.
-pub fn load_from(path: Option<PathBuf>) -> (Settings, Option<String>) {
+/// `named`: the file was named with `--config`, so its absence is worth
+/// a word (a typo would silently give the defaults); the default file
+/// may well not exist.
+pub fn load_from(path: Option<PathBuf>, named: bool) -> (Settings, Option<String>) {
     let (config, notice) = match &path {
+        Some(path) if named && matches!(path.try_exists(), Ok(false)) => {
+            let (config, notice) = load_file(path);
+            log::warn!(
+                "--config {}: no such file; using the defaults until it is created",
+                path.display()
+            );
+            (config, notice.or_else(|| Some(missing_notice(path))))
+        }
         Some(path) => load_file(path),
         None => {
             log::warn!("no home directory: using the default configuration");
@@ -83,6 +94,15 @@ pub fn problems_notice(loaded: &LoadedConfig, path: &Path) -> Option<String> {
     })
 }
 
+/// What a window shows about a file named with `--config` that does not
+/// exist: its whole path, where a typo shows, last (a long one is cut).
+fn missing_notice(path: &Path) -> String {
+    format!(
+        "--config file not found, using the defaults: {}",
+        shown_path(path)
+    )
+}
+
 /// What a window shows about a file that could not be loaded at all;
 /// `fallback` says what meltty does instead.
 pub fn error_notice(error: &ConfigError, fallback: &str) -> String {
@@ -93,6 +113,27 @@ pub fn error_notice(error: &ConfigError, fallback: &str) -> String {
         }
         other => format!("{other}; {fallback}"),
     }
+}
+
+/// `path` with the links of its directory resolved (`/tmp` is
+/// `/private/tmp` on macOS), so that a config file has one name whether
+/// it exists yet or not; as it is when the directory does not exist.
+pub fn resolved(path: &Path) -> PathBuf {
+    match (path.parent().map(std::fs::canonicalize), path.file_name()) {
+        (Some(Ok(dir)), Some(name)) => dir.join(name),
+        _ => path.to_owned(),
+    }
+}
+
+/// Whether `path` is the default config file (not one named with
+/// `--config`), by whatever path.
+pub fn is_default_file(path: &Path) -> bool {
+    meltty_config::default_config_path().is_some_and(|default| resolved(&default) == resolved(path))
+}
+
+/// `path` for people: with `~` for the home directory.
+pub fn shown_path(path: &Path) -> String {
+    meltty_config::path::tilde_path(path, meltty_config::path::home_dir().as_deref())
 }
 
 /// The file name of `path`, for short messages.
@@ -452,6 +493,29 @@ mod tests {
         let settings = load(Some(&dir.join("nope.toml")));
         assert_eq!(settings.config, Config::default());
         assert!(settings.path.is_some());
+    }
+
+    #[test]
+    fn a_missing_file_named_with_config_is_reported() {
+        let dir = std::env::temp_dir().join(format!("meltty-config-named-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("work.toml");
+        let (settings, notice) = load_from(Some(path.clone()), true);
+        assert_eq!(settings.config, Config::default());
+        let notice = notice.expect("a notice");
+        assert!(
+            notice.starts_with("--config file not found, using the defaults: /"),
+            "{notice}"
+        );
+        assert!(notice.ends_with("/work.toml"), "{notice}");
+        // The default file need not exist.
+        assert_eq!(load_from(Some(path.clone()), false).1, None);
+        // Once it exists, nothing to say.
+        std::fs::write(&path, "[font]\nsize = 15\n").unwrap();
+        let (settings, notice) = load_from(Some(path.clone()), true);
+        assert_eq!(settings.config.font.size, 15.0);
+        assert_eq!(notice, None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

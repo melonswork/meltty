@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Install the app bundle APP (target/release/meltty.app from `mise run
+# bundle`) as APPDIR/meltty.app (default /Applications), register it with
+# Launch Services and link BINDIR/meltty (default ~/.local/bin) to its
+# binary, so `meltty` runs from a shell. `mise run install` runs this on
+# macOS after building the bundle; the install tests run it on their own.
+#
+# An installed copy is replaced only once the new one is complete: APP is
+# copied next to it first (APPDIR/.meltty.app.new.NNNN, links kept as
+# links, the signature checked), then the two are swapped. A failed copy
+# leaves the installed app as it was. A meltty running from there keeps
+# running its old binary until it is quit. An old copy that cannot be
+# removed (files of root's in it) stays as APPDIR/.meltty.app.old.NNNN
+# with a warning; every install tries to remove those again.
+#
+# LSREGISTER names another lsregister to run (the tests use a stand-in).
+#
+# usage: packaging/macos/install-app APP
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+  echo "usage: $0 APP" >&2
+  exit 2
+fi
+src=$1
+if [[ ! -x $src/Contents/MacOS/meltty ]]; then
+  echo "install: $src is not a meltty.app (no Contents/MacOS/meltty)" >&2
+  exit 1
+fi
+lsregister=${LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}
+
+appdir=${APPDIR:-/Applications}
+bindir=${BINDIR:-$HOME/.local/bin}
+if ! mkdir -p "$appdir" 2>/dev/null; then
+  echo "install: cannot create $appdir" >&2
+  exit 1
+fi
+# Absolute, for the link in BINDIR.
+appdir=$(cd "$appdir" && pwd)
+app=$appdir/meltty.app
+exe=$app/Contents/MacOS/meltty
+
+# What earlier installs left: a copy of one that failed halfway, an old
+# copy that could not be removed. This install's names are its own, so
+# one that stays never stops it.
+for left in "$appdir"/.meltty.app.new.* "$appdir"/.meltty.app.old.*; do
+  if [[ -e $left || -L $left ]] && ! rm -rf "$left" 2>/dev/null; then
+    echo "install: cannot remove $left, left by an earlier install (sudo rm -rf it)" >&2
+  fi
+done
+# Next to the installed copy (the same volume, so the swap is two
+# renames), under names no other file has. Not `mktemp -u`: it makes the
+# file to find a name, and a read-only APPDIR is for the copy to report.
+fresh() {
+  local name
+  while name=$appdir/.meltty.app.$1.$RANDOM$RANDOM && [[ -e $name || -L $name ]]; do :; done
+  echo "$name"
+}
+new=$(fresh new)
+old=$(fresh old)
+
+# Whether the bundle's signature holds; one that does must hold in the copy.
+signed=false
+if codesign --verify --strict "$src" 2>/dev/null; then
+  signed=true
+else
+  echo "install: $src is not signed (mise run bundle signs it); installing it anyway" >&2
+fi
+
+trap 'rm -rf "$new"' EXIT
+if ! ditto "$src" "$new"; then
+  echo "install: cannot copy meltty.app to $appdir; nothing changed there" >&2
+  if [[ ! -w $appdir ]]; then
+    # Not `sudo mise run install`: cargo would build as root in the
+    # checkout, and files of root's in target/ break later builds.
+    {
+      echo "install: $appdir is not writable for you. Install into a folder of yours:"
+      echo "    APPDIR=~/Applications mise run install"
+      echo "or have an administrator install the bundle built here (not with sudo mise run install, which would build as root):"
+      echo "    sudo $(printf '%q %q' "$0" "$src")"
+    } >&2
+  fi
+  exit 1
+fi
+if $signed && ! codesign --verify --strict "$new"; then
+  echo "install: the copy's signature does not hold; nothing changed in $appdir" >&2
+  exit 1
+fi
+
+# The programs running the installed binary (meltty, icat), before it goes.
+running=$(lsof -t -- "$exe" 2>/dev/null | tr '\n' ' ' || true)
+
+if [[ -e $app || -L $app ]]; then
+  if ! mv "$app" "$old"; then
+    echo "install: cannot move the installed $app aside; nothing changed" >&2
+    exit 1
+  fi
+  if ! mv "$new" "$app"; then
+    if mv "$old" "$app"; then
+      echo "install: cannot put the new meltty.app in place; the installed one stays" >&2
+    else
+      echo "install: cannot put the new meltty.app in place; the installed one is $old now" >&2
+    fi
+    exit 1
+  fi
+  # The old binary stays readable by the programs running it until they
+  # quit: a removed file lives on while it is open.
+  if ! rm -rf "$old" 2>/dev/null; then
+    echo "install: could not remove all of the old copy, $old: the next install tries again (or sudo rm -rf it)" >&2
+  fi
+else
+  mv "$new" "$app"
+fi
+trap - EXIT
+# Finder, the Dock and Spotlight see a new modification date.
+touch "$app"
+# Launch Services tells Spotlight, Launchpad and the Dock about the new
+# version and icon.
+if [[ -x $lsregister ]]; then
+  "$lsregister" -f "$app" || echo "install: lsregister failed; Spotlight may show the old version for a while" >&2
+else
+  echo "install: no $lsregister; Spotlight may show the old version for a while" >&2
+fi
+echo "installed $app"
+if [[ -n ${running// /} ]]; then
+  echo "meltty is running from $app (process ${running% }): its windows keep the old version until meltty is quit and started again"
+fi
+
+# `meltty` for shells: a link to the bundle's binary, which finds the
+# bundle (notifications, icat) through it. Only a missing file or an
+# earlier link to a meltty.app is (re)placed, never a file of the user's.
+# Not under sudo: a link, or a BINDIR, of root's in the user's home would
+# be in their way.
+link=$bindir/meltty
+target=$exe
+if [[ $(id -u) -eq 0 && -n ${SUDO_USER:-} ]]; then
+  echo "not linking $link under sudo: as $SUDO_USER, run  ln -s $(printf %q "$target") ~/.local/bin/meltty"
+elif [[ -L $link ]]; then
+  current=$(readlink "$link")
+  if [[ $current == "$target" ]]; then
+    echo "$link links to $target"
+  elif [[ $current != */meltty.app/Contents/MacOS/meltty ]]; then
+    echo "left $link alone: it links to $current, not to a meltty.app"
+  elif ln -sfn "$target" "$link"; then
+    echo "linked $link to $target (instead of $current)"
+  else
+    echo "install: cannot link $link to $target" >&2
+  fi
+elif [[ -d $link ]]; then
+  # `ln -sf` would make the link inside it.
+  echo "left $link alone: it is a directory"
+elif [[ -e $link ]]; then
+  echo "left $link alone: it is not a link (ln -sf $(printf '%q %q' "$target" "$link") replaces it)"
+elif mkdir -p "$bindir" && ln -s "$target" "$link"; then
+  echo "linked $link to $target"
+else
+  echo "install: cannot link $link to $target" >&2
+fi
+case ":$PATH:" in
+  *":$bindir:"*) ;;
+  *) echo "note: $bindir is not on PATH, so shells do not find meltty there yet" ;;
+esac

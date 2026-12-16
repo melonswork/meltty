@@ -1,11 +1,30 @@
 #!/usr/bin/env bash
-#MISE description="Install meltty, its icat/imgcat links, desktop entry and icons (Linux; PREFIX defaults to ~/.local, DESTDIR for packages)"
+#MISE description="Build and install meltty: on macOS meltty.app in APPDIR (default /Applications) and a meltty link in BINDIR (~/.local/bin); on Linux the binary, icat/imgcat links, desktop entry and icons under PREFIX (~/.local; DESTDIR for packages)"
 set -euo pipefail
 
-if [[ "$(uname -s)" != "Linux" ]]; then
-  echo "install: Linux only (on macOS, mise run bundle builds meltty.app)" >&2
-  exit 1
-fi
+case "$(uname -s)" in
+  Darwin)
+    # Under sudo cargo would build as root in this checkout, and files of
+    # root's in target/ break the builds after it.
+    if [[ $(id -u) -eq 0 && -n ${SUDO_USER:-} ]]; then
+      echo "install: run mise run install as yourself, not with sudo (it would build as root here)." >&2
+      echo "install: Where only an administrator can write to APPDIR, run mise run bundle, then sudo packaging/macos/install-app with the bundle it built." >&2
+      exit 1
+    fi
+    # Build meltty.app, then swap it in for the installed copy. It is
+    # where cargo builds (CARGO_TARGET_DIR, build.target-dir), as in
+    # mise-tasks/bundle.
+    mise-tasks/bundle
+    target=$(cargo metadata --no-deps --format-version 1 \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+    exec packaging/macos/install-app "$target/release/meltty.app"
+    ;;
+  Linux) ;;
+  *)
+    echo "install: macOS and Linux only" >&2
+    exit 1
+    ;;
+esac
 
 prefix=${PREFIX:-$HOME/.local}
 root=${DESTDIR:-}$prefix

@@ -36,6 +36,8 @@ struct Harness {
     now: Instant,
     path: PathBuf,
     effects: Vec<Effect>,
+    /// The window's size, physical pixels.
+    size: (u32, u32),
     _dir: tempfile::TempDir,
 }
 
@@ -77,6 +79,7 @@ impl Harness {
             now: Instant::now(),
             path,
             effects: Vec::new(),
+            size: (WIDTH, HEIGHT),
             _dir: dir,
         };
         h.frame();
@@ -92,9 +95,15 @@ impl Harness {
             &mut self.renderer,
             &mut self.canvas,
             &mut self.scene,
-            (WIDTH, HEIGHT),
+            self.size,
             self.now,
         );
+    }
+
+    /// Make the window `width` by `height` physical pixels and draw it.
+    fn resize(&mut self, width: u32, height: u32) {
+        self.size = (width, height);
+        self.frame();
     }
 
     fn later(&mut self) {
@@ -215,7 +224,8 @@ impl Harness {
 
     /// The colour of a physical pixel of the last frame.
     fn pixel(&mut self, x: u32, y: u32) -> [u8; 3] {
-        let image = render_scene(&mut self.renderer, &self.scene, WIDTH, HEIGHT).expect("render");
+        let (width, height) = self.size;
+        let image = render_scene(&mut self.renderer, &self.scene, width, height).expect("render");
         let [r, g, b, _] = image.pixel(x, y).expect("inside");
         [r, g, b]
     }
@@ -224,7 +234,8 @@ impl Harness {
     /// `right` (physical pixels) differ from its first one: whether
     /// something is drawn there.
     fn ink(&mut self, top: f32, bottom: f32, left: f32, right: f32) -> usize {
-        let image = render_scene(&mut self.renderer, &self.scene, WIDTH, HEIGHT).expect("render");
+        let (width, height) = self.size;
+        let image = render_scene(&mut self.renderer, &self.scene, width, height).expect("render");
         let (x0, x1) = (left.ceil() as u32, right.floor() as u32);
         let (y0, y1) = (top.ceil() as u32, bottom.floor() as u32);
         let first = image.pixel(x0, y0).expect("inside");
@@ -841,6 +852,43 @@ fn the_page_list_switches_pages() {
     assert_eq!(h.view.page(), Page::Mouse);
     assert!(h.shown(Target::Control(row("mouse.hide_while_typing"))));
     assert!(!h.shown(Target::Control(row("font.ligatures"))));
+}
+
+#[test]
+fn the_smallest_window_still_shows_the_file_it_edits() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    let item = |h: &Harness, page| h.view.target_rect(Target::Page(page)).expect("a page");
+    // Room to spare: the pages are as tall as they get.
+    assert_eq!(item(&h, Page::Appearance).height, 30.0 * SCALE);
+    let (width, height) = meltty_app::settings::window::MIN_SIZE;
+    h.resize(
+        (width as f32 * SCALE) as u32,
+        (height as f32 * SCALE) as u32,
+    );
+    // The pages get tighter, all of them still there to click.
+    let first = item(&h, Page::Appearance);
+    assert!(first.height < 30.0 * SCALE, "{first:?}");
+    for page in Page::ALL {
+        assert!(h.shown(Target::Page(page)), "{page:?}");
+    }
+    // Below the last one: the file's path, then the button opening it.
+    let last = item(&h, Page::Keybindings);
+    let button = h
+        .view
+        .target_rect(Target::EditFile)
+        .expect("the button in the smallest window");
+    assert!(last.bottom() < button.y, "{last:?} {button:?}");
+    let path = h.ink(
+        last.bottom() + 1.0,
+        button.y - 1.0,
+        button.x,
+        button.right(),
+    );
+    assert!(path > 0, "no path drawn above the button");
+    h.click(Target::Page(Page::Keybindings));
+    assert_eq!(h.view.page(), Page::Keybindings);
 }
 
 #[test]
