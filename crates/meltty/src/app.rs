@@ -50,6 +50,7 @@ use crate::window::TermWindow;
 use crate::window::appearance;
 
 mod palette_theme;
+mod sessions;
 mod settings_window;
 
 use settings_window::ThemePreview;
@@ -92,6 +93,9 @@ pub enum UserEvent {
     Passwords(worker::Ticket, Box<worker::Reply>),
     /// The installed monospace font families, for the settings window.
     FontFamilies(Vec<String>),
+    /// What the lookup with this ticket found out about the panes the
+    /// jump-to-session picker of this window lists.
+    SessionDetails(WindowId, u64, Vec<(PaneId, crate::sessions::Details)>),
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -591,6 +595,8 @@ impl App {
                 }
             }
             Request::SaveTheme(name) => self.save_palette_theme(&name),
+            Request::JumpToSession => self.jump_to_session(window),
+            Request::FocusPane(pane) => self.focus_pane(pane),
             Request::ReloadConfig => match self.shared.settings.path.clone() {
                 Some(path) => self.reload_config(meltty_config::load(&path)),
                 None => log::warn!("no config file location (no home directory)"),
@@ -979,6 +985,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::FontFamilies(families) => self.font_families(families),
+            UserEvent::SessionDetails(window, ticket, details) => {
+                self.session_details(window, ticket, details);
+            }
             UserEvent::Request(request) => {
                 let window = self
                     .active_window

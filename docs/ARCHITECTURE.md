@@ -290,7 +290,8 @@ icon.
   take the keyboard from a pane's program, in order: the command palette
   over the whole window (`command_palette.rs`: builds its entries, runs
   the chosen one through `perform` on the pane it opened on, takes the
-  mouse over its box), the password manager (`passwords.rs`), the paste
+  mouse over its box), the jump-to-session picker over the whole window
+  (`sessions.rs`), the password manager (`passwords.rs`), the paste
   history picker (`history.rs`), the search bar (`find.rs`) and copy
   mode (`copy.rs`). `events.rs` handles the terminal events beyond the
   basics: clipboard access (`osc52.rs`, as `terminal.osc52` allows) and
@@ -333,7 +334,9 @@ icon.
   meltty-pty, a directory the shell did not report, branches) and
   `git.rs`, which reads the branch a directory is on from the
   repository's `HEAD` (through `.git` files of worktrees and submodules,
-  bounded reads, no git).
+  bounded reads, no git). `window/sessions.rs` lists a window's panes,
+  opens the picker and goes to the chosen pane; `app/sessions.rs`
+  gathers the panes of every window and runs the lookup.
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
@@ -415,7 +418,8 @@ icon.
   selection, search matches and hovered links on snapshot rows (rows
   whose marks change are rebuilt); `overlay.rs` the boxes over a pane
   (search bar, lists, copy mode's cursor); `command_palette.rs` the
-  command palette, in a layer over everything else; `timestamps.rs` the strip of
+  command palette and `sessions.rs` the jump-to-session picker (with its
+  preview box), in a layer over everything else; `timestamps.rs` the strip of
   row times (`toggle_timestamps`, formatted by `crate::timestamps` with
   the C library's `localtime_r`/`strftime`); `ui.rs` window-level drawing
   (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar, the

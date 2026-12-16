@@ -822,6 +822,8 @@ bar).
 | `ctrl+alt+shift+f` | `password_manager` | iTerm2's cmd+alt+f; `ctrl+alt+f` reaches programs (`ESC ^F`, Emacs's C-M-f) |
 | `super+p` | `command_palette` | Super standing in for macOS's Command; GNOME and KDE Plasma take it for switching displays |
 | `ctrl+alt+shift+p` | `command_palette` | For desktops that take `super+p`; `ctrl+shift+p` is Terminator's `previous_pane` |
+| `super+e` | `jump_to_session` | Super standing in for macOS's Command; KDE Plasma and Ubuntu take it for the file manager |
+| `ctrl+alt+shift+e` | `jump_to_session` | For desktops that take `super+e` |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
 | `alt+2` | `{ goto_tab = 2 }` | |
 | `alt+3` | `{ goto_tab = 3 }` | |
@@ -906,6 +908,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+z` | `undo_close` | iTerm2's Undo Close |
 | `cmd+alt+f` | `password_manager` | iTerm2's Password Manager |
 | `cmd+p` | `command_palette` | |
+| `cmd+e` | `jump_to_session` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
@@ -955,6 +958,7 @@ unbound like the rest. Without inherited defaults
 | `clear_paste_history` | Forget every recently copied or pasted text |
 | `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
 | `command_palette` | Find a command by typing part of its name, and run it, see [Command palette](#command-palette) |
+| `jump_to_session` | Go to a pane of any window, chosen from a list of them all, the one focused before first, see [Jump to session](#jump-to-session) |
 | `select_theme` | Pick the colour theme from a list that shows each theme in the windows as it is chosen (no default keys; the palette's Select Theme…), see [Picking a theme](#picking-a-theme) |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |
@@ -1113,6 +1117,52 @@ one theme, else as the theme of the appearance in effect
 (`theme.dark` or `theme.light`), so the other appearance's theme and
 `mode` stay. `escape`, a click outside or the palette's key goes back to
 the theme in effect without writing anything.
+
+### Jump to session
+
+`jump_to_session` (`cmd+e` on macOS, `super+e` or `ctrl+alt+shift+e` on
+Linux, where KDE Plasma and Ubuntu take Super+E for the file manager)
+lists every pane of every window in a box like the command palette's,
+two lines a pane:
+
+- the program in its foreground with its arguments (`nvim
+  src/main.rs`, `ssh prod-db`), else the shell, and the title the
+  program set, when it says something else;
+- its directory (the home directory as `~`), its tab and, with more
+  than one window, its window (`~/src/meltty · meltty › window 2`);
+- at the right: its progress (OSC 9;4), the bell or new output while
+  its tab was in the background, whether a program runs there, how the
+  last command failed (`exit 1`, when the shell marks commands with OSC
+  133) or idle, the host when the shell reports its directory on another
+  machine (OSC 7, over ssh), and the git branch of its directory (read
+  from `.git/HEAD`, no `git` is run).
+
+Under the box are the last lines with text on the chosen pane's screen.
+The panes come most recently focused first and the focused one last, so
+with nothing typed the first row is the pane focused before: the key
+then `enter` goes back and forth between two panes, across tabs and
+windows. Typing filters the list like the palette's: the program and
+its arguments, the directory, the pane's title, the tab's, the command
+running or run last, the host and the branch each match on their own,
+the matched letters lit, and the words of a query of several may each
+be found in a different one ("vim notes"). Panes closed and kept for
+`undo_close` are not listed.
+
+The arguments, the directories of shells that do not report theirs and
+the branches are looked up in the background when the picker opens
+(each read is bounded), and appear when they arrive; until then a pane
+shows the program's name.
+
+| Key | Does |
+| --- | --- |
+| typing, pasting, an input method | edit the query, as in the palette |
+| `up` `down` (`ctrl+p` `ctrl+n`), `page_up` `page_down`, `home` `end` (`cmd+up` `cmd+down` on macOS, `ctrl+home` `ctrl+end` on Linux) | choose |
+| `enter`, a click | go to the chosen pane: its window comes to the front with its tab, the pane focused (out of a zoom that hides it) |
+| `escape`, `ctrl+c`, `ctrl+g`, its key again, a click outside | close |
+
+Other key combos close it and work as usual, as with the palette.
+Opening it closes the palette, the paste history and the password
+manager; a window too short to show a row of it does not open it.
 
 ### Paste history
 

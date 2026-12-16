@@ -275,10 +275,14 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         // standing in for macOS's Command, and also on ctrl+alt+shift+p,
         // because GNOME and KDE Plasma switch displays with super+p and
         // take it first (ctrl+shift+p is Terminator's previous pane).
+        // Likewise jumping to a session: KDE Plasma and Ubuntu open the
+        // file manager with super+e.
         ("ctrl+alt+shift+z", UndoClose),
         ("ctrl+alt+shift+f", PasswordManager),
         ("super+p", CommandPalette),
         ("ctrl+alt+shift+p", CommandPalette),
+        ("super+e", JumpToSession),
+        ("ctrl+alt+shift+e", JumpToSession),
         ("alt+1", GotoTab(1)),
         ("alt+2", GotoTab(2)),
         ("alt+3", GotoTab(3)),
@@ -357,6 +361,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+z", UndoClose),
         ("cmd+alt+f", PasswordManager),
         ("cmd+p", CommandPalette),
+        ("cmd+e", JumpToSession),
         ("cmd+alt+i", ToggleBroadcastInput),
         ("cmd+shift+i", RenameTab),
         ("cmd+ctrl+f", ToggleFullscreen),
@@ -477,6 +482,8 @@ mod tests {
             ("ctrl+alt+shift+f", PasswordManager),
             ("super+p", CommandPalette),
             ("ctrl+alt+shift+p", CommandPalette),
+            ("super+e", JumpToSession),
+            ("ctrl+alt+shift+e", JumpToSession),
             ("alt+1", GotoTab(1)),
             ("alt+9", GotoTab(9)),
             ("ctrl+,", OpenSettings),
@@ -484,11 +491,11 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 65);
+        assert_eq!(t.len(), 67);
         // Super is left to the desktop but for Terminator's broadcast
-        // toggle and the palette, Super standing in for macOS's Command
-        // (GNOME and KDE Plasma take super+p; ctrl+alt+shift+p is there
-        // for them).
+        // toggle, the palette and jumping to a session, Super standing in
+        // for macOS's Command (GNOME and KDE Plasma take super+p, KDE and
+        // Ubuntu super+e; the ctrl+alt+shift keys are there for them).
         let super_combos: HashSet<_> = t
             .iter()
             .filter(|b| b.combo.mods.contains(Modifiers::SUPER))
@@ -496,7 +503,7 @@ mod tests {
             .collect();
         assert_eq!(
             super_combos,
-            HashSet::from([combo("super+t"), combo("super+p")])
+            HashSet::from([combo("super+t"), combo("super+p"), combo("super+e")])
         );
     }
 
@@ -587,6 +594,7 @@ mod tests {
             ("cmd+z", UndoClose),
             ("cmd+alt+f", PasswordManager),
             ("cmd+p", CommandPalette),
+            ("cmd+e", JumpToSession),
             ("cmd+alt+i", ToggleBroadcastInput),
             ("cmd+shift+i", RenameTab),
             ("cmd+ctrl+f", ToggleFullscreen),
@@ -607,7 +615,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 68);
+        assert_eq!(t.len(), 32 + 69);
     }
 
     #[test]

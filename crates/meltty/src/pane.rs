@@ -234,6 +234,12 @@ impl Pane {
         self.pty.foreground_job()
     }
 
+    /// The shell's process (past `login` on macOS), `None` once it is
+    /// gone.
+    pub fn shell_pid(&self) -> Option<u32> {
+        self.pty.shell_pid()
+    }
+
     /// The program in the foreground when it is not the shell: closing the
     /// pane would end it. `None` at the prompt.
     pub fn busy_program(&self) -> Option<String> {

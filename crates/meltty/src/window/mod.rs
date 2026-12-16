@@ -38,9 +38,10 @@ use crate::paint::command_palette::PaletteColors;
 use crate::paint::cursor::Preedit;
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
+use crate::paint::sessions::SessionColors;
 use crate::paint::tab_bar::{ChromePaint, RowPaint, TabBarPaint};
 use crate::paint::timestamps::Timestamps;
-use crate::paint::{FrameParams, Painter, PanePaint, images};
+use crate::paint::{FrameParams, Painter, PanePaint, Popup, images};
 use crate::pane::{Pane, PaneId};
 use crate::platform;
 use crate::prompts::{self, Jump};
@@ -72,6 +73,7 @@ mod progress;
 mod reconfigure;
 mod select;
 mod session;
+mod sessions;
 mod shell;
 mod tab_bar;
 mod title_row;
@@ -926,11 +928,12 @@ impl TermWindow {
         physical: Option<PhysicalKey>,
         shared: &mut Shared,
     ) -> Option<Request> {
-        let palette = self.palette_has_keyboard();
+        let palette = self.palette_has_keyboard() || self.sessions_has_keyboard();
         match self.overlay_key(stroke, shared) {
             OverlayKey::Handled(request) => {
-                // The palette may close on this key (Enter, Escape): its
-                // release must not reach the program either.
+                // The palette or the session picker may close on this key
+                // (Enter, Escape): its release must not reach the program
+                // either.
                 if palette
                     && stroke.key.state != KeyState::Release
                     && let Some(physical) = physical
@@ -1328,6 +1331,7 @@ impl TermWindow {
         let (width, height) = self.surface.size();
         let bounds = chrome_layout.bounds;
         self.place_palette((width, height), bounds.y as f32);
+        self.place_sessions((width, height), bounds.y as f32);
         let tab = self.mux.active_tab();
         let layout = tab.layout(&params);
         let focused = tab.focused();
@@ -1380,6 +1384,11 @@ impl TermWindow {
             .palette
             .as_ref()
             .and_then(|open| open.paint(PaletteColors::new(config)));
+        let sessions = self
+            .overlays
+            .sessions
+            .as_ref()
+            .and_then(|open| open.paint(SessionColors::new(config)));
         let chrome = ChromePaint {
             row: row.as_ref().map(|layout| RowPaint {
                 layout,
@@ -1417,7 +1426,10 @@ impl TermWindow {
                 format,
                 now: unix_now(),
             }),
-            palette: palette.as_ref(),
+            palette: palette
+                .as_ref()
+                .map(Popup::Palette)
+                .or(sessions.as_ref().map(Popup::Sessions)),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);
@@ -1463,8 +1475,8 @@ impl TermWindow {
 
     /// Tell the input method where the cursor is, for its candidate window.
     fn update_ime_area(&mut self, layout: &meltty_mux::Layout<PaneId>) {
-        if let Some((x, y, width, height)) = self.palette_ime_area() {
-            // The palette's query takes the text.
+        if let Some((x, y, width, height)) = self.palette_ime_area().or(self.sessions_ime_area()) {
+            // The palette's or the session picker's query takes the text.
             if self.ime_area != Some((x, y)) {
                 self.ime_area = Some((x, y));
                 self.window.set_ime_cursor_area(

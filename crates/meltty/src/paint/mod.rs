@@ -23,6 +23,7 @@ pub mod fonts;
 pub mod highlight;
 pub mod images;
 pub mod overlay;
+pub mod sessions;
 pub mod snapshot;
 pub mod tab_bar;
 pub mod text_size;
@@ -131,8 +132,18 @@ pub struct FrameParams<'a> {
     pub decor: decor::DecorParams,
     /// Show when each row was written (`toggle_timestamps`).
     pub timestamps: Option<timestamps::Timestamps<'a>>,
-    /// The command palette, over everything else.
-    pub palette: Option<&'a command_palette::PalettePaint<'a>>,
+    /// The command palette or the jump-to-session picker, over
+    /// everything else.
+    pub palette: Option<Popup<'a>>,
+}
+
+/// A box over everything else in a window.
+#[derive(Debug, Clone, Copy)]
+pub enum Popup<'a> {
+    /// The command palette.
+    Palette(&'a command_palette::PalettePaint<'a>),
+    /// The jump-to-session picker.
+    Sessions(&'a sessions::SessionsPaint<'a>),
 }
 
 /// What building the last frame cost.
@@ -356,10 +367,20 @@ impl Painter {
         if let Some(chrome) = params.chrome {
             tab_bar::paint_chrome(&mut ui, &mut painter, chrome, &mut self.chrome)?;
         }
-        if let Some(palette) = params.palette {
+        if let Some(popup) = params.palette {
             // A layer of its own: over the chrome and every pane's boxes.
             let mut layer = self.scene.layer(None);
-            command_palette::paint_palette(&mut layer, &mut painter, palette, &mut self.glyphs)?;
+            match popup {
+                Popup::Palette(palette) => command_palette::paint_palette(
+                    &mut layer,
+                    &mut painter,
+                    palette,
+                    &mut self.glyphs,
+                )?,
+                Popup::Sessions(sessions) => {
+                    sessions::paint_sessions(&mut layer, &mut painter, sessions, &mut self.glyphs)?;
+                }
+            }
         }
         Ok(())
     }

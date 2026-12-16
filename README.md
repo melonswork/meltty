@@ -46,7 +46,7 @@ reports an error. Made with `meltty --snapshot` by
 - **iTerm2's everyday features**: regex search with highlights, vi-style
   copy mode, smart double-click selection, block selection, Option-click to
   move the cursor, copy on select, paste history, paste confirmation
-  with a preview,
+  with a preview, jumping to any pane of any window by typing,
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long
   command ends), marks, triggers, notifications, tab colours, tab names,
@@ -301,6 +301,7 @@ removed in `[keybindings]`.
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |
 | Password manager | `cmd+alt+f` | `ctrl+alt+shift+f` |
 | Command palette (every command, found by typing) | `cmd+p` | `super+p`, `ctrl+alt+shift+p` |
+| Jump to any pane of any window (the one before first) | `cmd+e` | `super+e`, `ctrl+alt+shift+e` |
 | Show when each line was written | `cmd+shift+e` | `ctrl+shift+d` |
 | Previous / next prompt | `cmd+shift+up` / `cmd+shift+down` | `alt+shift+up` / `alt+shift+down` |
 | Select and copy the last output | `cmd+shift+a` | `alt+shift+a` |
