@@ -18,7 +18,7 @@ use meltty_config::options::{
     single_theme_appearance,
 };
 use meltty_config::{
-    Action, Appearance, Config, ConfigError, LoadedConfig, Platform, parse_at, parse_for,
+    Action, Appearance, Config, ConfigError, LoadedConfig, Platform, ThemeMode, parse_at, parse_for,
 };
 use meltty_input::KeyCombo;
 
@@ -125,6 +125,21 @@ impl Model {
     /// [`refresh`](Self::refresh)).
     pub fn set_appearance(&mut self, appearance: Appearance) {
         self.appearance = appearance;
+    }
+
+    /// Whose theme the terminal windows show, as the theme rows say: the
+    /// mode's appearance, the system's while it follows the system. One
+    /// theme (`theme = "Nord"`) is always used, as its own appearance's.
+    pub fn theme_appearance(&self) -> Appearance {
+        let mode = self
+            .value("theme.mode")
+            .and_then(toml::Value::as_str)
+            .and_then(ThemeMode::from_name);
+        match mode {
+            Some(ThemeMode::Light) => Appearance::Light,
+            Some(ThemeMode::Dark) => Appearance::Dark,
+            Some(ThemeMode::System) | None => self.appearance,
+        }
     }
 
     /// Show `config` (just applied) and re-read the file for its problems.
@@ -805,6 +820,22 @@ mod tests {
             "theme = { mode = \"dark\" }\n",
             "the default under another name"
         );
+    }
+
+    #[test]
+    fn the_theme_in_effect_is_the_mode_s() {
+        let appearance = |src: &str, system: Appearance| {
+            let (_dir, mut model) = model(Some(src));
+            model.set_appearance(system);
+            model.refresh(&model.config().clone());
+            model.theme_appearance()
+        };
+        use Appearance::{Dark, Light};
+        assert_eq!(appearance("", Light), Light, "following the system");
+        assert_eq!(appearance("", Dark), Dark);
+        assert_eq!(appearance("theme = { mode = \"light\" }", Dark), Light);
+        assert_eq!(appearance("theme = \"Catppuccin Latte\"", Dark), Light);
+        assert_eq!(appearance("theme = \"Nord\"", Light), Dark);
     }
 
     #[test]

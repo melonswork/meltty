@@ -469,6 +469,50 @@ fn the_light_theme_is_previewed_on_a_dark_system() {
 }
 
 #[test]
+fn one_theme_s_other_appearance_is_previewed_from_its_list() {
+    // Catppuccin Latte, always: the dark theme's list shows meltty Dark,
+    // the theme it ticks, on a dark system too.
+    let src = "theme = \"Catppuccin Latte\"\n";
+    let Some(mut h) = Harness::new(Some(src), Page::Appearance) else {
+        return;
+    };
+    let dark = meltty_config::builtin_theme("meltty Dark").unwrap();
+    h.click(Target::Control(row("theme.dark")));
+    let previews = h.take_previews();
+    let [Some(shown)] = previews.as_slice() else {
+        panic!("one preview: {previews:?}");
+    };
+    assert_eq!(shown.colors.background, dark.background);
+    h.hover(popup_row(&h, "Mirage"));
+    h.hover(popup_row(&h, "meltty Dark"));
+    let previews = h.take_previews();
+    let [Some(_), Some(shown)] = previews.as_slice() else {
+        panic!("two previews: {previews:?}");
+    };
+    assert_eq!(shown.colors.background, dark.background);
+    h.key("escape");
+    assert_eq!(h.take_previews(), vec![None]);
+    // Nord, always, on a light system: the light theme's list.
+    let Some(mut h) = Harness::new(Some("theme = \"Nord\"\n"), Page::Appearance) else {
+        return;
+    };
+    h.switch_appearance(Appearance::Light);
+    h.click(Target::Control(row("theme.light")));
+    let previews = h.take_previews();
+    let [Some(shown)] = previews.as_slice() else {
+        panic!("one preview: {previews:?}");
+    };
+    let light = meltty_config::builtin_theme("meltty Light").unwrap();
+    assert_eq!(shown.colors.background, light.background);
+    h.key("escape");
+    assert_eq!(h.take_previews(), vec![None]);
+    // Its own list has it in effect: nothing to preview.
+    h.click(Target::Control(row("theme.dark")));
+    assert!(h.take_previews().is_empty());
+    assert_eq!(h.file(), "theme = \"Nord\"\n");
+}
+
+#[test]
 fn the_theme_picker_has_light_and_dark_sections_and_a_search() {
     let Some(mut h) = Harness::new(None, Page::Appearance) else {
         return;

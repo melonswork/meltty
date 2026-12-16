@@ -1259,17 +1259,17 @@ impl SettingsView {
     /// What the terminal windows should preview now: the theme under the
     /// pointer in an open theme list, else the highlighted one, shown in
     /// the list's appearance (the light theme's list shows light themes
-    /// on a dark system too). An [`Effect::Preview`] when that changed
-    /// since the last call (call after input); closing the list without
-    /// choosing goes back.
+    /// on a dark system too, and the one it ticks while the other
+    /// appearance's theme is in effect). An [`Effect::Preview`] when
+    /// that changed since the last call (call after input); closing the
+    /// list without choosing goes back.
     pub fn take_preview(&mut self) -> Option<Effect> {
         let wanted = self.popup.as_ref().and_then(|popup| {
             let option = &options()[popup.option];
             let OptionKind::Theme(appearance) = option.kind else {
                 return None;
             };
-            let config = self.model.config();
-            let shown = config.theme.appearance(self.model.appearance()) == appearance;
+            let shown = self.model.theme_appearance() == appearance;
             let at = match self.hover {
                 Some(Target::PopupItem(n)) => n,
                 _ => popup.highlight,
