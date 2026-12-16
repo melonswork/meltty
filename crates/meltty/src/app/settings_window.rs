@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use meltty_config::options::Page;
-use meltty_config::{Action, Config};
+use meltty_config::{Action, Appearance, Config};
 use meltty_render::RenderError;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
@@ -125,18 +125,11 @@ impl App {
     /// without making it the configuration; `None`: back to the
     /// configuration in effect.
     fn preview_config(&mut self, config: Option<Config>) {
-        let shown = match config {
-            Some(mut config) => {
-                config.set_system_appearance(self.shared.appearance);
-                if self.preview_base.is_none() {
-                    self.preview_base = Some(self.shared.settings.config.clone());
-                }
-                config
-            }
-            None => match self.preview_base.take() {
-                Some(base) => base,
-                None => return,
-            },
+        let Some(shown) =
+            self.preview
+                .show(config, &self.shared.settings.config, self.shared.appearance)
+        else {
+            return;
         };
         let old = std::mem::replace(&mut self.shared.settings.config, shown);
         let changes = Changes::between(&old, &self.shared.settings.config);
@@ -214,5 +207,121 @@ impl App {
         if let Some(settings) = &mut self.settings {
             settings.set_families(families);
         }
+    }
+}
+
+/// A theme the settings window previews in the terminal windows. While
+/// it is shown, the configuration they show is not the one in effect,
+/// which is kept here to go back to.
+#[derive(Debug, Default)]
+pub(super) struct ThemePreview {
+    /// The configuration in effect, while a preview is shown.
+    base: Option<Config>,
+}
+
+impl ThemePreview {
+    /// Show `preview` (`None`: go back) where the terminal windows show
+    /// `shown`, on the system `appearance`. Returns what they show now,
+    /// `None` when that does not change.
+    pub(super) fn show(
+        &mut self,
+        preview: Option<Config>,
+        shown: &Config,
+        appearance: Appearance,
+    ) -> Option<Config> {
+        match preview {
+            Some(mut config) => {
+                config.set_system_appearance(appearance);
+                if self.base.is_none() {
+                    self.base = Some(shown.clone());
+                }
+                Some(config)
+            }
+            None => self.base.take(),
+        }
+    }
+
+    /// The configuration in effect: the one under a preview, else
+    /// `shown`, what the terminal windows show.
+    pub(super) fn in_effect<'a>(&'a self, shown: &'a Config) -> &'a Config {
+        self.base.as_ref().unwrap_or(shown)
+    }
+
+    /// The system appearance is now `appearance`: going back shows the
+    /// colours of the configuration in effect for it.
+    pub(super) fn set_system_appearance(&mut self, appearance: Appearance) {
+        if let Some(base) = &mut self.base {
+            base.set_system_appearance(appearance);
+        }
+    }
+
+    /// A configuration was loaded and put in effect: it replaces the
+    /// preview.
+    pub(super) fn end(&mut self) {
+        self.base = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meltty_config::{Platform, parse_for};
+
+    use super::*;
+
+    fn config(src: &str) -> Config {
+        let mut config = parse_for(src, Platform::Linux).unwrap().config;
+        config.set_system_appearance(Appearance::Dark);
+        config
+    }
+
+    #[test]
+    fn a_preview_goes_back_to_the_configuration_in_effect() {
+        let mut preview = ThemePreview::default();
+        let in_effect = config("");
+        let nord = config("theme = \"Nord\"");
+        let dracula = config("theme = \"Dracula\"");
+        assert_eq!(preview.show(None, &in_effect, Appearance::Dark), None);
+        let shown = preview.show(Some(nord.clone()), &in_effect, Appearance::Dark);
+        assert_eq!(shown.as_ref(), Some(&nord));
+        assert_eq!(preview.in_effect(&nord), &in_effect);
+        // Another theme: still the same one to go back to.
+        let shown = preview.show(Some(dracula.clone()), &nord, Appearance::Dark);
+        assert_eq!(shown.as_ref(), Some(&dracula));
+        assert_eq!(
+            preview.show(None, &dracula, Appearance::Dark),
+            Some(in_effect)
+        );
+        assert_eq!(preview.show(None, &dracula, Appearance::Dark), None);
+        assert_eq!(preview.in_effect(&dracula), &dracula);
+        // A loaded configuration replaces it.
+        preview.show(Some(nord.clone()), &dracula, Appearance::Dark);
+        preview.end();
+        assert_eq!(preview.show(None, &nord, Appearance::Dark), None);
+    }
+
+    #[test]
+    fn a_preview_goes_back_to_the_colours_of_the_system_appearance() {
+        let mut preview = ThemePreview::default();
+        let in_effect = config("");
+        let nord = config("theme = \"Nord\"");
+        let light = meltty_config::builtin_theme("meltty Light").unwrap();
+        let dark = meltty_config::builtin_theme("meltty Dark").unwrap();
+        assert_eq!(in_effect.colors.background, dark.background);
+        preview.show(Some(nord.clone()), &in_effect, Appearance::Dark);
+        // The system switches to light while the preview is shown.
+        preview.set_system_appearance(Appearance::Light);
+        assert_eq!(
+            preview.in_effect(&nord).colors.background,
+            light.background,
+            "the settings window shows the light one"
+        );
+        let back = preview.show(None, &nord, Appearance::Light).unwrap();
+        assert_eq!(back.colors.background, light.background);
+        // The preview itself takes the system appearance it is shown on.
+        let followed = config("theme = { dark = \"Nord\" }");
+        let shown = preview
+            .show(Some(followed), &in_effect, Appearance::Light)
+            .unwrap();
+        assert_eq!(shown.colors.background, light.background);
     }
 }
