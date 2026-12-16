@@ -1001,8 +1001,10 @@ letter. In the bar:
 | `shift+enter`, `down` | previous match, back down (`find_previous`) |
 | `alt+r`, `cmd+alt+r` | toggle regular expressions |
 | `alt+c`, `cmd+alt+c` | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
+| `tab` | grow the current match to the end of the next word |
+| `shift+tab` | grow it to the start of the word before it |
 | `backspace`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character, a word, everything |
-| `escape` | close the bar and select the current match |
+| `escape` | close the bar and select the current match (as grown) |
 
 On macOS, where Option types characters unless `macos.option_as_alt`
 makes it Alt, Option+R and Option+C type their characters (`ć` on Polish
@@ -1010,6 +1012,12 @@ Pro); use `cmd+alt+r` and `cmd+alt+c` there.
 
 Searches wrap around at both ends. The counter shows which match is
 current, counting from the newest, and how many there are ("3/17").
+
+`tab` and `shift+tab` select text without the mouse, like iTerm2: find
+the start of what you want, grow the match word by word, then `escape`.
+Words are what a double click selects (`mouse.word_separators` ends
+them); growing follows wrapped rows and goes on across line ends.
+Editing the query or going to another match starts from the match again.
 Other key combos work as usual; text they would send to the program is
 dropped while the bar is open.
 

@@ -1,7 +1,8 @@
 //! The search bar in a window: opening it on the focused pane (with the
-//! selected text or the last query), keys, typing and pastes, running
-//! the search a little every frame, and closing it with the current
-//! match selected. The bar itself is [`crate::find::FindBar`].
+//! selected text or the last query), keys, typing and pastes, growing
+//! the match by words, running the search a little every frame, and
+//! closing it with the current match selected. The bar itself is
+//! [`crate::find::FindBar`].
 
 use std::time::Duration;
 
@@ -108,7 +109,7 @@ impl TermWindow {
             p.render.highlights.search = None;
             p.render.overlay = None;
         }
-        if select && let Some(m) = find.bar.current() {
+        if select && let Some(m) = find.bar.shown_match() {
             let search = find.bar.search().map(|(regex, _)| regex);
             // Copy mode moves its cursor to the match instead.
             if !self.copy_mode_found(find.pane, m, search, find.bar.direction())
@@ -136,6 +137,14 @@ impl TermWindow {
             FindKey::Edited | FindKey::Swallowed => {}
             FindKey::Next => find.bar.go(find.bar.direction()),
             FindKey::Previous => find.bar.go(opposite(find.bar.direction())),
+            FindKey::Grow(side) => {
+                let Some(p) = self.panes.get(&find.pane) else {
+                    return OverlayKey::Handled(None);
+                };
+                if !find.bar.grow(&mut p.term().lock(), side) {
+                    return OverlayKey::Handled(None);
+                }
+            }
             FindKey::Close => self.close_find(true),
             FindKey::NotMine => {
                 // Text sent by a binding would go to the program.
@@ -194,7 +203,7 @@ impl TermWindow {
         p.render.highlights.search = find.bar.search().map(|(regex, serial)| SearchMarks {
             regex,
             serial,
-            current: find.bar.current(),
+            current: find.bar.shown_match(),
         });
         p.render.overlay = Some(Overlay::Find(FindView {
             query: find.bar.query().to_owned(),
