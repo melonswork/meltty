@@ -266,6 +266,7 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         | A::MovePaneToNewTab
         | A::ToggleBroadcastInput => panes,
         A::NextTab | A::PreviousTab => tabs,
+        A::MovePaneToNewWindow => panes || tabs,
         A::MoveTabLeft => tabs && s.active_tab > 0,
         A::MoveTabRight => tabs && s.active_tab + 1 < s.tabs,
         A::GotoTab(n) => tabs && usize::from(*n) != s.active_tab + 1,
@@ -972,8 +973,9 @@ mod tests {
             "Toggle Copy Mode"
         );
         assert_eq!(typed("zoom").selected().unwrap().title, "Toggle Pane Zoom");
+        // "pwd" finds Move Pane to New Window first (P, W at word starts).
         assert_eq!(
-            typed("pwd").selected().unwrap().title,
+            typed("passwd").selected().unwrap().title,
             "Open Password Manager"
         );
         assert!(typed("xyzzy").is_empty());

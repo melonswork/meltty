@@ -956,6 +956,7 @@ unbound like the rest. Without inherited defaults
 | `rotate_panes` | Turn the tab's layout a quarter turn clockwise: panes side by side end up stacked (Terminator's rotate), each keeping its share of the space |
 | `rotate_panes_back` | Turn the tab's layout a quarter turn counterclockwise |
 | `move_pane_to_new_tab` | Move the focused pane into a new tab of its own, right of the current one |
+| `move_pane_to_new_window` | Move the focused pane into a new window of its own; it keeps running, with its scrollback |
 | `next_tab` | Go to the next tab |
 | `previous_tab` | Go to the previous tab |
 | `move_tab_left` | Move the current tab one position left |

@@ -147,6 +147,8 @@ actions! {
         => "Rotate Panes Counterclockwise" ["turn", "layout", "arrangement", "anticlockwise"],
     MovePaneToNewTab = "move_pane_to_new_tab": "Move the focused pane into a new tab of its own, right of the current one"
         => "Move Pane to New Tab" ["break out", "detach", "tear off"],
+    MovePaneToNewWindow = "move_pane_to_new_window": "Move the focused pane into a new window of its own"
+        => "Move Pane to New Window" ["break out", "detach", "tear off"],
     NextTab = "next_tab": "Go to the next tab"
         => "Next Tab",
     PreviousTab = "previous_tab": "Go to the previous tab"

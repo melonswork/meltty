@@ -230,7 +230,8 @@ main thread ── winit event loop (App)
   one pane, Terminator's "toggle zoom"), equalize, broadcast input,
   moving a pane next to another one in any tab of the window or into a
   tab of its own (`Window::move_pane`, `Window::move_pane_to_new_tab`;
-  a tab left empty closes), rotating a tab's layout a quarter turn
+  a tab left empty closes; the binary moves a running pane into a new
+  window, `window/move_pane.rs`), rotating a tab's layout a quarter turn
   (`Tab::rotate`, Terminator's rotate), where a pane dragged over
   another one lands (`Layout::drop_target`: an edge quarter puts it on
   that side, the middle swaps the two), and

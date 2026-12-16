@@ -386,6 +386,20 @@ impl WindowSetup {
         }
     }
 
+    /// A window for the running pane `pane`, moved out of another one
+    /// ([`TermWindow::take_pane`]): nothing to start, at `frame` (`None`:
+    /// where new windows go).
+    ///
+    /// [`TermWindow::take_pane`]: crate::window::TermWindow::take_pane
+    pub fn for_pane(pane: PaneId, frame: Option<Frame>) -> WindowSetup {
+        WindowSetup {
+            mux: Mux::new(Tab::new(pane)),
+            launches: Vec::new(),
+            names: Vec::new(),
+            frame,
+        }
+    }
+
     /// A saved window again: its tabs with their splits, names and focus,
     /// a fresh shell in each pane in its saved directory (the configured
     /// one when it was not saved). `None` if it has no tabs.
@@ -888,6 +902,20 @@ mod tests {
             session.windows[1].tabs[0].layout.pane_count(),
             MAX_PANES - 1
         );
+    }
+
+    #[test]
+    fn a_window_for_a_moved_pane_starts_nothing() {
+        let pane = PaneId::next();
+        let frame = Frame {
+            position: Some((40, 60)),
+            ..Frame::default()
+        };
+        let setup = WindowSetup::for_pane(pane, Some(frame));
+        assert_eq!(setup.mux.panes(), [pane]);
+        assert!(setup.launches.is_empty());
+        assert!(setup.names.is_empty());
+        assert_eq!(setup.frame, Some(frame));
     }
 
     #[test]

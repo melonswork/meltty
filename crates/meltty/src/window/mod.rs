@@ -61,6 +61,7 @@ mod events;
 mod find;
 mod history;
 mod links;
+mod move_pane;
 mod notice;
 mod notifications;
 mod osc52;

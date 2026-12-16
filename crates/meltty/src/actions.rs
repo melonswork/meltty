@@ -14,6 +14,7 @@ use meltty_term::{Direction as SearchDirection, Scroll};
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::layout::LayoutCommand;
+use crate::pane::PaneId;
 use crate::prompts::Jump;
 use crate::window::TermWindow;
 
@@ -42,6 +43,15 @@ pub enum Request {
     /// Write this theme (a built-in theme or a theme file's name) to the
     /// config file as the theme in effect, and apply it.
     SaveTheme(String),
+    /// Move `pane` out of the window the request came from into a new
+    /// window of its own, with its top-left corner at `at` (physical
+    /// pixels on the desktop; `None`: where new windows go).
+    MovePaneToNewWindow {
+        /// The pane to move.
+        pane: PaneId,
+        /// Where the new window goes.
+        at: Option<(i32, i32)>,
+    },
 }
 
 /// Font zoom steps.
@@ -109,6 +119,8 @@ pub enum Command {
     CommandPalette,
     /// Open or close the command palette's theme list.
     SelectTheme,
+    /// Move the focused pane into a new window.
+    MovePaneToNewWindow,
     /// Something for the application.
     App(Request),
     /// Needs a terminal feature that does not exist yet (named here).
@@ -149,6 +161,7 @@ pub fn command(action: &Action) -> Command {
         Action::RotatePanes => C::Layout(L::Rotate { clockwise: true }),
         Action::RotatePanesBack => C::Layout(L::Rotate { clockwise: false }),
         Action::MovePaneToNewTab => C::Layout(L::MovePaneToNewTab),
+        Action::MovePaneToNewWindow => C::MovePaneToNewWindow,
         Action::ToggleBroadcastInput => C::Layout(L::ToggleBroadcast),
         Action::NextTab => C::Layout(L::NextTab),
         Action::PreviousTab => C::Layout(L::PreviousTab),
@@ -246,6 +259,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::PasswordManager => window.password_manager(shared),
         Command::CommandPalette => window.command_palette(shared),
         Command::SelectTheme => window.select_theme(shared),
+        Command::MovePaneToNewWindow => return window.move_focused_to_new_window(),
         Command::App(request) => return Some(request),
         Command::Unavailable(needs) => not_available_yet(action, needs),
     }
@@ -336,6 +350,7 @@ mod tests {
             (Action::CopyMode, Command::CopyMode),
             (Action::PasteHistory, Command::PasteHistory),
             (Action::RenameTab, Command::RenameTab),
+            (Action::MovePaneToNewWindow, Command::MovePaneToNewWindow),
             (
                 Action::FindNext,
                 Command::FindNext(SearchDirection::Backward),
