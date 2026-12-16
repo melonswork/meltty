@@ -1,6 +1,7 @@
 //! The mouse in a window: wheel scrolling, mouse reports to programs,
 //! focusing panes by clicking (or hovering), dragging dividers, selecting
-//! text (carried out in `select.rs`) and opening links (`links.rs`).
+//! text (carried out in `select.rs`), opening links (`links.rs`) and
+//! moving panes (`pane_drag.rs`).
 //!
 //! The decisions are pure functions in [`crate::input::mouse`]; this file
 //! tracks the pointer and carries them out.
@@ -18,6 +19,7 @@ use winit::window::{CursorIcon, ResizeDirection};
 
 use super::TermWindow;
 use super::links::Hover;
+use super::pane_drag::PaneDrag;
 use super::select::{Autoscroll, Selecting};
 use super::tab_bar::BarInput;
 use crate::actions::Request;
@@ -71,6 +73,8 @@ pub(super) struct Pointer {
     /// A left press on a link: its pane and cell. Releasing it on the
     /// same cell opens the link.
     link_press: Option<(PaneId, u32, u32)>,
+    /// A pane picked up to move it somewhere else.
+    pub(super) pane_drag: Option<PaneDrag>,
 }
 
 impl Pointer {
@@ -97,6 +101,9 @@ impl TermWindow {
         if self.pointer.hidden {
             self.pointer.hidden = false;
             self.window.set_cursor_visible(true);
+        }
+        if self.drag_pane(point, shared) {
+            return;
         }
         let config = &shared.settings.config;
         let params = self.layout_params(config);
@@ -240,10 +247,16 @@ impl TermWindow {
         if pane != self.mux.focused_pane() {
             let _ = self.mux.focus_pane(pane);
         }
+        let mods = self.mouse_mods();
+        if button == MouseButton::Left
+            && self.moves_panes(mods, shared)
+            && self.begin_pane_drag(pane, point)
+        {
+            return;
+        }
         let Some(modes) = self.panes.get(&pane).map(|p| p.mouse_modes) else {
             return;
         };
-        let mods = self.mouse_mods();
         let mut report = reports(&modes, mods.contains(Modifiers::SHIFT));
         if button == MouseButton::Left {
             // A click on a link is meltty's, not the program's.
@@ -429,7 +442,7 @@ impl TermWindow {
         self.set_pointer_icon(icon);
     }
 
-    fn set_pointer_icon(&mut self, icon: CursorIcon) {
+    pub(super) fn set_pointer_icon(&mut self, icon: CursorIcon) {
         if icon != self.pointer.icon {
             self.pointer.icon = icon;
             self.window.set_cursor(icon);
@@ -439,7 +452,9 @@ impl TermWindow {
     /// Set the pointer shape again for what is under it now (a program
     /// changed its mouse modes, Shift was pressed).
     pub(super) fn refresh_pointer(&mut self, shared: &Shared) {
-        let (Some(point), None) = (self.pointer.pos, self.pointer.drag) else {
+        let (Some(point), None, None) =
+            (self.pointer.pos, self.pointer.drag, self.pointer.pane_drag)
+        else {
             return;
         };
         let layout = self
@@ -506,14 +521,24 @@ impl TermWindow {
         self.hover_title_row(&shared.settings.config);
     }
 
-    /// A mouse button: the edges of an undecorated window first, then a
-    /// unified title row, the tab bar, then the panes.
+    /// A mouse button: a pane being moved first, the edges of an
+    /// undecorated window, then a unified title row, the tab bar, then
+    /// the panes.
     pub(super) fn mouse_button(
         &mut self,
         state: ElementState,
         button: winit::event::MouseButton,
         shared: &mut Shared,
     ) -> Option<Request> {
+        if state == ElementState::Released
+            && button == winit::event::MouseButton::Left
+            && let Some(request) = self.end_pane_drag()
+        {
+            // Released where the pointer may not be in the window.
+            self.pointer.held.set(MouseButton::Left, false);
+            self.refresh_pointer(shared);
+            return request;
+        }
         if state == ElementState::Pressed
             && button == winit::event::MouseButton::Left
             && self.pointer.held.is_empty()

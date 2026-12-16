@@ -1006,6 +1006,13 @@ pub struct MouseConfig {
         deserialize_with = "deserialize_modifiers"
     )]
     pub url_modifier: Modifiers,
+    /// Modifiers to hold while dragging anywhere in a pane to move it to
+    /// another place, tab or window (`"none"` turns that off).
+    #[serde(
+        serialize_with = "serialize_modifiers",
+        deserialize_with = "deserialize_modifiers"
+    )]
+    pub move_pane_modifiers: Modifiers,
     /// Characters that end a word for double-click selection, besides
     /// whitespace.
     pub word_separators: String,
@@ -1016,16 +1023,19 @@ pub struct MouseConfig {
 
 impl MouseConfig {
     /// The defaults for `platform`: Command-click and copy-on-select on
-    /// macOS (iTerm2), Control-click and no copy-on-select on Linux.
+    /// macOS (iTerm2), Control-click and no copy-on-select on Linux; panes
+    /// move with Command-Option-Shift-drag on macOS, Ctrl-Alt-Shift-drag on
+    /// Linux (where Alt- and Super-drag move windows).
     pub fn default_for(platform: Platform) -> MouseConfig {
-        let (url_modifier, copy_on_select) = match platform {
-            Platform::MacOs => (Modifiers::SUPER, true),
-            Platform::Linux => (Modifiers::CTRL, false),
+        let (url_modifier, copy_on_select, move_pane) = match platform {
+            Platform::MacOs => (Modifiers::SUPER, true, Modifiers::SUPER),
+            Platform::Linux => (Modifiers::CTRL, false, Modifiers::CTRL),
         };
         MouseConfig {
             hide_while_typing: true,
             copy_on_select,
             url_modifier,
+            move_pane_modifiers: move_pane | Modifiers::ALT | Modifiers::SHIFT,
             word_separators: ",│`|:\"'()[]{}<>".to_owned(),
             scroll_multiplier: 1.0,
         }
@@ -1325,6 +1335,9 @@ mod tests {
         assert_eq!(linux.font.size, 11.0);
         assert_eq!(mac.mouse.url_modifier, Modifiers::SUPER);
         assert_eq!(linux.mouse.url_modifier, Modifiers::CTRL);
+        let drag = Modifiers::ALT | Modifiers::SHIFT;
+        assert_eq!(mac.mouse.move_pane_modifiers, Modifiers::SUPER | drag);
+        assert_eq!(linux.mouse.move_pane_modifiers, Modifiers::CTRL | drag);
         assert!(mac.mouse.copy_on_select);
         assert!(!linux.mouse.copy_on_select);
         assert_eq!(mac.window.decorations, Decorations::Unified);

@@ -23,8 +23,9 @@ reports an error. Made with `meltty --snapshot` by
 - **Splits and tabs**: split right or down, focus by direction, resize
   with keys or by dragging a divider, zoom a pane, equalize, swap panes,
   rotate the layout as Terminator does, move a pane into a tab or a
-  window of its own, broadcast input to every pane of a tab, several
-  windows. New panes start in the
+  window of its own (with keys, or by dragging it with
+  cmd+alt+shift / ctrl+alt+shift held), broadcast input to every pane of
+  a tab, several windows. New panes start in the
   focused pane's directory.
 - **Minimal chrome**: no toolbars or scrollbars, a tab bar only once there
   are two tabs, thin dividers, dimmed inactive panes; a title bar unified

@@ -66,6 +66,7 @@ mod notice;
 mod notifications;
 mod osc52;
 mod overlays;
+mod pane_drag;
 mod panes;
 mod passwords;
 mod pointer;
@@ -927,6 +928,12 @@ impl TermWindow {
         physical: Option<PhysicalKey>,
         shared: &mut Shared,
     ) -> Option<Request> {
+        if self.pane_drag_key(stroke) {
+            if let Some(physical) = physical {
+                self.swallowed.swallow(physical);
+            }
+            return None;
+        }
         let palette = self.palette_has_keyboard();
         match self.overlay_key(stroke, shared) {
             OverlayKey::Handled(request) => {
@@ -1342,6 +1349,7 @@ impl TermWindow {
             Vec::new()
         };
         let phase = self.progress_phase(Instant::now());
+        let pane_drag = self.pane_drag_paint(&layout, params.area, bounds, config);
         let mut paints = Vec::with_capacity(layout.panes.len());
         for pane in self.panes.values_mut() {
             let Some(place) = layout.pane(pane.id()) else {
@@ -1417,6 +1425,7 @@ impl TermWindow {
                 now: unix_now(),
             }),
             palette: palette.as_ref(),
+            pane_drag,
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);

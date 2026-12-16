@@ -295,10 +295,14 @@ impl OptionValues {
         table.insert("theme".to_owned(), toml::Value::Table(theme));
         // Modifiers serialize with Linux names; show this platform's.
         if let Some(toml::Value::Table(mouse)) = table.get_mut("mouse") {
-            mouse.insert(
-                "url_modifier".to_owned(),
-                toml::Value::String(modifiers_to_string(config.mouse.url_modifier, platform)),
-            );
+            let mods = [
+                ("url_modifier", config.mouse.url_modifier),
+                ("move_pane_modifiers", config.mouse.move_pane_modifiers),
+            ];
+            for (key, mods) in mods {
+                let value = toml::Value::String(modifiers_to_string(mods, platform));
+                mouse.insert(key.to_owned(), value);
+            }
         }
         OptionValues { table, platform }
     }
@@ -638,6 +642,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("mouse.hide_while_typing", Mouse, "Mouse", "Hide while typing", "Hide the pointer while typing; it comes back when moved.", Bool),
     row("mouse.copy_on_select", Mouse, "Mouse", "Copy on select", "Copy selected text to the clipboard right away.", Bool),
     row("mouse.url_modifier", Mouse, "Mouse", "Open links with", "Modifiers to hold when clicking a link, joined by +; none: a plain click.", OptionKind::Modifiers),
+    row("mouse.move_pane_modifiers", Mouse, "Mouse", "Move panes with", "Modifiers to hold while dragging a pane to move it, joined by +; none: off.", OptionKind::Modifiers),
     row("mouse.word_separators", Mouse, "Mouse", "Word separators", "Characters that end a word for double-click selection, besides spaces.", text(false, "Only spaces")),
     row("mouse.scroll_multiplier", Mouse, "Mouse", "Scroll speed", "A multiplier for wheel and trackpad scrolling.", float(0.01, 100.0, 0.1)),
     // Keyboard
@@ -831,7 +836,8 @@ mod tests {
                 "window.decorations",
                 "tabs.show_shortcuts",
                 "mouse.copy_on_select",
-                "mouse.url_modifier"
+                "mouse.url_modifier",
+                "mouse.move_pane_modifiers"
             ]
         );
     }

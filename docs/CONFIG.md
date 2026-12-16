@@ -113,10 +113,10 @@ a dotfiles repository or synchronized between machines:
   show stay as written. A value set back to its default
   is removed instead of written, so the file only holds what differs
   from the defaults.
-- Six options have a default of their own on each platform:
+- Seven options have a default of their own on each platform:
   `font.family`, `font.size`, `window.decorations`,
-  `tabs.show_shortcuts`, `mouse.copy_on_select` and
-  `mouse.url_modifier`. Once the file sets one, it stays written even
+  `tabs.show_shortcuts`, `mouse.copy_on_select`, `mouse.url_modifier`
+  and `mouse.move_pane_modifiers`. Once the file sets one, it stays written even
   at this platform's default, which is not the other platform's; its ↺
   button removes it.
 - Keybindings go to the table of this platform (`[keybindings.macos]` or
@@ -629,6 +629,7 @@ To use the integration elsewhere (over ssh, or with `-e`), source
 | `hide_while_typing` | bool | `true` | Hide the mouse pointer while typing; it comes back when moved. |
 | `copy_on_select` | bool | `true` (macOS), `false` (Linux) | Copy selected text to the clipboard as soon as it is selected. On Linux the primary selection is always set (paste it with a middle click or `paste_selection`). |
 | `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks, detected URLs and names of files that exist) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
+| `move_pane_modifiers` | modifiers | `"cmd+alt+shift"` (macOS), `"ctrl+alt+shift"` (Linux) | Modifiers to hold while dragging anywhere in a pane to move it (see [Moving panes](#moving-panes)): names joined by `+`, or `"none"` to turn that off. |
 | `word_separators` | string | ``",│`\|:\"'()[]{}<>"`` | Characters that end a word for double-click selection, besides whitespace. |
 | `scroll_multiplier` | float, 0.01–100 | `1.0` | Multiplier for mouse wheel and trackpad scrolling. |
 
@@ -655,6 +656,29 @@ mouse (unless `url_modifier` is `"none"`). Only `http`, `https`, `ftp`,
 `~/notes.txt`) are found relative to the pane's working directory and
 open with their default application; files that would run something
 (executables, scripts, app bundles) are shown in the file manager instead.
+
+### Moving panes
+
+Hold `move_pane_modifiers` (Command-Option-Shift on macOS,
+Ctrl-Alt-Shift on Linux, where Alt- and Super-drags move windows) and
+drag a pane to move it; the program in it keeps running. The pane dims
+and a translucent box shows where it lands:
+
+| Dropped on | The pane goes |
+| --- | --- |
+| The outer quarter of another pane | next to that pane on that side, which gives up half its room |
+| The middle of another pane | where that pane was, and that pane where it was (they swap) |
+| Another tab in the tab bar or title row | into that tab, right of its focused pane |
+| Its own tab | into a tab of its own, right of it |
+| "+" | into a tab of its own, at the end |
+| Outside the window | into a window of its own, where it was dropped |
+
+The window padding counts as the edge of the pane next to it; a divider
+or the pane itself takes nothing. Escape (or dropping where nothing
+takes it) puts the pane back. A tab whose last pane leaves closes; the
+moved pane gets the focus. A window's only pane cannot be picked up.
+The keyboard does the same with `swap_pane_*`, `rotate_panes`,
+`move_pane_to_new_tab` and `move_pane_to_new_window`.
 
 ## `[macos]`
 
@@ -1185,6 +1209,7 @@ have no store at all.
 | `font.size` | `13.0` | `11.0` |
 | `mouse.copy_on_select` | `true` | `false` (the primary selection is always set) |
 | `mouse.url_modifier` | `"cmd"` | `"ctrl"` |
+| `mouse.move_pane_modifiers` | `"cmd+alt+shift"` | `"ctrl+alt+shift"` |
 | `window.decorations` | `"unified"` | `"full"` |
 | `window.blur` | supported | ignored |
 | `window.decorations = "transparent"` | transparent title bar, full-size content | same as `"full"` |

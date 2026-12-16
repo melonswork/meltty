@@ -287,7 +287,9 @@ icon.
   them back for `undo_close`, `pointer.rs` the mouse (wheel, reports, click focus, divider
   drags, pointer shape, resizing undecorated windows from their edges on
   Linux), `select.rs` mouse selection, copying and
-  autoscroll, `links.rs` hovering and opening links, `reconfigure.rs`
+  autoscroll, `links.rs` hovering and opening links, `pane_drag.rs`
+  moving a pane by dragging it (where it lands, the preview, the drop),
+  `reconfigure.rs`
   applies a reloaded config, `tab_bar.rs` decides where the tab bar goes,
   keeps tab titles fresh (and the names `rename_tab` gives, which
   `confirm.rs` asks for in its question bar) and handles clicks and drags

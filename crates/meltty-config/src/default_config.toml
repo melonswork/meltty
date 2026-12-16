@@ -335,6 +335,12 @@
 # macOS, "ctrl" on Linux.
 # url_modifier = @URL_MODIFIER@
 
+# Modifiers to hold while dragging anywhere in a pane to move it: onto
+# another pane (its edges split it, its middle swaps the two), a tab, "+"
+# or out of the window. "none" turns that off. Default: "cmd+alt+shift"
+# on macOS, "ctrl+alt+shift" on Linux.
+# move_pane_modifiers = @MOVE_PANE_MODIFIERS@
+
 # Characters that end a word for double-click selection, besides spaces.
 # word_separators = ",│`|:\"'()[]{}<>"
 

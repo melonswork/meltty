@@ -1,0 +1,478 @@
+//! Moving a pane with the mouse: a left press anywhere in a pane with
+//! `mouse.move_pane_modifiers` held, then a drag. Past
+//! [`DRAG_THRESHOLD`] the pane is dimmed and a translucent box shows
+//! where it lands; releasing the button moves it there, Escape cancels.
+//!
+//! Where it lands ([`target`]):
+//!
+//! - another pane of the tab: an edge quarter splits that pane on that
+//!   side, the middle swaps the two (see [`DropZone`]); the window padding
+//!   counts as the edge of the pane next to it;
+//! - a tab in the tab bar (or the title row): into that tab, right of its
+//!   focused pane; its own tab: a tab of its own right of it;
+//! - "+": a tab of its own at the end;
+//! - outside the window: a window of its own where it was dropped.
+//!
+//! A tab left without panes closes. Only panes that have somewhere to go
+//! are picked up: not the window's only pane.
+
+use meltty_input::{Key, KeyState, NamedKey};
+use meltty_mux::{Direction, DropZone, Layout, MuxError, Point, Rect};
+use winit::window::CursorIcon;
+
+use super::TermWindow;
+use crate::actions::Request;
+use crate::app::Shared;
+use crate::config;
+use crate::input::keyboard::Keystroke;
+use crate::layout;
+use crate::paint::ui::PaneDragPaint;
+use crate::pane::PaneId;
+use crate::tabs::bar::{BarLayout, DRAG_THRESHOLD};
+
+/// Where a dragged pane lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DropTarget {
+    /// Next to a pane of the active tab, or in its place.
+    Pane(PaneId, DropZone),
+    /// Into another tab, right of its focused pane.
+    Tab(usize),
+    /// Into a tab of its own at this index.
+    NewTab(usize),
+    /// Into a window of its own.
+    NewWindow,
+}
+
+/// Where a dragged pane lands and what shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Landing {
+    /// Where it lands.
+    pub target: DropTarget,
+    /// The box that shows it, physical pixels; `None` outside the window.
+    pub preview: Option<meltty_render::Rect>,
+}
+
+/// A pane held with the mouse.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct PaneDrag {
+    /// The pane.
+    pane: PaneId,
+    /// Where the button went down.
+    press: Point,
+    /// Where the pointer is (also outside the window).
+    at: Point,
+    /// Moved past the threshold: it is being dragged.
+    moving: bool,
+    /// Where it would land now.
+    drop: Option<Landing>,
+}
+
+/// What of a window a pane can be dropped on.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Drops<'a> {
+    /// The active tab's layout.
+    pub layout: &'a Layout<PaneId>,
+    /// The panes' area (without the window padding).
+    pub area: Rect,
+    /// The panes' room: the area with the padding around it.
+    pub bounds: Rect,
+    /// The window's size.
+    pub size: (u32, u32),
+    /// The tabs, while the tab bar or the title row shows them.
+    pub tabs: Option<&'a BarLayout>,
+    /// The "+" of the title row.
+    pub new_tab: Option<Rect>,
+    /// The number of tabs.
+    pub count: usize,
+    /// The active tab.
+    pub active: usize,
+    /// The dragged pane is alone in its tab.
+    pub alone: bool,
+}
+
+/// Where a pane `dragged` from the active tab lands at `point`; `None`
+/// where nothing takes it (itself, a divider, the title row's empty
+/// space).
+pub(super) fn target(drops: &Drops<'_>, dragged: PaneId, point: Point) -> Option<Landing> {
+    let (width, height) = drops.size;
+    if !Rect::new(0, 0, width, height).contains(point) {
+        return Some(Landing {
+            target: DropTarget::NewWindow,
+            preview: None,
+        });
+    }
+    let at = |target, rect| {
+        Some(Landing {
+            target,
+            preview: Some(layout::rect(rect)),
+        })
+    };
+    if let Some(plus) = drops.new_tab.filter(|r| r.contains(point)) {
+        let last = drops.count.saturating_sub(1);
+        if drops.alone && drops.active == last {
+            // Already the last tab, and all of it.
+            return None;
+        }
+        return at(DropTarget::NewTab(drops.count), plus);
+    }
+    if let Some(bar) = drops.tabs.filter(|b| b.rect.contains(point)) {
+        let index = bar.tab_at(point)?;
+        let rect = bar.tab(index)?;
+        if index != drops.active {
+            return at(DropTarget::Tab(index), rect);
+        }
+        // Its own tab: out of it, next to it.
+        return (!drops.alone)
+            .then_some(())
+            .and_then(|()| at(DropTarget::NewTab(drops.active + 1), rect));
+    }
+    if !drops.bounds.contains(point) {
+        return None;
+    }
+    // The padding counts as the edge of the pane next to it.
+    let area = drops.area;
+    let clamp = |v: i32, start: i32, len: u32| {
+        let end = start.saturating_add(i32::try_from(len).unwrap_or(i32::MAX));
+        v.clamp(start, (end - 1).max(start))
+    };
+    let point = Point::new(
+        clamp(point.x, area.x, area.width),
+        clamp(point.y, area.y, area.height),
+    );
+    let (pane, zone) = drops.layout.drop_target(point, dragged)?;
+    let rect = zone.preview(drops.layout.pane(pane)?.rect);
+    Some(Landing {
+        target: DropTarget::Pane(pane, zone),
+        preview: Some(layout::tile_in(rect, area, drops.bounds)),
+    })
+}
+
+impl TermWindow {
+    /// Whether a left press with `mods` held picks a pane up.
+    pub(super) fn moves_panes(&self, mods: meltty_input::Modifiers, shared: &Shared) -> bool {
+        let wanted = shared.settings.config.mouse.move_pane_modifiers;
+        !wanted.is_empty() && mods == wanted
+    }
+
+    /// Pick `pane` up with a press at `point`, if it has somewhere to go.
+    /// Returns whether it was.
+    pub(super) fn begin_pane_drag(&mut self, pane: PaneId, point: Point) -> bool {
+        if !self.can_give_pane(pane) || !self.mux.active_tab().contains(pane) {
+            return false;
+        }
+        self.pointer.pane_drag = Some(PaneDrag {
+            pane,
+            press: point,
+            at: point,
+            moving: false,
+            drop: None,
+        });
+        true
+    }
+
+    /// The pointer moved to `point` with a pane held: past the threshold,
+    /// find where it lands. Returns whether a pane is held (and took the
+    /// motion).
+    pub(super) fn drag_pane(&mut self, point: Point, shared: &Shared) -> bool {
+        let Some(mut drag) = self.pointer.pane_drag else {
+            return false;
+        };
+        if !self.mux.active_tab().contains(drag.pane) {
+            // Gone, or its tab is no longer shown.
+            self.cancel_pane_drag();
+            return false;
+        }
+        drag.at = point;
+        let far = (point.x - drag.press.x)
+            .abs()
+            .max((point.y - drag.press.y).abs());
+        if !drag.moving && far < DRAG_THRESHOLD {
+            self.pointer.pane_drag = Some(drag);
+            return true;
+        }
+        drag.moving = true;
+        let config = &shared.settings.config;
+        let params = self.layout_params(config);
+        let layout = self.mux.active_tab().layout(&params);
+        let bar = self.tab_bar_layout(config);
+        let tab = self.mux.active_tab();
+        let drops = Drops {
+            layout: &layout,
+            area: params.area,
+            bounds: self.chrome_layout(config).bounds,
+            size: self.surface.size(),
+            tabs: bar.as_ref(),
+            new_tab: self.row_layout(config).map(|row| row.new_tab),
+            count: self.mux.len(),
+            active: self.mux.active(),
+            alone: tab.len() == 1,
+        };
+        let drop = target(&drops, drag.pane, point);
+        if drop != drag.drop {
+            self.window.request_redraw();
+        }
+        drag.drop = drop;
+        self.pointer.pane_drag = Some(drag);
+        self.set_pointer_icon(if drop.is_some() {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::NotAllowed
+        });
+        true
+    }
+
+    /// Put a held pane back where it was. Returns whether one was held.
+    pub(super) fn cancel_pane_drag(&mut self) -> bool {
+        let Some(drag) = self.pointer.pane_drag.take() else {
+            return false;
+        };
+        if drag.moving {
+            self.window.request_redraw();
+            self.set_pointer_icon(CursorIcon::Default);
+        }
+        true
+    }
+
+    /// Escape puts a held pane back; the pane's program does not get it.
+    /// Returns whether the key was taken.
+    pub(super) fn pane_drag_key(&mut self, stroke: &Keystroke) -> bool {
+        if self.pointer.pane_drag.is_none() || stroke.key.key != Key::Named(NamedKey::Escape) {
+            return false;
+        }
+        if stroke.key.state == KeyState::Press {
+            self.cancel_pane_drag();
+        }
+        true
+    }
+
+    /// The left button was released: move a held pane where it landed.
+    /// `None` when no pane is held; else what to ask of the application.
+    pub(super) fn end_pane_drag(&mut self) -> Option<Option<Request>> {
+        let drag = self.pointer.pane_drag.take()?;
+        if !drag.moving {
+            // A click: the pane has the focus already.
+            return Some(None);
+        }
+        self.window.request_redraw();
+        self.set_pointer_icon(CursorIcon::Default);
+        let drop = drag.drop?;
+        Some(self.drop_pane(drag.pane, drop.target, drag.at))
+    }
+
+    /// Move `pane` to `target`; `at` is where it was dropped.
+    fn drop_pane(&mut self, pane: PaneId, target: DropTarget, at: Point) -> Option<Request> {
+        let moved = match target {
+            DropTarget::Pane(other, DropZone::Side(side)) => {
+                self.mux.move_pane(pane, other, side).map(|_| ())
+            }
+            DropTarget::Pane(other, DropZone::Swap) => self
+                .mux
+                .active_tab_mut()
+                .swap(pane, other)
+                .and_then(|()| self.mux.focus_pane(pane)),
+            DropTarget::Tab(index) => match self.mux.tab(index).map(|t| t.focused()) {
+                Some(other) => self
+                    .mux
+                    .move_pane(pane, other, Direction::Right)
+                    .map(|_| ()),
+                None => Err(MuxError::NoSuchTab),
+            },
+            DropTarget::NewTab(index) => self.mux.move_pane_to_new_tab(pane, index).map(|_| ()),
+            DropTarget::NewWindow => {
+                return self
+                    .can_give_pane(pane)
+                    .then(|| Request::MovePaneToNewWindow {
+                        pane,
+                        at: self.screen_position(at),
+                    });
+            }
+        };
+        match moved {
+            Ok(()) => {
+                log::info!("{pane}: dropped on {target:?}");
+                self.relayout();
+                self.update_title();
+            }
+            Err(e) => log::debug!("{pane}: cannot drop it on {target:?}: {e}"),
+        }
+        None
+    }
+
+    /// Where on the desktop a new window dropped at `point` (a position
+    /// in this window) goes: its corner a little up and left of the
+    /// pointer, so the pointer is on its title bar. `None` where windows
+    /// cannot tell (Wayland).
+    fn screen_position(&self, point: Point) -> Option<(i32, i32)> {
+        let origin = self.window.inner_position().ok()?;
+        let nudge = (16.0 * self.window.scale_factor()).round() as i32;
+        Some((
+            origin.x.saturating_add(point.x).saturating_sub(nudge),
+            origin.y.saturating_add(point.y).saturating_sub(nudge / 2),
+        ))
+    }
+
+    /// What a frame shows of a pane being dragged: the pane dimmed, and
+    /// where it lands.
+    pub(super) fn pane_drag_paint(
+        &self,
+        layout: &Layout<PaneId>,
+        area: Rect,
+        bounds: Rect,
+        config: &meltty_config::Config,
+    ) -> Option<PaneDragPaint> {
+        let drag = self.pointer.pane_drag.filter(|d| d.moving)?;
+        let place = layout.pane(drag.pane)?;
+        Some(PaneDragPaint {
+            source: layout::tile_in(place.rect, area, bounds),
+            preview: drag.drop.and_then(|d| d.preview),
+            color: config::term_rgb(config.colors.progress.normal),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meltty_mux::{LayoutParams, Tab};
+
+    use super::*;
+
+    /// Two panes side by side in a 400×300 area at (10, 40) of a 420×350
+    /// window, a 30 px tab bar of three tabs above, "+" right of it.
+    struct World {
+        layout: Layout<PaneId>,
+        bar: BarLayout,
+        left: PaneId,
+        right: PaneId,
+    }
+
+    const AREA: Rect = Rect::new(10, 40, 400, 300);
+    const BOUNDS: Rect = Rect::new(0, 30, 420, 320);
+    const PLUS: Rect = Rect::new(390, 0, 30, 30);
+
+    fn world() -> World {
+        let left = PaneId::next();
+        let right = PaneId::next();
+        let mut tab = Tab::new(left);
+        tab.split(left, Direction::Right, right).unwrap();
+        let layout = tab.layout(&LayoutParams::new(AREA));
+        let bar = BarLayout::new(Rect::new(0, 0, 390, 30), 3, 1, 10);
+        World {
+            layout,
+            bar,
+            left,
+            right,
+        }
+    }
+
+    fn drops(world: &World) -> Drops<'_> {
+        Drops {
+            layout: &world.layout,
+            area: AREA,
+            bounds: BOUNDS,
+            size: (420, 350),
+            tabs: Some(&world.bar),
+            new_tab: Some(PLUS),
+            count: 3,
+            active: 1,
+            alone: false,
+        }
+    }
+
+    fn landing(drops: &Drops<'_>, dragged: PaneId, x: i32, y: i32) -> Option<DropTarget> {
+        target(drops, dragged, Point::new(x, y)).map(|d| d.target)
+    }
+
+    #[test]
+    fn panes_take_it_by_their_edges_or_middle() {
+        let w = world();
+        let d = drops(&w);
+        let right = |zone| Some(DropTarget::Pane(w.right, zone));
+        assert_eq!(landing(&d, w.left, 310, 190), right(DropZone::Swap));
+        assert_eq!(
+            landing(&d, w.left, 400, 190),
+            right(DropZone::Side(Direction::Right))
+        );
+        assert_eq!(
+            landing(&d, w.left, 300, 45),
+            right(DropZone::Side(Direction::Up))
+        );
+        assert_eq!(landing(&d, w.left, 100, 190), None, "itself");
+        let drop = target(&d, w.left, Point::new(400, 190)).unwrap();
+        let place = w.layout.pane(w.right).unwrap().rect;
+        // The right half of the right pane, out over the padding.
+        assert_eq!(
+            drop.preview,
+            Some(meltty_render::Rect::new(
+                (place.x + place.width as i32 / 2) as f32,
+                30.0,
+                (420 - place.x - place.width as i32 / 2) as f32,
+                320.0
+            ))
+        );
+    }
+
+    #[test]
+    fn the_padding_is_the_edge_of_the_pane_next_to_it() {
+        let w = world();
+        let d = drops(&w);
+        assert_eq!(
+            landing(&d, w.left, 415, 190),
+            Some(DropTarget::Pane(w.right, DropZone::Side(Direction::Right)))
+        );
+        assert_eq!(
+            landing(&d, w.right, 2, 345),
+            Some(DropTarget::Pane(w.left, DropZone::Side(Direction::Down)))
+        );
+    }
+
+    #[test]
+    fn tabs_take_it_and_its_own_tab_lets_it_out() {
+        let w = world();
+        let d = drops(&w);
+        assert_eq!(landing(&d, w.left, 10, 10), Some(DropTarget::Tab(0)));
+        assert_eq!(landing(&d, w.left, 350, 10), Some(DropTarget::Tab(2)));
+        assert_eq!(landing(&d, w.left, 200, 10), Some(DropTarget::NewTab(2)));
+        let drop = target(&d, w.left, Point::new(10, 10)).unwrap();
+        assert_eq!(drop.preview, Some(layout::rect(w.bar.tab(0).unwrap())));
+        // Alone in its tab, it is that tab already.
+        let alone = Drops { alone: true, ..d };
+        assert_eq!(landing(&alone, w.left, 200, 10), None);
+        assert_eq!(landing(&alone, w.left, 10, 10), Some(DropTarget::Tab(0)));
+    }
+
+    #[test]
+    fn plus_gives_it_a_tab_at_the_end() {
+        let w = world();
+        let d = drops(&w);
+        assert_eq!(landing(&d, w.left, 400, 10), Some(DropTarget::NewTab(3)));
+        let alone = Drops { alone: true, ..d };
+        assert_eq!(
+            landing(&alone, w.left, 400, 10),
+            Some(DropTarget::NewTab(3))
+        );
+        let last = Drops { active: 2, ..alone };
+        assert_eq!(landing(&last, w.left, 400, 10), None, "it is there");
+    }
+
+    #[test]
+    fn outside_the_window_it_gets_a_window() {
+        let w = world();
+        let d = drops(&w);
+        for (x, y) in [(-1, 100), (100, -5), (420, 100), (100, 350)] {
+            let drop = target(&d, w.left, Point::new(x, y)).unwrap();
+            assert_eq!(drop.target, DropTarget::NewWindow, "({x}, {y})");
+            assert_eq!(drop.preview, None);
+        }
+    }
+
+    #[test]
+    fn chrome_without_tabs_takes_nothing() {
+        let w = world();
+        let d = Drops {
+            tabs: None,
+            new_tab: None,
+            ..drops(&w)
+        };
+        assert_eq!(landing(&d, w.left, 200, 10), None);
+    }
+}
