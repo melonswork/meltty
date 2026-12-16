@@ -119,7 +119,7 @@ not done (with the reason).
 | Separate colours for light and dark mode | [x] `theme = { mode = "system", light = …, dark = … }`, switched live (macOS; Linux through the XDG settings portal) |
 | Color presets: import `.itermcolors` | [x] theme files in `themes/` or by path: iTerm2 `.itermcolors`, kitty, Ghostty, Alacritty and meltty's own TOML, reloaded when edited |
 | Confirm before closing a pane with a running process | [x] |
-| Profiles | [-] one config file; opinionated |
+| Profiles | [x] one config file per profile: `meltty --config ~/.config/meltty/work.toml` (macOS: `open -na meltty --args --config …`) runs a meltty with that file, its own session and settings window, beside the usual one; a running window never switches files (CONFIG.md, Profiles) |
 | Accessibility (VoiceOver, screen readers) | [-] not in v1: everything is drawn with wgpu, so there is no accessibility tree (ADR 0001) |
 | Timestamps (when each line was written) | [x] `toggle_timestamps` (cmd+shift+e / ctrl+shift+d) shows each line's time at the right of the panes, with the date for older lines; rows keep the time through scrolling, the scrollback and reflow; `terminal.timestamps_format` |
 | Password manager | [x] `password_manager` (cmd+alt+f / ctrl+alt+shift+f): accounts in the Keychain (macOS) or the Secret Service (Linux), filtered by typing; enter types the password (shift+enter adds Enter), ctrl+a / ctrl+e / ctrl+d add, edit and delete; never pasted, logged or kept in the paste history, wiped after use, secure keyboard entry on while open |

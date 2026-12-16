@@ -279,6 +279,13 @@ regex = '\b(error|FAILED)\b'
 color = "#ec6a72"
 ```
 
+Profiles are config files of their own: `meltty --config
+~/.config/meltty/work.toml` runs a meltty with that file (its own
+windows, session and settings window, beside one with the usual file);
+on macOS `open -na meltty --args --config ~/.config/meltty/work.toml`
+does that from Finder or the Dock. See
+[Profiles](docs/CONFIG.md#profiles) for what the two share.
+
 Every option, action and default binding is in
 [docs/CONFIG.md](docs/CONFIG.md).
 
@@ -417,7 +424,9 @@ several busy panes shows the most urgent state.
   protocol (wlroots compositors, KDE) or XWayland.
 - Window blur is macOS only, and only macOS shows progress outside the
   window (on the Dock icon).
-- No profiles, tmux control mode integration, badges or status bar.
+- No profiles within one config file (one file per profile, each its
+  own meltty process), tmux control mode integration, badges or status
+  bar.
   Session restoration brings back the layout and directories with new
   shells, not the programs or their output.
 - Text sizing does not draw parts of a character (the protocol's `x`,

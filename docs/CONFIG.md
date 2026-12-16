@@ -12,7 +12,7 @@ macOS, `ctrl+shift+,` on Linux) writes when the file does not exist yet, and wha
 | | |
 | --- | --- |
 | Location | `$XDG_CONFIG_HOME/meltty/meltty.toml`, or `~/.config/meltty/meltty.toml` when `XDG_CONFIG_HOME` is unset, empty or not an absolute path. The same on macOS and Linux (not `~/Library`), so one dotfile works on both. |
-| Override | `meltty --config PATH` reads `PATH` instead (a leading `~` is the home directory, also where no shell expands it: `--config=~/…`, a desktop entry's `Exec`). |
+| Override | `meltty --config PATH` reads `PATH` instead (a leading `~` is the home directory, also where no shell expands it: `--config=~/…`, a desktop entry's `Exec`). Several files serve as [profiles](#profiles). |
 | Missing file | The defaults. Not an error. |
 | Encoding | UTF-8 TOML ([TOML 1.0](https://toml.io/en/v1.0.0)), at most 4 MiB. |
 | Live reload | The file is watched. Saving it (also by editors that write a new file and rename it over the old one, and through a symlink) applies the new configuration to running windows within about 100 ms. Creating the file (and its directory) later is picked up too; deleting it returns to the defaults. The `reload_config` action re-reads it on demand. Options that only matter when something is created (window size and startup mode, shell, `TERM`, environment, working directory) apply to windows and panes opened afterwards. |
@@ -55,6 +55,54 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
   into that section.
 - A leading `~` in `terminal.shell` and `terminal.working_directory` is
   the home directory.
+
+### Profiles
+
+Profiles are config files: one for work, one for a talk with a big font,
+each a whole configuration of its own (there are no includes: copy what
+they share). `meltty --config ~/.config/meltty/work.toml` starts a meltty
+that runs with `work.toml` and nothing else: it watches that file, its
+settings window and `open_config_file` edit it, theme files come from
+the `themes` directory next to it, and relative theme paths are relative
+to it. Every `meltty --config` is a meltty of its own, also while
+another one runs: there is no single-instance socket that would hand it
+to the running one and lose the file.
+
+Starting one:
+
+- From a shell: `meltty --config ~/.config/meltty/work.toml`, or an
+  alias (`alias mwork='meltty --config ~/.config/meltty/work.toml'`). On
+  macOS `mise run install` links `~/.local/bin/meltty` to meltty.app's
+  binary, and meltty started through that link runs as the app (its
+  Dock icon, notifications).
+- From Finder, the Dock or Spotlight on macOS:
+  `open -na meltty --args --config ~/.config/meltty/work.toml`. The `-n`
+  matters: without it `open` brings a running meltty to the front and
+  drops the arguments. To have that in the Dock, make it an app
+  (Automator's Application with a Run Shell Script action, or a
+  shortcut). meltty.app's own icon starts the default file. `open`
+  starts programs in `/`, so give the path from `~` or `/`.
+- From a Linux desktop: a desktop entry of its own with
+  `Exec=meltty --config ~/.config/meltty/work.toml`.
+
+Running side by side:
+
+| | |
+| --- | --- |
+| Windows | Each process opens its windows, tabs and splits with its own file; `new_window` and the keybindings stay in that process. On macOS each has its own Dock icon and menu bar, and `cmd+q` quits the one in front. |
+| Settings window | Edits the file of its process: its sidebar shows the path, its title too when it is not the default file. |
+| Session | One per config file (`session-NAME-HASH.json`), see [Session restoration](#session-restoration). Two processes with the same file: the second one opens a new window and leaves the session alone. |
+| Theme files | Per directory: files in one directory share its `themes/`. |
+| `hotkey` | System-wide: the first meltty to register a combo has it, another one logs `hotkey …: cannot register` and goes without. Set it in one file, or a different combo in each. |
+| Command palette | Its list of the commands run last is shared: each process adds to `command-history.json`. |
+| Paste history | Per process (kept in memory only). |
+| Notifications | Each process knows its own: a click never reaches the wrong meltty's pane. |
+
+A running meltty does not switch to another config file, on purpose:
+everything it has (its windows, keybindings, the hotkey, live reload,
+the session, the settings window) follows one file, and a window half
+under one file's options and half under another's would be neither
+profile. Start another meltty with the other file instead.
 
 ## The settings window
 
