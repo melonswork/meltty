@@ -2,6 +2,12 @@
 
 use crate::kitty::MAX_DIMENSION;
 
+/// Most pixels an image is shown with: 2^25 (8192 × 4096), 128 MiB of
+/// RGBA. Terminals keep a few hundred MB of images a window (kitty and
+/// meltty 320 MB by default) and refuse a larger one, unread; the
+/// protocol's 10000 × 10000 would be 400 MB.
+pub const MAX_AREA: u64 = 1 << 25;
+
 /// What the size of an image must be, all in pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SizeRequest {
@@ -22,9 +28,15 @@ pub struct SizeRequest {
 
 /// The size, in pixels, of an image of `size` pixels shown as `req`
 /// asks: aspect ratio kept unless stretched, never larger than the
-/// maximum, at least one pixel, and at most [`MAX_DIMENSION`] each way
-/// (what terminals accept).
+/// maximum, at least one pixel, at most [`MAX_DIMENSION`] each way and
+/// [`MAX_AREA`] in all (what terminals accept).
 pub fn fit(size: (u32, u32), req: &SizeRequest) -> (u32, u32) {
+    let (w, h) = fit_sides(size, req);
+    cap_area(w, h)
+}
+
+/// [`fit`] without the cap on the area.
+fn fit_sides(size: (u32, u32), req: &SizeRequest) -> (u32, u32) {
     let (w, h) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
     let limit = |v: Option<u32>| v.map_or(f64::INFINITY, |v| f64::from(v.max(1)));
     let (max_w, max_h) = (limit(req.max_width), limit(req.max_height));
@@ -53,6 +65,18 @@ pub fn fit(size: (u32, u32), req: &SizeRequest) -> (u32, u32) {
     scale = scale.min(cap / w).min(cap / h);
     let dim = |v: f64| ((v * scale).round() as u32).clamp(1, MAX_DIMENSION);
     (dim(w), dim(h))
+}
+
+/// `w × h` shrunk to at most [`MAX_AREA`] pixels, keeping its aspect.
+fn cap_area(w: u32, h: u32) -> (u32, u32) {
+    let area = u64::from(w) * u64::from(h);
+    if area <= MAX_AREA {
+        return (w, h);
+    }
+    let k = (MAX_AREA as f64 / area as f64).sqrt();
+    // Rounded down, so the product stays within the cap.
+    let side = |v: u32| ((f64::from(v) * k).floor() as u32).max(1);
+    (side(w), side(h))
 }
 
 /// The cells `pixels` cover with cells of `cell` pixels (rounded up).
@@ -196,13 +220,38 @@ mod tests {
 
     #[test]
     fn never_past_the_protocol_limit_or_below_a_pixel() {
-        assert_eq!(fit((40_000, 20_000), &req()), (10_000, 5_000));
+        assert_eq!(fit((20_000, 1_000), &req()), (10_000, 500));
         assert_eq!(fit((0, 0), &req()), (1, 1));
         let r = SizeRequest {
             max_width: Some(10),
             ..req()
         };
         assert_eq!(fit((10_000, 1), &r), (10, 1));
+    }
+
+    #[test]
+    fn never_more_pixels_than_a_terminal_keeps() {
+        let area = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
+        let (w, h) = fit((40_000, 20_000), &req());
+        assert!(area((w, h)) <= MAX_AREA && area((w + 2, h + 1)) > MAX_AREA);
+        assert_eq!(w.abs_diff(2 * h), 0, "{w}x{h}");
+        // Scaled up into a box of 10000 × 12000 pixels.
+        let r = SizeRequest {
+            max_width: Some(10_000),
+            max_height: Some(12_000),
+            scale_up: true,
+            ..req()
+        };
+        assert_eq!(fit((64, 64), &r), (5792, 5792));
+        // Stretched to the protocol's limit.
+        let r = SizeRequest {
+            width: Some(10_000),
+            height: Some(10_000),
+            stretch: true,
+            ..req()
+        };
+        assert_eq!(fit((30, 20), &r), (5792, 5792));
+        assert_eq!(fit((4096, 8192), &req()), (4096, 8192), "exactly the cap");
     }
 
     #[test]
