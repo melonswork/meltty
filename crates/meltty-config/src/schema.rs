@@ -50,6 +50,8 @@ pub struct Config {
     pub terminal: TerminalConfig,
     /// Mouse and selection.
     pub mouse: MouseConfig,
+    /// Searching.
+    pub find: FindConfig,
     /// macOS-only options.
     pub macos: MacosConfig,
     /// A global key combo that shows and hides meltty from any app
@@ -84,6 +86,7 @@ impl Config {
             cursor: CursorConfig::default(),
             terminal: TerminalConfig::default(),
             mouse: MouseConfig::default_for(platform),
+            find: FindConfig::default(),
             macos: MacosConfig::default(),
             hotkey: String::new(),
             triggers: Vec::new(),
@@ -1035,6 +1038,22 @@ impl MouseConfig {
 impl Default for MouseConfig {
     fn default() -> MouseConfig {
         MouseConfig::default_for(Platform::current())
+    }
+}
+
+// ---------------------------------------------------------------- find
+
+/// `[find]`: searching.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FindConfig {
+    /// Copy the match a search ends on to the clipboard (and the paste
+    /// history): closing the search bar on a match.
+    pub copy_on_find: bool,
+}
+
+impl Default for FindConfig {
+    fn default() -> FindConfig {
+        FindConfig { copy_on_find: true }
     }
 }
 

@@ -45,7 +45,7 @@ reports an error. Made with `meltty --snapshot` by
   is hidden, and on the Dock icon on macOS.
 - **iTerm2's everyday features**: regex search with highlights, vi-style
   copy mode, smart double-click selection, block selection, Option-click to
-  move the cursor, copy on select, paste history, paste confirmation,
+  move the cursor, copy on select/find, paste history, paste confirmation,
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long
   command ends), marks, triggers, notifications, tab colours, tab names,

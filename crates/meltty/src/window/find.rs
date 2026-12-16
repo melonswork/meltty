@@ -1,8 +1,8 @@
 //! The search bar in a window: opening it on the focused pane (with the
 //! selected text or the last query), keys, typing and pastes, growing
 //! the match by words, running the search a little every frame, and
-//! closing it with the current match selected. The bar itself is
-//! [`crate::find::FindBar`].
+//! closing it with the current match selected and copied
+//! (`find.copy_on_find`). The bar itself is [`crate::find::FindBar`].
 
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use meltty_term::{Direction, Point, SelectionType};
 use super::TermWindow;
 use super::overlays::OverlayKey;
 use crate::app::Shared;
+use crate::clipboard::Selection;
 use crate::find::{FindBar, FindKey};
 use crate::input::keyboard::Keystroke;
 use crate::paint::highlight::SearchMarks;
@@ -99,28 +100,30 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
-    /// Close the search bar; with `select`, select its current match.
-    pub(super) fn close_find(&mut self, select: bool) {
-        let Some(find) = self.overlays.find.take() else {
-            return;
-        };
+    /// Close the search bar; with `select`, select its current match (as
+    /// grown). Returns the text selected (none when copy mode took the
+    /// match, or without one).
+    pub(super) fn close_find(&mut self, select: bool) -> Option<String> {
+        let find = self.overlays.find.take()?;
         self.overlays.last_query = find.bar.query().to_owned();
         if let Some(p) = self.panes.get_mut(&find.pane) {
             p.render.highlights.search = None;
             p.render.overlay = None;
         }
+        let mut selected = None;
         if select && let Some(m) = find.bar.shown_match() {
             let search = find.bar.search().map(|(regex, _)| regex);
             // Copy mode moves its cursor to the match instead.
             if !self.copy_mode_found(find.pane, m, search, find.bar.direction())
                 && let Some(p) = self.panes.get(&find.pane)
             {
-                p.term()
-                    .lock()
-                    .select(SelectionType::Simple, m.start, m.end);
+                let mut term = p.term().lock();
+                term.select(SelectionType::Simple, m.start, m.end);
+                selected = term.selection_text();
             }
         }
         self.window.request_redraw();
+        selected
     }
 
     /// A key while the search bar has the keyboard.
@@ -145,7 +148,12 @@ impl TermWindow {
                     return OverlayKey::Handled(None);
                 }
             }
-            FindKey::Close => self.close_find(true),
+            FindKey::Close => {
+                // Copied once, as the search ends.
+                if let Some(text) = self.close_find(true) {
+                    copy_found(shared, &text);
+                }
+            }
             FindKey::NotMine => {
                 // Text sent by a binding would go to the program.
                 let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
@@ -226,5 +234,14 @@ pub(super) fn opposite(direction: Direction) -> Direction {
     match direction {
         Direction::Forward => Direction::Backward,
         Direction::Backward => Direction::Forward,
+    }
+}
+
+/// Copy `text`, the match a search ended on, to the clipboard (and the
+/// paste history) and the primary selection, if `find.copy_on_find`.
+pub(super) fn copy_found(shared: &mut Shared, text: &str) {
+    if shared.settings.config.find.copy_on_find && !text.is_empty() {
+        shared.clipboard.set_text(Selection::Clipboard, text);
+        shared.clipboard.set_text(Selection::Primary, text);
     }
 }

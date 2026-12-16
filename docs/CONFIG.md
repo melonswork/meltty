@@ -656,6 +656,14 @@ mouse (unless `url_modifier` is `"none"`). Only `http`, `https`, `ftp`,
 open with their default application; files that would run something
 (executables, scripts, app bundles) are shown in the file manager instead.
 
+## `[find]`
+
+Searching (see [the search bar](#the-search-bar)).
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `copy_on_find` | bool | `true` | Copy the match a search ends on to the clipboard and the paste history, like iTerm2: closing the search bar on a match (`escape`, which selects it), as grown with `tab`. Copied once, when the search ends; on Linux the primary selection is set too. |
+
 ## `[macos]`
 
 Options that only have an effect on macOS.
@@ -1004,7 +1012,7 @@ letter. In the bar:
 | `tab` | grow the current match to the end of the next word |
 | `shift+tab` | grow it to the start of the word before it |
 | `backspace`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character, a word, everything |
-| `escape` | close the bar and select the current match (as grown) |
+| `escape` | close the bar and select the current match (as grown), copying it (`find.copy_on_find`) |
 
 On macOS, where Option types characters unless `macos.option_as_alt`
 makes it Alt, Option+R and Option+C type their characters (`ć` on Polish

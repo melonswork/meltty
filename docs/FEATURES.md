@@ -92,6 +92,7 @@ not done (with the reason).
 | Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
 | Option-click moves the cursor | [x] on the cursor's line (a shell prompt), with arrow keys like iTerm2 |
 | Copy on select, paste history | [x] |
+| Copy on find (the match a search ends on) | [x] `find.copy_on_find`, on by default |
 | Warn before pasting line breaks or control characters | [x] `terminal.confirm_paste`, unless the program uses bracketed paste |
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |
