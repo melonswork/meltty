@@ -473,6 +473,31 @@ fn a_click_inside_the_font_list_keeps_its_search_focused() {
 }
 
 #[test]
+fn the_font_list_highlights_the_font_in_use_once_the_families_arrive() {
+    let src = "[font]\nfamily = \"Zeta Mono\"\n";
+    let Some(mut h) = Harness::new(Some(src), Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("font.family")));
+    assert!(h.view.wants_families());
+    assert_eq!(h.view.popup_highlight().as_deref(), Some("Zeta Mono"));
+    // The installed families arrive (the window lists them on a thread),
+    // the one in use far down the list.
+    let mut families: Vec<String> = (0..30).map(|n| format!("Alpha Mono {n:02}")).collect();
+    families.push("Zeta Mono".to_owned());
+    families.push("Zulu Mono".to_owned());
+    h.view.set_families(families);
+    h.frame();
+    assert_eq!(h.view.popup_highlight().as_deref(), Some("Zeta Mono"));
+    assert!(h.shown(popup_row(&h, "Zeta Mono")), "scrolled into view");
+    // Enter keeps it.
+    h.key("enter");
+    assert!(!h.shown(Target::Popup), "closed");
+    assert_eq!(h.file(), src);
+    assert_eq!(h.applied(), 0);
+}
+
+#[test]
 fn search_finds_options_on_every_page() {
     let Some(mut h) = Harness::new(None, Page::Appearance) else {
         return;

@@ -436,7 +436,39 @@ impl SettingsView {
     /// The installed monospace families, for the font picker (measured
     /// once).
     pub fn set_families(&mut self, families: Vec<String>) {
+        // The font list opened before they arrived, with only the family
+        // in use: highlight that same entry in the whole list, in view.
+        let highlighted = self
+            .popup
+            .as_ref()
+            .filter(|p| p.kind == PopupKind::Font)
+            .and_then(|p| self.entries(p).into_iter().nth(p.highlight))
+            .map(|e| e.value);
         self.families = Some(families);
+        if let Some(value) = highlighted
+            && let Some(popup) = &self.popup
+        {
+            let entries = self.entries(popup);
+            let at = entries
+                .iter()
+                .position(|e| e.selectable() && e.value == value)
+                .or_else(|| entries.iter().position(|e| e.checked))
+                .unwrap_or_else(|| step_selectable(&entries, 0, 0));
+            if let Some(popup) = &mut self.popup {
+                popup.highlight = at;
+                popup.scroll = at.saturating_sub(POPUP_ROWS / 2);
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// The label of the open popup's highlighted entry.
+    pub fn popup_highlight(&self) -> Option<String> {
+        let popup = self.popup.as_ref()?;
+        self.entries(popup)
+            .into_iter()
+            .nth(popup.highlight)
+            .map(|e| e.label)
     }
 
     /// Whether the font picker still needs the families.
