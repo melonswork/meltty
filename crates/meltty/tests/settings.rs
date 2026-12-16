@@ -564,6 +564,44 @@ fn the_theme_picker_has_light_and_dark_sections_and_a_search() {
 }
 
 #[test]
+fn the_theme_search_finds_aliases_variants_and_other_spellings() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("theme.dark")));
+    let labels =
+        |h: &Harness| -> Vec<String> { h.view.popup_rows().into_iter().map(|(l, _)| l).collect() };
+    for (typed, rows) in [
+        (
+            "rose",
+            &[
+                "Dark",
+                "Rosé Pine",
+                "Main",
+                "Moon",
+                "Light",
+                "Rosé Pine Dawn",
+            ][..],
+        ),
+        ("frappe", &["Dark", "Catppuccin Frappé"]),
+        ("main", &["Dark", "Rosé Pine"]),
+        ("catppuccin-mocha", &["Dark", "Catppuccin Mocha"]),
+        ("night owl light", &["Light", "Light Owl"]),
+    ] {
+        h.key(&format!("{}+a", primary()));
+        h.key("backspace");
+        h.type_text(typed);
+        assert_eq!(labels(&h), rows, "{typed}");
+    }
+    // Enter takes the first theme found.
+    h.key("enter");
+    assert_eq!(
+        h.file(),
+        format!("{HEADER}theme = {{ dark = \"Light Owl\" }}\n")
+    );
+}
+
+#[test]
 fn theme_files_next_to_the_config_file_are_offered() {
     let Some(mut h) = Harness::new(None, Page::Appearance) else {
         return;

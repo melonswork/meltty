@@ -69,7 +69,10 @@ with a stepper, text field, colour field with a swatch, font list, key
 recorder). The search matches titles, descriptions and keys
 (`window.opacity`) on every page. The theme is set as in Zed: a mode
 (follow the system, always light, always dark) and a light and a dark
-theme. Each theme list has a search field, the theme files of the
+theme. Each theme list has a search field (it finds themes by name,
+family, variant and the other names they are known by, spelled as in
+the file: `rose` finds the Rosé Pine themes, `night owl light` finds
+Light Owl), the theme files of the
 `themes` directory (see [Theme files](#theme-files)), a section of its
 own appearance's built-in themes and then the others, a family's
 themes grouped under its name and each theme's colours on a strip; the

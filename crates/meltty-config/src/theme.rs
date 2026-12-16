@@ -107,6 +107,22 @@ pub(crate) fn lookup(name: &str) -> Option<(&'static ThemeInfo, Colors)> {
     find(name).map(|b| (&b.info, b.colors.build()))
 }
 
+/// The other names that select the built-in theme `name` selects (its
+/// aliases, such as `"Night Owl Light"` for Light Owl), for searching.
+pub fn builtin_theme_aliases(name: &str) -> &'static [&'static str] {
+    find(name).map_or(&[], |b| b.aliases)
+}
+
+/// A theme name as names are matched (see the module documentation):
+/// lowercase, `-` and `_` as spaces, runs of spaces as one, `é` as `e`,
+/// trimmed. Theme lists search with it: a folded query found in folded
+/// names.
+pub fn fold_theme_name(name: &str) -> String {
+    let mut folded: String = folded(name).collect();
+    folded.truncate(folded.trim_end().len());
+    folded
+}
+
 /// Every alias with the display name of the theme it selects, in display
 /// order: `("Gruvbox Dark", "Gruvbox Dark Medium")`.
 #[cfg(test)]
@@ -125,23 +141,26 @@ fn find(name: &str) -> Option<&'static Builtin> {
 /// Whether two theme names are the same: case-insensitive, `-` and `_`
 /// read as spaces, runs of spaces as one, `é` as `e`, ends trimmed.
 fn same_name(a: &str, b: &str) -> bool {
-    fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
-        let mut space = true; // Drops leading spaces.
-        s.chars()
-            .map(|c| match c {
-                '-' | '_' => ' ',
-                'é' | 'É' => 'e',
-                c => c,
-            })
-            .filter(move |&c| {
-                let keep = !(c.is_whitespace() && space);
-                space = c.is_whitespace();
-                keep
-            })
-            .flat_map(char::to_lowercase)
-    }
     let (a, b) = (a.trim_end(), b.trim_end());
     folded(a).eq(folded(b))
+}
+
+/// The characters of a theme name as [`same_name`] compares them, but
+/// for spaces at the end.
+fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
+    let mut space = true; // Drops leading spaces.
+    s.chars()
+        .map(|c| match c {
+            '-' | '_' => ' ',
+            'é' | 'É' => 'e',
+            c => c,
+        })
+        .filter(move |&c| {
+            let keep = !(c.is_whitespace() && space);
+            space = c.is_whitespace();
+            keep
+        })
+        .flat_map(char::to_lowercase)
 }
 
 /// [`ThemeInfo`] of every [`data::BUILTINS`] entry, built at compile time.
@@ -549,6 +568,22 @@ mod tests {
                 "{alias}"
             );
         }
+    }
+
+    #[test]
+    fn names_fold_as_they_are_matched() {
+        assert_eq!(
+            fold_theme_name("  Catppuccin-Frappé_ "),
+            "catppuccin frappe"
+        );
+        assert_eq!(fold_theme_name("ROSÉ  pine"), "rose pine");
+        assert_eq!(fold_theme_name(""), "");
+        for info in builtin_themes() {
+            assert!(same_name(&fold_theme_name(info.name), info.name));
+        }
+        assert_eq!(builtin_theme_aliases("light-owl"), ["Night Owl Light"]);
+        assert_eq!(builtin_theme_aliases("Nord"), [] as [&str; 0]);
+        assert_eq!(builtin_theme_aliases("no such theme"), [] as [&str; 0]);
     }
 
     /// meltty's own themes: AA contrast for text colours and UI text.

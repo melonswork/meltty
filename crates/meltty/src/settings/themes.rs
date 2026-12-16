@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use meltty_config::theme::file::THEMES_DIR;
-use meltty_config::{Appearance, Colors, Rgb};
+use meltty_config::{Appearance, Colors, Rgb, fold_theme_name};
 
 /// A theme in the picker.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,12 +22,33 @@ pub struct ThemeChoice {
     /// The colours of its swatch strip: background, foreground, then
     /// red, green, yellow, blue, magenta and cyan.
     pub strip: [Rgb; 8],
+    /// What a search looks in: its name, family, variant (also after
+    /// the family) and aliases, each folded as theme names are matched,
+    /// one per line.
+    search: String,
 }
 
 impl ThemeChoice {
-    fn new(name: &str, family: &str, variant: &str, dark: bool, colors: &Colors) -> ThemeChoice {
+    fn new(
+        name: &str,
+        family: &str,
+        variant: &str,
+        aliases: &[&str],
+        dark: bool,
+        colors: &Colors,
+    ) -> ThemeChoice {
         let n = &colors.normal;
+        let mut search = String::new();
+        let family_variant = format!("{family} {variant}");
+        for text in [name, family, variant, &family_variant]
+            .into_iter()
+            .chain(aliases.iter().copied())
+        {
+            search.push_str(&fold_theme_name(text));
+            search.push('\n');
+        }
         ThemeChoice {
+            search,
             name: name.to_owned(),
             family: family.to_owned(),
             variant: variant.to_owned(),
@@ -45,12 +66,23 @@ impl ThemeChoice {
         }
     }
 
-    /// Whether `query` (lowercase) finds the theme.
+    /// Whether the search `query` (see [`query`]) finds the theme.
     pub fn matches(&self, query: &str) -> bool {
-        query.is_empty()
-            || self.name.to_lowercase().contains(query)
-            || self.family.to_lowercase().contains(query)
+        finds(&self.search, query)
     }
+}
+
+/// A search typed in a theme list, as [`ThemeChoice::matches`] takes it:
+/// spelled as theme names are matched (`catppuccin-frappé` finds
+/// Catppuccin Frappé).
+pub fn query(text: &str) -> String {
+    fold_theme_name(text)
+}
+
+/// Whether every word of `query` (see [`query`]) is in `text` (folded
+/// the same way): `rose moon` finds Rosé Pine Moon.
+pub fn finds(text: &str, query: &str) -> bool {
+    query.split(' ').all(|word| text.contains(word))
 }
 
 /// Every built-in theme, in the order the picker lists them within a
@@ -67,6 +99,7 @@ pub fn choices() -> &'static [ThemeChoice] {
                     info.name,
                     info.family,
                     info.variant,
+                    meltty_config::builtin_theme_aliases(info.name),
                     dark,
                     &colors,
                 ))
@@ -101,7 +134,7 @@ pub fn file_choices(config: &Path) -> Vec<ThemeChoice> {
                 file.name
             };
             let dark = Appearance::of_background(colors.background) == Appearance::Dark;
-            Some(ThemeChoice::new(&name, "", "", dark, &colors))
+            Some(ThemeChoice::new(&name, "", "", &[], dark, &colors))
         })
         .collect()
 }
@@ -160,12 +193,43 @@ mod tests {
         assert_eq!(files[0].strip[0], light.background);
     }
 
+    /// The names of the built-in themes `text` finds.
+    fn found(text: &str) -> Vec<&'static str> {
+        let query = query(text);
+        choices()
+            .iter()
+            .filter(|c| c.matches(&query))
+            .map(|c| c.name.as_str())
+            .collect()
+    }
+
     #[test]
-    fn the_search_matches_names_and_families() {
-        let dark = choices().iter().find(|c| c.dark).unwrap();
-        assert!(dark.matches(""));
-        assert!(dark.matches(&dark.family.to_lowercase()));
-        assert!(dark.matches(&dark.name.to_lowercase()));
-        assert!(!dark.matches("no such theme"));
+    fn the_search_matches_names_families_variants_and_aliases() {
+        assert_eq!(found("").len(), choices().len());
+        assert_eq!(found("  "), found(""));
+        assert!(found("no such theme").is_empty());
+        // Families and names, in any case.
+        assert!(found("GRUV").contains(&"Gruvbox Dark Hard"));
+        assert_eq!(
+            found("catppuccin mocha"),
+            ["Catppuccin Mocha"],
+            "a family and a variant"
+        );
+        // Spelled as the config may spell them: without the accent, in
+        // kebab-case.
+        assert_eq!(
+            found("rose"),
+            ["Rosé Pine Dawn", "Rosé Pine", "Rosé Pine Moon"]
+        );
+        assert_eq!(found("rosé"), found("rose"));
+        assert_eq!(found("frappe"), ["Catppuccin Frappé"]);
+        assert_eq!(found("catppuccin-mocha"), ["Catppuccin Mocha"]);
+        // A variant the name leaves out, and words in any order.
+        assert_eq!(found("main"), ["Rosé Pine"]);
+        assert_eq!(found("moon pine"), ["Rosé Pine Moon"]);
+        // Aliases.
+        assert_eq!(found("night owl light"), ["Light Owl"]);
+        assert_eq!(found("dracula alucard"), ["Alucard"]);
+        assert!(found("material").contains(&"Material Oceanic"));
     }
 }

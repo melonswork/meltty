@@ -1371,7 +1371,7 @@ impl SettingsView {
                 })
                 .collect(),
             (PopupKind::Theme, OptionKind::Theme(appearance)) => {
-                let query = popup.search.text().trim().to_lowercase();
+                let query = themes::query(popup.search.text());
                 theme_entries(
                     &query,
                     current.and_then(toml::Value::as_str),
@@ -2659,10 +2659,10 @@ impl SettingsView {
 }
 
 /// The theme picker's entries for the theme of `appearance`: a section
-/// of that appearance's themes `query` finds, then one of the others, a
-/// family's themes under its name (a family of one is listed by the
-/// theme's name), `current` ticked. A theme set in the file but not built
-/// in (a theme file) heads the list.
+/// of that appearance's themes `query` ([`themes::query`]) finds, then
+/// one of the others, a family's themes under its name (a family of one
+/// is listed by the theme's name), `current` ticked. A theme set in the
+/// file but not built in (a theme file) heads the list.
 fn theme_entries(
     query: &str,
     current: Option<&str>,
@@ -2681,7 +2681,7 @@ fn theme_entries(
     let mut out = Vec::new();
     if let Some(name) = current
         && !choices.iter().chain(files).any(|c| c.name == name)
-        && (query.is_empty() || name.to_lowercase().contains(query))
+        && themes::finds(&themes::query(name), query)
     {
         out.push(Entry {
             label: name.to_owned(),

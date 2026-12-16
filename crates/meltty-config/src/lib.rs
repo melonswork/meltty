@@ -39,6 +39,7 @@ pub use schema::{
 pub use theme::file::{ThemeFile, ThemeFileError, load_theme_file, theme_files, themes_dir};
 pub use theme::{
     Appearance, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, ThemeColors, ThemeInfo, ThemeMode,
-    ThemeSetting, builtin_theme, builtin_theme_info, builtin_themes,
+    ThemeSetting, builtin_theme, builtin_theme_aliases, builtin_theme_info, builtin_themes,
+    fold_theme_name,
 };
 pub use watch::{ConfigUpdate, ConfigWatcher, WatchError};
