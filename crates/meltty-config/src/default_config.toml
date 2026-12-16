@@ -16,9 +16,16 @@
 #
 # Full reference: docs/CONFIG.md in the meltty repository.
 
-# Built-in colour theme. Entries in [colors] override single colours of it.
+# Colour theme: one theme by name, or a light and a dark one. mode
+# "system" follows the system's light or dark appearance, live; "light"
+# and "dark" pick one. Entries in [colors] override single colours of
+# whichever theme is in effect. The built-in themes, light | dark:
 @THEMES@
-# theme = "meltty-dark"
+# A theme can also be a file: a path, or the name of a file in the themes
+# directory next to this file (meltty's TOML, iTerm2 .itermcolors, kitty,
+# Ghostty or Alacritty themes).
+# theme = { mode = "system", light = "meltty Light", dark = "meltty Dark" }
+# e.g. theme = "Catppuccin Mocha"
 
 # Whether [keybindings] adds to the default keybindings (true) or replaces
 # them entirely (false). Keep it above the first [section].
@@ -155,7 +162,7 @@
 # cwd = "inherit"
 
 
-# Colours. The values below are the default theme (meltty-dark); every
+# Colours. The values below are the default theme (meltty Dark); every
 # entry here overrides the selected theme.
 # [colors]
 

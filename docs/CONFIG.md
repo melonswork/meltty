@@ -60,7 +60,7 @@ line 3, column 1: unknown key `opacity`, ignored (did you mean `window.opacity`?
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `theme` | string | `"meltty-dark"` | Built-in colour theme (see [Themes](#themes)). Entries in `[colors]` override single colours of it. |
+| `theme` | string, or `{ mode, light, dark }` | `{ mode = "system", light = "meltty Light", dark = "meltty Dark" }` | Colour theme: one theme by name (`theme = "Nord"`), or a light and a dark one that `mode` picks from: `"system"` follows the system's light or dark appearance, live; `"light"` and `"dark"` always use that one. Left out of the table, `mode` is `"system"` and the themes are meltty's. See [Themes](#themes). Entries in `[colors]` override single colours of whichever theme is in effect. |
 | `keybindings_inherit_defaults` | bool | `true` | `true`: `[keybindings]` adds to and overrides the platform's default keybindings. `false`: only the bindings in the file exist. Also accepted inside `[keybindings]`. |
 | `hotkey` | key combo | `""` | A global hotkey (keybinding syntax, e.g. `"ctrl+grave"`) that shows and hides meltty from any app: it brings meltty to the front (opening a window if none is open), or hides it when it already has the focus. It needs a modifier, or a function key alone. Empty: none. macOS: any app; Linux: X11 only (Wayland has no global hotkeys for apps; meltty logs that). |
 | `triggers` | array of tables | `[]` | Regular expressions run on the output, with an action; see [Triggers](#triggers). |
@@ -246,8 +246,9 @@ the progress of all windows the same way, combined into one bar
 
 ## `[colors]`
 
-All colours start from the selected `theme`; each entry here overrides
-that one colour. The defaults below are the `meltty-dark` theme.
+All colours start from the `theme` in effect; each entry here overrides
+that one colour, in the light and in the dark theme alike. The defaults
+below are the `meltty Dark` theme.
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -307,22 +308,164 @@ program reports with OSC 9;4.
 
 ### Themes
 
-`theme = "…"` selects one of:
+`theme = "…"` selects a theme by name. Names are matched without regard
+to case, and `-` or `_` can stand for a space, so `"catppuccin-mocha"`
+selects `Catppuccin Mocha`.
 
-| Theme | |
+With a light and a dark theme, as in Zed, the colours can follow the
+system's appearance:
+
+```toml
+theme = { mode = "system", light = "Solarized Light", dark = "Solarized Dark" }
+```
+
+That is the default with meltty's own two themes. meltty switches every
+window as soon as the system's appearance changes: on macOS, and on
+Linux desktops with an XDG settings portal (`color-scheme`: GNOME, KDE
+Plasma and others). A portal that reports no preference (GNOME's
+"Default" style, and desktops that never set one) means light, as it
+does for GTK apps; without a portal meltty uses the dark theme.
+`mode = "light"` or `"dark"` pins one of the two. Programs that ask for
+the terminal's colour scheme (`CSI ? 996 n`) or follow it (mode 2031)
+are told whether the background in effect is light or dark.
+
+The built-in themes, by family:
+
+| Family | Light | Dark |
+| --- | --- | --- |
+| meltty | `meltty Light` | `meltty Dark` |
+| Ayu | `Ayu Light` | `Ayu Dark`, `Ayu Mirage` |
+| Catppuccin | `Catppuccin Latte` | `Catppuccin Frappé`, `Catppuccin Macchiato`, `Catppuccin Mocha` |
+| Dracula | `Alucard` | `Dracula`, `Dracula Soft` |
+| Everforest | `Everforest Light Hard`, `Everforest Light Medium`, `Everforest Light Soft` | `Everforest Dark Hard`, `Everforest Dark Medium`, `Everforest Dark Soft` |
+| Flexoki | `Flexoki Light` | `Flexoki Dark` |
+| GitHub | `GitHub Light Default`, `GitHub Light High Contrast`, `GitHub Light Colorblind`, `GitHub Light Tritanopia` | `GitHub Dark Default`, `GitHub Dark Dimmed`, `GitHub Dark High Contrast`, `GitHub Dark Colorblind`, `GitHub Dark Tritanopia` |
+| Gruvbox | `Gruvbox Light Hard`, `Gruvbox Light Medium`, `Gruvbox Light Soft` | `Gruvbox Dark Hard`, `Gruvbox Dark Medium`, `Gruvbox Dark Soft` |
+| Iceberg | `Iceberg Light` | `Iceberg Dark` |
+| Kanagawa | `Kanagawa Lotus` | `Kanagawa Wave`, `Kanagawa Dragon` |
+| Material | `Material Lighter` | `Material Oceanic`, `Material Darker`, `Material Palenight`, `Material Ocean`, `Material Deep Ocean` |
+| Modus | `Modus Operandi`, `Modus Operandi Tinted`, `Modus Operandi Deuteranopia`, `Modus Operandi Tritanopia` | `Modus Vivendi`, `Modus Vivendi Tinted`, `Modus Vivendi Deuteranopia`, `Modus Vivendi Tritanopia` |
+| Monokai |  | `Monokai Classic`, `Monokai Octagon`, `Monokai Ristretto` |
+| Night Owl | `Light Owl` | `Night Owl` |
+| Nightfox | `Dayfox`, `Dawnfox` | `Nightfox`, `Duskfox`, `Nordfox`, `Terafox`, `Carbonfox` |
+| Nord |  | `Nord` |
+| One | `One Light` | `One Dark`, `One Dark Darker`, `One Dark Cool`, `One Dark Deep`, `One Dark Warm`, `One Dark Warmer` |
+| PaperColor | `PaperColor Light` | `PaperColor Dark` |
+| Rosé Pine | `Rosé Pine Dawn` | `Rosé Pine`, `Rosé Pine Moon` |
+| Selenized | `Selenized Light`, `Selenized White` | `Selenized Dark`, `Selenized Black` |
+| Solarized | `Solarized Light` | `Solarized Dark` |
+| Tokyo Night | `Tokyo Night Day`, `Tokyo Night Light` | `Tokyo Night`, `Tokyo Night Storm`, `Tokyo Night Moon` |
+| Tomorrow | `Tomorrow` | `Tomorrow Night`, `Tomorrow Night Eighties`, `Tomorrow Night Blue`, `Tomorrow Night Bright` |
+| Zenburn |  | `Zenburn` |
+
+meltty's own themes are designed for it: every text colour has at least
+WCAG AA contrast (4.5:1) on the background. The others are ports of each
+theme's own terminal colours (its kitty, iTerm2 or VS Code terminal
+port, or the palette in its main repository; sources and licences in
+[THEMES.md](THEMES.md)); tab bar, search and progress colours are
+derived from them.
+
+#### Other theme names
+
+Some themes can be selected by another name too: a shorter one, or the
+name other ports of the theme use.
+
+| Name | Selects |
 | --- | --- |
-| `meltty-dark` | The default: neutral blue-grey dark. Every text colour has at least WCAG AA contrast (4.5:1) on the background. |
-| `meltty-light` | Dark ink on warm white, same contrast guarantees. |
-| `solarized-dark` | Solarized (Ethan Schoonover), canonical 16-colour mapping. |
-| `solarized-light` | Solarized light. |
-| `dracula` | Dracula. |
-| `gruvbox-dark` | Gruvbox dark, medium contrast. |
-| `nord` | Nord. |
-| `catppuccin-mocha` | Catppuccin Mocha. |
-| `tokyo-night` | Tokyo Night (night). |
+| `Dracula Alucard` | `Alucard` |
+| `Everforest Light` | `Everforest Light Medium` |
+| `Everforest Dark` | `Everforest Dark Medium` |
+| `GitHub Light` | `GitHub Light Default` |
+| `GitHub Dark` | `GitHub Dark Default` |
+| `Gruvbox Light` | `Gruvbox Light Medium` |
+| `Gruvbox Dark` | `Gruvbox Dark Medium` |
+| `Iceberg` | `Iceberg Dark` |
+| `Kanagawa Light` | `Kanagawa Lotus` |
+| `Kanagawa` | `Kanagawa Wave` |
+| `Material` | `Material Oceanic` |
+| `Material Default` | `Material Oceanic` |
+| `Monokai` | `Monokai Classic` |
+| `Monokai Pro Octagon` | `Monokai Octagon` |
+| `Monokai Pro Ristretto` | `Monokai Ristretto` |
+| `Night Owl Light` | `Light Owl` |
+| `One Darker` | `One Dark Darker` |
+| `One Cool` | `One Dark Cool` |
+| `One Deep` | `One Dark Deep` |
+| `One Warm` | `One Dark Warm` |
+| `One Warmer` | `One Dark Warmer` |
+| `Rosé Pine Main` | `Rosé Pine` |
+| `Tokyo Night Night` | `Tokyo Night` |
+| `Tomorrow Light` | `Tomorrow` |
 
-The third-party themes keep their published palettes; tab bar, search and
-progress colours are derived from them.
+These names are matched like the others, and `e` stands for `é` in any
+name, so `rose-pine-moon` selects `Rosé Pine Moon`. The names of earlier
+versions (`meltty-dark`, `gruvbox-dark`, `tokyo-night` …) still work.
+
+#### Theme files
+
+A theme can also come from a file, anywhere `theme` takes a name (also
+as `light` or `dark`):
+
+- a path: `theme = "~/themes/Dracula Pro.itermcolors"`; a relative path
+  is relative to the config file's directory;
+- a file in the `themes` directory next to the config file
+  (`~/.config/meltty/themes/`), by its name without the extension:
+  `themes/Dracula Pro.itermcolors` is `theme = "Dracula Pro"`. Built-in
+  themes are looked up first, so a file named like one is reached by its
+  path only.
+
+meltty reads these formats, told apart by the extension or, without a
+known one, by the contents:
+
+| Format | Usually | Example |
+| --- | --- | --- |
+| meltty's own | `.toml` | the keys of [`[colors]`](#colors) at the top level, below |
+| Alacritty | `.toml` | `[colors.primary]`, `[colors.normal]`, `[colors.bright]`, `[colors.cursor]`, `[colors.selection]` |
+| iTerm2 | `.itermcolors` | the XML property list iTerm2 exports (sRGB, Display P3 or calibrated colours; see below) |
+| kitty | `.conf` | `foreground #f8f8f2`, `color0 #21222c` … |
+| Ghostty | no extension | `background = 282a36`, `palette = 0=#21222c` … |
+
+iTerm2 colours are converted to sRGB as iTerm2 shows them. A colour
+without a `Color Space`, as in older files, is calibrated RGB to iTerm2,
+like one marked `Calibrated`: macOS's Generic RGB, which shows lighter
+than the same numbers in sRGB (`#1e1e1e` is `#282828`), and so it does
+in meltty.
+
+Every theme file needs the foreground, the background and the 16 ANSI
+colours; the cursor, cursor text and selection colours are taken when
+the file has them, and everything else (tab bar, search, progress) is
+derived as for the built-in themes. meltty's own format is the
+`[colors]` table on its own (or in a `[colors]` table), so a theme file
+can set the tab bar, search and progress colours too:
+
+```toml
+# ~/.config/meltty/themes/Ember.toml
+foreground = "#e6d5c3"
+background = "#1c1714"
+cursor = "#f0a35e"                    # optional
+selection_background = "#4a3a30"     # optional
+
+[normal]
+black = "#2a221d"
+red = "#e0675a"
+# … green, yellow, blue, magenta, cyan, white
+
+[bright]
+black = "#6e5d52"
+# … the other seven
+
+[tab_bar]                             # optional, like [colors.tab_bar]
+background = "#14100e"
+```
+
+A theme file that cannot be read or lacks a colour is reported like any
+other invalid value, and the default theme is used in its place. Editing
+a theme file, or adding the one `theme` names, reloads the config like
+editing the config file does.
+
+Dracula PRO is a paid theme, so it is not built in: it comes with
+iTerm2, kitty and Alacritty versions, any of which works copied into
+`themes/` (`theme = "Dracula Pro Blade"` for `Dracula Pro Blade.itermcolors`).
 
 ## `[cursor]`
 

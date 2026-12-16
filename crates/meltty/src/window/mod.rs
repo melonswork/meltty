@@ -51,7 +51,7 @@ use crate::tabs::progress::animates;
 use crate::timestamps::TimeFormat;
 use crate::undo_close::ClosedPanes;
 
-mod appearance;
+pub(crate) mod appearance;
 mod bell;
 mod confirm;
 mod copy;
@@ -839,7 +839,6 @@ impl TermWindow {
                 }
             }
             WindowEvent::Focused(focused) => self.set_focus(focused),
-            WindowEvent::ThemeChanged(_) => self.refresh_color_scheme(shared),
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
                 if !occluded {

@@ -1683,6 +1683,7 @@ dependencies = [
  "arboard",
  "block2 0.6.2",
  "env_logger",
+ "futures-lite",
  "global-hotkey",
  "libc",
  "log",
@@ -1710,6 +1711,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "winit",
+ "zbus 6.6.0",
  "zeroize",
 ]
 
@@ -1721,6 +1723,7 @@ dependencies = [
  "meltty-input",
  "notify",
  "regex",
+ "roxmltree",
  "serde",
  "serde_ignored",
  "serde_path_to_error",

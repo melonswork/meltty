@@ -73,7 +73,7 @@ impl TermWindow {
                 config.terminal.timestamps_format.as_deref(),
             ));
         }
-        // Without a desktop appearance, the background decides.
+        // The background decides the scheme programs are told.
         self.refresh_color_scheme(shared);
         // Colours, dimming, dividers: drawn from the config every frame.
         self.window.request_redraw();

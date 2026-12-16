@@ -1,41 +1,38 @@
-//! The desktop's dark or light appearance, which programs can ask for
-//! (`CSI ? 996 n`) or follow (mode 2031).
+//! The dark or light appearance: the system's, which a theme with
+//! `mode = "system"` follows, and the terminal's, which programs can ask
+//! for (`CSI ? 996 n`) or follow (mode 2031).
 //!
-//! winit tells the window's appearance on macOS (and Windows) and reports
-//! changes; where it cannot (X11, Wayland), the configured background
-//! decides.
+//! Programs are told the appearance of the colours in effect (the
+//! background), so that a program picking its own colours matches the
+//! terminal's whatever the system's appearance is.
 
-use meltty_config::Rgb;
+use meltty_config::{Appearance, Rgb};
 use meltty_term::ColorScheme;
 use winit::window::Theme;
 
 use super::TermWindow;
 use crate::app::Shared;
 
-/// The scheme for the window theme `theme`, or for the background colour
-/// `background` when the theme is unknown.
-fn scheme(theme: Option<Theme>, background: Rgb) -> ColorScheme {
+/// The system appearance winit reports as `theme`.
+pub(crate) fn of_theme(theme: Theme) -> Appearance {
     match theme {
-        Some(Theme::Light) => ColorScheme::Light,
-        Some(Theme::Dark) => ColorScheme::Dark,
-        None => {
-            let (white, black) = (Rgb::new(255, 255, 255), Rgb::new(0, 0, 0));
-            if background.contrast_ratio(black) > background.contrast_ratio(white) {
-                ColorScheme::Light
-            } else {
-                ColorScheme::Dark
-            }
-        }
+        Theme::Light => Appearance::Light,
+        Theme::Dark => Appearance::Dark,
+    }
+}
+
+/// The scheme programs are told for the background colour `background`.
+fn scheme(background: Rgb) -> ColorScheme {
+    match Appearance::of_background(background) {
+        Appearance::Light => ColorScheme::Light,
+        Appearance::Dark => ColorScheme::Dark,
     }
 }
 
 impl TermWindow {
     /// The colour scheme programs in this window are told.
     pub(super) fn color_scheme(&self, shared: &Shared) -> ColorScheme {
-        scheme(
-            self.window.theme(),
-            shared.settings.config.colors.background,
-        )
+        scheme(shared.settings.config.colors.background)
     }
 
     /// Tell every pane the current colour scheme (programs that follow it
@@ -59,13 +56,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_window_theme_decides_else_the_background() {
-        let dark = Rgb::new(0x16, 0x18, 0x1d);
-        let light = Rgb::new(0xfb, 0xfb, 0xfa);
-        assert_eq!(scheme(Some(Theme::Light), dark), ColorScheme::Light);
-        assert_eq!(scheme(Some(Theme::Dark), light), ColorScheme::Dark);
-        assert_eq!(scheme(None, dark), ColorScheme::Dark);
-        assert_eq!(scheme(None, light), ColorScheme::Light);
-        assert_eq!(scheme(None, Rgb::new(0x40, 0x40, 0x40)), ColorScheme::Dark);
+    fn the_background_decides_the_scheme() {
+        assert_eq!(scheme(Rgb::new(0x16, 0x18, 0x1d)), ColorScheme::Dark);
+        assert_eq!(scheme(Rgb::new(0xfb, 0xfb, 0xfa)), ColorScheme::Light);
+        assert_eq!(scheme(Rgb::new(0x40, 0x40, 0x40)), ColorScheme::Dark);
+        assert_eq!(of_theme(Theme::Light), Appearance::Light);
+        assert_eq!(of_theme(Theme::Dark), Appearance::Dark);
     }
 }

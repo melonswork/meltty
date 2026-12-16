@@ -14,7 +14,7 @@ use crate::action::{Action, SIMPLE_ACTIONS};
 use crate::keybindings::{Binding, common_defaults, format_combo, linux_defaults, macos_defaults};
 use crate::platform::Platform;
 use crate::schema::{Config, modifiers_to_string};
-use crate::theme;
+use crate::theme::{self, Appearance};
 use crate::util::toml_string;
 
 const TEMPLATE: &str = include_str!("default_config.toml");
@@ -33,14 +33,13 @@ pub fn default_config_toml() -> String {
 /// `open_config_file` action creates the file with it).
 pub fn default_config_toml_for(platform: Platform) -> String {
     let defaults = Config::default_for(platform);
-    let themes: Vec<_> = theme::builtin_theme_names().collect();
     let actions: Vec<_> = SIMPLE_ACTIONS
         .iter()
         .map(|(name, _, _)| *name)
         .chain(["send_text", "goto_tab"])
         .collect();
     TEMPLATE
-        .replace("@THEMES@", &wrap_list("# Themes: ", "#   ", &themes))
+        .replace("@THEMES@", &theme_lines())
         .replace("@ACTIONS@", &wrap_list("#   ", "#   ", &actions))
         .replace("@FONT_FAMILY@", &toml_string(&defaults.font.family))
         .replace("@FONT_SIZE@", &float(defaults.font.size))
@@ -93,12 +92,64 @@ fn float(v: f32) -> String {
 
 /// Comma-separated `items` as comment lines of at most [`WRAP`] columns.
 fn wrap_list(first: &str, rest: &str, items: &[&str]) -> String {
+    let pieces: Vec<String> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let sep = if i + 1 == items.len() { "" } else { "," };
+            format!("{item}{sep}")
+        })
+        .collect();
+    wrap_words(first, rest, &pieces)
+}
+
+/// The built-in themes, one family per line (wrapped): `#   Family: light
+/// themes | dark themes`.
+fn theme_lines() -> String {
+    let themes = theme::builtin_themes();
+    let mut lines = Vec::new();
+    let mut i = 0;
+    while i < themes.len() {
+        let family = themes[i].family;
+        let end = themes[i..]
+            .iter()
+            .position(|t| t.family != family)
+            .map_or(themes.len(), |n| i + n);
+        let group = &themes[i..end];
+        let names = |appearance| -> Vec<&str> {
+            group
+                .iter()
+                .filter(|t| t.appearance == appearance)
+                .map(|t| t.name)
+                .collect()
+        };
+        let (light, dark) = (names(Appearance::Light), names(Appearance::Dark));
+        let mut pieces: Vec<String> = Vec::new();
+        for (n, side) in [light, dark].iter().enumerate() {
+            if n == 1 {
+                pieces.push("|".to_owned());
+            }
+            if side.is_empty() {
+                pieces.push("-".to_owned());
+            }
+            for (k, name) in side.iter().enumerate() {
+                let sep = if k + 1 == side.len() { "" } else { "," };
+                pieces.push(format!("{name}{sep}"));
+            }
+        }
+        lines.push(wrap_words(&format!("#   {family}: "), "#       ", &pieces));
+        i = end;
+    }
+    lines.join("\n")
+}
+
+/// `pieces` joined by spaces as comment lines of at most [`WRAP`]
+/// columns, the first starting with `first`, the others with `rest`.
+fn wrap_words(first: &str, rest: &str, pieces: &[String]) -> String {
     let mut out = String::new();
     let mut line = first.to_owned();
     let mut fresh = true;
-    for (i, item) in items.iter().enumerate() {
-        let sep = if i + 1 == items.len() { "" } else { "," };
-        let piece = format!("{item}{sep}");
+    for piece in pieces {
         if !fresh && line.chars().count() + 1 + piece.chars().count() > WRAP {
             out.push_str(&line);
             out.push('\n');
@@ -108,7 +159,7 @@ fn wrap_list(first: &str, rest: &str, items: &[&str]) -> String {
         if !fresh {
             line.push(' ');
         }
-        line.push_str(&piece);
+        line.push_str(piece);
         fresh = false;
     }
     out.push_str(&line);
@@ -238,7 +289,11 @@ mod tests {
             let text = uncomment(&default_config_toml_for(platform));
             let loaded = parse_for(&text, platform).unwrap_or_else(|e| panic!("{platform}: {e}"));
             assert_eq!(loaded.diagnostics, [], "{platform}");
-            assert_eq!(loaded.config, Config::default_for(platform), "{platform}");
+            let mut want = Config::default_for(platform);
+            // The [colors] values are meltty Dark's; uncommented, they
+            // apply in the light appearance too.
+            want.theme_colors.light = want.theme_colors.dark.clone();
+            assert_eq!(loaded.config, want, "{platform}");
         }
     }
 
@@ -334,7 +389,8 @@ mod tests {
     #[test]
     fn lists_every_theme_and_action() {
         let text = default_config_toml_for(Platform::Linux);
-        for name in theme::builtin_theme_names() {
+        for t in theme::builtin_themes() {
+            let name = t.name;
             assert!(text.contains(name), "theme {name}");
         }
         for name in Action::all_names() {
