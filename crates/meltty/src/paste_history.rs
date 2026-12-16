@@ -1,5 +1,6 @@
 //! Paste history: the texts copied and pasted most recently, and the
-//! picker (`paste_history`) that pastes one of them again.
+//! picker (`paste_history`) that pastes one of them again, forgets one
+//! or clears them all.
 //!
 //! The history lives in memory only, shared by all windows, and holds at
 //! most [`MAX_ENTRIES`] texts of at most [`MAX_ENTRY_BYTES`] each.
@@ -20,6 +21,9 @@ const PREVIEW_CHARS: usize = 200;
 
 /// Rows a page key moves.
 const PAGE: usize = 5;
+
+/// The picker's row under the entries that clears the history.
+pub const CLEAR_HISTORY: &str = "Clear History";
 
 /// Recently copied and pasted texts, newest first.
 #[derive(Debug, Default, Clone)]
@@ -58,6 +62,20 @@ impl PasteHistory {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Forget `text`. Returns whether it was there.
+    pub fn remove(&mut self, text: &str) -> bool {
+        let Some(i) = self.entries.iter().position(|e| **e == *text) else {
+            return false;
+        };
+        self.entries.remove(i);
+        true
+    }
+
+    /// Forget every text.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
 }
 
 /// A text on one line, for a list: surrounding blanks trimmed, line
@@ -77,13 +95,17 @@ pub fn preview(text: &str) -> String {
     out
 }
 
-/// What a key did in the picker.
+/// What a key (or a click) did in the picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickKey {
     /// The selection moved.
     Moved,
     /// Paste this text (and close).
     Paste(Arc<str>),
+    /// This text is gone from the picker: forget it in the history too.
+    Delete(Arc<str>),
+    /// The picker is empty now: clear the history too.
+    Clear,
     /// Close without pasting.
     Close,
     /// Nothing to do, but the key belongs to the picker.
@@ -93,11 +115,15 @@ pub enum PickKey {
 }
 
 /// The paste history picker: a copy of the history when it opened and
-/// the entry chosen.
+/// the row chosen, an entry or, under them, [`CLEAR_HISTORY`].
+///
+/// Delete, shift+Delete, ctrl+Delete, cmd+Backspace and ctrl+d forget
+/// the chosen entry; Enter on [`CLEAR_HISTORY`] forgets them all.
 #[derive(Debug, Clone)]
 pub struct Picker {
     entries: Vec<Arc<str>>,
     previews: Vec<String>,
+    /// An entry, or `entries.len()` for [`CLEAR_HISTORY`].
     selected: usize,
 }
 
@@ -118,9 +144,56 @@ impl Picker {
         &self.previews
     }
 
-    /// The chosen entry.
+    /// The row under the entries ([`CLEAR_HISTORY`]), when there are
+    /// entries.
+    pub fn command(&self) -> Option<&'static str> {
+        (!self.entries.is_empty()).then_some(CLEAR_HISTORY)
+    }
+
+    /// The chosen row: an entry, or `previews().len()` for
+    /// [`Picker::command`].
     pub fn selected(&self) -> usize {
         self.selected
+    }
+
+    /// The row clicked: `row` is an entry, or `previews().len()` for
+    /// [`Picker::command`]. Pastes the entry or clears the history.
+    pub fn click(&mut self, row: usize) -> PickKey {
+        if row > self.entries.len() {
+            return PickKey::Swallowed;
+        }
+        self.selected = row;
+        self.choose()
+    }
+
+    /// Enter: paste the chosen entry, or clear the history.
+    fn choose(&mut self) -> PickKey {
+        if self.entries.is_empty() {
+            return PickKey::Close;
+        }
+        match self.entries.get(self.selected) {
+            Some(text) => PickKey::Paste(text.clone()),
+            None => {
+                self.entries.clear();
+                self.previews.clear();
+                self.selected = 0;
+                PickKey::Clear
+            }
+        }
+    }
+
+    /// Forget the chosen entry (not [`CLEAR_HISTORY`]); the row below
+    /// it is chosen then.
+    fn delete(&mut self) -> PickKey {
+        if self.selected >= self.entries.len() {
+            return PickKey::Swallowed;
+        }
+        let text = self.entries.remove(self.selected);
+        self.previews.remove(self.selected);
+        if self.entries.is_empty() {
+            self.selected = 0;
+        }
+        PickKey::Delete(text)
     }
 
     /// Handle a key; `raw` are the modifiers held.
@@ -128,17 +201,18 @@ impl Picker {
         if key.state == KeyState::Release {
             return PickKey::Swallowed;
         }
-        let last = self.entries.len().saturating_sub(1);
+        // The entries and the row that clears them.
+        let last = self.entries.len();
         let ctrl = raw.contains(Modifiers::CTRL);
         let selected = match key.key {
             Key::Named(NamedKey::Escape) => return PickKey::Close,
             Key::Char('c' | 'g') if ctrl => return PickKey::Close,
-            Key::Named(NamedKey::Enter) => {
-                return match self.entries.get(self.selected) {
-                    Some(text) => PickKey::Paste(text.clone()),
-                    None => PickKey::Close,
-                };
+            Key::Named(NamedKey::Enter) => return self.choose(),
+            Key::Named(NamedKey::Delete) if !raw.intersects(Modifiers::ALT | Modifiers::SUPER) => {
+                return self.delete();
             }
+            Key::Named(NamedKey::Backspace) if raw == Modifiers::SUPER => return self.delete(),
+            Key::Char('d') if raw == Modifiers::CTRL => return self.delete(),
             Key::Named(NamedKey::ArrowUp) => self.selected.saturating_sub(1),
             Key::Char('p') if ctrl => self.selected.saturating_sub(1),
             Key::Named(NamedKey::ArrowDown) => (self.selected + 1).min(last),
@@ -228,10 +302,11 @@ mod tests {
         let none = Modifiers::empty();
         assert_eq!(p.key(&named(NamedKey::ArrowUp), none), PickKey::Moved);
         assert_eq!(p.selected(), 0, "stops at the top");
-        p.key(&named(NamedKey::ArrowDown), none);
-        p.key(&named(NamedKey::ArrowDown), none);
-        p.key(&named(NamedKey::ArrowDown), none);
-        assert_eq!(p.selected(), 2, "and at the bottom");
+        for _ in 0..4 {
+            p.key(&named(NamedKey::ArrowDown), none);
+        }
+        assert_eq!(p.selected(), 3, "and at Clear History, under them");
+        p.key(&char_key('p'), Modifiers::CTRL);
         p.key(&char_key('p'), Modifiers::CTRL);
         assert_eq!(p.selected(), 1);
         assert_eq!(
@@ -241,7 +316,88 @@ mod tests {
         p.key(&named(NamedKey::Home), none);
         assert_eq!(p.selected(), 0);
         p.key(&named(NamedKey::End), none);
-        assert_eq!(p.selected(), 2);
+        assert_eq!(p.selected(), 3);
+    }
+
+    #[test]
+    fn entries_can_be_forgotten_one_by_one_or_all() {
+        let mut h = PasteHistory::default();
+        for t in ["a", "b", "c"] {
+            h.record(t);
+        }
+        assert!(h.remove("b"));
+        assert!(!h.remove("b"), "gone");
+        assert_eq!(texts(&h), ["c", "a"]);
+        h.clear();
+        assert!(h.is_empty());
+    }
+
+    #[test]
+    fn delete_keys_forget_the_chosen_entry() {
+        let mut h = PasteHistory::default();
+        for t in ["e", "d", "c", "b", "a"] {
+            h.record(t);
+        }
+        let mut p = Picker::new(&h);
+        let none = Modifiers::empty();
+        p.key(&named(NamedKey::ArrowDown), none);
+        let delete = named(NamedKey::Delete);
+        let backspace = named(NamedKey::Backspace);
+        assert_eq!(p.key(&delete, none), PickKey::Delete(Arc::from("b")));
+        assert_eq!(p.previews(), ["a", "c", "d", "e"]);
+        assert_eq!(p.selected(), 1, "the next one is chosen");
+        // shift+Delete and ctrl+Delete (Linux), cmd+Backspace (macOS),
+        // ctrl+d (as in the password manager).
+        assert_eq!(
+            p.key(&delete, Modifiers::SHIFT),
+            PickKey::Delete(Arc::from("c"))
+        );
+        assert_eq!(
+            p.key(&delete, Modifiers::CTRL),
+            PickKey::Delete(Arc::from("d"))
+        );
+        assert_eq!(
+            p.key(&backspace, Modifiers::SUPER),
+            PickKey::Delete(Arc::from("e"))
+        );
+        assert_eq!(p.previews(), ["a"]);
+        assert_eq!(p.selected(), 1, "on Clear History");
+        assert_eq!(p.key(&delete, none), PickKey::Swallowed, "not the command");
+        p.key(&named(NamedKey::Home), none);
+        assert_eq!(
+            p.key(&char_key('d'), Modifiers::CTRL),
+            PickKey::Delete(Arc::from("a"))
+        );
+        assert!(p.previews().is_empty());
+        assert_eq!((p.selected(), p.command()), (0, None));
+        // Plain Backspace does nothing: no undo.
+        let mut p = Picker::new(&h);
+        assert_eq!(p.key(&backspace, none), PickKey::Swallowed);
+        assert_eq!(p.previews().len(), 5);
+    }
+
+    #[test]
+    fn clear_history_is_the_row_under_the_entries() {
+        let mut h = PasteHistory::default();
+        h.record("one");
+        h.record("two");
+        let mut p = Picker::new(&h);
+        let none = Modifiers::empty();
+        assert_eq!(p.command(), Some(CLEAR_HISTORY));
+        p.key(&named(NamedKey::End), none);
+        assert_eq!(p.selected(), 2, "the row after the entries");
+        p.key(&named(NamedKey::ArrowDown), none);
+        assert_eq!(p.selected(), 2, "the last row");
+        assert_eq!(p.key(&named(NamedKey::Enter), none), PickKey::Clear);
+        assert!(p.previews().is_empty());
+        assert_eq!(p.command(), None, "nothing to clear");
+        assert_eq!(p.key(&named(NamedKey::Enter), none), PickKey::Close);
+        // Clicks.
+        let mut p = Picker::new(&h);
+        assert_eq!(p.click(1), PickKey::Paste(Arc::from("one")));
+        assert_eq!(p.click(3), PickKey::Swallowed, "past the end");
+        assert_eq!(p.click(2), PickKey::Clear);
+        assert_eq!(p.click(0), PickKey::Close, "empty");
     }
 
     #[test]

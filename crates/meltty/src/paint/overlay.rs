@@ -40,6 +40,10 @@ pub struct ListView {
     pub empty: String,
     /// Below the items (keys to press, a message), if not empty.
     pub footer: String,
+    /// A row under the items that acts on all of them ("Clear
+    /// History"), shown when there are items; `selected == items.len()`
+    /// chooses it.
+    pub command: Option<String>,
 }
 
 /// Where a list's box and rows are over a pane (see [`list_box`]).
@@ -57,7 +61,9 @@ pub struct ListBox {
     pub shown: usize,
     /// The first item shown.
     pub first: usize,
-    /// Whether the footer shows, a row under the items.
+    /// Whether the command row shows, under the items.
+    pub command: bool,
+    /// Whether the footer shows, a row under the items and the command.
     pub footer: bool,
     /// Space around the text.
     pub pad: f32,
@@ -67,6 +73,27 @@ impl ListBox {
     /// The top of text row `row` (the title's is 0).
     pub fn row_top(&self, row: usize) -> f32 {
         self.text.1 + row as f32 * self.cell.1
+    }
+
+    /// The row of the list under `(x, y)` for a list of `items`: an
+    /// item, or `items` for the command row.
+    pub fn row_at(&self, x: f32, y: f32, items: usize) -> Option<usize> {
+        let r = self.rect;
+        if x < r.x || x >= r.x + r.width || y < self.row_top(2) {
+            return None;
+        }
+        let row = ((y - self.row_top(2)) / self.cell.1).floor() as usize;
+        if row < self.shown {
+            Some(self.first + row).filter(|&i| i < items)
+        } else {
+            (self.command && row == self.shown).then_some(items)
+        }
+    }
+
+    /// Whether `(x, y)` is on the box.
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        let r = self.rect;
+        x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
     }
 }
 
@@ -79,10 +106,11 @@ pub fn list_box(view: &ListView, tile: Rect, cell: (f32, f32)) -> Option<ListBox
     let fit_cols = ((tile.width - 4.0 * pad) / cw).floor().max(0.0) as usize;
     let fit_rows = ((tile.height - 4.0 * pad) / ch).floor().max(0.0) as usize;
     let cols = fit_cols.min(LIST_COLS);
-    // The title, a gap, then the items (or the empty text), then a gap
-    // and the footer.
+    // The title, a gap, then the items (or the empty text), the
+    // command, then a gap and the footer.
     let footer = !view.footer.is_empty();
-    let other = 2 + 2 * usize::from(footer);
+    let command = view.command.is_some() && !view.items.is_empty();
+    let other = 2 + 2 * usize::from(footer) + usize::from(command);
     let rows = fit_rows.saturating_sub(other).min(LIST_ROWS);
     if cols < 8 || rows == 0 {
         return None;
@@ -100,6 +128,7 @@ pub fn list_box(view: &ListView, tile: Rect, cell: (f32, f32)) -> Option<ListBox
         cols,
         shown,
         first: (selected + 1).saturating_sub(shown),
+        command,
         footer,
         pad,
     })
@@ -278,8 +307,8 @@ pub fn paint_overlay(
 }
 
 /// A list: a box in the middle of the pane with a title and one row per
-/// item, the chosen one in the accent colour; long lists scroll to keep
-/// it in view.
+/// item, the chosen one in the accent colour, and the command under them;
+/// long lists scroll to keep the chosen item in view.
 fn paint_list(
     layer: &mut Layer<'_>,
     painter: &mut CellPainter<'_>,
@@ -320,13 +349,15 @@ fn paint_list(
         layer.background_quad(Quad::new(band, rgb(palette.accent)).with_corner_radius(pad / 4.0));
     };
     row_text(layer, 0, &view.title, palette.dim)?;
+    // Rows of the items and the command.
+    let below = list.shown + 2 + usize::from(list.command);
     if list.footer {
-        row_text(layer, list.shown + 3, &view.footer, palette.dim)?;
+        row_text(layer, below + 1, &view.footer, palette.dim)?;
     }
     if view.items.is_empty() {
         return row_text(layer, 2, &view.empty, palette.dim);
     }
-    let selected = view.selected.min(view.items.len() - 1);
+    let selected = view.selected.min(view.items.len());
     for (i, item) in view
         .items
         .iter()
@@ -342,6 +373,19 @@ fn paint_list(
             palette.text
         };
         row_text(layer, row, item, color)?;
+    }
+    if let Some(command) = view.command.as_deref().filter(|_| list.command) {
+        let row = list.shown + 2;
+        // A line between the items and the command.
+        let line = Rect::new(r.x + pad / 2.0, list.row_top(row), r.width - pad, thickness);
+        layer.background(line, rgb(palette.border));
+        let color = if selected == view.items.len() {
+            band(layer, row);
+            palette.accent_text
+        } else {
+            palette.dim
+        };
+        row_text(layer, row, command, color)?;
     }
     Ok(())
 }
@@ -509,6 +553,7 @@ mod tests {
             title: "Paste history".into(),
             items: (0..items).map(|i| format!("text {i}")).collect(),
             selected,
+            command: Some("Clear History".into()),
             ..ListView::default()
         }
     }
@@ -519,31 +564,45 @@ mod tests {
         let cell = (10.0, 20.0);
         let b = list_box(&list(3, 0), tile, cell).unwrap();
         assert_eq!((b.cols, b.shown, b.first), (LIST_COLS, 3, 0));
-        assert!(!b.footer);
-        // Title, gap, three items; padded by half a row.
-        assert_eq!(b.rect.height, 5.0 * 20.0 + 20.0);
+        assert!(b.command && !b.footer);
+        // Title, gap, three items, the command; padded by half a row.
+        assert_eq!(b.rect.height, 6.0 * 20.0 + 20.0);
         assert_eq!(b.rect.width, 64.0 * 10.0 + 20.0);
         assert_eq!(b.rect.x, 100.0 + (1000.0 - 660.0) / 2.0);
-        assert_eq!(b.rect.y, 50.0 + (800.0 - 120.0) / 2.0);
-        assert_eq!(b.row_top(2), b.rect.y + 10.0 + 40.0);
-        let footed = ListView {
-            footer: "keys".into(),
-            ..list(3, 0)
-        };
-        let b = list_box(&footed, tile, cell).unwrap();
-        assert!(b.footer);
-        assert_eq!(b.rect.height, 7.0 * 20.0 + 20.0, "a gap and the footer");
+        assert_eq!(b.rect.y, 50.0 + (800.0 - 140.0) / 2.0);
+        let (x, y) = (b.rect.x + 30.0, b.text.1 + 2.0 * 20.0 + 5.0);
+        assert_eq!(b.row_at(x, y, 3), Some(0), "the first item");
+        assert_eq!(b.row_at(x, y + 40.0, 3), Some(2));
+        assert_eq!(b.row_at(x, y + 60.0, 3), Some(3), "the command");
+        assert_eq!(b.row_at(x, y + 80.0, 3), None, "under it");
+        assert_eq!(b.row_at(x, y - 20.0, 3), None, "the gap");
+        assert_eq!(b.row_at(b.rect.x - 1.0, y, 3), None, "beside it");
+        assert!(b.contains(x, y) && !b.contains(x, b.rect.y - 1.0));
     }
 
     #[test]
-    fn long_lists_scroll_to_the_chosen_item() {
+    fn long_lists_scroll_to_the_chosen_item_and_keep_the_command() {
         let tile = Rect::new(0.0, 0.0, 1000.0, 800.0);
         let cell = (10.0, 20.0);
         let b = list_box(&list(20, 15), tile, cell).unwrap();
         assert_eq!((b.shown, b.first), (LIST_ROWS, 4));
-        // A short pane: fewer rows.
+        let (x, y) = (b.rect.x + 30.0, b.row_top(2) + 1.0);
+        assert_eq!(b.row_at(x, y, 20), Some(4));
+        assert_eq!(b.row_at(x, b.row_top(2 + LIST_ROWS) + 1.0, 20), Some(20));
+        // On the command the items stay where they were at the last one.
+        let b = list_box(&list(20, 20), tile, cell).unwrap();
+        assert_eq!(b.first, 8);
+        // A short pane: fewer rows, the command still shows.
         let b = list_box(&list(20, 0), Rect::new(0.0, 0.0, 1000.0, 200.0), cell).unwrap();
-        assert_eq!(b.shown, 6, "8 rows, less the title and the gap");
+        assert_eq!(
+            b.shown, 5,
+            "8 rows, less the title, the gap and the command"
+        );
+        assert!(b.command);
+        // Nothing to clear: no command.
+        let b = list_box(&list(0, 0), tile, cell).unwrap();
+        assert!(!b.command);
+        assert_eq!(b.row_at(b.rect.x + 30.0, b.row_top(2) + 1.0, 0), None);
         // No room.
         assert_eq!(
             list_box(&list(3, 0), Rect::new(0.0, 0.0, 60.0, 400.0), cell),

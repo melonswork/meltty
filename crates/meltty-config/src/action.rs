@@ -151,6 +151,8 @@ actions! {
         => "Paste Primary Selection" ["middle click"],
     PasteHistory = "paste_history": "Choose a recently copied or pasted text to paste"
         => "Paste from History" ["clipboard", "recent"],
+    ClearPasteHistory = "clear_paste_history": "Forget every recently copied or pasted text"
+        => "Clear Paste History" ["clipboard", "recent", "forget", "delete"],
     SelectAll = "select_all": "Select the whole scrollback and screen"
         => "Select All",
     Find = "find": "Open the search bar"

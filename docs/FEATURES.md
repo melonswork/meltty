@@ -90,7 +90,7 @@ not done (with the reason).
 | Copy mode (keyboard selection) | [x] |
 | Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
 | Option-click moves the cursor | [x] on the cursor's line (a shell prompt), with arrow keys like iTerm2 |
-| Copy on select, paste history | [x] |
+| Copy on select, paste history | [x] in memory only; forget one text or clear them all |
 | Warn before pasting line breaks or control characters | [x] `terminal.confirm_paste`: `"auto"` unless the program uses bracketed paste, `"always"` before any line break, or `"never"`; shows the first lines with control characters made visible |
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |

@@ -546,6 +546,7 @@ impl PasswordPicker {
                 selected: usize::from(*keep),
                 empty: String::new(),
                 footer: self.footer("y deletes, n or esc keeps"),
+                command: None,
             },
         }
     }
@@ -581,6 +582,7 @@ impl PasswordPicker {
             selected: self.selected,
             empty: empty.into(),
             footer: self.footer("enter types it, shift+enter and return, ^A add, ^E edit, ^D del"),
+            command: None,
         }
     }
 
@@ -614,6 +616,7 @@ impl PasswordPicker {
             selected: usize::from(form.field == Field::Password),
             empty: String::new(),
             footer: self.footer("tab next field, enter saves, esc goes back"),
+            command: None,
         }
     }
 }

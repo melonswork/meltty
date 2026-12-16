@@ -1351,9 +1351,13 @@ impl TermWindow {
                 .set_search(&config.colors.search);
             pane.update_snapshot();
             let is_focused = pane.id() == focused;
+            let tile = layout::tile_in(place.rect, params.area, bounds);
+            if let Some(history) = &mut self.overlays.history {
+                history.place(pane.id(), tile);
+            }
             paints.push(PanePaint {
                 render: &mut pane.render,
-                tile: layout::tile_in(place.rect, params.area, bounds),
+                tile,
                 origin: (place.content.x as f32, place.content.y as f32),
                 focused: self.focused && is_focused,
                 active: single || is_focused,

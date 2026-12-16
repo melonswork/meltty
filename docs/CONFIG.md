@@ -952,6 +952,7 @@ unbound like the rest. Without inherited defaults
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
 | `paste_history` | Choose a recently copied or pasted text to paste |
+| `clear_paste_history` | Forget every recently copied or pasted text |
 | `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
 | `command_palette` | Find a command by typing part of its name, and run it, see [Command palette](#command-palette) |
 | `select_theme` | Pick the colour theme from a list that shows each theme in the windows as it is chosen (no default keys; the palette's Select Theme…), see [Picking a theme](#picking-a-theme) |
@@ -1116,11 +1117,15 @@ the theme in effect without writing anything.
 ### Paste history
 
 meltty remembers the last 20 texts copied to the clipboard or pasted (in
-memory only; texts over 1 MiB are skipped). `paste_history` lists them,
-newest first, in the middle of the focused pane: `up` and `down` (or
-`ctrl+p`, `ctrl+n`), `page_up`, `page_down`, `home` and `end` choose,
-`enter` pastes (bracketed when the program asked for it) and `escape`
-closes. Other key combos close the list and work as usual.
+memory only, never written anywhere; texts over 1 MiB are skipped).
+`paste_history` lists them, newest first, in the middle of the focused
+pane: `up` and `down` (or `ctrl+p`, `ctrl+n`), `page_up`, `page_down`,
+`home` and `end` choose, `enter` or a click pastes (bracketed when the
+program asked for it) and `escape` closes. `delete`, `shift+delete`,
+`ctrl+delete`, `cmd+backspace` or `ctrl+d` forgets the chosen text.
+Under the texts, **Clear History** (`enter` on it, or a click) forgets
+them all, as the `clear_paste_history` action does. Other key combos
+close the list and work as usual.
 
 ### Password manager
 

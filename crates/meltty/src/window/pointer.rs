@@ -523,6 +523,16 @@ impl TermWindow {
         {
             return request;
         }
+        if let Some(point) = self.pointer.pos
+            && self.history_button(
+                button == winit::event::MouseButton::Left,
+                state == ElementState::Pressed,
+                (point.x as f32, point.y as f32),
+                shared,
+            )
+        {
+            return None;
+        }
         if let BarInput::Handled(request) = self.title_row_button(state, button, shared) {
             return request;
         }

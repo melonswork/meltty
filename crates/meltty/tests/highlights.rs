@@ -37,8 +37,19 @@ impl Shot {
         rows: u16,
         prepare: impl FnOnce(&mut Terminal, &mut PaneRender),
     ) -> Option<Shot> {
-        let mut renderer = common::gpu()?;
         let config = LoadedConfig::defaults(Platform::current()).config;
+        Shot::with_config(config, input, cols, rows, prepare)
+    }
+
+    /// [`Shot::new`] in `config`.
+    fn with_config(
+        config: Config,
+        input: &[u8],
+        cols: u16,
+        rows: u16,
+        prepare: impl FnOnce(&mut Terminal, &mut PaneRender),
+    ) -> Option<Shot> {
+        let mut renderer = common::gpu()?;
         let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
         let m = *fonts.metrics();
         let size = TermSize {
@@ -256,6 +267,7 @@ fn a_list_footer_is_drawn_two_rows_under_the_items() {
             selected: 1,
             empty: String::new(),
             footer: footer.into(),
+            command: None,
         };
         Shot::new(b"\x1b[?25l", 40, 12, |_, render| {
             render.overlay = Some(Overlay::List(view));
@@ -301,6 +313,7 @@ fn the_paste_history_is_listed_in_the_middle_with_the_choice_lit() {
         selected: 1,
         empty: String::new(),
         footer: String::new(),
+        command: None,
     };
     let Some(shot) = Shot::new(b"\x1b[?25l", 40, 12, |_, render| {
         render.overlay = Some(Overlay::List(view));
@@ -331,4 +344,68 @@ fn the_paste_history_is_listed_in_the_middle_with_the_choice_lit() {
         min_y > h / 3 && max_y < 2 * h / 3,
         "{min_y}..{max_y} of {h}"
     );
+}
+
+#[test]
+fn clear_history_sits_under_the_texts_and_lights_up_when_chosen() {
+    use meltty_app::paint::overlay::list_box;
+    use meltty_config::Appearance;
+    use meltty_render::Rect;
+
+    // Clear History chosen in the dark, a text in the light.
+    for (appearance, selected) in [(Appearance::Dark, 3), (Appearance::Light, 1)] {
+        let view = ListView {
+            title: "Paste history".into(),
+            items: vec![
+                "echo one".into(),
+                "ls -la↵cd /tmp".into(),
+                "git status".into(),
+            ],
+            selected,
+            empty: String::new(),
+            footer: "enter pastes, cmd+backspace forgets it".into(),
+            command: Some("Clear History".into()),
+        };
+        let mut config = LoadedConfig::defaults(Platform::current()).config;
+        config.set_system_appearance(appearance);
+        let input = b"\x1b[?25l$ make\r\ncc -o meltty main.o\r\n$ ";
+        let shown = view.clone();
+        let Some(shot) = Shot::with_config(config, input, 48, 16, |_, render| {
+            render.overlay = Some(Overlay::List(shown));
+        }) else {
+            return;
+        };
+        if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+            let name = format!("paste-history-{appearance:?}.png").to_lowercase();
+            let path = std::path::Path::new(&dir).join(name);
+            meltty_app::snapshot_mode::write_png(&path, &shot.image).unwrap();
+        }
+        let (w, h) = (shot.image.width, shot.image.height);
+        let cell = (shot.cell.0 as f32, shot.cell.1 as f32);
+        let list = list_box(&view, Rect::new(0.0, 0.0, w as f32, h as f32), cell).unwrap();
+        assert!(list.command && list.footer);
+        let accent = shot.rgb(shot.config.colors.search.current_background);
+        let x = (list.rect.x + list.pad) as u32 + 1;
+        let middle = |row: usize| (list.row_top(row) + cell.1 / 2.0) as u32;
+        // The title, a gap, the three texts, Clear History, a gap and the
+        // footer: the chosen row is lit.
+        for row in 2..=5 {
+            let lit = distance(shot.px(x, middle(row)), accent) < 30;
+            assert_eq!(lit, row == selected + 2, "row {row} {appearance:?}");
+        }
+        let fill = shot.px(x, middle(6));
+        let ink = |row: usize| {
+            let top = list.row_top(row) as u32;
+            (top..top + shot.cell.1)
+                .flat_map(|y| (x..x + 10 * shot.cell.0).map(move |x| (x, y)))
+                .any(|(x, y)| distance(shot.px(x, y), fill) > 60)
+        };
+        assert!(ink(7), "the footer");
+        assert!(!ink(6), "the gap");
+        if selected != 3 {
+            // A line between the texts and Clear History.
+            let line = shot.px(x, list.row_top(5) as u32);
+            assert!(distance(line, fill) > 20, "{line:?} on {fill:?}");
+        }
+    }
 }
