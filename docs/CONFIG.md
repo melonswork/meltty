@@ -656,6 +656,56 @@ mouse (unless `url_modifier` is `"none"`). Only `http`, `https`, `ftp`,
 open with their default application; files that would run something
 (executables, scripts, app bundles) are shown in the file manager instead.
 
+## `[context_menu]`
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `search_url` | string | `"https://www.google.com/search?q={query}"` | The context menu's Search the Web: an `http` or `https` URL with `{query}` where the selected text goes (percent-encoded), such as `"https://duckduckgo.com/?q={query}"`. |
+
+A right click on a pane opens a menu about what is under the pointer,
+not a list of everything there is. When the program in the pane reports
+the mouse (vim, htop, tmux), a plain right click is the program's and
+Shift+right click opens the menu. On macOS a Control-click opens it too.
+The `context_menu` action opens it at the cursor, or at the selection
+when there is one (the Menu key and Shift+F10 on Linux, no default keys
+on macOS). A right click keeps the selection, inside it or not.
+
+Its first line names what was hit, shortened to fit: the real target of
+an OSC 8 hyperlink (whose text can say something else), a URL, a file,
+a git commit, an image (`Image 1200×800`) or the shell command whose
+block the pointer is in (`` `cargo test` · exit 1 · 12.3 s ``). Then a
+group of items for each thing found:
+
+| On | Items |
+| --- | --- |
+| a link | Open Link (only `http`, `https`, `ftp`, `mailto` and local `file` links open; others are shown disabled), Copy Link |
+| a file that exists (found relative to the pane's directory, like a cmd+click) | Open (not for files that would run something), Reveal in Finder / Show in File Manager, Open in Editor, Copy Path |
+| a directory | New Split Here, New Tab Here, Copy Path |
+| a git hash (7 to 40 hex digits, when the pane's directory is in a git work tree) | Copy Hash, Show in New Split (`git show HASH` typed into a new split's shell) |
+| an image (kitty graphics, iTerm2, sixel) | Copy Image, Save Image As…, Open in Default Viewer |
+| a command block (shell integration) | Copy Command, Copy Output, Copy Command and Output, Select Output, Run Again in New Split (typed into a new split's shell in the same directory, which stays open after) |
+| a selection | Copy, Copy with Colours, Search the Web |
+
+Open in Editor runs `$VISUAL` (else `$EDITOR`) in a new split, at the
+line when the text had one (`src/main.rs:12`): `+LINE FILE` for vi, vim,
+nvim, nano, emacs and micro, `FILE:LINE` for hx, zed and subl (`-g
+FILE:LINE` for VS Code). Without either variable the item is not there.
+
+Every menu ends with Paste and Paste from History (the last ten
+entries), the pane (Split Pane Right, Split Pane Down, Zoom Pane and
+Broadcast Input with check marks when there are other panes, Close Pane)
+and Terminal State, which lists the modes a program turned on and may
+have left on after it crashed: mouse reporting (with its mode and
+encoding), focus reporting, bracketed paste, application cursor keys and
+keypad, modifyOtherKeys, the kitty keyboard protocol (with its flags)
+and the alternate screen. Unchecking one turns it off as the program
+would have; Reset Terminal and Reset and Clear Terminal follow. Items
+show the keys bound to their action.
+
+meltty draws the menu in the theme's colours: arrows, Enter, Escape,
+Left and Right (submenus) and first letters move through it, a click
+outside closes it.
+
 ## `[macos]`
 
 Options that only have an effect on macOS.
@@ -833,6 +883,8 @@ bar).
 | `alt+9` | `{ goto_tab = 9 }` | |
 | `ctrl+,` | `open_settings` | Zed's and VS Code's |
 | `ctrl+shift+,` | `open_config_file` | |
+| `menu` | `context_menu` | The keyboard's Menu key |
+| `shift+f10` | `context_menu` | GTK's and Windows' |
 
 #### macOS only
 
@@ -955,6 +1007,7 @@ unbound like the rest. Without inherited defaults
 | `paste_history` | Choose a recently copied or pasted text to paste |
 | `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
 | `command_palette` | Find a command by typing part of its name, and run it, see [Command palette](#command-palette) |
+| `context_menu` | Open the context menu at the cursor, or at the selection, see [Context menu](#context_menu) |
 | `select_theme` | Pick the colour theme from a list that shows each theme in the windows as it is chosen (no default keys; the palette's Select Theme…), see [Picking a theme](#picking-a-theme) |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |

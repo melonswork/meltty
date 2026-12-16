@@ -211,6 +211,8 @@ actions! {
         => "Open Password Manager" ["keychain", "secret", "login", "credentials"],
     CommandPalette = "command_palette": "Find a command by typing part of its name, and run it"
         => "Show Command Palette" ["commands", "actions", "run", "search"],
+    ContextMenu = "context_menu": "Open the context menu at the cursor, or at the selection"
+        => "Show Context Menu" ["right click", "menu", "actions"],
     SelectTheme = "select_theme": "Pick the colour theme from a list that shows each theme in the windows as it is chosen"
         => "Select Theme…" ["colour", "color", "scheme", "appearance", "light", "dark"],
     ReloadConfig = "reload_config": "Re-read the config file now"

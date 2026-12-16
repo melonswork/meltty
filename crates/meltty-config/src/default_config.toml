@@ -342,6 +342,14 @@
 # scroll_multiplier = 1.0
 
 
+# The menu a right click opens.
+# [context_menu]
+
+# Search the Web for the selection: an http or https URL with {query}
+# where the search goes.
+# search_url = "https://www.google.com/search?q={query}"
+
+
 # Options that only apply on macOS.
 # [macos]
 

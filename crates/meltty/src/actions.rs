@@ -111,6 +111,8 @@ pub enum Command {
     CommandPalette,
     /// Open or close the command palette's theme list.
     SelectTheme,
+    /// Open the context menu at the cursor or the selection.
+    ContextMenu,
     /// Something for the application.
     App(Request),
     /// Needs a terminal feature that does not exist yet (named here).
@@ -178,6 +180,7 @@ pub fn command(action: &Action) -> Command {
         Action::PasswordManager => C::PasswordManager,
         Action::CommandPalette => C::CommandPalette,
         Action::SelectTheme => C::SelectTheme,
+        Action::ContextMenu => C::ContextMenu,
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
@@ -245,6 +248,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::PasswordManager => window.password_manager(shared),
         Command::CommandPalette => window.command_palette(shared),
         Command::SelectTheme => window.select_theme(shared),
+        Command::ContextMenu => window.context_menu_at_cursor(shared),
         Command::App(request) => return Some(request),
         Command::Unavailable(needs) => not_available_yet(action, needs),
     }
@@ -324,6 +328,7 @@ mod tests {
             (Action::UndoClose, Command::UndoClose),
             (Action::PasswordManager, Command::PasswordManager),
             (Action::CommandPalette, Command::CommandPalette),
+            (Action::ContextMenu, Command::ContextMenu),
             (Action::SelectTheme, Command::SelectTheme),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),

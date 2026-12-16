@@ -56,6 +56,7 @@ pub(crate) mod appearance;
 mod bell;
 mod command_palette;
 mod confirm;
+mod context_menu;
 mod copy;
 mod events;
 mod find;
@@ -818,6 +819,8 @@ impl TermWindow {
                     self.config_size = None;
                 }
                 self.surface.resize(size.width, size.height);
+                // Its boxes were placed for the old size.
+                self.close_menu();
                 // Entering and leaving fullscreen always resizes.
                 self.fullscreen = self.window.fullscreen().is_some();
                 self.relayout();
@@ -828,6 +831,7 @@ impl TermWindow {
             } => {
                 if self.fonts.set_scale_factor(scale_factor as f32) {
                     log::debug!("scale factor {scale_factor}");
+                    self.close_menu();
                     if self.config_size.is_some() {
                         let tabs = self.mux.tabs().len();
                         let config = &shared.settings.config;
@@ -884,6 +888,7 @@ impl TermWindow {
         }
         if !focused {
             self.swallowed.clear();
+            self.close_menu();
         }
         self.sync_focus();
     }
@@ -1330,6 +1335,7 @@ impl TermWindow {
         let (width, height) = self.surface.size();
         let bounds = chrome_layout.bounds;
         self.place_palette((width, height), bounds.y as f32);
+        self.drop_stale_menu();
         let tab = self.mux.active_tab();
         let layout = tab.layout(&params);
         let focused = tab.focused();
@@ -1378,6 +1384,7 @@ impl TermWindow {
             .palette
             .as_ref()
             .and_then(|open| open.paint(PaletteColors::new(config)));
+        let menu = self.overlays.menu.as_ref().map(|open| open.paint(config));
         let chrome = ChromePaint {
             row: row.as_ref().map(|layout| RowPaint {
                 layout,
@@ -1416,7 +1423,7 @@ impl TermWindow {
                 now: unix_now(),
             }),
             palette: palette.as_ref(),
-            menu: None,
+            menu: menu.as_ref(),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);

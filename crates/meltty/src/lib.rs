@@ -14,6 +14,7 @@ pub mod config;
 pub mod copy_mode;
 pub mod find;
 pub mod hotkey;
+pub mod image_out;
 pub mod input;
 pub mod io;
 pub mod layout;

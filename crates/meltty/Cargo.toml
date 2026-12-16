@@ -71,6 +71,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSGeometry",
     "NSObject",
     "NSString",
+    "NSURL",
     "NSUserDefaults",
 ] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
@@ -86,6 +87,7 @@ objc2-user-notifications = { version = "0.3.2", default-features = false, featur
 ] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "block2",
     "objc2-core-foundation",
     "NSApplication",
     "NSBox",
@@ -99,8 +101,10 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSImageView",
     "NSMenu",
     "NSMenuItem",
+    "NSPanel",
     "NSPasteboard",
     "NSResponder",
+    "NSSavePanel",
     "NSView",
     "NSWindow",
     "NSButton",
@@ -118,5 +122,6 @@ futures-lite = "2.7.0"
 secret-service = { version = "5.2.0", features = ["rt-async-io-crypto-rust"] }
 # Waits on notify-rust's async calls (platform/notify_linux.rs).
 pollster = "1.0.3"
-# Wayland clipboard (X11 works without it).
-arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+# Wayland clipboard (X11 works without it); images for the context
+# menu's Copy Image (macOS puts PNG on the pasteboard itself).
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control", "image-data"] }

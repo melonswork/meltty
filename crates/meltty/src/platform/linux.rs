@@ -119,6 +119,9 @@ pub fn switched_title_bar(_current: TitleBar, target: TitleBar, _redecorated: bo
 /// row.
 pub const DRAWS_WINDOW_BUTTONS: bool = true;
 
+/// Only the right button (and the Menu key) opens the context menu.
+pub const CONTROL_CLICK_OPENS_MENU: bool = false;
+
 /// The longest time between the clicks of a double click (meltty's, as
 /// for selecting words).
 pub fn double_click_interval() -> Duration {
@@ -277,6 +280,47 @@ pub fn set_primary_selection(clipboard: &mut arboard::Clipboard, text: &str) {
     {
         log::debug!("cannot set the primary selection: {e}");
     }
+}
+
+/// Put an image (`size`, straight RGBA) on the clipboard. Returns
+/// whether it worked.
+pub fn set_clipboard_image(
+    clipboard: &mut arboard::Clipboard,
+    size: (u32, u32),
+    rgba: &[u8],
+    _png: &[u8],
+) -> bool {
+    let image = arboard::ImageData {
+        width: size.0 as usize,
+        height: size.1 as usize,
+        bytes: std::borrow::Cow::Borrowed(rgba),
+    };
+    match clipboard.set_image(image) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("cannot copy the image: {e}");
+            false
+        }
+    }
+}
+
+/// Save Image As…: without a toolkit there is no save dialog, so the
+/// image goes to the pictures directory (see
+/// [`crate::image_out::save_dir`]) as `name`, or `name 2` … Returns the
+/// notice saying where.
+pub fn save_image_as(_window: &Window, name: &str, png: Vec<u8>) -> Option<String> {
+    let home = meltty_config::path::home_dir()?;
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(|| home.join(".config"));
+    let env = std::env::var("XDG_PICTURES_DIR").ok();
+    let dir = crate::image_out::save_dir(&home, Some(&config), env.as_deref());
+    let path = crate::image_out::free_path(&dir, name);
+    Some(match std::fs::write(&path, png) {
+        Ok(()) => format!("Image saved to {}", path.display()),
+        Err(e) => format!("Cannot save the image to {}: {e}", path.display()),
+    })
 }
 
 /// Put text with its colours on the clipboard: `html` as `text/html`,

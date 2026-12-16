@@ -14,6 +14,7 @@ use meltty_input::KeyCombo;
 use crate::command_palette::{key_chips, shown_shortcut};
 
 pub mod bar;
+pub mod context;
 pub mod drawn;
 pub mod modes;
 
@@ -57,6 +58,8 @@ pub enum MenuCommand {
     Action(Action),
     /// Turn off a mode a program left on (Terminal State ▸).
     Mode(modes::ModeToggle),
+    /// Something about what the context menu was opened on.
+    Context(context::ContextCommand),
     /// Open the settings window on its keybindings page (Help ▸
     /// Keyboard Shortcuts).
     KeyboardShortcuts,

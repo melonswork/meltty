@@ -59,6 +59,7 @@ the search bar.
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
 | ctrl+, | settings window (Zed, VS Code) |
 | ctrl+shift+, | open config file |
+| menu, shift+f10 | context menu at the cursor or selection (the Menu key; GTK's and Windows' shift+f10) |
 
 Terminator's super+shift+t (ungroup) is not bound: broadcast is one
 toggle, so super+t stops it again. Programs get ctrl+alt+letter as ESC

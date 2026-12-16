@@ -96,6 +96,7 @@ pub const EDIT: &[Node] = &[
 /// View: what the window shows and how.
 pub const VIEW: &[Node] = &[
     N(A::CommandPalette),
+    N(A::ContextMenu),
     S,
     N(A::IncreaseFontSize),
     N(A::DecreaseFontSize),

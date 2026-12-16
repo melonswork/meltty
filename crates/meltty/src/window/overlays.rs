@@ -31,6 +31,8 @@ pub(super) struct Overlays {
     pub passwords: Option<Passwords>,
     /// The command palette, over the window.
     pub palette: Option<Palette>,
+    /// A menu meltty draws (the context menu), over everything.
+    pub menu: Option<super::context_menu::OpenMenu>,
 }
 
 /// What an overlay made of a key.
@@ -48,6 +50,9 @@ pub(super) enum OverlayKey {
 impl TermWindow {
     /// Offer a key to the overlay of the focused pane.
     pub(super) fn overlay_key(&mut self, stroke: &Keystroke, shared: &mut Shared) -> OverlayKey {
+        if self.menu_has_keyboard() {
+            return self.menu_key(stroke, shared);
+        }
         if self.palette_has_keyboard() {
             return self.palette_key(stroke, shared);
         }
@@ -69,6 +74,10 @@ impl TermWindow {
     /// Offer text an input method committed (`Some`) or is composing to
     /// the overlay of the focused pane. Returns whether it took it.
     pub(super) fn overlay_ime(&mut self, commit: Option<&str>, preedit: Option<&str>) -> bool {
+        if self.menu_has_keyboard() {
+            // A menu takes no text.
+            return true;
+        }
         if self.palette_has_keyboard() {
             self.palette_ime(commit, preedit);
             return true;
@@ -94,6 +103,7 @@ impl TermWindow {
     /// whether it took it. A paste closes the paste history and leaves
     /// copy mode, and goes to the program.
     pub(super) fn overlay_paste(&mut self, text: &str) -> bool {
+        self.close_menu();
         if self.palette_has_keyboard() {
             self.palette_paste(text);
             return true;

@@ -50,6 +50,8 @@ pub struct Config {
     pub terminal: TerminalConfig,
     /// Mouse and selection.
     pub mouse: MouseConfig,
+    /// The context menu.
+    pub context_menu: ContextMenuConfig,
     /// macOS-only options.
     pub macos: MacosConfig,
     /// A global key combo that shows and hides meltty from any app
@@ -84,6 +86,7 @@ impl Config {
             cursor: CursorConfig::default(),
             terminal: TerminalConfig::default(),
             mouse: MouseConfig::default_for(platform),
+            context_menu: ContextMenuConfig::default(),
             macos: MacosConfig::default(),
             hotkey: String::new(),
             triggers: Vec::new(),
@@ -1036,6 +1039,48 @@ impl Default for MouseConfig {
     fn default() -> MouseConfig {
         MouseConfig::default_for(Platform::current())
     }
+}
+
+// ---------------------------------------------------------- context menu
+
+/// The default `context_menu.search_url`.
+pub const DEFAULT_SEARCH_URL: &str = "https://www.google.com/search?q={query}";
+
+/// Longest `context_menu.search_url`, in bytes.
+pub const MAX_SEARCH_URL: usize = 2048;
+
+/// `[context_menu]`: what the menu on a right click offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextMenuConfig {
+    /// The web search for the selection: an `http` or `https` URL with
+    /// `{query}` where the search goes.
+    #[serde(deserialize_with = "search_url")]
+    pub search_url: String,
+}
+
+impl Default for ContextMenuConfig {
+    fn default() -> ContextMenuConfig {
+        ContextMenuConfig {
+            search_url: DEFAULT_SEARCH_URL.to_owned(),
+        }
+    }
+}
+
+fn search_url<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    let lower = s.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Err(de::Error::custom("must start with https:// or http://"));
+    }
+    if !s.contains("{query}") {
+        return Err(de::Error::custom("needs {query} where the search goes"));
+    }
+    if s.len() > MAX_SEARCH_URL || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(de::Error::custom(format_args!(
+            "must be one URL of at most {MAX_SEARCH_URL} bytes, without spaces"
+        )));
+    }
+    Ok(s)
 }
 
 // ---------------------------------------------------------------- macos

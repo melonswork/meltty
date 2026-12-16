@@ -29,6 +29,7 @@ use crate::input::mouse::{
 };
 use crate::input::selection::ClickCounter;
 use crate::pane::PaneId;
+use crate::platform;
 use crate::script::MouseStep;
 
 /// Most wheel steps reported to a program for one event, so a flick on a
@@ -89,6 +90,15 @@ impl TermWindow {
         keyboard::convert_modifiers(self.modifiers.state())
     }
 
+    /// Track `button` as held (`pressed`) or released when a press or
+    /// release goes to an overlay instead of the panes.
+    pub(super) fn release_held(&mut self, button: MouseButton, pressed: bool) {
+        self.pointer.held.set(button, pressed);
+        if self.pointer.held.is_empty() {
+            self.pointer.capture = None;
+        }
+    }
+
     /// The pointer moved.
     pub(super) fn cursor_moved(&mut self, position: PhysicalPosition<f64>, shared: &Shared) {
         let point = Point::new(position.x.floor() as i32, position.y.floor() as i32);
@@ -103,6 +113,12 @@ impl TermWindow {
             if self.mux.active_tab_mut().drag(&drag, point, &params) {
                 self.relayout();
             }
+            return;
+        }
+        if self.menu_pointer(point.x as f32, point.y as f32) {
+            // A menu is open: nothing below hovers or gets motion.
+            self.clear_hover();
+            self.set_pointer_icon(CursorIcon::Default);
             return;
         }
         if self.palette_pointer(point.x as f32, point.y as f32) {
@@ -244,6 +260,15 @@ impl TermWindow {
         };
         let mods = self.mouse_mods();
         let mut report = reports(&modes, mods.contains(Modifiers::SHIFT));
+        let control_click = platform::CONTROL_CLICK_OPENS_MENU
+            && button == MouseButton::Left
+            && mods == Modifiers::CTRL;
+        if !report && (button == MouseButton::Right || control_click) {
+            // Not the program's: the context menu, the selection kept.
+            let at = (point.x as f32, point.y as f32);
+            self.open_context_menu(pane, pos, at, shared);
+            return;
+        }
         if button == MouseButton::Left {
             // A click on a link is meltty's, not the program's.
             let hit = Hit::Pane(pane, pos);
@@ -304,6 +329,13 @@ impl TermWindow {
             }
         };
         if dx == 0 && dy == 0 {
+            return;
+        }
+        if self.menu_has_keyboard() {
+            // A menu is open: it scrolls, nothing below does.
+            if let Some(point) = self.pointer.pos {
+                self.menu_wheel(dy, point.x as f32, point.y as f32);
+            }
             return;
         }
         if let Some(point) = self.pointer.pos
@@ -512,6 +544,16 @@ impl TermWindow {
                 log::debug!("window: cannot resize from the edge: {e}");
             }
             return None;
+        }
+        if let Some(point) = self.pointer.pos
+            && let Some(request) = self.menu_button(
+                state == ElementState::Pressed,
+                button,
+                (point.x as f32, point.y as f32),
+                shared,
+            )
+        {
+            return request;
         }
         if let Some(point) = self.pointer.pos
             && let Some(request) = self.palette_button(
