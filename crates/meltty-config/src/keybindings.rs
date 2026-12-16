@@ -260,6 +260,7 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("super+r", RotatePanes),
         ("shift+super+r", RotatePanesBack),
         ("ctrl+alt+a", RenameTab),
+        ("ctrl+alt+shift+x", RenamePane),
         ("ctrl+shift+a", SelectAll),
         ("shift+insert", PasteSelection),
         ("ctrl+shift+k", ClearScrollback),
@@ -365,6 +366,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+p", CommandPalette),
         ("cmd+alt+i", ToggleBroadcastInput),
         ("cmd+shift+i", RenameTab),
+        ("cmd+i", RenamePane),
         ("cmd+ctrl+f", ToggleFullscreen),
         ("cmd+m", Minimize),
         ("cmd+,", OpenSettings),
@@ -468,6 +470,7 @@ mod tests {
             ("super+r", RotatePanes),
             ("shift+super+r", RotatePanesBack),
             ("ctrl+alt+a", RenameTab),
+            ("ctrl+alt+shift+x", RenamePane),
             ("ctrl+shift+r", ResetTerminal),
             ("ctrl+shift+a", SelectAll),
             ("shift+insert", PasteSelection),
@@ -492,7 +495,7 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 67);
+        assert_eq!(t.len(), 68);
         // Super is left to the desktop but for Terminator's broadcast
         // toggle and rotation and the palette, Super standing in for
         // macOS's Command (GNOME and KDE Plasma take super+p;
@@ -613,6 +616,7 @@ mod tests {
             ("cmd+p", CommandPalette),
             ("cmd+alt+i", ToggleBroadcastInput),
             ("cmd+shift+i", RenameTab),
+            ("cmd+i", RenamePane),
             ("cmd+ctrl+f", ToggleFullscreen),
             ("cmd+m", Minimize),
             ("cmd+,", OpenSettings),
@@ -631,7 +635,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 72);
+        assert_eq!(t.len(), 32 + 73);
     }
 
     #[test]

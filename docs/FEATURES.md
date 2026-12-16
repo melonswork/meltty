@@ -48,6 +48,9 @@ not done (with the reason).
    - [x] Terminator-style title bars on panes (`panes.handles =
      "title_bars"`): title or program and directory, bell mark, drag
      handle; the grid shrinks to make room
+   - [x] name a pane (`rename_pane`, cmd+i / ctrl+alt+shift+x, or a
+     double click on its title bar): over its program's title, kept in
+     the session
    - [x] drag a pane by the handle in its corner (shown on hover) or its
      title bar, or with cmd+alt+shift (macOS) / ctrl+alt+shift (Linux)
      from anywhere: onto another pane's edge or middle, a tab, "+" or out

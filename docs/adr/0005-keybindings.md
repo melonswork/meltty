@@ -44,6 +44,7 @@ the search bar.
 | super+t | toggle broadcast input to all panes in tab (Terminator's group all in tab) |
 | super+r / shift+super+r | rotate the tab's layout clockwise / counterclockwise (Terminator's rotate) |
 | ctrl+alt+a | name the tab (Terminator's edit tab title) |
+| ctrl+alt+shift+x | name the pane (Terminator's edit terminal title, ctrl+alt+x, with shift) |
 | ctrl+shift+a | select all (GNOME Terminal) |
 | shift+insert | paste the primary selection (xterm, VTE) |
 | ctrl+shift+k | clear scrollback |
@@ -69,7 +70,8 @@ combos it would get (ctrl+alt+shift+arrows and super+shift+arrows move
 windows between workspaces); the command palette has it. Programs get ctrl+alt+letter as ESC
 and the control character (Emacs's C-M-f is forward-sexp in `emacs
 -nw`), so new keys do not take them: undo close and the password
-manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f): the usual
+manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f), and so does
+naming the pane (Terminator's ctrl+alt+x): the usual
 encoding sends those as the same bytes as without shift, so programs
 hardly ever bind them, and C-M-f typed without shift still reaches the
 program. The command palette is on super+p, Super standing in for
@@ -123,6 +125,7 @@ palette has it.
 | cmd+p | command palette |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
 | cmd+shift+i | name the tab |
+| cmd+i | name the pane (iTerm2's Edit Session) |
 | cmd+ctrl+f | fullscreen |
 | cmd+m | minimize the window |
 | cmd+, | settings window (the macOS convention) |

@@ -6,9 +6,9 @@
 //! `osc52.rs`) and before a paste that could run commands
 //! (`terminal.confirm_paste`).
 //!
-//! The bar also asks for a tab's name (`rename_tab`): typing, input
-//! method text and pastes go into it, Backspace deletes, Enter sets the
-//! name and Escape keeps the old one.
+//! The bar also asks for a tab's or a pane's name (`rename_tab`,
+//! `rename_pane`): typing, input method text and pastes go into it,
+//! Backspace deletes, Enter sets the name and Escape keeps the old one.
 
 use meltty_input::PasteDanger;
 use meltty_mux::TabId;
@@ -59,6 +59,18 @@ enum OnYes {
     Paste(String),
     /// Give the tab the typed name.
     NameTab(TabId),
+    /// Give the pane the typed name.
+    NamePane(PaneId),
+}
+
+impl OnYes {
+    /// What a question for a name names.
+    fn named(&self) -> &'static str {
+        match self {
+            OnYes::NamePane(_) => "Pane",
+            _ => "Tab",
+        }
+    }
 }
 
 /// What a key does while a question shows.
@@ -129,8 +141,8 @@ fn insert_input(input: &mut String, text: &str) -> Edit {
 }
 
 /// The bar asking for a tab's name, with `input` typed so far.
-fn name_prompt(input: &str) -> String {
-    format!("Tab name: {input}_  Enter: set  Esc: cancel")
+fn name_prompt(named: &str, input: &str) -> String {
+    format!("{named} name: {input}_  Enter: set  Esc: cancel")
 }
 
 /// "vim", "vim and ssh", "vim, ssh and 2 more".
@@ -277,7 +289,21 @@ impl TermWindow {
         let tab = self.mux.active_tab().id();
         let input = self.tab_bar.name(tab).unwrap_or_default().to_owned();
         let pane = self.mux.focused_pane();
-        self.ask_in(pane, name_prompt(&input), OnYes::NameTab(tab), Some(input));
+        let prompt = name_prompt("Tab", &input);
+        self.ask_in(pane, prompt, OnYes::NameTab(tab), Some(input));
+    }
+
+    /// Ask for a name for the focused pane (`rename_pane`), starting with
+    /// the name it has.
+    pub fn rename_pane(&mut self) {
+        let pane = self.mux.focused_pane();
+        let input = self
+            .panes
+            .get(&pane)
+            .and_then(|p| p.chrome.name.clone())
+            .unwrap_or_default();
+        let prompt = name_prompt("Pane", &input);
+        self.ask_in(pane, prompt, OnYes::NamePane(pane), Some(input));
     }
 
     /// Whether the question asks for text: typing goes into it.
@@ -305,8 +331,9 @@ impl TermWindow {
         let Some(input) = &question.input else {
             return;
         };
+        let named = question.on_yes.named();
         if let Some(pane) = self.panes.get_mut(&question.pane) {
-            pane.render.decor.banner = Some(name_prompt(input));
+            pane.render.decor.banner = Some(name_prompt(named, input));
         }
         self.window.request_redraw();
     }
@@ -398,6 +425,16 @@ impl TermWindow {
             OnYes::NameTab(tab) => {
                 self.tab_bar
                     .set_name(tab, question.input.as_deref().unwrap_or_default());
+                self.layout_changed = true;
+                self.update_title();
+                self.window.request_redraw();
+                None
+            }
+            OnYes::NamePane(pane) => {
+                if let Some(pane) = self.panes.get_mut(&pane) {
+                    pane.chrome
+                        .set_name(question.input.as_deref().unwrap_or_default());
+                }
                 self.layout_changed = true;
                 self.update_title();
                 self.window.request_redraw();
@@ -505,9 +542,10 @@ mod tests {
         assert_eq!(input.len(), MAX_INPUT);
         assert_eq!(insert_input(&mut input, "y"), Edit::Ignored);
         assert_eq!(
-            name_prompt("build"),
+            name_prompt("Tab", "build"),
             "Tab name: build_  Enter: set  Esc: cancel"
         );
+        assert_eq!(OnYes::NamePane(PaneId::next()).named(), "Pane");
     }
 
     #[test]

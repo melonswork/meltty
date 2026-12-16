@@ -164,7 +164,8 @@
 # What a pane is grabbed by to drag it to another place, tab or window:
 # "corner" (a small handle in its top-right corner, shown while the
 # pointer is there), "title_bars" (a title bar on every pane of a tab
-# with several, as Terminator has) or "none".
+# with several, as Terminator has; double-click one to name its pane)
+# or "none".
 # mouse.move_pane_modifiers drags it from anywhere.
 # handles = "corner"
 

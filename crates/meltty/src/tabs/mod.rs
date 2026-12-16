@@ -41,6 +41,10 @@ pub struct PaneChrome {
     /// it was not the shell: when that job leaves the foreground the
     /// progress goes (see [`PaneChrome::progress_owner_gone`]).
     pub progress_job: Option<u32>,
+    /// The name given with `rename_pane`: shown instead of its program's
+    /// title (in its title bar, and the tab's and window's while it has
+    /// the focus).
+    pub name: Option<String>,
     /// The tab colour its program set (OSC 6, OSC 1337 `SetColors=tab`).
     pub tab_color: Option<Rgb>,
     /// It printed something while its tab was in the background.
@@ -63,6 +67,12 @@ pub enum Mark {
 }
 
 impl PaneChrome {
+    /// Name the pane; a blank name goes back to its program's title.
+    pub fn set_name(&mut self, name: &str) {
+        let name = name.trim();
+        self.name = (!name.is_empty()).then(|| name.to_owned());
+    }
+
     /// The mark this pane puts on its tab.
     pub fn mark(&self) -> Option<Mark> {
         if self.bell {
@@ -212,6 +222,15 @@ pub struct TabView<'a> {
 mod tests {
     use super::*;
     use meltty_term::ProgressState;
+
+    #[test]
+    fn a_blank_pane_name_goes_back_to_the_title() {
+        let mut chrome = PaneChrome::default();
+        chrome.set_name("  logs ");
+        assert_eq!(chrome.name.as_deref(), Some("logs"));
+        chrome.set_name(" \t");
+        assert_eq!(chrome.name, None);
+    }
 
     #[test]
     fn progress_goes_when_its_job_leaves_the_foreground() {

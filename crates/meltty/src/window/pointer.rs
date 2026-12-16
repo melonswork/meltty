@@ -6,6 +6,8 @@
 //! The decisions are pure functions in [`crate::input::mouse`]; this file
 //! tracks the pointer and carries them out.
 
+use std::time::Instant;
+
 use meltty_input::{
     Modifiers, MouseAction, MouseButton, MouseEvent, MouseModes, encode_alternate_scroll,
     encode_mouse,
@@ -32,7 +34,9 @@ use crate::input::mouse::{
 };
 use crate::input::selection::ClickCounter;
 use crate::pane::PaneId;
+use crate::platform;
 use crate::script::MouseStep;
+use crate::tabs::row::RowClicks;
 
 /// Most wheel steps reported to a program for one event, so a flick on a
 /// trackpad does not flood it.
@@ -77,6 +81,8 @@ pub(super) struct Pointer {
     pub(super) pane_drag: Option<PaneDrag>,
     /// The pane whose corner the pointer is in: its handle shows.
     pub(super) corner: Option<PaneId>,
+    /// Tells double clicks on title bars (which rename their panes).
+    pub(super) bar_clicks: RowClicks,
 }
 
 impl Pointer {
@@ -237,14 +243,25 @@ impl TermWindow {
             }
             return;
         }
+        let bar = (button == MouseButton::Left)
+            .then(|| self.title_bar_at(point, shared))
+            .flatten();
         if button == MouseButton::Left
-            && let Some(pane) = self
-                .handle_at(point, shared)
-                .or_else(|| self.title_bar_at(point, shared))
+            && let Some(pane) = bar.or_else(|| self.handle_at(point, shared))
         {
             let _ = self.mux.focus_pane(pane);
+            let interval = platform::double_click_interval();
+            if bar.is_some()
+                && self
+                    .pointer
+                    .bar_clicks
+                    .press(Instant::now(), point, interval)
+            {
+                self.rename_pane();
+                return;
+            }
             // A title bar with nowhere to go still only focuses.
-            if self.begin_pane_drag(pane, point) || self.title_bar_at(point, shared).is_some() {
+            if self.begin_pane_drag(pane, point) || bar.is_some() {
                 return;
             }
         }

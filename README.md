@@ -297,6 +297,7 @@ removed in `[keybindings]`.
 | Go to tab 1–9 | `cmd+1` … `cmd+9` | `alt+1` … `alt+9` |
 | Move tab right / left | `ctrl+shift+pagedown` / `ctrl+shift+pageup` | same |
 | Name the tab | `cmd+shift+i` | `ctrl+alt+a` |
+| Name the pane | `cmd+i` | `ctrl+alt+shift+x` |
 | Close window | `ctrl+shift+q` | `ctrl+shift+q` |
 | Copy / paste | `cmd+c` / `cmd+v` | `ctrl+shift+c` / `ctrl+shift+v` |
 | Select all | `cmd+a` | `ctrl+shift+a` |

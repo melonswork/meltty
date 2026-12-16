@@ -345,6 +345,7 @@ impl TermWindow {
             mux,
             launches,
             names,
+            pane_names,
             frame,
         } = setup;
         let config = &shared.settings.config;
@@ -509,6 +510,11 @@ impl TermWindow {
                 if this.close_pane(pane) {
                     return Err(failure.unwrap_or_else(|| anyhow::anyhow!("no panes started")));
                 }
+            }
+        }
+        for (pane, name) in pane_names {
+            if let Some(pane) = this.panes.get_mut(&pane) {
+                pane.chrome.set_name(&name);
             }
         }
         this.relayout();

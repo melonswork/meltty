@@ -159,6 +159,8 @@ actions! {
         => "Move Tab Right" ["reorder"],
     RenameTab = "rename_tab": "Name the current tab (an empty name goes back to the automatic title)"
         => "Rename Tab" ["name", "title", "label"],
+    RenamePane = "rename_pane": "Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title)"
+        => "Rename Pane" ["name", "title", "label"],
     Copy = "copy": "Copy the selection to the clipboard"
         => "Copy" ["clipboard"],
     Paste = "paste": "Paste from the clipboard"

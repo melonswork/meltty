@@ -253,7 +253,8 @@ opens them again when it starts without `-e`/`--command`,
 `-d`/`--working-directory` or `--no-restore`: the same windows (where they
 were and how big, maximized or fullscreen), tabs (with the names given
 with `rename_tab`), splits and focus, with a fresh login shell in each
-pane, started in the directory the pane was in (as OSC 7 reported it,
+pane (with the name given with `rename_pane`), started in the directory
+the pane was in (as OSC 7 reported it,
 else its program's). Scrollback, command lines and the programs that ran
 are never saved, and nothing but the shell is started again.
 
@@ -284,6 +285,9 @@ else the last part of the directory the shell reported (OSC 7). A name
 given with `rename_tab` comes first, in the tab bar and the window title:
 type it in the bar over the bottom of the pane, Enter sets it, Escape
 keeps the old one, and an empty name goes back to the automatic title.
+A pane can be named too (`rename_pane`, or a double click on its title
+bar): the name takes the place of its program's title in its title bar,
+and in the tab's and window's while it has the focus.
 Long titles end with `…`. Tabs share the width equally; when they would get
 narrower than 10 cells, the bar shows as many as fit around the active
 tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
@@ -319,7 +323,7 @@ the progress of all windows the same way, combined into one bar
 | `dim_inactive` | float, 0–1 | `0.2` | How much panes without focus are dimmed: 0 not at all, 1 black. |
 | `focus_follows_mouse` | bool | `false` | Focus the pane under the mouse pointer without clicking. |
 | `cwd` | `"inherit"`, `"home"` | `"inherit"` | Working directory of new panes, tabs and windows (`new_window`). `inherit`: the focused pane's directory (reported by the shell with OSC 7, else its foreground process's directory). `home`: `terminal.working_directory`, else the home directory. |
-| `handles` | `"corner"`, `"title_bars"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `title_bars`: a bar on top of every pane of a tab with several, as Terminator has (a lone pane or a zoomed one has none): the pane's title (the one its program set, else the program in it and its directory), a dot after the bell rang in it until it gets the focus, in the colours of `[colors.pane_title]`; a click focuses the pane, a drag moves it. The bars are a line of the terminal font high and the terminals get the rows they leave. `none`: only `mouse.move_pane_modifiers` drags panes. |
+| `handles` | `"corner"`, `"title_bars"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `title_bars`: a bar on top of every pane of a tab with several, as Terminator has (a lone pane or a zoomed one has none): the pane's title (the one its program set, else the program in it and its directory), a dot after the bell rang in it until it gets the focus, in the colours of `[colors.pane_title]`; a click focuses the pane, a drag moves it, a double click names it (`rename_pane`). The bars are a line of the terminal font high and the terminals get the rows they leave. `none`: only `mouse.move_pane_modifiers` drags panes. |
 
 ## `[colors]`
 
@@ -870,6 +874,7 @@ bar).
 | `super+r` | `rotate_panes` | Terminator's "rotate clockwise" |
 | `shift+super+r` | `rotate_panes_back` | Terminator's "rotate counterclockwise" |
 | `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
+| `ctrl+alt+shift+x` | `rename_pane` | Terminator's "edit terminal title" (`ctrl+alt+x`) with shift: `ctrl+alt+x` reaches programs (`ESC ^X`) |
 | `ctrl+shift+a` | `select_all` | |
 | `shift+insert` | `paste_selection` | The primary selection, as in xterm and VTE |
 | `ctrl+shift+k` | `clear_scrollback` | |
@@ -976,6 +981,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+p` | `command_palette` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+shift+i` | `rename_tab` | |
+| `cmd+i` | `rename_pane` | iTerm2's "Edit Session" |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
 | `cmd+m` | `minimize` | |
 | `cmd+,` | `open_settings` | The application menu's Settings… |
@@ -1024,6 +1030,7 @@ unbound like the rest. Without inherited defaults
 | `move_tab_left` | Move the current tab one position left |
 | `move_tab_right` | Move the current tab one position right |
 | `rename_tab` | Name the current tab (an empty name goes back to the automatic title) |
+| `rename_pane` | Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title) |
 | `copy` | Copy the selection to the clipboard |
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |

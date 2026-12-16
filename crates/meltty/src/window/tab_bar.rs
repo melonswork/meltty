@@ -153,7 +153,7 @@ impl TabBarState {
                 std::borrow::Cow::Borrowed(title::FALLBACK),
                 |pane| {
                     tab_title(
-                        pane.title.as_deref(),
+                        pane.named_title(),
                         pane.process_name.as_deref(),
                         pane.chrome.cwd.as_deref(),
                         self.home.as_deref(),
@@ -435,7 +435,7 @@ impl TermWindow {
     /// What `pane`'s title bar says (see [`title::pane_title`]).
     pub(super) fn pane_bar_title<'a>(&self, pane: &'a Pane) -> std::borrow::Cow<'a, str> {
         title::pane_title(
-            pane.title.as_deref(),
+            pane.named_title(),
             pane.process_name.as_deref(),
             pane.chrome.cwd.as_deref(),
             self.tab_bar.home.as_deref(),
