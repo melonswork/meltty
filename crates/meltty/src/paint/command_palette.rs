@@ -56,21 +56,21 @@ impl PaletteColors {
 
 /// The colours of the parts, from the theme's.
 #[derive(Debug, Clone, Copy)]
-struct Shades {
-    fill: Rgb,
-    border: Rgb,
-    text: Rgb,
-    dim: Rgb,
-    chip: Rgb,
-    hover: Rgb,
-    selected: Rgb,
-    accent: Rgb,
-    selection: Rgb,
-    scrollbar: Rgb,
+pub(super) struct Shades {
+    pub fill: Rgb,
+    pub border: Rgb,
+    pub text: Rgb,
+    pub dim: Rgb,
+    pub chip: Rgb,
+    pub hover: Rgb,
+    pub selected: Rgb,
+    pub accent: Rgb,
+    pub selection: Rgb,
+    pub scrollbar: Rgb,
 }
 
 impl Shades {
-    fn new(c: &PaletteColors) -> Shades {
+    pub(super) fn new(c: &PaletteColors) -> Shades {
         let (bg, fg) = (c.background, c.foreground);
         let fill = mix(bg, fg, 0.06);
         let selected = mix(fill, fg, 0.13);
@@ -158,13 +158,13 @@ pub fn paint_palette(
         }
         paint_row(layer, painter, l, i, row, &shades, glyphs)?;
     }
-    paint_scrollbar(layer, l, view, &shades);
+    paint_scrollbar(layer, l, (view.total, view.rows.len(), view.first), &shades);
     Ok(())
 }
 
 /// A soft shadow: rounded boxes growing outwards, each a little more
 /// transparent, a bit lower than the box.
-fn paint_shadow(layer: &mut Layer<'_>, l: &PaletteLayout) {
+pub(super) fn paint_shadow(layer: &mut Layer<'_>, l: &PaletteLayout) {
     let step = l.px(1.0).max(1.0);
     let drop = l.px(3.0);
     let alpha = SHADOW_ALPHA;
@@ -183,13 +183,13 @@ fn paint_shadow(layer: &mut Layer<'_>, l: &PaletteLayout) {
 }
 
 /// The top of the text in row rect `row`.
-fn text_top(row: Rect, l: &PaletteLayout) -> f32 {
+pub(super) fn text_top(row: Rect, l: &PaletteLayout) -> f32 {
     (row.y + (row.height - l.cell.1) / 2.0).round()
 }
 
 /// Lay out `text` from `origin` (pixels), the characters whose indexes
 /// are in `marks` (sorted) in `colors.1`, the rest in `colors.0`.
-fn paint_text(
+pub(super) fn paint_text(
     layer: &mut Layer<'_>,
     painter: &mut CellPainter<'_>,
     glyphs: &mut Vec<GlyphInst>,
@@ -221,7 +221,7 @@ fn paint_text(
 /// The query field: the query (scrolled to keep the caret in view) with
 /// its selection, the input method's text underlined at the caret, the
 /// caret; the placeholder when empty.
-fn paint_query(
+pub(super) fn paint_query(
     layer: &mut Layer<'_>,
     painter: &mut CellPainter<'_>,
     l: &PaletteLayout,
@@ -434,18 +434,24 @@ fn paint_swatch(
     }
 }
 
-/// A thin bar at the right of the list when there are more matches than
-/// rows: how far down the rows shown are.
-fn paint_scrollbar(layer: &mut Layer<'_>, l: &PaletteLayout, view: &PaletteView<'_>, s: &Shades) {
-    if view.total <= view.rows.len() || view.total == 0 {
+/// A thin bar at the right of the list when there are more lines than
+/// rows (`total` lines, `shown` of them from line `first`): how far down
+/// the rows shown are.
+pub(super) fn paint_scrollbar(
+    layer: &mut Layer<'_>,
+    l: &PaletteLayout,
+    (total, shown, first): (usize, usize, usize),
+    s: &Shades,
+) {
+    if total <= shown || total == 0 {
         return;
     }
     let width = l.px(3.0).max(1.0);
     let track = l.list;
-    let height = (track.height * view.rows.len() as f32 / view.total as f32).max(l.px(16.0));
+    let height = (track.height * shown as f32 / total as f32).max(l.px(16.0));
     let span = track.height - height;
-    let last_first = (view.total - view.rows.len()) as f32;
-    let y = track.y + span * (view.first as f32 / last_first).min(1.0);
+    let last_first = (total - shown) as f32;
+    let y = track.y + span * (first as f32 / last_first).min(1.0);
     // In the margin the row bands leave at the right.
     let x = l.panel.right() - l.px(3.5) - width / 2.0;
     layer.background_quad(
