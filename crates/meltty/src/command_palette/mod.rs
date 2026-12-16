@@ -294,8 +294,9 @@ pub enum PaletteKey {
     Close,
     /// Close the palette and run this.
     Run(Command),
-    /// Not a palette key: a keybinding may use it, the pane must not get
-    /// it.
+    /// Not a key the palette or its query uses (a combo, a function key;
+    /// on Linux any key with Alt): a keybinding may use it, the pane must
+    /// not get it.
     Bindings,
 }
 
@@ -647,7 +648,6 @@ impl CommandPalette {
         let raw = raw.bindable();
         let plain = raw - Modifiers::SHIFT;
         let ctrl = raw == Modifiers::CTRL;
-        let command = raw.intersects(Modifiers::CTRL | Modifiers::SUPER);
         let last = self.lines.len().saturating_sub(1);
         let page = self.shown.max(1);
         let to_top = (self.mac && raw == Modifiers::SUPER) || ctrl;
@@ -671,6 +671,9 @@ impl CommandPalette {
             Key::Named(NamedKey::End) if raw.is_empty() => (last, false),
             Key::Named(NamedKey::ArrowUp | NamedKey::Home) if to_top => (0, true),
             Key::Named(NamedKey::ArrowDown | NamedKey::End) if to_top => (last, false),
+            // Alt makes shortcuts on Linux, never text (programs get ESC
+            // and the key): alt+1 goes to a tab, as it does in a pane.
+            _ if !self.mac && raw.contains(Modifiers::ALT) => return PaletteKey::Bindings,
             _ => {
                 // With every modifier held: Option moves by words even
                 // where it composes characters.
@@ -684,8 +687,8 @@ impl CommandPalette {
                     FieldKey::Moved => PaletteKey::Redraw,
                     // Enter and Escape are the palette's, above.
                     FieldKey::Submit | FieldKey::Cancel => PaletteKey::Swallowed,
-                    FieldKey::NotMine if command => PaletteKey::Bindings,
-                    FieldKey::NotMine => PaletteKey::Swallowed,
+                    // Combos and keys like F11: as in a pane.
+                    FieldKey::NotMine => PaletteKey::Bindings,
                 };
             }
         };
@@ -1027,10 +1030,6 @@ mod tests {
         );
         assert_eq!(press(&mut p, &char_key('g'), CTRL), PaletteKey::Close);
         assert_eq!(press(&mut p, &char_key('t'), CMD), PaletteKey::Bindings);
-        assert_eq!(
-            press(&mut p, &named(NamedKey::F(5)), NONE),
-            PaletteKey::Swallowed
-        );
         let mut release = char_key('x');
         release.state = KeyState::Release;
         assert_eq!(press(&mut p, &release, NONE), PaletteKey::Swallowed);
@@ -1050,6 +1049,45 @@ mod tests {
             press(&mut p, &named(NamedKey::Enter), CMD),
             PaletteKey::Bindings
         );
+    }
+
+    #[test]
+    fn keys_the_query_does_not_use_go_to_the_keybindings() {
+        let alt = Modifiers::ALT;
+        for mac in [true, false] {
+            let mut p = CommandPalette::new(every_action(), &[], mac);
+            // f11 is toggle_fullscreen, tab nothing: the window looks.
+            for key in [NamedKey::F(11), NamedKey::Tab, NamedKey::Insert] {
+                assert_eq!(press(&mut p, &named(key), NONE), PaletteKey::Bindings);
+            }
+            let shift_insert = press(&mut p, &named(NamedKey::Insert), Modifiers::SHIFT);
+            assert_eq!(shift_insert, PaletteKey::Bindings, "paste_selection");
+            assert_eq!(p.query(), "");
+        }
+        // Linux: alt+1 is goto_tab, alt+left focus_pane_left, not text.
+        let mut linux = CommandPalette::new(every_action(), &[], false);
+        assert_eq!(press(&mut linux, &char_key('1'), alt), PaletteKey::Bindings);
+        let alt_left = press(&mut linux, &named(NamedKey::ArrowLeft), alt);
+        assert_eq!(alt_left, PaletteKey::Bindings);
+        let alt_shift_up = press(
+            &mut linux,
+            &named(NamedKey::ArrowUp),
+            alt | Modifiers::SHIFT,
+        );
+        assert_eq!(
+            alt_shift_up,
+            PaletteKey::Bindings,
+            "jump_to_previous_prompt"
+        );
+        assert_eq!(linux.query(), "");
+        // macOS: Option types characters and moves by words.
+        let mut mac = CommandPalette::new(every_action(), &[], true);
+        let mut option_p = char_key('π');
+        option_p.key = Key::Char('p');
+        assert_eq!(press(&mut mac, &option_p, alt), PaletteKey::Redraw);
+        assert_eq!(mac.query(), "π");
+        let option_left = press(&mut mac, &named(NamedKey::ArrowLeft), alt);
+        assert_eq!(option_left, PaletteKey::Redraw);
     }
 
     #[test]

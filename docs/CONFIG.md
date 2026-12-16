@@ -1047,10 +1047,12 @@ The environment variable `MELTTY_COMMAND_HISTORY_FILE` names another
 file; scripted runs (`MELTTY_DEBUG_ACTIONS`) keep the list in memory
 unless it is set.
 
-The wheel scrolls the list. Other key combos close the palette and work
-as usual (`paste` pastes into the query, and text a binding would send
-to the program is dropped): nothing typed in the palette reaches a
-program. Opening it closes the paste history and the password manager;
+The wheel scrolls the list. Other key combos and keys such as `f11`
+close the palette and work as usual, on Linux every combo with Alt too
+(`alt+1` goes to the first tab; on macOS Option types characters into
+the query and moves by words); `paste` pastes into the query, and text
+a binding would send to the program is dropped: nothing typed in the
+palette reaches a program. Opening it closes the paste history and the password manager;
 the search bar stays. A window too short to show a row of it does not
 open it, and making the window that short closes it.
 
