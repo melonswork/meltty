@@ -115,9 +115,6 @@ pub fn paint_palette(
             .with_corner_radius(l.radius),
     );
     paint_query(layer, painter, l, view, &shades, glyphs)?;
-    if l.rows == 0 {
-        return Ok(());
-    }
     // The line between the query and the list.
     layer.background(
         Rect::new(

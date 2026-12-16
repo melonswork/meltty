@@ -58,7 +58,8 @@ impl PaletteLayout {
     /// The palette in a window `size` big whose panes start `top` pixels
     /// down, with cells `cell` big, at `scale`, for `wanted` rows (the
     /// matches, or one row saying there are none). `None` when the window
-    /// is too small for the box.
+    /// is too small for the box with a row: a palette that shows no row
+    /// cannot be used.
     pub fn new(
         size: (u32, u32),
         top: f32,
@@ -86,11 +87,10 @@ impl PaletteLayout {
         let room = win_h - margin - y - field_height - 2.0 * list_pad;
         let fit = (room / row_height).floor().max(0.0) as usize;
         let rows = wanted.min(MAX_ROWS).min(fit);
-        let list_height = if rows > 0 {
-            rows as f32 * row_height + 2.0 * list_pad
-        } else {
-            0.0
-        };
+        if rows == 0 {
+            return None;
+        }
+        let list_height = rows as f32 * row_height + 2.0 * list_pad;
         let x = ((win_w - width) / 2.0).round();
         let panel = Rect::new(x, y, width, field_height + list_height);
         Some(PaletteLayout {
@@ -175,10 +175,16 @@ mod tests {
         let l = PaletteLayout::new((600, 500), 0.0, CELL, 2.0, 3).unwrap();
         assert_eq!(l.rows, 3, "only the rows wanted");
         assert!(PaletteLayout::new((200, 500), 0.0, CELL, 2.0, 3).is_none());
-        let l = PaletteLayout::new((600, 120), 0.0, CELL, 2.0, 3).unwrap();
-        assert_eq!(l.rows, 0, "only the field fits");
-        assert_eq!(l.panel.height, l.field.height);
+        // The gap, the field, a row with the list's padding and the
+        // margin, just: 20 + 72 + (10 + 52 + 10) + 24.
+        let l = PaletteLayout::new((600, 188), 0.0, CELL, 2.0, 3).unwrap();
+        assert_eq!(l.rows, 1);
+        assert!(
+            PaletteLayout::new((600, 187), 0.0, CELL, 2.0, 3).is_none(),
+            "only the field fits"
+        );
         assert!(PaletteLayout::new((600, 60), 0.0, CELL, 2.0, 3).is_none());
+        assert!(PaletteLayout::new((600, 500), 0.0, CELL, 2.0, 0).is_none());
     }
 
     #[test]

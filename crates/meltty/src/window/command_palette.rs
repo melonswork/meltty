@@ -65,10 +65,13 @@ impl TermWindow {
 
     /// Open the command palette (`command_palette`), or close it. It
     /// replaces the paste history and the password manager; the search
-    /// bar stays.
+    /// bar stays. A window too short for a row of it does not open it.
     pub fn command_palette(&mut self, shared: &mut Shared) {
         if self.overlays.palette.is_some() {
             self.close_palette();
+            return;
+        }
+        if !self.palette_fits(shared) {
             return;
         }
         self.close_history();
@@ -87,10 +90,11 @@ impl TermWindow {
 
     /// Open the palette on the themes (`select_theme`), the one in
     /// effect chosen, or close it. Like the command palette it replaces
-    /// the paste history and the password manager.
+    /// the paste history and the password manager, and a window too
+    /// short for a row of it does not open it.
     pub fn select_theme(&mut self, shared: &mut Shared) {
         let open = self.overlays.palette.take();
-        if open.is_some_and(|p| p.palette.mode() == Mode::Themes) {
+        if open.is_some_and(|p| p.palette.mode() == Mode::Themes) || !self.palette_fits(shared) {
             self.window.request_redraw();
             return;
         }
@@ -258,11 +262,10 @@ impl TermWindow {
 
     /// Before a frame: where the palette goes in a window `size` big
     /// whose panes start `top` pixels down, and how many rows it shows.
-    /// What to draw comes from [`Palette::paint`].
+    /// What to draw comes from [`Palette::paint`]. A window made too
+    /// short for a row closes it: it would take the keys unseen.
     pub(super) fn place_palette(&mut self, size: (u32, u32), top: f32) {
-        let m = *self.fonts.metrics();
-        let scale = self.fonts.system().scale_factor();
-        let Some(open) = &mut self.overlays.palette else {
+        let Some(open) = &self.overlays.palette else {
             return;
         };
         if !self.panes.contains_key(&open.pane) {
@@ -270,12 +273,40 @@ impl TermWindow {
             self.overlays.palette = None;
             return;
         }
-        let wanted = open.palette.lines().max(1);
-        let cell = (m.cell_width, m.cell_height);
-        open.layout = PaletteLayout::new(size, top, cell, scale, wanted);
-        if let Some(layout) = &open.layout {
-            open.palette.set_shown(layout.rows);
+        let layout = self.palette_layout(size, top, open.palette.lines().max(1));
+        let Some(open) = &mut self.overlays.palette else {
+            return;
+        };
+        match layout {
+            Some(layout) => {
+                open.layout = Some(layout);
+                open.palette.set_shown(layout.rows);
+            }
+            None => {
+                log::debug!("command palette: no room for a row, closed");
+                self.overlays.palette = None;
+            }
         }
+    }
+
+    /// Where the palette goes in a window `size` big whose panes start
+    /// `top` pixels down, for `wanted` rows; `None` when not even one
+    /// row fits.
+    fn palette_layout(&self, size: (u32, u32), top: f32, wanted: usize) -> Option<PaletteLayout> {
+        let m = self.fonts.metrics();
+        let scale = self.fonts.system().scale_factor();
+        PaletteLayout::new(size, top, (m.cell_width, m.cell_height), scale, wanted)
+    }
+
+    /// Whether the window has room for the palette with a row, as it is
+    /// now.
+    fn palette_fits(&self, shared: &Shared) -> bool {
+        let top = self.chrome_layout(&shared.settings.config).bounds.y as f32;
+        let fits = self.palette_layout(self.surface.size(), top, 1).is_some();
+        if !fits {
+            log::info!("command palette: the window is too small for it");
+        }
+        fits
     }
 
     /// Where the palette's caret is, for the input method's candidate

@@ -1051,7 +1051,8 @@ The wheel scrolls the list. Other key combos close the palette and work
 as usual (`paste` pastes into the query, and text a binding would send
 to the program is dropped): nothing typed in the palette reaches a
 program. Opening it closes the paste history and the password manager;
-the search bar stays.
+the search bar stays. A window too short to show a row of it does not
+open it, and making the window that short closes it.
 
 On Linux the palette is not on Super+P (Super standing in for macOS's
 Command): GNOME and KDE Plasma switch displays with it, and take the key
