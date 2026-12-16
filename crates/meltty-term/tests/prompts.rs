@@ -595,3 +595,20 @@ fn finished_commands_are_capped_and_follow_reflow() {
     t.reset();
     assert_eq!(t.finished_commands().count(), 0);
 }
+
+#[test]
+fn command_output_of_an_older_block() {
+    // The first command is cut short by the next prompt (no D).
+    let input = format!(
+        "\x1b]133;A\x07$ \x1b]133;B\x07one\r\n\x1b]133;C\x07x\r\ny\r\n{}",
+        cycle("two", "z\r\n", 0)
+    );
+    let t = term(20, 8, input.as_bytes());
+    let first = t.command_at(line_of_screen_row(&t, 1)).unwrap();
+    let range = t.command_output(first).unwrap();
+    assert_eq!(t.text_between(range.start, range.end), "x\ny");
+    let second = t.command_at(line_of_screen_row(&t, 4)).unwrap();
+    let range = t.command_output(second).unwrap();
+    assert_eq!(t.text_between(range.start, range.end), "z");
+    assert_eq!(t.last_command_output(), Some(range));
+}

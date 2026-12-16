@@ -149,19 +149,34 @@ impl Terminal {
     /// the next prompt). `None` if the shell does not mark commands, the
     /// output was empty or is gone.
     pub fn last_command_output(&self) -> Option<SelectionRange> {
+        self.command_output(self.last_command()?)
+    }
+
+    /// The output of `command` (one of [`finished_commands`]), as
+    /// [`last_command_output`] finds it: up to its `D` mark, or the next
+    /// command's prompt when it has none.
+    ///
+    /// [`finished_commands`]: Terminal::finished_commands
+    /// [`last_command_output`]: Terminal::last_command_output
+    pub fn command_output(&self, command: &CommandInfo) -> Option<SelectionRange> {
         // Commands are marked on the primary screen only.
         if self.is_alt_screen() {
             return None;
         }
-        let command = self.last_command()?;
         let grid = self.grid();
         let start = command.output.or_else(|| {
             let line = command.input.or(command.prompt)?.line;
             Some(Point::new(line + 1, 0))
         })?;
-        let end = command
-            .end
-            .or_else(|| self.current_command().and_then(|c| c.prompt))?;
+        let first = command.first_line()?;
+        let end = command.end.or_else(|| {
+            // The prompt of the command after it.
+            self.finished_commands()
+                .chain(self.current_command())
+                .filter_map(|c| Some((c.first_line()?, c.prompt?)))
+                .find(|&(line, _)| line > first)
+                .map(|(_, prompt)| prompt)
+        })?;
         // The cell before `end`.
         let end = if end.col > 0 {
             Point::new(end.line, end.col - 1)
