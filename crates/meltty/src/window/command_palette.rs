@@ -123,25 +123,32 @@ impl TermWindow {
         self.overlays.palette.as_ref()?.palette.chosen_theme()
     }
 
+    /// What the window is like now, for leaving out commands that could
+    /// do nothing (the focused pane has a selection: `has_selection`).
+    pub(super) fn situation(&self, has_selection: bool, shared: &Shared) -> Situation {
+        Situation {
+            panes: self.mux.active_tab().len(),
+            tabs: self.mux.len(),
+            active_tab: self.mux.active(),
+            can_undo_close: !self.closed.is_empty(),
+            has_selection,
+            font_size: self.fonts.system().size(),
+            configured_font_size: super::font_size(shared.settings.config.font.size),
+            font_sizes: (MIN_FONT_SIZE, MAX_FONT_SIZE),
+            mac: Platform::current() == Platform::MacOs,
+        }
+    }
+
     /// The palette's commands: every action without an argument, then
     /// going to each other tab, with the keys bound to them; those that
     /// could do nothing now are left out.
     fn palette_entries(&mut self, shared: &Shared) -> Vec<Entry> {
         let config = &shared.settings.config;
         let platform = Platform::current();
-        let situation = Situation {
-            panes: self.mux.active_tab().len(),
-            tabs: self.mux.len(),
-            active_tab: self.mux.active(),
-            can_undo_close: !self.closed.is_empty(),
-            has_selection: self
-                .focused_pane()
-                .is_some_and(|p| p.term().lock().selection_range().is_some()),
-            font_size: self.fonts.system().size(),
-            configured_font_size: super::font_size(config.font.size),
-            font_sizes: (MIN_FONT_SIZE, MAX_FONT_SIZE),
-            mac: platform == Platform::MacOs,
-        };
+        let has_selection = self
+            .focused_pane()
+            .is_some_and(|p| p.term().lock().selection_range().is_some());
+        let situation = self.situation(has_selection, shared);
         let chips = |action: &Action| shortcut_chips(&config.keybindings, action, platform);
         let mut entries: Vec<Entry> = Action::simple()
             .filter(|action| is_useful(action, &situation))
