@@ -1573,6 +1573,7 @@ fn the_session_picker_shows_two_lines_a_pane_badges_and_a_preview() {
     let mut tests = session("zsh", "~/src/meltty", "tests", 2, 20);
     tests.failed = Some(101);
     tests.mark = Some(Mark::Bell);
+    tests.command = Some("cargo test --workspace".into());
     let notes = session("zsh", "~/notes", "notes", 2, 0);
     let all = vec![notes, tests, build, ssh, editor];
     let config = LoadedConfig::defaults(Platform::current()).config;
@@ -1584,6 +1585,7 @@ fn the_session_picker_shows_two_lines_a_pane_badges_and_a_preview() {
         (Appearance::Dark, ""),
         (Appearance::Light, ""),
         (Appearance::Dark, "melt"),
+        (Appearance::Light, "workspace"),
     ] {
         let mut config = config.clone();
         config.set_system_appearance(appearance);
@@ -1620,7 +1622,8 @@ fn the_session_picker_shows_two_lines_a_pane_badges_and_a_preview() {
         if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
             let name = match query {
                 "" => format!("jump-{appearance:?}.png").to_lowercase(),
-                _ => "jump-query.png".to_owned(),
+                "melt" => "jump-query.png".to_owned(),
+                _ => "jump-command.png".to_owned(),
             };
             let path = std::path::Path::new(&dir).join(name);
             meltty_app::snapshot_mode::write_png(&path, &image).unwrap();
@@ -1676,11 +1679,19 @@ fn the_session_picker_shows_two_lines_a_pane_badges_and_a_preview() {
             assert_eq!(px(4.0, preview.bottom() + 40.0), background, "below it");
         } else {
             // "melt" in the directory or the tab: the panes in
-            // ~/src/meltty, letters lit in the accent colour.
-            assert!(view.rows.iter().all(|r| r.line2.contains("meltty")));
+            // ~/src/meltty, letters lit in the accent colour. The command
+            // (OSC 133) after the program in the first line.
+            let line = if query == "melt" {
+                assert!(view.rows.iter().all(|r| r.line2.contains("meltty")));
+                layout.second_line
+            } else {
+                assert_eq!(view.rows.len(), 1);
+                assert_eq!(view.rows[0].line1, "zsh · cargo test --workspace");
+                layout.first_line
+            };
             let accent = config::term_rgb(config.colors.progress.normal);
             let row = l.row(0);
-            let top = row.y + layout.second_line;
+            let top = row.y + line;
             let mut marked = 0;
             for y in top as u32..(top + l.cell.1) as u32 {
                 for x in l.text_x as u32..(l.text_x + 30.0 * l.cell.0) as u32 {

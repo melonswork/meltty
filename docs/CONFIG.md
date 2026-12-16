@@ -1126,8 +1126,10 @@ lists every pane of every window in a box like the command palette's,
 two lines a pane:
 
 - the program in its foreground with its arguments (`nvim
-  src/main.rs`, `ssh prod-db`), else the shell, and the title the
-  program set, when it says something else;
+  src/main.rs`, `ssh prod-db`), else the shell, then the title the
+  program set and the command running or run last (when the shell marks
+  commands with OSC 133), each when it says something else (`zsh ·
+  cargo test`);
 - its directory (the home directory as `~`), its tab and, with more
   than one window, its window (`~/src/meltty · meltty › window 2`);
 - at the right: its progress (OSC 9;4), the bell or new output while

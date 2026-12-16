@@ -149,11 +149,70 @@ fn matched_letters_are_marked_where_they_show() {
     let row = p.view().rows[0];
     assert_eq!(row.line2, "~ · servers");
     assert_eq!(row.line2_marks, [4, 5, 6, 7, 8, 9, 10]);
-    // A command does not show: nothing marked.
+    // The command after the program.
     let mut p = SessionPicker::new(four().0, None, 1, PickerMode::Jump, true);
     typed(&mut p, "workspace");
     let row = p.view().rows[0];
-    assert!(row.line1_marks.is_empty() && row.line2_marks.is_empty());
+    assert_eq!(row.line1, "zsh · cargo test --workspace");
+    let marked: String = row
+        .line1_marks
+        .iter()
+        .map(|&i| row.line1.chars().nth(i).unwrap())
+        .collect();
+    assert_eq!(marked, "workspace");
+    assert!(row.line2_marks.is_empty());
+}
+
+#[test]
+fn a_command_shows_when_it_says_something_else() {
+    let mut shell = session("bash --norc", "~", "t", 2);
+    shell.command = Some("make test".into());
+    let mut editor = session("nvim notes.md", "~", "t", 1);
+    editor.command = Some(" nvim notes.md ".into());
+    let mut titled = session("ssh db", "~", "t", 0);
+    titled.title = Some("make test".into());
+    titled.command = Some("make test".into());
+    let mut p = SessionPicker::new(vec![shell, editor, titled], None, 1, PickerMode::Jump, true);
+    let lines: Vec<_> = p.view().rows.iter().map(|r| r.line1).collect();
+    assert_eq!(
+        lines,
+        [
+            "bash --norc · make test",
+            "nvim notes.md",
+            "ssh db · make test"
+        ]
+    );
+    // A query the command matches marks it.
+    typed(&mut p, "make");
+    let view = p.view();
+    let row = view
+        .rows
+        .iter()
+        .find(|r| r.line1.starts_with("bash"))
+        .unwrap();
+    let at = "bash --norc · ".chars().count();
+    assert_eq!(row.line1_marks, [at, at + 1, at + 2, at + 3]);
+}
+
+#[test]
+fn a_command_shows_on_one_line_and_cut() {
+    let mut s = session("zsh", "~", "t", 0);
+    s.command = Some("for f in *\ndo\techo \u{1b}[31m$f\ndone\n".into());
+    let p = SessionPicker::new(vec![s.clone()], None, 1, PickerMode::Jump, true);
+    assert_eq!(
+        p.view().rows[0].line1,
+        "zsh · for f in * do echo  [31m$f done"
+    );
+    s.command = Some("x".repeat(10_000));
+    let p = SessionPicker::new(vec![s.clone()], None, 1, PickerMode::Jump, true);
+    let command = p.matches().next().unwrap().command.as_deref().unwrap();
+    assert_eq!(command.chars().count(), MAX_PROCESS_CHARS);
+    assert!(command.ends_with('…'));
+    // Blank: none.
+    s.command = Some(" \n\t ".into());
+    let p = SessionPicker::new(vec![s], None, 1, PickerMode::Jump, true);
+    assert_eq!(p.matches().next().unwrap().command, None);
+    assert_eq!(p.view().rows[0].line1, "zsh");
 }
 
 #[test]

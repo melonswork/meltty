@@ -82,7 +82,9 @@ pub struct Session {
     /// The git branch of the working directory.
     pub branch: Option<String>,
     /// The command running, else the last one, when the shell reports
-    /// command lines (OSC 133).
+    /// command lines (OSC 133). It shows after the program when it says
+    /// something else, on one line (control characters as spaces) and at
+    /// most [`MAX_PROCESS_CHARS`] characters.
     pub command: Option<String>,
     /// A program other than the shell runs (or a command, by OSC 133).
     pub running: bool,
@@ -291,37 +293,61 @@ enum Target {
     Hidden,
 }
 
+/// `text` on one line: control characters (line breaks, tabs) as spaces,
+/// surrounding blanks trimmed, at most [`MAX_PROCESS_CHARS`] characters.
+fn one_line(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.trim().chars().take(MAX_PROCESS_CHARS + 1) {
+        out.push(if c.is_control() { ' ' } else { c });
+    }
+    cut(out.trim_end(), MAX_PROCESS_CHARS)
+}
+
 /// A session as listed: its lines and where its fields are in them.
 #[derive(Debug, Clone)]
 struct Listed {
     session: Session,
-    /// The program, then the title when it says something else.
+    /// The program, then the title and the command when they say
+    /// something else.
     line1: String,
     /// The directory, the tab and the window.
     line2: String,
-    /// Where the title starts in `line1`, if it shows.
+    /// Where the title and the command start in `line1`, if they show.
     title_at: Option<usize>,
+    command_at: Option<usize>,
     /// Where the directory and the tab start in `line2`.
     cwd_at: Option<usize>,
     tab_at: usize,
 }
 
 impl Listed {
-    fn new(session: Session, windows: usize) -> Listed {
-        let mut line1 = session.process.clone();
-        let title = session
-            .title
+    fn new(mut session: Session, windows: usize) -> Listed {
+        session.command = session
+            .command
             .as_deref()
-            .map(str::trim)
-            .filter(|t| !t.is_empty() && *t != session.process.trim());
-        let title_at = title.map(|title| {
+            .map(one_line)
+            .filter(|c| !c.is_empty());
+        let mut line1 = session.process.clone();
+        let mut append = |text: &str| {
             if !line1.is_empty() {
                 line1.push_str(" · ");
             }
             let at = line1.chars().count();
-            line1.push_str(title);
+            line1.push_str(text);
             at
-        });
+        };
+        let process = session.process.trim();
+        let title = session
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && *t != process);
+        let title_at = title.map(&mut append);
+        let command = session
+            .command
+            .as_deref()
+            .filter(|&c| c != process && Some(c) != title);
+        let command_at = command.map(&mut append);
         let mut line2 = String::new();
         let cwd_at = session.cwd.as_deref().map(|cwd| {
             line2.push_str(cwd);
@@ -338,6 +364,7 @@ impl Listed {
             line1,
             line2,
             title_at,
+            command_at,
             cwd_at,
             tab_at,
         }
@@ -363,7 +390,11 @@ impl Listed {
                 TAB_PENALTY,
                 Target::Line2(self.tab_at),
             ),
-            (s.command.as_deref(), COMMAND_PENALTY, Target::Hidden),
+            (
+                s.command.as_deref(),
+                COMMAND_PENALTY,
+                self.command_at.map_or(Target::Hidden, Target::Line1),
+            ),
             (s.branch.as_deref(), BRANCH_PENALTY, Target::Branch),
             (s.host.as_deref(), HOST_PENALTY, Target::Host),
         ]
@@ -384,7 +415,7 @@ struct Match {
 /// A row as drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionRow<'a> {
-    /// The program, and the pane's title.
+    /// The program, the pane's title and the command.
     pub line1: &'a str,
     /// The indexes of the characters of `line1` the query matched.
     pub line1_marks: &'a [usize],
