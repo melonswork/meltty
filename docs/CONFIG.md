@@ -85,8 +85,14 @@ Starting one:
   default file only while no meltty runs: like `open` without `-n`, it
   brings a running one to the front, whichever file that one has.
   `open -na meltty` starts one with the default file beside it.
-- From a Linux desktop: a desktop entry of its own with
-  `Exec=meltty --config ~/.config/meltty/work.toml`.
+- From a Linux desktop: a desktop entry of its own, say
+  `~/.local/share/applications/meltty-work.desktop`, a copy of the
+  installed `meltty.desktop` with a `Name=` of its own and
+  `Exec=/home/you/.local/bin/meltty --config "~/.config/meltty/work.toml"`.
+  Give the binary by its whole path, as `mise run install` does in its
+  entry: the desktop session's `PATH` often lacks `~/.local/bin`. Quote
+  an argument with `~` in it (the desktop entry format reserves the
+  character; meltty expands it itself), or write the whole path.
 
 Running side by side:
 
