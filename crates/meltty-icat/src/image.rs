@@ -47,6 +47,13 @@ pub const MAX_FRAMES: usize = 1000;
 /// Most bytes the (scaled) frames of an animation take together.
 pub const MAX_ANIMATION_BYTES: usize = 256 << 20;
 
+/// Most canvas pixels decoded for an animation, its frames together.
+/// Every frame is put together on the whole canvas and scaled from it,
+/// however small the frame itself is, so this bounds the work (a second
+/// and a half): 8 frames of the largest canvas, 259 of 1920 × 1080. Tiny
+/// frames on a huge canvas took minutes before.
+pub const MAX_ANIMATION_PIXELS: u64 = 1 << 29;
+
 /// The bytes of an image file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
@@ -295,58 +302,90 @@ pub struct Animation {
     pub frames: Vec<Frame>,
     /// How often it plays; `None`: forever.
     pub loops: Option<NonZeroU32>,
-    /// Frames were left out (too many, too large, or a broken frame
-    /// after good ones).
+    /// Frames may have been left out (a limit was reached, or a broken
+    /// frame came after good ones).
     pub truncated: bool,
 }
 
 /// Decode the frames of an animated GIF, PNG or WebP, each scaled to
-/// `size`, within [`MAX_FRAMES`] and [`MAX_ANIMATION_BYTES`].
+/// `size`, within [`MAX_FRAMES`], [`MAX_ANIMATION_BYTES`] and
+/// [`MAX_ANIMATION_PIXELS`].
 pub fn decode_animation(
     data: &[u8],
     format: ImageFormat,
     size: (u32, u32),
 ) -> Result<Animation, Error> {
+    let budget = Budget {
+        bytes: MAX_ANIMATION_BYTES,
+        pixels: MAX_ANIMATION_PIXELS,
+    };
     match format {
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(data)).map_err(decode_error)?;
             decoder.set_limits(limits()).map_err(decode_error)?;
-            frames(decoder, size, MAX_ANIMATION_BYTES)
+            let canvas = decoder.dimensions();
+            frames(decoder, canvas, size, budget)
         }
         ImageFormat::Png => {
-            let decoder = PngDecoder::with_limits(Cursor::new(data), limits())
-                .and_then(PngDecoder::apng)
-                .map_err(decode_error)?;
-            frames(decoder, size, MAX_ANIMATION_BYTES)
+            let decoder =
+                PngDecoder::with_limits(Cursor::new(data), limits()).map_err(decode_error)?;
+            let canvas = decoder.dimensions();
+            frames(decoder.apng().map_err(decode_error)?, canvas, size, budget)
         }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(data)).map_err(decode_error)?;
             decoder.set_limits(limits()).map_err(decode_error)?;
-            frames(decoder, size, MAX_ANIMATION_BYTES)
+            let canvas = decoder.dimensions();
+            frames(decoder, canvas, size, budget)
         }
         _ => Err(Error::Decode("not an animation".into())),
     }
 }
 
-/// The frames `decoder` produces, scaled to `size`, at most
-/// [`MAX_FRAMES`] taking at most `max_bytes`.
+/// What an animation may take.
+#[derive(Debug, Clone, Copy)]
+struct Budget {
+    /// Bytes of scaled frames.
+    bytes: usize,
+    /// Canvas pixels decoded.
+    pixels: u64,
+}
+
+/// The frames `decoder` produces on a canvas of `canvas` pixels, scaled
+/// to `size`: at most [`MAX_FRAMES`], within `budget`. No frame is
+/// decoded once the next would go over it.
 fn frames<'a>(
     decoder: impl AnimationDecoder<'a>,
+    canvas: (u32, u32),
     size: (u32, u32),
-    max_bytes: usize,
+    budget: Budget,
 ) -> Result<Animation, Error> {
+    check_pixels(canvas.0, canvas.1)?;
     let loops = match decoder.loop_count() {
         LoopCount::Infinite => None,
         LoopCount::Finite(n) => Some(n),
     };
     let frame_bytes = size.0 as usize * size.1 as usize * 4;
+    let canvas_pixels = u64::from(canvas.0) * u64::from(canvas.1);
     let mut animation = Animation {
         frames: Vec::new(),
         loops,
         truncated: false,
     };
-    let mut total = 0usize;
-    for frame in decoder.into_frames() {
+    let (mut bytes, mut pixels) = (0usize, 0u64);
+    let mut decoder = decoder.into_frames();
+    loop {
+        if animation.frames.len() >= MAX_FRAMES
+            || bytes + frame_bytes > budget.bytes
+            || pixels + canvas_pixels > budget.pixels
+        {
+            animation.truncated = true;
+            break;
+        }
+        let Some(frame) = decoder.next() else {
+            break;
+        };
+        pixels += canvas_pixels;
         let frame = match frame {
             Ok(frame) => frame,
             Err(e) if animation.frames.is_empty() => return Err(decode_error(e)),
@@ -355,11 +394,7 @@ fn frames<'a>(
                 break;
             }
         };
-        if animation.frames.len() >= MAX_FRAMES || total + frame_bytes > max_bytes {
-            animation.truncated = true;
-            break;
-        }
-        total += frame_bytes;
+        bytes += frame_bytes;
         let (num, den) = frame.delay().numer_denom_ms();
         let ms = num.checked_div(den).unwrap_or(0);
         // Like browsers: (almost) no delay means the common default.
@@ -437,13 +472,62 @@ pub(crate) mod tests {
     fn animations_are_capped() {
         let data = gif(4, 4, 20);
         let decoder = GifDecoder::new(Cursor::new(&data[..])).unwrap();
-        let a = frames(decoder, (8, 8), 8 * 8 * 4 * 5).unwrap();
+        let budget = Budget {
+            bytes: 8 * 8 * 4 * 5,
+            pixels: u64::MAX,
+        };
+        let a = frames(decoder, (4, 4), (8, 8), budget).unwrap();
         assert!(a.truncated);
         assert_eq!(a.frames.len(), 5);
+        // Canvas pixels count whatever the frames are scaled to.
+        let decoder = GifDecoder::new(Cursor::new(&data[..])).unwrap();
+        let budget = Budget {
+            bytes: usize::MAX,
+            pixels: 4 * 4 * 7 + 3,
+        };
+        let a = frames(decoder, (4, 4), (1, 1), budget).unwrap();
+        assert!(a.truncated);
+        assert_eq!(a.frames.len(), 7);
         let data = gif(1, 1, MAX_FRAMES as u32 + 5);
         let a = decode_animation(&data, ImageFormat::Gif, (1, 1)).unwrap();
         assert!(a.truncated);
         assert_eq!(a.frames.len(), MAX_FRAMES);
+    }
+
+    /// A GIF of a `w × h` canvas and `n` frames of one pixel each.
+    fn sparse_gif(w: u16, h: u16, n: u16) -> Vec<u8> {
+        let mut out = b"GIF89a".to_vec();
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        // A two-colour global table, then loop forever.
+        out.extend_from_slice(b"\xf0\x00\x00\xff\x00\x00\x00\x00\xff");
+        out.extend_from_slice(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00");
+        for i in 0..n {
+            out.extend_from_slice(b"\x21\xf9\x04\x00\x05\x00\x00\x00");
+            out.push(b',');
+            for v in [i % w, 0, 1, 1] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            // No local table; LZW of one pixel.
+            out.extend_from_slice(b"\x00\x02\x02\x44\x01\x00");
+        }
+        out.push(b';');
+        out
+    }
+
+    #[test]
+    fn tiny_frames_on_a_huge_canvas_are_bounded() {
+        // 1000 frames of a pixel on 4000 × 4000: 16 G canvas pixels to
+        // put together and scale, 42 s of work, without the budget.
+        let data = sparse_gif(4000, 4000, 1000);
+        assert!(data.len() < 30_000, "{}", data.len());
+        let start = std::time::Instant::now();
+        let a = decode_animation(&data, ImageFormat::Gif, (2, 2)).unwrap();
+        let per_frame = 4000 * 4000;
+        assert_eq!(a.frames.len() as u64, MAX_ANIMATION_PIXELS / per_frame);
+        assert!(a.truncated);
+        // Generous: it takes about 1.5 s.
+        assert!(start.elapsed() < std::time::Duration::from_secs(60));
     }
 
     #[test]
