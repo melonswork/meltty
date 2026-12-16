@@ -272,6 +272,9 @@ pub struct WindowConfig {
     pub blur: bool,
     /// Title bar and border style.
     pub decorations: Decorations,
+    /// A button in the unified title row that opens the menus (Linux;
+    /// macOS has the menu bar).
+    pub menu_button: bool,
     /// Width of a new window, in cells.
     #[serde(deserialize_with = "window_columns")]
     pub columns: u16,
@@ -305,6 +308,7 @@ impl WindowConfig {
                 Platform::MacOs => Decorations::Unified,
                 Platform::Linux => Decorations::Full,
             },
+            menu_button: true,
             columns: 100,
             lines: 30,
             startup_mode: StartupMode::Windowed,

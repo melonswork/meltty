@@ -57,7 +57,8 @@ reports an error. Made with `meltty --snapshot` by
   session restoration (windows, tabs, splits and directories), a password
   manager on the Keychain or the Secret Service.
 - **Menus**: every action is in the menu bar on macOS, with its keys,
-  so even unbound ones can be found (Help's search finds any item).
+  so even unbound ones can be found (Help's search finds any item); on
+  Linux the title row's menu button opens the same menus.
 - **Keys**: every shortcut can be rebound or removed, the menu bar's
   too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.

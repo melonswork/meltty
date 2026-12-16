@@ -3,10 +3,11 @@
 //!
 //! The row's tabs are the tab bar's (`tab_bar.rs` handles clicks, middle
 //! clicks and drags on them). Here: the system's window buttons kept in
-//! place (see [`platform::TitleButtons`]), "+" and the window buttons
-//! meltty draws, which act when released over the button they were
-//! pressed on, and the empty space, which moves the window or, double
-//! clicked, zooms it as the system says.
+//! place (see [`platform::TitleButtons`]), "+", the menu button (where
+//! meltty draws its menus: Linux) and the window buttons meltty draws,
+//! which act when released over the button they were pressed on, and the
+//! empty space, which moves the window or, double clicked, zooms it as
+//! the system says; a right click there opens the menus too.
 //!
 //! The geometry is pure, in [`crate::tabs::row`]; drawing is
 //! `paint/tab_bar.rs`.
@@ -21,6 +22,7 @@ use super::TermWindow;
 use super::tab_bar::BarInput;
 use crate::app::Shared;
 use crate::layout::{self, TitleBar};
+use crate::menu::drawn::Anchor;
 use crate::platform::{self, TitleButtons};
 use crate::tabs::row::{self, RowButton, RowClicks, RowHit, RowLayout, RowSpec};
 
@@ -82,6 +84,7 @@ impl TermWindow {
             RowSpec {
                 left,
                 window_buttons: platform::DRAWS_WINDOW_BUTTONS && !self.fullscreen,
+                menu_button: config.window.menu_button && !platform::native_menus(),
                 tabs,
                 cell_width: self.fonts.metrics().cell_width,
             },
@@ -186,6 +189,13 @@ impl TermWindow {
                 self.window.request_redraw();
                 BarInput::Handled(None)
             }
+            (RowHit::Empty, MouseButton::Right) if !platform::native_menus() => {
+                if let Some(point) = self.pointer.position() {
+                    let at = (point.x as f32, point.y as f32);
+                    self.open_bar_menu(Anchor::Point(at.0, at.1), shared);
+                }
+                BarInput::Handled(None)
+            }
             (RowHit::Empty, MouseButton::Left) => {
                 let Some(point) = self.pointer.position() else {
                     return BarInput::Handled(None);
@@ -215,6 +225,14 @@ impl TermWindow {
     ) -> Option<crate::actions::Request> {
         match button {
             RowButton::NewTab => return self.perform(&Action::NewTab, shared),
+            RowButton::Menu => {
+                let below = self
+                    .row_layout(&shared.settings.config)
+                    .and_then(|row| row.menu);
+                if let Some(button) = below {
+                    self.open_bar_menu(Anchor::Below(layout::rect(button)), shared);
+                }
+            }
             RowButton::Minimize => self.window.set_minimized(true),
             RowButton::Maximize => self.window.set_maximized(!self.window.is_maximized()),
             RowButton::Close => return Some(crate::actions::Request::CloseWindow),

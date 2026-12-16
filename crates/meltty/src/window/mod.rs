@@ -49,6 +49,7 @@ use crate::session::WindowSetup;
 use crate::snapshot_mode::{unix_now, write_scene_png};
 use crate::tabs::ChromeColors;
 use crate::tabs::progress::animates;
+use crate::tabs::row::RowButton;
 use crate::timestamps::TimeFormat;
 use crate::undo_close::ClosedPanes;
 
@@ -1337,6 +1338,11 @@ impl TermWindow {
         let bounds = chrome_layout.bounds;
         self.place_palette((width, height), bounds.y as f32);
         self.drop_stale_menu();
+        // The menu button looks held while its menus are open.
+        let row_pressed = self
+            .title_row
+            .pressed()
+            .or(self.bar_menu_open().then_some(RowButton::Menu));
         let tab = self.mux.active_tab();
         let layout = tab.layout(&params);
         let focused = tab.focused();
@@ -1394,7 +1400,7 @@ impl TermWindow {
                 color: row_color,
                 progress: row_progress,
                 hover: self.title_row.hover,
-                pressed: self.title_row.pressed(),
+                pressed: row_pressed,
                 dim: !self.focused,
             }),
             tab_bar: bar.as_ref().map(|layout| TabBarPaint {

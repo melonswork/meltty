@@ -198,6 +198,7 @@ them). An invalid regular expression is reported and the whole
 | `opacity` | float, 0–1 | `1.0` | Background opacity; text stays opaque. |
 | `blur` | bool | `false` | Blur what is behind a translucent window. macOS only. |
 | `decorations` | `"full"`, `"transparent"`, `"unified"`, `"none"` | `"unified"` (macOS), `"full"` (Linux) | `full`: the system title bar and border. `unified`: one row at the top is the title bar and the tab bar, like iTerm2's compact themes (see [The unified title row](#the-unified-title-row)); on Linux meltty draws it in place of the window manager's decorations. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's height, 28 pt or 32 pt from macOS 26 on, plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges (on Linux, where the window manager drops its frame with the edges, meltty itself resizes the window when its edges or corners are dragged); moving it takes the window manager's own gesture, such as Super+drag on Linux. A live reload switches between `none` and the others, and on macOS between `transparent` and `unified`; a change to or from `transparent` or `unified` otherwise applies to new windows (on Linux every change applies at once). |
+| `menu_button` | bool | `true` | Linux: a button with three lines next to `+` in the unified title row that opens the menus ([Menus](#menus)), Linux having no menu bar. No effect on macOS, which has the menu bar. |
 | `columns` | integer, 10–1000 | `100` | Width of a new window in cells. |
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
@@ -218,11 +219,13 @@ so the window spends one row of chrome instead of two. From the left:
   run in it); colours, progress, activity and bell marks and the
   shortcut hints (`show_shortcuts`) work as there;
 - `+`, which opens a tab;
-- on Linux, minimise, maximise (or restore) and close buttons that
+- on Linux, the menu button (`menu_button`), which opens the menus
+  under it, and minimise, maximise (or restore) and close buttons that
   meltty draws; close asks first like closing the window does
   (`confirm_close`).
 
-Pressing anywhere else in the row and dragging moves the window. A double
+Pressing anywhere else in the row and dragging moves the window; on
+Linux a right click there opens the menus too. A double
 click there does what the system says: on macOS the "Double-click a
 window's title bar to" setting (Desktop & Dock: zoom, the default,
 minimise or nothing; "fill" zooms), on Linux it maximises the window or
@@ -785,6 +788,14 @@ and `cmd+q` without inherited defaults
 (`keybindings_inherit_defaults = false`) unless `[keybindings]` binds
 or unbinds those combos; the menu bar answers these itself.
 
+Linux has no menu bar: the menu button of the unified title row
+(`window.decorations = "unified"`, `window.menu_button`) opens the same
+menus, drawn by meltty like the context menu, with the meltty menu's
+Settings…, Open Config File, Reload Config and Quit meltty at the
+bottom. A right click on the empty part of the title row or the tab bar
+opens them too. Arrows, Enter, Escape, Left and Right (submenus) and
+first letters move through them.
+
 ## `[macos]`
 
 Options that only have an effect on macOS.
@@ -1308,6 +1319,8 @@ have no store at all.
 | `window.blur` | supported | ignored |
 | `window.decorations = "transparent"` | transparent title bar, full-size content | same as `"full"` |
 | `window.decorations = "unified"` | the system's window buttons in the row, a taller title bar for big fonts | client-side decorations: meltty draws minimise, maximise and close, resizes from the edges |
+| `window.menu_button` | ignored: the menu bar has the menus | the menu button in the unified title row |
+| Menus | the menu bar (every action, Help search) and native context menus | drawn by meltty: the menu button's menus and context menus |
 | `[macos]` | applies | ignored |
 | `[keybindings.macos]` / `[keybindings.linux]` | the `macos` table applies | the `linux` table applies |
 | Default keybindings | both-platforms set + [macOS set](#macos-only) | both-platforms set + [Linux set](#linux-only) |

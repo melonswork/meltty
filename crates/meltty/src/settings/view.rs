@@ -1916,8 +1916,14 @@ impl SettingsView {
         let reset_w = p.px(26.0);
         let text_w = (x1 - x0 - cw - p.px(GAP) - reset_w - p.px(8.0)).max(p.px(120.0));
         let mut title = option.title.to_owned();
-        if !option.platforms().contains(&platform) {
-            title.push_str(" (macOS only)");
+        match option.platforms() {
+            [only] if *only != platform => {
+                title.push_str(match only {
+                    Platform::MacOs => " (macOS only)",
+                    Platform::Linux => " (Linux only)",
+                });
+            }
+            _ => {}
         }
         let lines = wrap(
             p.font,

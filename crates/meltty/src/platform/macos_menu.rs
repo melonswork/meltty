@@ -345,9 +345,13 @@ pub fn on_menu_choice(on_choose: Box<dyn Fn(MenuChoice) + Send + Sync>) {
 }
 
 /// The system draws menus (an `NSMenu`), unless `MELTTY_DRAWN_MENU=1`
-/// asks for the ones meltty draws (for scripted checks).
+/// asks for the ones meltty draws (for scripted checks: the context menu
+/// and the title row's menu button, as on Linux).
 pub fn native_menus() -> bool {
-    std::env::var_os("MELTTY_DRAWN_MENU").is_none_or(|v| v.is_empty() || v == "0")
+    static NATIVE: OnceLock<bool> = OnceLock::new();
+    *NATIVE.get_or_init(|| {
+        std::env::var_os("MELTTY_DRAWN_MENU").is_none_or(|v| v.is_empty() || v == "0")
+    })
 }
 
 /// Show `menu` as a context menu of `window` with its top left corner at

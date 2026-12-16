@@ -4,9 +4,9 @@
 //!
 //! From the left: the window buttons the system draws (macOS's traffic
 //! lights; [`RowSpec::left`] keeps clear of them), the tabs, or without
-//! tabs to show the window title, the "+" button that opens a tab and,
-//! where meltty draws the window frame itself (Linux), its minimise,
-//! maximise and close buttons. Pressing anywhere else moves the window;
+//! tabs to show the window title, the "+" button that opens a tab, the
+//! menu button (Linux, which has no menu bar) and, where meltty draws the
+//! window frame itself (Linux), its minimise, maximise and close buttons. Pressing anywhere else moves the window;
 //! a double click there zooms (or minimises, as the system says).
 
 use std::time::{Duration, Instant};
@@ -23,6 +23,8 @@ pub struct RowSpec {
     pub left: u32,
     /// meltty draws minimise, maximise and close buttons at the right.
     pub window_buttons: bool,
+    /// A menu button after "+".
+    pub menu_button: bool,
     /// The tabs, `(count, active)`, or `None` to show the window title.
     pub tabs: Option<(usize, usize)>,
     /// Width of a cell, which sets the narrowest tab.
@@ -34,6 +36,8 @@ pub struct RowSpec {
 pub enum RowButton {
     /// "+": open a tab.
     NewTab,
+    /// Open the menus (Linux's stand-in for a menu bar).
+    Menu,
     /// Minimise the window.
     Minimize,
     /// Maximise the window, or restore it.
@@ -66,6 +70,8 @@ pub struct RowLayout {
     pub title: Rect,
     /// The "+" button.
     pub new_tab: Rect,
+    /// The menu button, when the row has one.
+    pub menu: Option<Rect>,
     /// meltty's window buttons, left to right: minimise, maximise, close.
     pub window_buttons: Option<[Rect; 3]>,
 }
@@ -79,7 +85,12 @@ impl RowLayout {
         let side_i = i32::try_from(side).unwrap_or(i32::MAX);
         let at = |n: i32| Rect::new(right - n * side_i, rect.y, side, rect.height);
         let window_buttons = spec.window_buttons.then(|| [at(3), at(2), at(1)]);
-        let new_tab = at(if spec.window_buttons { 4 } else { 1 });
+        let mut next = if spec.window_buttons { 4 } else { 1 };
+        let menu = spec.menu_button.then(|| {
+            next += 1;
+            at(next - 1)
+        });
+        let new_tab = at(next);
         let left = rect.x + i32::try_from(spec.left.min(rect.width)).unwrap_or(0);
         let title = Rect::new(
             left,
@@ -95,6 +106,7 @@ impl RowLayout {
             tabs,
             title,
             new_tab,
+            menu,
             window_buttons,
         }
     }
@@ -106,6 +118,9 @@ impl RowLayout {
         }
         if self.new_tab.contains(point) {
             return Some(RowHit::Button(RowButton::NewTab));
+        }
+        if self.menu.is_some_and(|menu| menu.contains(point)) {
+            return Some(RowHit::Button(RowButton::Menu));
         }
         if let Some([minimize, maximize, close]) = self.window_buttons {
             for (rect, button) in [
@@ -126,6 +141,7 @@ impl RowLayout {
     pub fn button(&self, button: RowButton) -> Option<Rect> {
         match (button, self.window_buttons) {
             (RowButton::NewTab, _) => Some(self.new_tab),
+            (RowButton::Menu, _) => self.menu,
             (RowButton::Minimize, Some([r, _, _]))
             | (RowButton::Maximize, Some([_, r, _]))
             | (RowButton::Close, Some([_, _, r])) => Some(r),
@@ -200,6 +216,7 @@ mod tests {
             RowSpec {
                 left: 156,
                 window_buttons,
+                menu_button: false,
                 tabs,
                 cell_width: 10,
             },
@@ -282,12 +299,46 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_button_comes_after_plus() {
+        let spec = RowSpec {
+            left: 0,
+            window_buttons: true,
+            menu_button: true,
+            tabs: Some((2, 0)),
+            cell_width: 10,
+        };
+        let layout = RowLayout::new(Rect::new(0, 0, 1000, 64), spec);
+        assert_eq!(layout.window_buttons.map(|b| b[0].x), Some(808));
+        assert_eq!(layout.menu, Some(Rect::new(744, 0, 64, 64)));
+        assert_eq!(layout.new_tab.x, 680);
+        assert_eq!(layout.title.right(), 680, "the tabs end at +");
+        assert_eq!(
+            layout.hit(Point::new(750, 5)),
+            Some(RowHit::Button(RowButton::Menu))
+        );
+        assert_eq!(layout.button(RowButton::Menu), layout.menu);
+        // Without drawn window buttons it ends the row.
+        let layout = RowLayout::new(
+            Rect::new(0, 0, 1000, 64),
+            RowSpec {
+                window_buttons: false,
+                ..spec
+            },
+        );
+        assert_eq!(layout.menu, Some(Rect::new(936, 0, 64, 64)));
+        assert_eq!(layout.new_tab.x, 872);
+        assert_eq!(layout.button(RowButton::Close), None);
+        assert_eq!(row(None, false).button(RowButton::Menu), None);
+    }
+
+    #[test]
     fn a_fullscreen_row_has_no_gap_for_the_buttons() {
         let layout = RowLayout::new(
             Rect::new(0, 0, 1000, 40),
             RowSpec {
                 left: 0,
                 window_buttons: false,
+                menu_button: false,
                 tabs: Some((2, 0)),
                 cell_width: 10,
             },
@@ -302,6 +353,7 @@ mod tests {
             RowSpec {
                 left: 156,
                 window_buttons: false,
+                menu_button: false,
                 tabs: Some((1, 0)),
                 cell_width: 10,
             },

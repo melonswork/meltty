@@ -282,7 +282,8 @@ icon.
   keeps tab titles fresh (and the names `rename_tab` gives, which
   `confirm.rs` asks for in its question bar) and handles clicks and drags
   on it, `title_row.rs` the rest of the unified title row (fitting the
-  title bar to it, "+" and the window buttons meltty draws on Linux,
+  title bar to it, "+", the menu button and the window buttons meltty
+  draws on Linux,
   moving and zooming the window from its empty space, switching title
   bars on a reload),
   `progress.rs` keeps the progress programs report (OSC 9;4) and animates

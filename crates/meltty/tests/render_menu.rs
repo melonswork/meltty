@@ -1,12 +1,16 @@
 //! Pixel tests of the menus meltty draws: a context menu with a submenu
-//! open, in a dark and a light theme, at 1× and 2×.
+//! open, and the menus of the menu button (Linux) under the button with
+//! View open, in a dark and a light theme, at 1× and 2×.
 //!
 //! With `MELTTY_TEST_PNG_DIR` set, each picture is written there as
-//! `menu-<theme>-<scale>x.png` to look at.
+//! `menu-<theme>-<scale>x.png` and `bar-menu-<theme>-<scale>x.png` to
+//! look at.
 
 mod common;
 
+use meltty_app::command_palette::Situation;
 use meltty_app::config;
+use meltty_app::menu::bar::{BarState, linux_menu};
 use meltty_app::menu::drawn::{Anchor, DrawnMenu, Geometry, MenuKey};
 use meltty_app::menu::{Entry, Item, Keys, Menu, MenuCommand, Submenu};
 use meltty_app::paint::command_palette::PaletteColors;
@@ -18,7 +22,7 @@ use meltty_config::{
     Action, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, Keybindings, LoadedConfig, Platform,
     builtin_theme,
 };
-use meltty_render::RgbaImage;
+use meltty_render::{Rect, RgbaImage};
 use meltty_term::Rgb;
 
 /// A context menu like the one on a link, with Terminal State open.
@@ -66,6 +70,67 @@ fn sample(platform: Platform) -> Menu {
     menu
 }
 
+/// The menus of the menu button, for a window with two panes and two
+/// tabs.
+fn bar_sample() -> Menu {
+    let table = Keybindings::defaults(Platform::Linux);
+    let keys = Keys {
+        keybindings: &table,
+        platform: Platform::Linux,
+    };
+    let state = BarState {
+        situation: Some(Situation {
+            panes: 2,
+            tabs: 2,
+            active_tab: 0,
+            can_undo_close: false,
+            has_selection: false,
+            font_size: 13.0,
+            configured_font_size: 13.0,
+            font_sizes: (4.0, 256.0),
+            mac: false,
+        }),
+        timestamps: true,
+        tabs: vec!["bash".into(), "htop".into()],
+        ..BarState::default()
+    };
+    linux_menu(&keys, &state)
+}
+
+/// What to draw: the menu, where it opens (from the picture's size in
+/// pixels and the scale) and the keys pressed in it.
+struct Scene {
+    name: &'static str,
+    menu: Menu,
+    anchor: fn((f32, f32), f32) -> Anchor,
+    keys: &'static [MenuKey],
+}
+
+/// The context menu at the top left, down to Terminal State, open, its
+/// second row highlighted.
+fn context_scene() -> Scene {
+    Scene {
+        name: "menu",
+        menu: sample(Platform::Linux),
+        anchor: |_, scale| Anchor::Point(20.0 * scale, 16.0 * scale),
+        keys: &[MenuKey::End, MenuKey::Right, MenuKey::Down],
+    }
+}
+
+/// The menu button's menus under a button at the top right corner, View
+/// open.
+fn bar_scene() -> Scene {
+    Scene {
+        name: "bar-menu",
+        menu: bar_sample(),
+        anchor: |(width, _), scale| {
+            let side = 32.0 * scale;
+            Anchor::Below(Rect::new(width - side, 0.0, side, side))
+        },
+        keys: &[MenuKey::Down, MenuKey::Down, MenuKey::Down, MenuKey::Right],
+    }
+}
+
 struct Picture {
     image: RgbaImage,
     menu: DrawnMenu,
@@ -73,27 +138,26 @@ struct Picture {
 }
 
 fn render(theme: &str, scale: f32) -> Option<Picture> {
+    render_scene_of(context_scene(), theme, scale, (760.0, 340.0))
+}
+
+fn render_scene_of(scene: Scene, theme: &str, scale: f32, (w, h): (f32, f32)) -> Option<Picture> {
     let mut renderer = common::gpu()?;
     let mut config = LoadedConfig::defaults(Platform::current()).config;
     config.colors = builtin_theme(theme).expect("theme");
     let mut fonts = Fonts::new(None, &config::font_spec(&config), scale).expect("fonts");
     let m = *fonts.metrics();
-    let (width, height) = ((760.0 * scale) as u32, (340.0 * scale) as u32);
+    let (width, height) = ((w * scale) as u32, (h * scale) as u32);
     let geometry = Geometry {
         size: (width as f32, height as f32),
         cell: (m.cell_width as f32, m.cell_height as f32),
         scale,
     };
-    let mut menu = DrawnMenu::open(
-        sample(Platform::Linux),
-        Anchor::Point(20.0 * scale, 16.0 * scale),
-        geometry,
-    )
-    .expect("the menu fits");
-    // Down to Terminal State, open it, highlight its second row.
-    menu.key(MenuKey::End);
-    menu.key(MenuKey::Right);
-    menu.key(MenuKey::Down);
+    let anchor = (scene.anchor)((width as f32, height as f32), scale);
+    let mut menu = DrawnMenu::open(scene.menu, anchor, geometry).expect("the menu fits");
+    for &key in scene.keys {
+        menu.key(key);
+    }
     let colors = PaletteColors::new(&config);
     let paint = MenuPaint {
         menu: &menu,
@@ -125,7 +189,7 @@ fn render(theme: &str, scale: f32) -> Option<Picture> {
         } else {
             "dark"
         };
-        let path = std::path::Path::new(&dir).join(format!("menu-{name}-{scale}x.png"));
+        let path = std::path::Path::new(&dir).join(format!("{}-{name}-{scale}x.png", scene.name));
         meltty_app::snapshot_mode::write_png(&path, &image).unwrap();
     }
     Some(Picture {
@@ -185,6 +249,46 @@ fn the_drawn_menu_shows_its_levels_in_light_and_dark_themes() {
             assert!(
                 ink > (20.0 * scale * scale) as usize,
                 "{theme} {scale}: ink {ink}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_menu_buttons_menus_open_under_it_in_light_and_dark_themes() {
+    for theme in [DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME] {
+        for scale in [1.0, 2.0] {
+            let Some(p) = render_scene_of(bar_scene(), theme, scale, (900.0, 560.0)) else {
+                return;
+            };
+            let levels = p.menu.levels();
+            assert_eq!(levels.len(), 2, "View is open");
+            let (root, sub) = (&levels[0], &levels[1]);
+            let g = p.menu.geometry();
+            let width = g.size.0;
+            // Under the button, its right edge lined up with the
+            // button's (the window's, less the margin menus keep), and
+            // View flipped to the left.
+            assert!(root.rect.y >= 32.0 * scale, "{theme} {scale}: under it");
+            assert!(root.rect.right() <= width, "{theme} {scale}: inside");
+            assert!(root.rect.right() >= width - g.px(8.0), "{theme} {scale}");
+            assert!(sub.rect.right() <= root.rect.x + 2.0 * scale, "flipped");
+            assert_eq!(
+                p.menu.menu().items[2].title(),
+                Some("View"),
+                "the menus first"
+            );
+            // The highlighted View row in the root is the highlight
+            // (looked at right of its middle: the shadow of View's box
+            // falls on its left end).
+            let fill = p.colors.background.mix(p.colors.foreground, 0.06);
+            let highlight = fill.mix(p.colors.foreground, 0.15);
+            let i = root.highlighted.expect("View highlighted");
+            let row = root.row(g, i).expect("shown");
+            let band = px(&p.image, row.x + row.width * 0.6, row.y + g.px(2.0));
+            assert!(
+                distance(band, highlight) <= 4,
+                "{theme} {scale}: band {band:?}, not {highlight:?}"
             );
         }
     }

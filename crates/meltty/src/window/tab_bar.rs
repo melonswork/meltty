@@ -22,6 +22,7 @@ use super::TermWindow;
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::layout::{self, ChromeLayout, TopChrome};
+use crate::menu::drawn::Anchor;
 use crate::pane::{Pane, PaneId};
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::title::tab_title;
@@ -314,7 +315,8 @@ impl TermWindow {
     /// A mouse button on the tab bar: a left press activates the tab
     /// under the pointer and may start dragging it, a middle press closes
     /// it with its panes (asking first while programs run in it, see
-    /// `window.confirm_close`).
+    /// `window.confirm_close`); a right press beside the tabs opens the
+    /// menus where meltty draws them (Linux).
     pub(super) fn tab_bar_button(
         &mut self,
         state: ElementState,
@@ -337,6 +339,10 @@ impl TermWindow {
             return BarInput::Elsewhere;
         }
         let Some(index) = bar.tab_at(point) else {
+            if button == MouseButton::Right && !crate::platform::native_menus() {
+                let at = (point.x as f32, point.y as f32);
+                self.open_bar_menu(Anchor::Point(at.0, at.1), shared);
+            }
             return BarInput::Handled(None);
         };
         match button {

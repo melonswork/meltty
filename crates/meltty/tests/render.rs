@@ -913,6 +913,7 @@ struct RowCase<'a> {
     pressed: Option<meltty_app::tabs::row::RowButton>,
     dim: bool,
     window_buttons: bool,
+    menu_button: bool,
 }
 
 /// A rendered unified title row.
@@ -976,6 +977,7 @@ fn render_row(case: &RowCase<'_>, cols: u32) -> Option<RowShot> {
                 layout::px(78.0, SCALE)
             },
             window_buttons: case.window_buttons,
+            menu_button: case.menu_button,
             tabs: case.tabs.map(|tabs| (tabs.len(), 1)),
             cell_width: m.cell_width,
         },
@@ -1017,6 +1019,16 @@ fn render_row(case: &RowCase<'_>, cols: u32) -> Option<RowShot> {
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);
     let image = render_scene(&mut renderer, painter.scene(), width, height).expect("render");
+    if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+        let name = format!(
+            "row-{}{}{}.png",
+            case.title,
+            if case.window_buttons { "-buttons" } else { "" },
+            if case.hover.is_some() { "-hover" } else { "" }
+        );
+        let path = std::path::Path::new(&dir).join(name);
+        meltty_app::snapshot_mode::write_png(&path, &image).unwrap();
+    }
     Some(RowShot {
         image,
         layout,
@@ -1193,6 +1205,7 @@ fn drawn_window_buttons_end_the_row_and_highlight_under_the_pointer() {
     let plain = RowCase {
         title: "shell",
         window_buttons: true,
+        menu_button: true,
         ..RowCase::default()
     };
     let hovered = RowCase {
@@ -1207,6 +1220,7 @@ fn drawn_window_buttons_end_the_row_and_highlight_under_the_pointer() {
     let layout = &shot.layout;
     for button in [
         RowButton::NewTab,
+        RowButton::Menu,
         RowButton::Minimize,
         RowButton::Maximize,
         RowButton::Close,
@@ -1219,6 +1233,14 @@ fn drawn_window_buttons_end_the_row_and_highlight_under_the_pointer() {
     }
     let close = layout.button(RowButton::Close).expect("close");
     assert_eq!(close.right(), layout.rect.right(), "close ends the row");
+    // The menu button between + and the window buttons: three lines.
+    let menu = layout.button(RowButton::Menu).expect("menu");
+    assert_eq!(menu.x, layout.new_tab.right());
+    let lines = (menu.y..menu.bottom())
+        .map(|y| (menu.x..menu.right()).any(|x| distance(shot.px(x, y), colors.background) > 60))
+        .collect::<Vec<bool>>();
+    let strokes = lines.windows(2).filter(|w| !w[0] && w[1]).count();
+    assert_eq!(strokes, 3, "three lines");
     // The highlight: a round fill behind the icon, off the icon's strokes.
     let spot = |b: RowButton| {
         let r = layout.button(b).expect("button");

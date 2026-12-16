@@ -40,6 +40,9 @@ pub(crate) struct OpenMenu {
     /// The pane it is about: its items act on that pane.
     pane: PaneId,
     menu: DrawnMenu,
+    /// It is the menus of the title row's menu button (not a context
+    /// menu).
+    bar: bool,
 }
 
 impl OpenMenu {
@@ -56,6 +59,11 @@ impl TermWindow {
     /// Whether a menu is open (and has the keyboard).
     pub(super) fn menu_has_keyboard(&self) -> bool {
         self.overlays.menu.is_some()
+    }
+
+    /// Whether the menus of the menu button are open.
+    pub(super) fn bar_menu_open(&self) -> bool {
+        self.overlays.menu.as_ref().is_some_and(|open| open.bar)
     }
 
     /// Close the open menu, if any.
@@ -191,17 +199,27 @@ impl TermWindow {
     /// Show `menu` about `pane` at `at` (window pixels): the system's
     /// menu on macOS, else one meltty draws.
     fn show_menu(&mut self, pane: PaneId, menu: Menu, at: (f32, f32)) {
-        self.close_palette();
         if platform::native_menus() {
+            self.close_palette();
             platform::popup_menu(&self.window, &menu, at, pane);
             return;
         }
-        let Some(drawn) = DrawnMenu::open(menu, Anchor::Point(at.0, at.1), self.menu_geometry())
-        else {
-            log::info!("context menu: the window is too small for it");
+        self.open_drawn_menu(pane, menu, Anchor::Point(at.0, at.1), false);
+    }
+
+    /// Draw `menu` about `pane` at `anchor`; `bar`: it is the menu
+    /// button's.
+    pub(super) fn open_drawn_menu(&mut self, pane: PaneId, menu: Menu, anchor: Anchor, bar: bool) {
+        self.close_palette();
+        let Some(drawn) = DrawnMenu::open(menu, anchor, self.menu_geometry()) else {
+            log::info!("menu: the window is too small for it");
             return;
         };
-        self.overlays.menu = Some(OpenMenu { pane, menu: drawn });
+        self.overlays.menu = Some(OpenMenu {
+            pane,
+            menu: drawn,
+            bar,
+        });
         self.window.request_redraw();
     }
 

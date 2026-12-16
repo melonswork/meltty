@@ -286,12 +286,14 @@ pub fn menu_bar(keys: &Keys<'_>, state: &BarState) -> Menu {
 
 /// The menu the Linux menu button opens: the menus of the bar as
 /// submenus, then the application menu's items (Settings…, Quit), which
-/// have no menu of their own there.
+/// have no menu of their own there. Drawn by meltty, so without the
+/// items AppKit carries out (on macOS, where `MELTTY_DRAWN_MENU` shows
+/// it for checks).
 pub fn linux_menu(keys: &Keys<'_>, state: &BarState) -> Menu {
     let mut menu = Menu::new();
     let mut app = Menu::new();
     for &(title, role, nodes) in BAR {
-        let built = build(nodes, keys, state);
+        let built = build_with(nodes, keys, state, false);
         if role == Some(Role::App) {
             app = built;
             continue;
@@ -308,6 +310,11 @@ pub fn linux_menu(keys: &Keys<'_>, state: &BarState) -> Menu {
 
 /// The items of `nodes`, separators only between groups that have items.
 pub fn build(nodes: &[Node], keys: &Keys<'_>, state: &BarState) -> Menu {
+    build_with(nodes, keys, state, keys.platform == Platform::MacOs)
+}
+
+/// [`build`], with the items AppKit carries out or without them.
+fn build_with(nodes: &[Node], keys: &Keys<'_>, state: &BarState, standard: bool) -> Menu {
     let mut menu = Menu::new();
     let mut group = Vec::new();
     for node in nodes {
@@ -324,11 +331,11 @@ pub fn build(nodes: &[Node], keys: &Keys<'_>, state: &BarState) -> Menu {
                     group.push(Item::Entry(entry));
                 }
             }
-            &Node::Standard(standard) => {
-                if keys.platform == Platform::MacOs {
+            &Node::Standard(item) => {
+                if standard {
                     group.push(Item::Entry(Entry::new(
-                        standard.title(),
-                        MenuCommand::Standard(standard),
+                        item.title(),
+                        MenuCommand::Standard(item),
                     )));
                 }
             }
@@ -338,7 +345,7 @@ pub fn build(nodes: &[Node], keys: &Keys<'_>, state: &BarState) -> Menu {
             ))),
             &Node::Submenu(title, nodes) => group.push(Item::Submenu(Submenu {
                 title: title.to_owned(),
-                menu: build(nodes, keys, state),
+                menu: build_with(nodes, keys, state, standard),
                 role: None,
             })),
             Node::TerminalState => {
@@ -592,6 +599,20 @@ mod tests {
         assert!(
             edit.outline()
                 .contains(&"Paste Primary Selection".to_owned())
+        );
+        // Drawn on macOS (`MELTTY_DRAWN_MENU`): still nothing AppKit
+        // would have to carry out.
+        let table = Keybindings::defaults(Platform::MacOs);
+        let keys = Keys {
+            keybindings: &table,
+            platform: Platform::MacOs,
+        };
+        let drawn = linux_menu(&keys, &state());
+        assert!(
+            drawn
+                .entries()
+                .iter()
+                .all(|e| !matches!(e.command, MenuCommand::Standard(_)))
         );
         // No separator at either end of any menu, nor two in a row.
         fn tidy(menu: &Menu) {
