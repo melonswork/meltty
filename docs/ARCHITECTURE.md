@@ -390,8 +390,8 @@ icon.
 - `layout.rs`: pure window geometry (padding, the title bar over the
   content or the unified title row, tab bar, cell-snapped tiles, the
   size of a new window) and `LayoutCommand`s (split, focus, resize,
-  zoom, tabs …) applied to the mux model; the window and `--layout`
-  snapshots share it.
+  zoom, tabs …) applied to the mux model; the window and
+  `--snapshot-layout` snapshots share it.
 - `tabs/`: pure tab logic: titles, ellipsizing and shortcut labels
   (`title.rs`), tab bar geometry and hit testing (`bar.rs`), the unified
   title row's geometry, hit testing and double clicks (`row.rs`: the
@@ -502,10 +502,10 @@ icon.
   [--settings-page NAME] [--steps STEPS]` draws it headlessly after
   playing scripted input (writing to the `--config` file).
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
-  [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]
-  [--timestamps]`
-  renders headlessly with the real painter; `--layout split_right,…`
-  splits the area first and paints every pane like a window, with the
+  [--input FILE | -e CMD …] [--wait-ms N] [--scale F]
+  [--snapshot-layout ACTIONS] [--timestamps]`
+  renders headlessly with the real painter; `--snapshot-layout
+  split_right,…` splits the area first and paints every pane like a window, with the
   tab bar when the actions open tabs. Progress (OSC 9;4) in the input is
   drawn too, indeterminate bars caught mid-animation.
 - Debugging the GUI: `MELTTY_DEBUG_FRAME_PNG=/path.png` writes every drawn

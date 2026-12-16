@@ -130,7 +130,7 @@ fn snapshot_of_a_split_layout() {
     let Some((w, h, single)) = snapshot("single.png", &args) else {
         return;
     };
-    let split = [&args[..], &["--layout", "split_right"]].concat();
+    let split = [&args[..], &["--snapshot-layout", "split_right"]].concat();
     let Some((w2, h2, pixels)) = snapshot("split.png", &split) else {
         return;
     };
@@ -149,7 +149,7 @@ fn snapshot_of_a_split_layout() {
     });
     assert!(divider.is_some(), "no divider between the panes");
 
-    let out = meltty(&["--snapshot", "x.png", "--layout", "copy"]);
+    let out = meltty(&["--snapshot", "x.png", "--snapshot-layout", "copy"]);
     assert_eq!(out.status.code(), Some(2), "not a layout action");
 }
 

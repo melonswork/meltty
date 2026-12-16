@@ -166,7 +166,8 @@ on Mesa's software Vulkan driver (lavapipe), driven by
 - [x] `--snapshot`: text, colours and styles, box drawing, CJK (Noto CJK),
   colour emoji from Noto Color Emoji both as bitmaps (CBDT, Debian) and
   as COLRv1 alone (Fedora 43), OSC 66 headings, kitty, sixel and iTerm2
-  images, a `--layout` of splits with the tab bar and progress bars
+  images, a `--snapshot-layout` of splits with the tab bar and progress
+  bars
 - [x] X11 (Xvfb): the login shell from `$SHELL`; shell integration in
   bash 5.2, zsh 5.9 and fish 4.0 (prompt marks, failed commands, prompt
   jumps, select last output, new panes in the shell's directory); the

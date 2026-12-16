@@ -7,11 +7,11 @@
 //! window; [`write_scene_png`] also serves `MELTTY_DEBUG_FRAME_PNG` in the
 //! GUI.
 //!
-//! With `--layout` the `--size` area is split first, exactly as a window
-//! of that size would be ([`crate::layout`]), and every pane gets the
-//! input (or runs the command) at its own size: dividers, dimming, the
-//! focused pane and, with several tabs, the tab bar are painted as in a
-//! window.
+//! With `--snapshot-layout` the `--size` area is split first, exactly as
+//! a window of that size would be ([`crate::layout`]), and every pane
+//! gets the input (or runs the command) at its own size: dividers,
+//! dimming, the focused pane and, with several tabs, the tab bar are
+//! painted as in a window.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -174,7 +174,7 @@ fn run_layout(
         if let Outcome::Close(panes) = layout::apply(&mut mux, command, &params) {
             for pane in panes {
                 if let Ok(PaneClosed::Window) = mux.close_pane(pane) {
-                    anyhow::bail!("--layout closed the last pane");
+                    anyhow::bail!("--snapshot-layout closed the last pane");
                 }
             }
         }
