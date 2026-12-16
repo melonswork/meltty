@@ -78,6 +78,18 @@ impl Pointer {
     pub(super) fn position(&self) -> Option<Point> {
         self.pos
     }
+
+    /// No button is held any more, and nothing they started goes on: a
+    /// menu took the mouse and kept the releases.
+    fn release_all(&mut self) {
+        self.held = Buttons::default();
+        self.capture = None;
+        self.last_motion = None;
+        self.link_press = None;
+        // A selection being dragged ends where it is.
+        self.selecting = None;
+        self.autoscroll = None;
+    }
 }
 
 impl TermWindow {
@@ -88,6 +100,15 @@ impl TermWindow {
 
     pub(super) fn mouse_mods(&self) -> Modifiers {
         keyboard::convert_modifiers(self.modifiers.state())
+    }
+
+    /// A native menu (macOS) opened: it tracks the mouse until it closes
+    /// and keeps the releases, the one of the right click that opened it
+    /// too, which would otherwise stay held for good (moves reported as
+    /// right-button drags, no hover or focus following the mouse). A
+    /// release that still arrives finds nothing held.
+    pub(super) fn native_menu_took_mouse(&mut self) {
+        self.pointer.release_all();
     }
 
     /// Track `button` as held (`pressed`) or released when a press or
@@ -599,5 +620,33 @@ fn mouse_event(
         row: pos.row,
         x: pos.x,
         y: pos.y,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_that_took_the_mouse_leaves_no_button_held() {
+        let pane = PaneId::next();
+        let mut pointer = Pointer::default();
+        // A right click that opened a native menu, and a button the
+        // program got.
+        pointer.held.set(MouseButton::Right, true);
+        pointer.held.set(MouseButton::Left, true);
+        pointer.capture = Some((pane, true));
+        pointer.last_motion = Some((pane, 3, 4));
+        pointer.link_press = Some((pane, 3, 4));
+        pointer.release_all();
+        assert!(pointer.held.is_empty());
+        assert_eq!(pointer.held.lowest(), None, "moves are no drags");
+        assert_eq!(pointer.capture, None);
+        assert_eq!(pointer.last_motion, None);
+        assert_eq!(pointer.link_press, None);
+        assert!(pointer.selecting.is_none() && pointer.autoscroll.is_none());
+        // The release AppKit may still deliver changes nothing.
+        pointer.held.set(MouseButton::Right, false);
+        assert!(pointer.held.is_empty());
     }
 }

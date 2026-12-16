@@ -202,6 +202,8 @@ impl TermWindow {
         if platform::native_menus() {
             self.close_palette();
             platform::popup_menu(&self.window, &menu, at, pane);
+            // It keeps the release of the click that opened it.
+            self.native_menu_took_mouse();
             return;
         }
         self.open_drawn_menu(pane, menu, Anchor::Point(at.0, at.1), false);
