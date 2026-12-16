@@ -410,6 +410,68 @@ pub(crate) fn word_end(grid: &Grid, mut p: Point, separators: &str) -> Point {
     end
 }
 
+/// Most cells passed over looking for the next or previous word, so a
+/// screen of blanks costs little.
+const MAX_WORD_GAP: usize = 4096;
+
+/// The cell after `p`, on the next line after the last column.
+fn next_cell(grid: &Grid, p: Point) -> Option<Point> {
+    if p.col + 1 < grid.cols() {
+        Some(Point::new(p.line, p.col + 1))
+    } else if p.line + 1 < grid.end_line() {
+        Some(Point::new(p.line + 1, 0))
+    } else {
+        None
+    }
+}
+
+/// The cell before `p`, on the line before at the first column.
+fn prev_cell(grid: &Grid, p: Point) -> Option<Point> {
+    if p.col > 0 {
+        Some(Point::new(p.line, p.col - 1))
+    } else if p.line > grid.first_line() {
+        Some(Point::new(p.line - 1, grid.cols().saturating_sub(1)))
+    } else {
+        None
+    }
+}
+
+/// The last cell of the next word after `p`: of the word `p` is in if
+/// it goes on after `p`, else of the first word after the blanks and
+/// separators that follow (on the next lines too). The spacer of a wide
+/// character ends it. `None` without one.
+pub(crate) fn next_word_end(grid: &Grid, p: Point, separators: &str) -> Option<Point> {
+    let mut cur = next_cell(grid, p)?;
+    for _ in 0..MAX_WORD_GAP {
+        if cell(grid, cur).is_some_and(|c| class(c, separators) == Class::Word) {
+            let mut end = word_end(grid, cur, separators);
+            if cell(grid, end).is_some_and(|c| c.flags.contains(CellFlags::WIDE))
+                && end.col + 1 < grid.cols()
+            {
+                end.col += 1;
+            }
+            return Some(end);
+        }
+        cur = next_cell(grid, cur)?;
+    }
+    None
+}
+
+/// The first cell of the word before `p`: of the word `p` is in if it
+/// starts before `p`, else of the last word before the blanks and
+/// separators in front of it (on the lines before too). `None` without
+/// one.
+pub(crate) fn previous_word_start(grid: &Grid, p: Point, separators: &str) -> Option<Point> {
+    let mut cur = prev_cell(grid, p)?;
+    for _ in 0..MAX_WORD_GAP {
+        if cell(grid, cur).is_some_and(|c| class(c, separators) == Class::Word) {
+            return Some(word_start(grid, cur, separators));
+        }
+        cur = prev_cell(grid, cur)?;
+    }
+    None
+}
+
 /// The text of `range` in `grid`: rows joined with `\n` except where they
 /// are soft-wrapped (not for blocks), trailing blanks of each row
 /// trimmed, wide spacers skipped, grapheme clusters whole.

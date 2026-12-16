@@ -241,6 +241,87 @@ fn semantic_separators_are_configurable() {
     );
 }
 
+// ----- growing by words --------------------------------------------------------------------
+
+#[test]
+fn next_word_end_finishes_the_word_then_takes_the_next() {
+    let t = term(40, 4, b"foobar baz, (qux)");
+    // Inside "foobar": its end.
+    assert_eq!(t.next_word_end(p(0, 2)), Some(p(0, 5)));
+    // At its end: past the blank to the end of "baz" (the comma ends it).
+    assert_eq!(t.next_word_end(p(0, 5)), Some(p(0, 9)));
+    // Past ", (" to "qux".
+    assert_eq!(t.next_word_end(p(0, 9)), Some(p(0, 15)));
+    assert_eq!(t.next_word_end(p(0, 15)), None, "nothing after");
+}
+
+#[test]
+fn previous_word_start_mirrors_it() {
+    let t = term(40, 4, b"foobar baz, (qux)");
+    assert_eq!(t.previous_word_start(p(0, 9)), Some(p(0, 7)));
+    assert_eq!(t.previous_word_start(p(0, 7)), Some(p(0, 0)));
+    assert_eq!(
+        t.previous_word_start(p(0, 13)),
+        Some(p(0, 7)),
+        "past \", (\""
+    );
+    assert_eq!(
+        t.previous_word_start(p(0, 0)),
+        None,
+        "the start of the buffer"
+    );
+}
+
+#[test]
+fn growing_by_words_crosses_soft_wraps_and_line_ends() {
+    // "ab cd" / "efghi" / " jk", then "next" on its own line.
+    let t = term(5, 6, b"ab cdefghi jk\r\nnext");
+    assert_eq!(
+        t.next_word_end(p(0, 3)),
+        Some(p(1, 4)),
+        "cd|efghi is a word"
+    );
+    assert_eq!(t.next_word_end(p(1, 4)), Some(p(2, 2)));
+    assert_eq!(
+        t.next_word_end(p(2, 2)),
+        Some(p(3, 3)),
+        "onto the next line"
+    );
+    assert_eq!(t.previous_word_start(p(1, 0)), Some(p(0, 3)));
+    assert_eq!(t.previous_word_start(p(3, 0)), Some(p(2, 1)));
+    // The last cell of the buffer has nothing after it.
+    let last = p(t.grid().end_line() - 1, 4);
+    assert_eq!(t.next_word_end(last), None);
+}
+
+#[test]
+fn growing_by_words_takes_wide_characters_whole() {
+    let t = term(20, 4, "x 漢字 y".as_bytes());
+    // "漢字" is in columns 2–5: the end is the spacer of 字.
+    assert_eq!(t.next_word_end(p(0, 0)), Some(p(0, 5)));
+    assert_eq!(t.previous_word_start(p(0, 7)), Some(p(0, 2)));
+}
+
+#[test]
+fn growing_by_words_uses_the_word_separators() {
+    let config = TermConfig {
+        word_separators: "-".into(),
+        ..TermConfig::default()
+    };
+    let mut t = new_term_with(40, 4, config);
+    t.advance(b"a(hello-world)");
+    assert_eq!(t.next_word_end(p(0, 0)), Some(p(0, 6)), "( is no separator");
+    assert_eq!(t.next_word_end(p(0, 6)), Some(p(0, 13)));
+}
+
+#[test]
+fn a_screen_of_blanks_ends_the_search_for_a_word() {
+    let t = term(200, 100, b"x");
+    assert_eq!(t.next_word_end(p(0, 0)), None);
+    let t = term(20, 4, b"x\r\n\r\n\r\ny");
+    assert_eq!(t.next_word_end(p(0, 0)), Some(p(3, 0)), "a few blank lines");
+}
+
 // ----- lines -------------------------------------------------------------------------------
 
 #[test]
