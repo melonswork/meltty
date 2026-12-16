@@ -291,7 +291,6 @@ removed in `[keybindings]`.
 | Resize pane | `cmd+ctrl+arrows` | `ctrl+shift+arrows` |
 | Zoom pane | `cmd+shift+enter` | `ctrl+shift+x`, `ctrl+shift+z` |
 | Swap pane left/right/up/down | `cmd+alt+shift+arrows` | |
-| Rotate the layout clockwise / back | | `super+r` / `shift+super+r` |
 | Broadcast input to the tab | `cmd+alt+i` | `super+t` |
 | New tab / window | `cmd+t` / `cmd+n` | `ctrl+shift+t` / `ctrl+shift+i` |
 | Next / previous tab | `cmd+shift+]` / `cmd+shift+[` | `ctrl+pagedown` / `ctrl+pageup` |

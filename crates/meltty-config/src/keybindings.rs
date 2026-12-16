@@ -256,9 +256,10 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+right", FocusPaneRight),
         ("alt+up", FocusPaneUp),
         ("alt+down", FocusPaneDown),
+        // Not Terminator's super+r and shift+super+r for rotate_panes:
+        // KDE Plasma's Spectacle records the screen on Meta+R, and GNOME
+        // opens its screencast UI on their ctrl+alt+shift+r twin.
         ("super+t", ToggleBroadcastInput),
-        ("super+r", RotatePanes),
-        ("shift+super+r", RotatePanesBack),
         ("ctrl+alt+a", RenameTab),
         ("ctrl+alt+shift+x", RenamePane),
         ("ctrl+shift+a", SelectAll),
@@ -467,8 +468,6 @@ mod tests {
             ("alt+up", FocusPaneUp),
             ("alt+down", FocusPaneDown),
             ("super+t", ToggleBroadcastInput),
-            ("super+r", RotatePanes),
-            ("shift+super+r", RotatePanesBack),
             ("ctrl+alt+a", RenameTab),
             ("ctrl+alt+shift+x", RenamePane),
             ("ctrl+shift+r", ResetTerminal),
@@ -495,11 +494,14 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 68);
+        assert_eq!(t.len(), 66);
         // Super is left to the desktop but for Terminator's broadcast
-        // toggle and rotation and the palette, Super standing in for
-        // macOS's Command (GNOME and KDE Plasma take super+p;
-        // ctrl+alt+shift+p is there for them).
+        // toggle and the palette, Super standing in for macOS's Command
+        // (GNOME and KDE Plasma take super+p; ctrl+alt+shift+p is there
+        // for them).
+        for keys in ["super+r", "shift+super+r", "ctrl+alt+shift+r"] {
+            assert_eq!(get(keys), None, "{keys}: the desktops record the screen");
+        }
         let super_combos: HashSet<_> = t
             .iter()
             .filter(|b| b.combo.mods.contains(Modifiers::SUPER))
@@ -507,12 +509,7 @@ mod tests {
             .collect();
         assert_eq!(
             super_combos,
-            HashSet::from([
-                combo("super+t"),
-                combo("super+r"),
-                combo("shift+super+r"),
-                combo("super+p")
-            ])
+            HashSet::from([combo("super+t"), combo("super+p")])
         );
     }
 

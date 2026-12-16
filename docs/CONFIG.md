@@ -872,7 +872,10 @@ Terminator's pane focus and the rest of its shortcuts, and keys for
 what macOS has on Command. `quit` has no default (closing the last
 window quits; `ctrl+shift+q` closes a window, as in Terminator), nor do
 `find_next` and `find_previous` (Enter and Shift+Enter in the search
-bar).
+bar), nor `rotate_panes` and `rotate_panes_back`: Terminator's
+`super+r` starts a screen recording in KDE Plasma (Spectacle), and
+`ctrl+alt+shift+r` opens GNOME's screencast UI; the command palette
+has them.
 
 | Keys | Action | |
 | --- | --- | --- |
@@ -881,8 +884,6 @@ bar).
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
 | `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
-| `super+r` | `rotate_panes` | Terminator's "rotate clockwise" |
-| `shift+super+r` | `rotate_panes_back` | Terminator's "rotate counterclockwise" |
 | `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
 | `ctrl+alt+shift+x` | `rename_pane` | Terminator's "edit terminal title" (`ctrl+alt+x`) with shift: `ctrl+alt+x` reaches programs (`ESC ^X`) |
 | `ctrl+shift+a` | `select_all` | |

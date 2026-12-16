@@ -42,7 +42,6 @@ the search bar.
 | --- | --- |
 | alt+arrows | focus pane in that direction (Terminator) |
 | super+t | toggle broadcast input to all panes in tab (Terminator's group all in tab) |
-| super+r / shift+super+r | rotate the tab's layout clockwise / counterclockwise (Terminator's rotate) |
 | ctrl+alt+a | name the tab (Terminator's edit tab title) |
 | ctrl+alt+shift+x | name the pane (Terminator's edit terminal title, ctrl+alt+x, with shift) |
 | ctrl+shift+a | select all (GNOME Terminal) |
@@ -63,11 +62,15 @@ the search bar.
 | ctrl+shift+, | open config file |
 
 Terminator's super+shift+t (ungroup) is not bound: broadcast is one
-toggle, so super+t stops it again. Its super+r and shift+super+r
-(rotate) are, as its own keys like super+t. Swapping panes by
-direction has no Linux key: Terminator has none, and GNOME takes the
-combos it would get (ctrl+alt+shift+arrows and super+shift+arrows move
-windows between workspaces); the command palette has it. Programs get ctrl+alt+letter as ESC
+toggle, so super+t stops it again. Neither are its super+r and
+shift+super+r (rotate): the user did not ask for Super there, KDE
+Plasma's Spectacle starts and stops a screen recording on Meta+R, and
+the ctrl+alt+shift+r twin is GNOME's key for its screencast UI, so
+rotating the layout has no Linux key; the command palette has it.
+Swapping panes by direction has no Linux key either: Terminator has
+none, and GNOME takes the combos it would get (ctrl+alt+shift+arrows
+and super+shift+arrows move windows between workspaces); the command
+palette has it. Programs get ctrl+alt+letter as ESC
 and the control character (Emacs's C-M-f is forward-sexp in `emacs
 -nw`), so new keys do not take them: undo close and the password
 manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f), and so does
