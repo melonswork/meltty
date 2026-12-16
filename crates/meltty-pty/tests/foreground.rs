@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{Session, TIMEOUT, sh, sh_options, spawn};
-use meltty_pty::{Program, SpawnOptions, parent_pid, process_cwd, process_name};
+use meltty_pty::{Program, SpawnOptions, parent_pid, process_args, process_cwd, process_name};
 
 /// Polls until `f` returns `Some`.
 fn eventually<T>(mut f: impl FnMut() -> Option<T>) -> T {
@@ -49,6 +49,16 @@ fn job_in_the_foreground_is_reported() {
         "sleep"
     );
     assert_eq!(parent_pid(job), Some(s.pty().child_pid()));
+}
+
+#[test]
+fn the_foreground_job_shows_its_arguments() {
+    let s = sh("set -m; sleep 31");
+    let job = foreground_job(&s);
+    let args = eventually(|| process_args(job).filter(|a| a.first().is_some_and(|a| a == "sleep")));
+    assert_eq!(args, ["sleep", "31"]);
+    let shell = process_args(s.pty().child_pid()).expect("the shell's");
+    assert!(shell.iter().any(|a| a.contains("sleep 31")), "{shell:?}");
 }
 
 #[test]

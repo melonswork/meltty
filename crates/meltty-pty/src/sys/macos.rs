@@ -7,6 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::options::CommandLine;
+use crate::process::parse_procargs2;
 
 const LOGIN: &str = "/usr/bin/login";
 const ZSH: &str = "/bin/zsh";
@@ -99,6 +100,53 @@ fn process_path(pid: libc::pid_t) -> Option<PathBuf> {
     let n = usize::try_from(n).ok().filter(|&n| n > 0)?;
     buf.truncate(n.min(buf.len()));
     Some(Path::new(OsStr::from_bytes(&buf)).to_path_buf())
+}
+
+/// The largest `KERN_PROCARGS2` buffer read: `ARG_MAX`, 1 MiB.
+const MAX_PROCARGS: usize = 1 << 20;
+
+pub(crate) fn process_args(pid: libc::pid_t) -> Option<Vec<String>> {
+    // A buffer too small for the whole area (argc, the executable's path,
+    // the arguments and the environment) gets its end, not its start: ask
+    // how big it is first, and give up if it grew in between (the buffer
+    // came back full).
+    let size = sysctl_procargs2(pid, &mut [])?;
+    if size > MAX_PROCARGS {
+        return None;
+    }
+    let mut buf = vec![0u8; size + 1];
+    let len = sysctl_procargs2(pid, &mut buf)?;
+    if len >= buf.len() {
+        return None;
+    }
+    parse_procargs2(&buf[..len])
+}
+
+/// `sysctl(KERN_PROCARGS2)` for `pid` into `buf`; with an empty `buf`
+/// only the size the area needs. Returns the bytes written (or needed).
+fn sysctl_procargs2(pid: libc::pid_t, buf: &mut [u8]) -> Option<usize> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let count = libc::c_uint::try_from(mib.len()).ok()?;
+    let mut len = buf.len();
+    let ptr = if buf.is_empty() {
+        std::ptr::null_mut()
+    } else {
+        buf.as_mut_ptr().cast()
+    };
+    // SAFETY: `mib` holds `count` names; `ptr` is null (the kernel only
+    // stores the size needed in `len`) or `buf`, valid for writes of
+    // `len` bytes; the kernel sets `len` to the bytes written.
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            count,
+            ptr,
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (rc == 0).then_some(len)
 }
 
 pub(crate) fn parent_pid(pid: libc::pid_t) -> Option<libc::pid_t> {
