@@ -57,12 +57,16 @@ not done (with the reason).
      the macOS menu's Settings…): every option on searchable pages, a
      reset per option, a keybinding editor that records combos and
      shows conflicts, Zed's theme mode with a light and a dark theme
-     picked from lists that preview in the terminal windows; it edits
-     the file in place (comments and order kept, defaults removed), so
-     the file stays the one thing to sync
+     picked from lists that preview in the terminal windows (the theme
+     files of `themes/`, then every built-in theme in Light and Dark
+     sections, grouped by family with a colour strip each, searched by
+     name, family, variant or alias); it follows the system's light or
+     dark appearance and edits the file in place (comments and order
+     kept, defaults removed), so the file stays the one thing to sync
    - [x] `meltty --settings-snapshot OUT.png` draws the settings window
      headlessly, on any page (`--settings-page`), after scripted clicks,
-     keys and typing (`--steps`), which write to the `--config` file
+     keys, typing and switches of the system appearance (`--steps`),
+     which write to the `--config` file
 
 ## iTerm2 feature parity
 

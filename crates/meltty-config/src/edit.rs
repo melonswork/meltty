@@ -142,6 +142,21 @@ impl ConfigEditor {
         text
     }
 
+    /// Whether the value at `path` is an inline table (`{ … }`).
+    fn is_inline_table(&self, path: &[&str]) -> bool {
+        let Some((last, parents)) = path.split_last() else {
+            return false;
+        };
+        let mut table: &dyn TableLike = self.doc.as_table();
+        for key in parents {
+            match table.get(key).and_then(Item::as_table_like) {
+                Some(t) => table = t,
+                None => return false,
+            }
+        }
+        table.get(last).is_some_and(Item::is_inline_table)
+    }
+
     /// The value at `path` as written in the file, if any.
     pub fn get(&self, path: &[&str]) -> Option<toml::Value> {
         let (last, parents) = path.split_last()?;
@@ -199,15 +214,20 @@ impl ConfigEditor {
     /// removes one). A table already there keeps its form (a header,
     /// inline, dotted) and its other keys; anything else there, such as
     /// `theme = "Nord"`, becomes an inline table in its place, keeping its
-    /// comments. A table left without keys is removed.
+    /// comments. A table left without keys is removed, the comments in it
+    /// and above it kept.
     pub fn set_table(&mut self, path: &[&str], entries: &[(&str, Option<toml::Value>)]) {
         if let Some(toml::Value::Table(existing)) = self.get(path) {
             let left = entries.iter().any(|(_, value)| value.is_some())
                 || existing
                     .keys()
                     .any(|k| !entries.iter().any(|(key, _)| key == k));
-            if !left {
-                // Removed whole, so the comments above it stay.
+            // An inline table is removed whole, as a value is, so the
+            // comments above it stay (removing its last key would remove
+            // it without them). A table with a header or dotted keys is
+            // emptied key by key, so the comments above each key stay
+            // too; the last removal removes the table.
+            if !left && self.is_inline_table(path) {
                 self.remove(path);
                 return;
             }
@@ -1341,6 +1361,64 @@ size = 13.0
         );
         let out = edited(&out, |e| e.set_table(&["theme"], &entries(None, None)));
         assert_eq!(out, src);
+    }
+
+    #[test]
+    fn an_emptied_table_keeps_the_comments_in_it_and_above_it() {
+        let reset =
+            |key: &'static str| move |e: &mut ConfigEditor| e.set_table(&["theme"], &[(key, None)]);
+        let rest = "\n[window]\nopacity = 0.5\n";
+        // As removing the last key of any table does.
+        let src = format!("# about font\n[font]\n# the size I like\nsize = 15.0\n{rest}");
+        let generic = edited(&src, |e| {
+            e.remove(&["font", "size"]);
+        });
+        assert_eq!(generic, format!("# about font\n# the size I like\n{rest}"));
+        let src = format!("# about theme\n[theme]\n# the dark one I like\ndark = \"Nord\"\n{rest}");
+        assert_eq!(
+            edited(&src, reset("dark")),
+            format!("# about theme\n# the dark one I like\n{rest}")
+        );
+        // Key by key.
+        let src =
+            format!("[theme]\n# why dark\nmode = \"dark\"\n# why nord\ndark = \"Nord\"\n{rest}");
+        let out = edited(&src, reset("mode"));
+        assert_eq!(
+            out,
+            format!("[theme]\n# why dark\n# why nord\ndark = \"Nord\"\n{rest}")
+        );
+        assert_eq!(
+            edited(&out, reset("dark")),
+            format!("# why dark\n# why nord\n{rest}")
+        );
+        // Dotted keys.
+        let src = format!(
+            "# why dark\ntheme.mode = \"dark\" # pinned\n# why nord\ntheme.dark = \"Nord\"\n{rest}"
+        );
+        let out = edited(&src, reset("mode"));
+        assert_eq!(
+            out,
+            format!("# why dark\n# why nord\ntheme.dark = \"Nord\"\n{rest}")
+        );
+        assert_eq!(
+            edited(&out, reset("dark")),
+            format!("# why dark\n# why nord\n{rest}")
+        );
+        // An inline table goes as a value: the comments above it stay.
+        let src = format!("# about theme\ntheme = {{ dark = \"Nord\" }} # cold\n{rest}");
+        assert_eq!(
+            edited(&src, reset("dark")),
+            format!("# about theme\n{rest}")
+        );
+        // CRLF line endings stay, through a table and back.
+        let src = "# mine\r\n[theme]\r\n# why\r\nmode = \"dark\"\r\n";
+        let nord = Some(toml::Value::String("Nord".into()));
+        let out = edited(src, |e| e.set_table(&["theme"], &[("dark", nord)]));
+        assert_eq!(out, format!("{src}dark = \"Nord\"\r\n"));
+        let out = edited(&out, |e| {
+            e.set_table(&["theme"], &[("mode", None), ("dark", None)])
+        });
+        assert_eq!(out, "# mine\r\n# why\r\n");
     }
 
     #[test]

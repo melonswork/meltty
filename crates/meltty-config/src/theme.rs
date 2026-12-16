@@ -22,6 +22,7 @@ pub mod file;
 mod setting;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -102,9 +103,38 @@ pub fn builtin_theme_info(name: &str) -> Option<&'static ThemeInfo> {
     find(name).map(|b| &b.info)
 }
 
+/// The colours of the theme `name` selects, as `theme = "…"` finds it
+/// in the config file in `config_dir`, before `[colors]`: a built-in
+/// theme, else a theme file (a path, a relative one from `config_dir`,
+/// or a file in its `themes` directory). `None` if there is no such
+/// theme or the file cannot be read.
+pub fn theme_colors_by_name(name: &str, config_dir: Option<&Path>) -> Option<Colors> {
+    if let Some(colors) = builtin_theme(name) {
+        return Some(colors);
+    }
+    let path = file::resolve(name, config_dir)?;
+    file::load_theme_file(&path).ok()
+}
+
 /// The built-in theme `name` selects and its colours.
 pub(crate) fn lookup(name: &str) -> Option<(&'static ThemeInfo, Colors)> {
     find(name).map(|b| (&b.info, b.colors.build()))
+}
+
+/// The other names that select the built-in theme `name` selects (its
+/// aliases, such as `"Night Owl Light"` for Light Owl), for searching.
+pub fn builtin_theme_aliases(name: &str) -> &'static [&'static str] {
+    find(name).map_or(&[], |b| b.aliases)
+}
+
+/// A theme name as names are matched (see the module documentation):
+/// lowercase, `-` and `_` as spaces, runs of spaces as one, `é` as `e`,
+/// trimmed. Theme lists search with it: a folded query found in folded
+/// names.
+pub fn fold_theme_name(name: &str) -> String {
+    let mut folded: String = folded(name).collect();
+    folded.truncate(folded.trim_end().len());
+    folded
 }
 
 /// Every alias with the display name of the theme it selects, in display
@@ -125,23 +155,26 @@ fn find(name: &str) -> Option<&'static Builtin> {
 /// Whether two theme names are the same: case-insensitive, `-` and `_`
 /// read as spaces, runs of spaces as one, `é` as `e`, ends trimmed.
 fn same_name(a: &str, b: &str) -> bool {
-    fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
-        let mut space = true; // Drops leading spaces.
-        s.chars()
-            .map(|c| match c {
-                '-' | '_' => ' ',
-                'é' | 'É' => 'e',
-                c => c,
-            })
-            .filter(move |&c| {
-                let keep = !(c.is_whitespace() && space);
-                space = c.is_whitespace();
-                keep
-            })
-            .flat_map(char::to_lowercase)
-    }
     let (a, b) = (a.trim_end(), b.trim_end());
     folded(a).eq(folded(b))
+}
+
+/// The characters of a theme name as [`same_name`] compares them, but
+/// for spaces at the end.
+fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
+    let mut space = true; // Drops leading spaces.
+    s.chars()
+        .map(|c| match c {
+            '-' | '_' => ' ',
+            'é' | 'É' => 'e',
+            c => c,
+        })
+        .filter(move |&c| {
+            let keep = !(c.is_whitespace() && space);
+            space = c.is_whitespace();
+            keep
+        })
+        .flat_map(char::to_lowercase)
 }
 
 /// [`ThemeInfo`] of every [`data::BUILTINS`] entry, built at compile time.
@@ -549,6 +582,52 @@ mod tests {
                 "{alias}"
             );
         }
+    }
+
+    #[test]
+    fn names_fold_as_they_are_matched() {
+        assert_eq!(
+            fold_theme_name("  Catppuccin-Frappé_ "),
+            "catppuccin frappe"
+        );
+        assert_eq!(fold_theme_name("ROSÉ  pine"), "rose pine");
+        assert_eq!(fold_theme_name(""), "");
+        for info in builtin_themes() {
+            assert!(same_name(&fold_theme_name(info.name), info.name));
+        }
+        assert_eq!(builtin_theme_aliases("light-owl"), ["Night Owl Light"]);
+        assert_eq!(builtin_theme_aliases("Nord"), [] as [&str; 0]);
+        assert_eq!(builtin_theme_aliases("no such theme"), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn theme_files_are_found_by_name_or_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let nord = builtin_theme("Nord").unwrap();
+        assert_eq!(theme_colors_by_name("nord", None), Some(nord.clone()));
+        assert_eq!(theme_colors_by_name("Ember", Some(dir.path())), None);
+        let themes = dir.path().join(file::THEMES_DIR);
+        std::fs::create_dir(&themes).unwrap();
+        let mut text = format!(
+            "background = {}\nforeground = {}\n",
+            nord.background, nord.foreground
+        );
+        let palette = nord
+            .normal
+            .to_array()
+            .into_iter()
+            .chain(nord.bright.to_array());
+        for (i, c) in palette.enumerate() {
+            text.push_str(&format!("palette = {i}={c}\n"));
+        }
+        std::fs::write(themes.join("Ember"), text).unwrap();
+        for name in ["Ember", "ember", "themes/Ember"] {
+            let colors = theme_colors_by_name(name, Some(dir.path())).expect(name);
+            assert_eq!(colors.background, nord.background, "{name}");
+        }
+        assert_eq!(theme_colors_by_name("Ember", None), None, "no directory");
+        std::fs::write(themes.join("Broken"), "nothing = 1").unwrap();
+        assert_eq!(theme_colors_by_name("Broken", Some(dir.path())), None);
     }
 
     /// meltty's own themes: AA contrast for text colours and UI text.

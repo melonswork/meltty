@@ -432,12 +432,36 @@ impl SettingsView {
         self.model.set_appearance(appearance);
     }
 
-    /// Show a configuration that was just applied (by this window or an
-    /// edit of the file elsewhere).
+    /// Show a configuration that was just loaded and applied (by this
+    /// window or an edit of the file elsewhere). It replaces a theme
+    /// preview in the terminal windows; the next input shows that again.
     pub fn refresh(&mut self, config: &Config) {
-        self.model.refresh(config);
-        // A reload ends a preview; the next input shows it again.
+        self.show_config(config);
         self.previewing = None;
+    }
+
+    /// The file changed but cannot be loaded: show why, with `config`
+    /// still in effect. A theme preview goes on.
+    pub fn reread(&mut self, config: &Config) {
+        self.show_config(config);
+    }
+
+    /// The system's light or dark appearance is now `appearance`, with
+    /// `config` in effect (the configuration under a theme preview, which
+    /// goes on). An open theme list previews against the new appearance:
+    /// the [`Effect::Preview`] that changes, if one does.
+    pub fn set_system_appearance(
+        &mut self,
+        appearance: Appearance,
+        config: &Config,
+    ) -> Option<Effect> {
+        self.model.set_appearance(appearance);
+        self.show_config(config);
+        self.take_preview()
+    }
+
+    fn show_config(&mut self, config: &Config) {
+        self.model.refresh(config);
         self.keymap_rows = keymap::rows(config, self.model.platform());
         self.dirty = true;
     }
@@ -1235,17 +1259,17 @@ impl SettingsView {
     /// What the terminal windows should preview now: the theme under the
     /// pointer in an open theme list, else the highlighted one, shown in
     /// the list's appearance (the light theme's list shows light themes
-    /// on a dark system too). An [`Effect::Preview`] when that changed
-    /// since the last call (call after input); closing the list without
-    /// choosing goes back.
+    /// on a dark system too, and the one it ticks while the other
+    /// appearance's theme is in effect). An [`Effect::Preview`] when
+    /// that changed since the last call (call after input); closing the
+    /// list without choosing goes back.
     pub fn take_preview(&mut self) -> Option<Effect> {
         let wanted = self.popup.as_ref().and_then(|popup| {
             let option = &options()[popup.option];
             let OptionKind::Theme(appearance) = option.kind else {
                 return None;
             };
-            let config = self.model.config();
-            let shown = config.theme.appearance(self.model.appearance()) == appearance;
+            let shown = self.model.theme_appearance() == appearance;
             let at = match self.hover {
                 Some(Target::PopupItem(n)) => n,
                 _ => popup.highlight,
@@ -1347,7 +1371,7 @@ impl SettingsView {
                 })
                 .collect(),
             (PopupKind::Theme, OptionKind::Theme(appearance)) => {
-                let query = popup.search.text().trim().to_lowercase();
+                let query = themes::query(popup.search.text());
                 theme_entries(
                     &query,
                     current.and_then(toml::Value::as_str),
@@ -1866,8 +1890,8 @@ impl SettingsView {
         match kind {
             OptionKind::Bool => 40.0,
             OptionKind::Float { .. } | OptionKind::Int { .. } | OptionKind::Padding(_) => 136.0,
-            OptionKind::Choice(_) => 230.0,
-            OptionKind::Theme(_) | OptionKind::FontFamily { .. } => 240.0,
+            // Dropdowns and text fields line up in a section.
+            OptionKind::Choice(_) | OptionKind::Theme(_) | OptionKind::FontFamily { .. } => 240.0,
             OptionKind::Color { .. } => 148.0,
             OptionKind::Text { .. } | OptionKind::Modifiers | OptionKind::List { .. } => 240.0,
             OptionKind::KeyCombo => 170.0,
@@ -2524,11 +2548,21 @@ impl SettingsView {
             self.fields.push((Target::PopupSearch, layout));
             self.hit_add(Target::PopupSearch, field);
             top += search_h;
-            if popup.kind == PopupKind::Font && self.families.is_none() {
+            let note = if popup.kind == PopupKind::Font && self.families.is_none() {
+                Some("Looking for fonts…")
+            } else if entries.is_empty() {
+                Some(match popup.kind {
+                    PopupKind::Theme => "No theme matches",
+                    _ => "No font matches",
+                })
+            } else {
+                None
+            };
+            if let Some(note) = note {
                 p.text(
                     field.x,
                     top + pad,
-                    "Looking for fonts…",
+                    note,
                     TextOpts::new(TextStyle::Small, pal.dim),
                 )?;
             }
@@ -2635,10 +2669,10 @@ impl SettingsView {
 }
 
 /// The theme picker's entries for the theme of `appearance`: a section
-/// of that appearance's themes `query` finds, then one of the others, a
-/// family's themes under its name (a family of one is listed by the
-/// theme's name), `current` ticked. A theme set in the file but not built
-/// in (a theme file) heads the list.
+/// of that appearance's themes `query` ([`themes::query`]) finds, then
+/// one of the others, a family's themes under its name (a family of one
+/// is listed by the theme's name), `current` ticked. A theme set in the
+/// file but not built in (a theme file) heads the list.
 fn theme_entries(
     query: &str,
     current: Option<&str>,
@@ -2657,7 +2691,7 @@ fn theme_entries(
     let mut out = Vec::new();
     if let Some(name) = current
         && !choices.iter().chain(files).any(|c| c.name == name)
-        && (query.is_empty() || name.to_lowercase().contains(query))
+        && themes::finds(&themes::query(name), query)
     {
         out.push(Entry {
             label: name.to_owned(),

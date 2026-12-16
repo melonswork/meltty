@@ -40,6 +40,7 @@ use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
 use crate::session::{self, Session, SessionFile, WindowSetup};
+use crate::settings::view::Effect;
 use crate::settings::window::SettingsWindow;
 use crate::tabs::ChromeColors;
 use crate::tabs::progress;
@@ -48,6 +49,8 @@ use crate::window::TermWindow;
 use crate::window::appearance;
 
 mod settings_window;
+
+use settings_window::ThemePreview;
 
 /// Environment variable naming a PNG file that receives every frame
 /// drawn (rendered again offscreen), for debugging and agents.
@@ -225,9 +228,8 @@ pub struct App {
     /// `MELTTY_DEBUG_ACTIONS` steps go to the settings window (opened or
     /// focused last).
     script_settings: bool,
-    /// The configuration in effect while the terminal windows preview a
-    /// theme from the settings window.
-    preview_base: Option<Config>,
+    /// A theme the terminal windows preview from the settings window.
+    preview: ThemePreview,
     /// The desktop's light or dark appearance where winit does not report
     /// it (Linux).
     appearance_watcher: platform::AppearanceWatcher,
@@ -321,7 +323,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         appearance_watcher,
         settings: None,
         script_settings: false,
-        preview_base: None,
+        preview: ThemePreview::default(),
     };
     event_loop.run_app(&mut app)?;
     match app.error {
@@ -598,7 +600,7 @@ impl App {
                 self.show_config_notice(Some(config::error_notice(&e, "not applied")));
                 // The settings window shows the error and stops writing.
                 if let Some(settings) = &mut self.settings {
-                    settings.refresh(&self.shared.settings.config, self.shared.appearance);
+                    settings.reread(self.preview.in_effect(&self.shared.settings.config));
                 }
                 return;
             }
@@ -623,7 +625,7 @@ impl App {
 
     fn apply_config(&mut self, loaded: LoadedConfig) {
         // What is loaded replaces a preview.
-        self.preview_base = None;
+        self.preview.end();
         if let Some(path) = &self.shared.settings.path {
             config::report(&loaded, path);
             let notice = config::problems_notice(&loaded, path);
@@ -644,9 +646,7 @@ impl App {
         log::info!("system appearance: {}", appearance.name());
         self.shared.appearance = appearance;
         // A theme preview goes back to the colours of this appearance.
-        if let Some(base) = &mut self.preview_base {
-            base.set_system_appearance(appearance);
-        }
+        self.preview.set_system_appearance(appearance);
         let config = &self.shared.settings.config;
         if config.theme.follows_system() {
             let mut config = config.clone();
@@ -654,13 +654,15 @@ impl App {
             self.replace_config(config);
         }
         // Last: while a theme is previewed, the configuration in effect is
-        // the one under the preview, not the one the windows show.
-        if let Some(settings) = &mut self.settings {
-            let in_effect = self
-                .preview_base
-                .as_ref()
-                .unwrap_or(&self.shared.settings.config);
-            settings.refresh(in_effect, appearance);
+        // the one under the preview, not the one the windows show. The
+        // preview goes on, against the new appearance.
+        let Some(settings) = &mut self.settings else {
+            return;
+        };
+        let in_effect = self.preview.in_effect(&self.shared.settings.config);
+        if let Some(Effect::Preview(config)) = settings.set_system_appearance(appearance, in_effect)
+        {
+            self.preview_config(config.map(|c| *c));
         }
     }
 

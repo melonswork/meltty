@@ -9,7 +9,7 @@
 //! settings window never applies anything the file does not say.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use meltty_config::edit::{ConfigEditor, EditError, edit_config_file};
 use meltty_config::load::read_config_text;
@@ -18,7 +18,7 @@ use meltty_config::options::{
     single_theme_appearance,
 };
 use meltty_config::{
-    Action, Appearance, Config, ConfigError, LoadedConfig, Platform, parse_at, parse_for,
+    Action, Appearance, Config, ConfigError, LoadedConfig, Platform, ThemeMode, parse_at, parse_for,
 };
 use meltty_input::KeyCombo;
 
@@ -127,13 +127,29 @@ impl Model {
         self.appearance = appearance;
     }
 
+    /// Whose theme the terminal windows show, as the theme rows say: the
+    /// mode's appearance, the system's while it follows the system. One
+    /// theme (`theme = "Nord"`) is always used, as its own appearance's.
+    pub fn theme_appearance(&self) -> Appearance {
+        let mode = self
+            .value("theme.mode")
+            .and_then(toml::Value::as_str)
+            .and_then(ThemeMode::from_name);
+        match mode {
+            Some(ThemeMode::Light) => Appearance::Light,
+            Some(ThemeMode::Dark) => Appearance::Dark,
+            Some(ThemeMode::System) | None => self.appearance,
+        }
+    }
+
     /// Show `config` (just applied) and re-read the file for its problems.
     pub fn refresh(&mut self, config: &Config) {
         self.config = config.clone();
         self.config.set_system_appearance(self.appearance);
         let config = &self.config;
         self.values = OptionValues::new(config, self.platform);
-        self.default_config = defaults_for(config, self.platform, self.appearance);
+        self.default_config =
+            defaults_for(config, self.path.as_deref(), self.platform, self.appearance);
         self.defaults = OptionValues::new(&self.default_config, self.platform);
         self.problems.clear();
         self.kept.clear();
@@ -306,9 +322,9 @@ impl Model {
 
     /// Set `key` of `theme` (`mode`, `light` or `dark`) to `value`, or to
     /// its default when `None` or the same. A theme set as one name
-    /// (`theme = "Nord"`) first becomes the table it amounts to, as in
-    /// Zed: that theme in its appearance's place and mode; a table keeps
-    /// its other keys as they are written.
+    /// (`theme = "Nord"`) becomes the table it amounts to, as in Zed: that
+    /// theme in its appearance's place and mode, but only when `key`
+    /// changes; a table keeps its other keys as they are written.
     fn apply_theme(&self, editor: &mut ConfigEditor, key: &str, value: Option<&toml::Value>) {
         let is_default = |key: &str, value: Option<&toml::Value>| {
             let default = self.default(&format!("{THEME_PREFIX}{key}"));
@@ -341,6 +357,11 @@ impl Model {
                     *v =
                         Some(toml::Value::String(name.clone())).filter(|v| !is_default(k, Some(v)));
                 }
+            }
+            // The one theme already says so: it stays as written.
+            let says = parts.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
+            if says.is_some_and(|says| same_part(says.as_ref(), value.as_ref())) {
+                return;
             }
         }
         if let Some((_, v)) = parts.iter_mut().find(|(k, _)| *k == key) {
@@ -395,11 +416,31 @@ const THEME_PREFIX: &str = "theme.";
 /// The keys of `theme = { … }`, in the order they are written.
 const THEME_KEYS: [&str; 3] = ["mode", "light", "dark"];
 
-/// The defaults an option of `config` goes back to: the platform's, with
-/// the colours of the theme in effect for the system `appearance`.
-pub fn defaults_for(config: &Config, platform: Platform, appearance: Appearance) -> Config {
+/// Whether two values of a key of `theme` (`None`: left out) say the
+/// same, theme names as the loader matches them.
+fn same_part(a: Option<&toml::Value>, b: Option<&toml::Value>) -> bool {
+    match (
+        a.and_then(toml::Value::as_str),
+        b.and_then(toml::Value::as_str),
+    ) {
+        (Some(a), Some(b)) => same_theme(a, b),
+        _ => a == b,
+    }
+}
+
+/// The defaults an option of `config`, stored at `path`, goes back to:
+/// the platform's, with the colours of the theme in effect for the
+/// system `appearance` (a built-in theme or a theme file).
+pub fn defaults_for(
+    config: &Config,
+    path: Option<&Path>,
+    platform: Platform,
+    appearance: Appearance,
+) -> Config {
     let mut defaults = Config::default_for(platform);
-    if let Some(colors) = meltty_config::builtin_theme(config.theme.active(appearance)) {
+    let dir = path.and_then(Path::parent);
+    let name = config.theme.active(appearance);
+    if let Some(colors) = meltty_config::theme_colors_by_name(name, dir) {
         defaults.colors = colors;
     }
     defaults
@@ -717,6 +758,27 @@ mod tests {
             .unwrap();
         assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
         assert_eq!(loaded.config.colors.background, light.background);
+        // Its colours are what the colours go back to.
+        model.refresh(&loaded.config);
+        let background = option("colors.background").unwrap();
+        assert_eq!(
+            model.default("colors.background"),
+            Some(&toml::Value::String(light.background.to_string()))
+        );
+        assert!(!model.is_modified(background));
+        assert!(!model.is_modified(option("colors.normal.red").unwrap()));
+        // A colour set to the theme's is not written as one of its own.
+        let value = toml::Value::String(light.background.to_string());
+        assert!(
+            model
+                .commit(set("colors.background", value))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "theme = \"Ember\"\n\n[window]\nopacity = 0.5\n"
+        );
     }
 
     fn ansi(colors: &meltty_config::AnsiColors) -> String {
@@ -787,6 +849,50 @@ mod tests {
             ),
             "theme = { mode = \"dark\" }\n",
             "the default under another name"
+        );
+    }
+
+    #[test]
+    fn the_theme_in_effect_is_the_mode_s() {
+        let appearance = |src: &str, system: Appearance| {
+            let (_dir, mut model) = model(Some(src));
+            model.set_appearance(system);
+            model.refresh(&model.config().clone());
+            model.theme_appearance()
+        };
+        use Appearance::{Dark, Light};
+        assert_eq!(appearance("", Light), Light, "following the system");
+        assert_eq!(appearance("", Dark), Dark);
+        assert_eq!(appearance("theme = { mode = \"light\" }", Dark), Light);
+        assert_eq!(appearance("theme = \"Catppuccin Latte\"", Dark), Light);
+        assert_eq!(appearance("theme = \"Nord\"", Light), Dark);
+    }
+
+    #[test]
+    fn one_theme_stays_as_written_until_a_row_changes() {
+        let src = "# mine\ntheme = \"Nord\" # cold\n";
+        // What the rows show of it: always dark, Nord, meltty Light.
+        for (key, value) in [
+            ("theme.mode", Some("dark")),
+            ("theme.dark", Some("Nord")),
+            ("theme.dark", Some("nord")),
+            ("theme.light", Some("meltty-light")),
+            ("theme.light", None),
+        ] {
+            assert_eq!(theme_written(src, key, value), src, "{key} = {value:?}");
+        }
+        let src = "theme = \"meltty-dark\"\n";
+        assert_eq!(theme_written(src, "theme.dark", None), src);
+        assert_eq!(theme_written(src, "theme.mode", Some("dark")), src);
+        // A change makes it the table.
+        assert_eq!(
+            theme_written("theme = \"Nord\" # cold\n", "theme.mode", Some("system")),
+            "theme = { dark = \"Nord\" } # cold\n"
+        );
+        assert_eq!(
+            theme_written(src, "theme.mode", None),
+            "",
+            "the default themes, following the system"
         );
     }
 

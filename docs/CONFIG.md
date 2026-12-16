@@ -67,29 +67,41 @@ the right the page's options under section headers, each with its title,
 a one-line description and a control (switch, dropdown, number field
 with a stepper, text field, colour field with a swatch, font list, key
 recorder). The search matches titles, descriptions and keys
-(`window.opacity`) on every page. The theme is set as in Zed: a mode
-(follow the system, always light, always dark) and a light and a dark
-theme. Each theme list has a search field, the theme files of the
-`themes` directory (see [Theme files](#theme-files)), a section of its
-own appearance's built-in themes and then the others, a family's
-themes grouped under its name and each theme's colours on a strip; the
-terminal windows show the theme under the pointer or the highlight
-before it is chosen (the light theme's list shows it even while the
-dark one is in effect), and Escape (or closing the list) goes back. A file that names
-one theme (`theme = "Nord"`) is shown as that theme in its appearance's
-place, always used, and becomes that table when one of the three
-changes. A dot marks an option that differs
-from its default, and its ↺ button gives the default back. The
-Keybindings page lists every action with its keys on this platform: click
-a key or + and press the new combo (Enter saves, Escape cancels; a combo
-bound to another action is named and taken from it on Enter), × removes
-one, ↺ restores the action's defaults. The global hotkey is recorded
-the same way; Backspace and then Enter clear it, and a combo bound to an
-action is named, as the hotkey would take it from that action. Options whose value is a table
-(`terminal.env`, `[[triggers]]`) have an "Edit in meltty.toml" button,
-as does the sidebar. Tab and Shift+Tab move between the controls, arrows
-change the page or step a number, Enter and Space press, typing
-searches, and `cmd+w` (`ctrl+shift+w`) closes the window.
+(`window.opacity`) on every page. A dot marks an option that differs
+from its default, and its ↺ button gives the default back. The window
+has the colours of the theme in effect and follows the system's light
+or dark appearance as the terminal windows do.
+
+The theme is set as in Zed: a mode (follow the system, always light,
+always dark) and a light and a dark theme. Each theme list has a search
+field, which finds themes by name, family, variant and the other names
+they are known by, spelled as in the file (`rose` finds the Rosé Pine
+themes, `night owl light` finds Light Owl). The list starts with the
+theme files of the `themes` directory (see [Theme files](#theme-files)),
+then has a section of its own appearance's built-in themes and one of
+the others, a family's themes grouped under its name and each theme's
+colours on a strip. The terminal windows show the theme under the
+pointer or the highlight before it is chosen (the light theme's list
+shows it even while the dark one is in effect), and Escape (or closing
+the list) goes back. A file that names one theme (`theme = "Nord"`) is
+shown as that theme in its appearance's place, always used, and becomes
+that table (`theme = { mode = "dark", dark = "Nord" }`) when one of the
+three changes. A table keeps its form (inline, with a header or dotted
+keys), leaves the defaults out and is removed when nothing is left in
+it. The colours on the Colours page go back to the theme's own, a theme
+file's too.
+
+The Keybindings page lists every action with its keys on this platform:
+click a key or + and press the new combo (Enter saves, Escape cancels; a
+combo bound to another action is named and taken from it on Enter), ×
+removes one, ↺ restores the action's defaults. The global hotkey is
+recorded the same way; Backspace and then Enter clear it, and a combo
+bound to an action is named, as the hotkey would take it from that
+action. Options whose value is a table (`terminal.env`, `[[triggers]]`)
+have an "Edit in meltty.toml" button, as does the sidebar. Tab and
+Shift+Tab move between the controls, arrows change the page or step a
+number, Enter and Space press, typing searches, and `cmd+w`
+(`ctrl+shift+w`) closes the window.
 
 The file stays the only place settings are stored, so it can be kept in
 a dotfiles repository or synchronized between machines:

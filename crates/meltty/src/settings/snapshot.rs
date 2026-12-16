@@ -116,9 +116,9 @@ pub fn run(args: &SettingsSnapshotArgs, settings: &Settings) -> anyhow::Result<(
             Step::Appearance(appearance) => {
                 // As the application does when the system switches.
                 let config = view.model().config().clone();
-                view.set_appearance(*appearance);
-                view.refresh(&config);
-                Vec::new()
+                view.set_system_appearance(*appearance, &config)
+                    .into_iter()
+                    .collect()
             }
         };
         report(effects);

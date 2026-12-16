@@ -152,3 +152,46 @@ fn snapshot_of_a_split_layout() {
     let out = meltty(&["--snapshot", "x.png", "--layout", "copy"]);
     assert_eq!(out.status.code(), Some(2), "not a layout action");
 }
+
+#[test]
+fn settings_snapshots_play_appearance_steps() {
+    // The window's page background, at its right edge.
+    let background = |name: &str, steps: &[&str]| {
+        let out_path = scratch(name);
+        let out_str = out_path.display().to_string();
+        let config = no_config();
+        let mut args = vec![
+            "--config",
+            &config,
+            "--settings-snapshot",
+            &out_str,
+            "--size",
+            "640x400",
+        ];
+        args.extend_from_slice(steps);
+        let out = meltty(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() && stderr.contains("adapter") {
+            eprintln!("skipping: {stderr}");
+            return None;
+        }
+        assert!(out.status.success(), "meltty failed: {stderr}");
+        let (w, h, pixels) = read_png(&out_path);
+        let _ = std::fs::remove_file(&out_path);
+        let (px, _) = pixels.as_chunks::<4>();
+        let [r, g, b, _] = px[((h / 2) * w + w - 20) as usize];
+        Some(meltty_config::Rgb::new(r, g, b))
+    };
+    let theme = |name: &str| meltty_config::builtin_theme(name).unwrap().background;
+    let Some(dark) = background("settings-dark.png", &[]) else {
+        return;
+    };
+    assert_eq!(dark, theme("meltty Dark"), "dark at first");
+    let light = background("settings-light.png", &["--steps", "appearance=light"]);
+    assert_eq!(light, Some(theme("meltty Light")));
+    let back = background(
+        "settings-back.png",
+        &["--steps", "appearance=light,appearance=dark"],
+    );
+    assert_eq!(back, Some(theme("meltty Dark")));
+}

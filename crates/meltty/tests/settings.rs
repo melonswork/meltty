@@ -108,6 +108,15 @@ impl Harness {
         self.frame();
     }
 
+    /// The system switches to `appearance`, as the application tells the
+    /// window.
+    fn switch_appearance(&mut self, appearance: Appearance) {
+        let config = self.view.model().config().clone();
+        let preview = self.view.set_system_appearance(appearance, &config);
+        self.effects.extend(preview);
+        self.frame();
+    }
+
     /// Move the pointer over `target`.
     fn hover(&mut self, target: Target) {
         let rect = self
@@ -209,6 +218,20 @@ impl Harness {
         let image = render_scene(&mut self.renderer, &self.scene, WIDTH, HEIGHT).expect("render");
         let [r, g, b, _] = image.pixel(x, y).expect("inside");
         [r, g, b]
+    }
+
+    /// How many pixels of the area from `top` to `bottom` and `left` to
+    /// `right` (physical pixels) differ from its first one: whether
+    /// something is drawn there.
+    fn ink(&mut self, top: f32, bottom: f32, left: f32, right: f32) -> usize {
+        let image = render_scene(&mut self.renderer, &self.scene, WIDTH, HEIGHT).expect("render");
+        let (x0, x1) = (left.ceil() as u32, right.floor() as u32);
+        let (y0, y1) = (top.ceil() as u32, bottom.floor() as u32);
+        let first = image.pixel(x0, y0).expect("inside");
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .filter(|&(x, y)| image.pixel(x, y) != Some(first))
+            .count()
     }
 }
 
@@ -460,6 +483,50 @@ fn the_light_theme_is_previewed_on_a_dark_system() {
 }
 
 #[test]
+fn one_theme_s_other_appearance_is_previewed_from_its_list() {
+    // Catppuccin Latte, always: the dark theme's list shows meltty Dark,
+    // the theme it ticks, on a dark system too.
+    let src = "theme = \"Catppuccin Latte\"\n";
+    let Some(mut h) = Harness::new(Some(src), Page::Appearance) else {
+        return;
+    };
+    let dark = meltty_config::builtin_theme("meltty Dark").unwrap();
+    h.click(Target::Control(row("theme.dark")));
+    let previews = h.take_previews();
+    let [Some(shown)] = previews.as_slice() else {
+        panic!("one preview: {previews:?}");
+    };
+    assert_eq!(shown.colors.background, dark.background);
+    h.hover(popup_row(&h, "Mirage"));
+    h.hover(popup_row(&h, "meltty Dark"));
+    let previews = h.take_previews();
+    let [Some(_), Some(shown)] = previews.as_slice() else {
+        panic!("two previews: {previews:?}");
+    };
+    assert_eq!(shown.colors.background, dark.background);
+    h.key("escape");
+    assert_eq!(h.take_previews(), vec![None]);
+    // Nord, always, on a light system: the light theme's list.
+    let Some(mut h) = Harness::new(Some("theme = \"Nord\"\n"), Page::Appearance) else {
+        return;
+    };
+    h.switch_appearance(Appearance::Light);
+    h.click(Target::Control(row("theme.light")));
+    let previews = h.take_previews();
+    let [Some(shown)] = previews.as_slice() else {
+        panic!("one preview: {previews:?}");
+    };
+    let light = meltty_config::builtin_theme("meltty Light").unwrap();
+    assert_eq!(shown.colors.background, light.background);
+    h.key("escape");
+    assert_eq!(h.take_previews(), vec![None]);
+    // Its own list has it in effect: nothing to preview.
+    h.click(Target::Control(row("theme.dark")));
+    assert!(h.take_previews().is_empty());
+    assert_eq!(h.file(), "theme = \"Nord\"\n");
+}
+
+#[test]
 fn the_theme_picker_has_light_and_dark_sections_and_a_search() {
     let Some(mut h) = Harness::new(None, Page::Appearance) else {
         return;
@@ -508,6 +575,67 @@ fn the_theme_picker_has_light_and_dark_sections_and_a_search() {
         format!("{HEADER}theme = {{ light = \"Solarized Light\", dark = \"Solarized Light\" }}\n"),
         "the arrows go on into the other section"
     );
+}
+
+#[test]
+fn the_theme_search_finds_aliases_variants_and_other_spellings() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("theme.dark")));
+    let labels =
+        |h: &Harness| -> Vec<String> { h.view.popup_rows().into_iter().map(|(l, _)| l).collect() };
+    for (typed, rows) in [
+        (
+            "rose",
+            &[
+                "Dark",
+                "Rosé Pine",
+                "Main",
+                "Moon",
+                "Light",
+                "Rosé Pine Dawn",
+            ][..],
+        ),
+        ("frappe", &["Dark", "Catppuccin Frappé"]),
+        ("main", &["Dark", "Rosé Pine"]),
+        ("catppuccin-mocha", &["Dark", "Catppuccin Mocha"]),
+        ("night owl light", &["Light", "Light Owl"]),
+    ] {
+        h.key(&format!("{}+a", primary()));
+        h.key("backspace");
+        h.type_text(typed);
+        assert_eq!(labels(&h), rows, "{typed}");
+    }
+    // Enter takes the first theme found.
+    h.key("enter");
+    assert_eq!(
+        h.file(),
+        format!("{HEADER}theme = {{ dark = \"Light Owl\" }}\n")
+    );
+}
+
+#[test]
+fn a_theme_search_that_finds_nothing_says_so() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("theme.dark")));
+    // Below the search field.
+    let below = |h: &Harness| {
+        let popup = h.view.target_rect(Target::Popup).expect("open");
+        let search = h.view.target_rect(Target::PopupSearch).expect("a search");
+        (
+            search.bottom() + 4.0,
+            popup.bottom() - 4.0,
+            search.x,
+            search.right(),
+        )
+    };
+    h.type_text("zzz");
+    assert!(h.view.popup_rows().is_empty());
+    let (top, bottom, left, right) = below(&h);
+    assert!(h.ink(top, bottom, left, right) > 50, "a note");
 }
 
 #[test]
@@ -578,11 +706,31 @@ fn the_theme_mode_is_a_dropdown() {
             ("Always dark".to_owned(), true),
         ]
     );
+    // Choosing what the one theme already says leaves it as written.
+    h.click(popup_row(&h, "Always dark"));
+    h.click(Target::Control(row("theme.dark")));
+    h.key("enter");
+    assert_eq!(h.file(), "theme = \"Nord\"\n");
+    assert_eq!(h.applied(), 0);
+    h.click(Target::Control(mode));
     h.click(popup_row(&h, "Follow the system"));
     assert_eq!(h.file(), "theme = { dark = \"Nord\" }\n");
     // Back to meltty's own themes: nothing is left to write.
     h.click(Target::Reset(row("theme.dark")));
     assert_eq!(h.file(), "");
+}
+
+#[test]
+fn the_theme_section_s_dropdowns_line_up() {
+    let Some(h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    let rect = |path: &str| h.view.target_rect(Target::Control(row(path))).unwrap();
+    let mode = rect("theme.mode");
+    for path in ["theme.light", "theme.dark", "font.family"] {
+        let other = rect(path);
+        assert_eq!((other.x, other.width), (mode.x, mode.width), "{path}");
+    }
 }
 
 #[test]
@@ -960,19 +1108,50 @@ fn the_window_follows_the_system_appearance() {
         .unwrap()
         .background;
     assert_eq!(h.pixel(WIDTH - 40, HEIGHT / 2), [dark.r, dark.g, dark.b]);
-    let config = h.view.model().config().clone();
-    h.view.set_appearance(Appearance::Light);
-    h.view.refresh(&config);
-    h.frame();
+    h.switch_appearance(Appearance::Light);
     assert_eq!(h.pixel(WIDTH - 40, HEIGHT / 2), [light.r, light.g, light.b]);
+    assert!(h.take_previews().is_empty());
     // A theme that does not follow the system stays.
     let Some(mut nord) = Harness::new(Some("theme = \"Nord\"\n"), Page::Appearance) else {
         return;
     };
-    let config = nord.view.model().config().clone();
-    let bg = config.colors.background;
-    nord.view.set_appearance(Appearance::Light);
-    nord.view.refresh(&config);
-    nord.frame();
+    let bg = nord.view.model().config().colors.background;
+    nord.switch_appearance(Appearance::Light);
     assert_eq!(nord.pixel(WIDTH - 40, HEIGHT / 2), [bg.r, bg.g, bg.b]);
+}
+
+#[test]
+fn a_theme_preview_goes_on_when_the_system_appearance_switches() {
+    let Some(mut h) = Harness::new(Some("theme = \"Nord\"\n"), Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("theme.dark")));
+    h.hover(popup_row(&h, "Carbonfox"));
+    assert!(matches!(h.take_previews().as_slice(), [Some(_)]));
+    h.switch_appearance(Appearance::Light);
+    assert!(h.take_previews().is_empty(), "the same theme still shows");
+    // Escape still goes back.
+    h.key("escape");
+    assert_eq!(h.take_previews(), vec![None]);
+    // The theme in effect for the dark appearance, highlighted in its list
+    // on a dark system: nothing to preview, until the system is light.
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("theme.dark")));
+    assert!(h.take_previews().is_empty());
+    h.switch_appearance(Appearance::Light);
+    let previews = h.take_previews();
+    let [Some(shown)] = previews.as_slice() else {
+        panic!("one preview: {previews:?}");
+    };
+    let dark = meltty_config::builtin_theme("meltty Dark").unwrap();
+    assert_eq!(shown.colors.background, dark.background);
+    h.switch_appearance(Appearance::Dark);
+    assert_eq!(h.take_previews(), vec![None]);
+    h.switch_appearance(Appearance::Light);
+    assert!(matches!(h.take_previews().as_slice(), [Some(_)]));
+    h.key("escape");
+    assert_eq!(h.take_previews(), vec![None]);
+    assert!(!h.path.exists(), "nothing written");
 }
