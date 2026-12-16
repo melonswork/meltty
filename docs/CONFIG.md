@@ -1131,9 +1131,11 @@ two lines a pane:
 - its directory (the home directory as `~`), its tab and, with more
   than one window, its window (`~/src/meltty · meltty › window 2`);
 - at the right: its progress (OSC 9;4), the bell or new output while
-  its tab was in the background, whether a program runs there, how the
-  last command failed (`exit 1`, when the shell marks commands with OSC
-  133) or idle, the host when the shell reports its directory on another
+  its tab was in the background, whether a program runs there (a pane
+  started with a program that is not a shell, `meltty -e ssh host`,
+  runs as long as it is open), how the last command failed (`exit 1`,
+  when the shell marks commands with OSC 133) or idle, the host when
+  the shell reports its directory on another
   machine (OSC 7, over ssh), and the git branch of its directory (read
   from `.git/HEAD`, no `git` is run).
 

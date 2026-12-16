@@ -170,6 +170,24 @@ pub fn focus_stamp() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Shells, by the name of their executable.
+const SHELLS: &[&str] = &[
+    "sh", "bash", "zsh", "fish", "dash", "ash", "busybox", "ksh", "mksh", "oksh", "loksh", "pdksh",
+    "yash", "posh", "csh", "tcsh", "nu", "elvish", "xonsh", "pwsh", "ion", "osh", "ysh", "rc",
+    "es", "murex",
+];
+
+/// Whether `name`, the name of a process (`zsh`, `-bash` for a login
+/// shell, `/bin/fish`), is a shell's. A pane's own process that is not a
+/// shell (`meltty -e ssh host`, a `terminal.shell` that is another
+/// program) is a program running for as long as the pane.
+pub fn is_shell(name: &str) -> bool {
+    let name = name.trim();
+    let name = name.rsplit('/').next().unwrap_or(name);
+    let name = name.strip_prefix('-').unwrap_or(name);
+    SHELLS.contains(&name)
+}
+
 /// The last [`PREVIEW_LINES`] lines with text on `term`'s screen, top to
 /// bottom, each cut to [`PREVIEW_CHARS`] characters.
 pub fn preview_lines(term: &Terminal) -> Vec<String> {

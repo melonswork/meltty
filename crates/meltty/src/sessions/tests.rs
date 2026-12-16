@@ -367,3 +367,22 @@ fn focus_stamps_grow() {
     let b = focus_stamp();
     assert!(a > 0 && b > a);
 }
+
+#[test]
+fn shells_are_told_from_other_programs() {
+    for shell in [
+        "zsh",
+        "bash",
+        "-bash",
+        "/bin/fish",
+        "/usr/bin/dash",
+        "sh",
+        "nu",
+        "pwsh",
+    ] {
+        assert!(is_shell(shell), "{shell}");
+    }
+    for program in ["ssh", "nvim", "tmux", "sleep", "bashtop", "", "-", "/bin/"] {
+        assert!(!is_shell(program), "{program}");
+    }
+}

@@ -27,7 +27,7 @@ use crate::pane::{PaneId, is_local_host};
 use crate::sessions::layout::SessionLayout;
 use crate::sessions::probe::Probe;
 use crate::sessions::{
-    Details, PickerMode, Session, SessionKey, SessionPicker, preview_lines, tilde,
+    Details, PickerMode, Session, SessionKey, SessionPicker, is_shell, preview_lines, tilde,
 };
 use crate::settings::window::SystemClipboard;
 
@@ -85,6 +85,13 @@ impl TermWindow {
                     continue;
                 };
                 let job = pane.foreground_job();
+                // Without a job the pane's own process is in the
+                // foreground: a program, unless it is a shell.
+                let own_program = job.is_none()
+                    && pane
+                        .shell_pid()
+                        .and_then(meltty_pty::process_name)
+                        .is_some_and(|name| !is_shell(&name));
                 let term = pane.term();
                 let term = term.lock();
                 let reported = term.working_directory();
@@ -92,7 +99,7 @@ impl TermWindow {
                     .and_then(|wd| wd.host.as_deref())
                     .filter(|&host| !is_local_host(Some(host), local));
                 let command = term.current_command().or(term.last_command());
-                let running = job.is_some() || term.current_command().is_some();
+                let running = job.is_some() || own_program || term.current_command().is_some();
                 let failed = term
                     .last_command()
                     .and_then(|c| c.exit_code)
