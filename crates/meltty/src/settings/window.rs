@@ -178,6 +178,26 @@ impl SettingsWindow {
         self.window.request_redraw();
     }
 
+    /// The file changed but cannot be loaded: show why, with `config`
+    /// still in effect (a theme preview goes on).
+    pub fn reread(&mut self, config: &Config) {
+        self.view.reread(config);
+        self.window.request_redraw();
+    }
+
+    /// The system appearance is now `appearance`, with `config` in effect
+    /// (under a theme preview, which goes on). Returns the theme preview
+    /// that changes, if one does.
+    pub fn set_system_appearance(
+        &mut self,
+        appearance: Appearance,
+        config: &Config,
+    ) -> Option<Effect> {
+        let preview = self.view.set_system_appearance(appearance, config);
+        self.window.request_redraw();
+        preview
+    }
+
     /// Whether the font picker waits for the installed families; `true`
     /// once, the caller lists them ([`set_families`](Self::set_families)).
     pub fn take_families_request(&mut self) -> bool {

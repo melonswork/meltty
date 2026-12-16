@@ -40,6 +40,7 @@ use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
 use crate::session::{self, Session, SessionFile, WindowSetup};
+use crate::settings::view::Effect;
 use crate::settings::window::SettingsWindow;
 use crate::tabs::ChromeColors;
 use crate::tabs::progress;
@@ -599,7 +600,7 @@ impl App {
                 self.show_config_notice(Some(config::error_notice(&e, "not applied")));
                 // The settings window shows the error and stops writing.
                 if let Some(settings) = &mut self.settings {
-                    settings.refresh(&self.shared.settings.config, self.shared.appearance);
+                    settings.reread(self.preview.in_effect(&self.shared.settings.config));
                 }
                 return;
             }
@@ -653,10 +654,15 @@ impl App {
             self.replace_config(config);
         }
         // Last: while a theme is previewed, the configuration in effect is
-        // the one under the preview, not the one the windows show.
-        if let Some(settings) = &mut self.settings {
-            let in_effect = self.preview.in_effect(&self.shared.settings.config);
-            settings.refresh(in_effect, appearance);
+        // the one under the preview, not the one the windows show. The
+        // preview goes on, against the new appearance.
+        let Some(settings) = &mut self.settings else {
+            return;
+        };
+        let in_effect = self.preview.in_effect(&self.shared.settings.config);
+        if let Some(Effect::Preview(config)) = settings.set_system_appearance(appearance, in_effect)
+        {
+            self.preview_config(config.map(|c| *c));
         }
     }
 

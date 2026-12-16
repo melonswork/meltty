@@ -432,12 +432,36 @@ impl SettingsView {
         self.model.set_appearance(appearance);
     }
 
-    /// Show a configuration that was just applied (by this window or an
-    /// edit of the file elsewhere).
+    /// Show a configuration that was just loaded and applied (by this
+    /// window or an edit of the file elsewhere). It replaces a theme
+    /// preview in the terminal windows; the next input shows that again.
     pub fn refresh(&mut self, config: &Config) {
-        self.model.refresh(config);
-        // A reload ends a preview; the next input shows it again.
+        self.show_config(config);
         self.previewing = None;
+    }
+
+    /// The file changed but cannot be loaded: show why, with `config`
+    /// still in effect. A theme preview goes on.
+    pub fn reread(&mut self, config: &Config) {
+        self.show_config(config);
+    }
+
+    /// The system's light or dark appearance is now `appearance`, with
+    /// `config` in effect (the configuration under a theme preview, which
+    /// goes on). An open theme list previews against the new appearance:
+    /// the [`Effect::Preview`] that changes, if one does.
+    pub fn set_system_appearance(
+        &mut self,
+        appearance: Appearance,
+        config: &Config,
+    ) -> Option<Effect> {
+        self.model.set_appearance(appearance);
+        self.show_config(config);
+        self.take_preview()
+    }
+
+    fn show_config(&mut self, config: &Config) {
+        self.model.refresh(config);
         self.keymap_rows = keymap::rows(config, self.model.platform());
         self.dirty = true;
     }
