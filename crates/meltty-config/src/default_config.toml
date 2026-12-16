@@ -45,9 +45,9 @@
 # e.g. triggers = [{ regex = '\b(error|FAILED)\b', color = "#ec6a72" }]
 
 # Named layouts: windows, tabs and splits, with the directory and the
-# program of each pane, that `meltty --layout NAME` opens. Write them
-# as [layouts.NAME] tables at the end of the file (see docs/CONFIG.md),
-# or inline here.
+# program of each pane, that `meltty --layout NAME` and Open Layout…
+# open. Write them as [layouts.NAME] tables at the end of the file (see
+# docs/CONFIG.md), or inline here.
 # layouts = {}
 # e.g. layouts = { dev = { tabs = [{ split = "right", panes = [{}, {}] }] } }
 

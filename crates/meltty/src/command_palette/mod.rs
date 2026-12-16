@@ -65,6 +65,15 @@ pub const COLOR_PLACEHOLDER: &str = "Pick a colour for the pane…";
 /// Shown instead of colours when none matches.
 pub const NO_COLORS: &str = "No matching colours";
 
+/// The query field's placeholder while picking a layout to open.
+pub const LAYOUT_PLACEHOLDER: &str = "Open a layout…";
+
+/// Shown instead of layouts when none matches.
+pub const NO_LAYOUTS: &str = "No matching layouts";
+
+/// Shown instead of layouts when the config file has none.
+pub const NO_LAYOUTS_AT_ALL: &str = "No layouts yet: [layouts.NAME] in the config file";
+
 /// How much less a match in an entry's keywords scores than one in its
 /// title, and one in its config name.
 const KEYWORD_PENALTY: i32 = 20;
@@ -87,6 +96,8 @@ pub enum Command {
     /// Give the pane the palette opened on this colour (`None`: its
     /// own colour goes).
     PaneColor(Option<Rgb>),
+    /// Open the windows of the named layout.
+    OpenLayout(String),
 }
 
 /// The header a theme is listed under.
@@ -198,6 +209,21 @@ impl Entry {
             color,
             section: None,
             keywords: color.map(|c| c.to_string()).into_iter().collect(),
+            name: "",
+        }
+    }
+
+    /// Opening the layout `name`, also found by the names of its tabs
+    /// (`tabs`).
+    pub fn layout(name: &str, tabs: Vec<String>) -> Entry {
+        Entry {
+            command: Command::OpenLayout(name.to_owned()),
+            title: name.to_owned(),
+            keys: Vec::new(),
+            swatch: None,
+            color: None,
+            section: None,
+            keywords: tabs,
             name: "",
         }
     }
@@ -372,6 +398,8 @@ pub enum Mode {
     Themes,
     /// Colours for a pane, in the order given.
     Colors,
+    /// Named layouts to open, in the order given.
+    Layouts,
 }
 
 /// A row as drawn.
@@ -524,6 +552,13 @@ impl CommandPalette {
         palette
     }
 
+    /// A list of the named layouts to open ([`Entry::layout`]), in the
+    /// order given.
+    pub fn layouts(entries: Vec<Entry>, mac: bool) -> CommandPalette {
+        let recency = vec![usize::MAX; entries.len()];
+        CommandPalette::with(Mode::Layouts, entries, recency, mac)
+    }
+
     fn with(mode: Mode, entries: Vec<Entry>, recency: Vec<usize>, mac: bool) -> CommandPalette {
         let sort_keys = entries.iter().map(|e| e.title.to_lowercase()).collect();
         let mut palette = CommandPalette {
@@ -661,8 +696,9 @@ impl CommandPalette {
                     .then_with(|| keys[a.entry].len().cmp(&keys[b.entry].len()))
                     .then_with(|| alphabetical(a, b))
             }),
-            // Colours stay in the order given, the best match first.
-            (Mode::Colors, empty) => self.matches.sort_by(|a, b| {
+            // Colours and layouts stay in the order given, the best
+            // match first.
+            (Mode::Colors | Mode::Layouts, empty) => self.matches.sort_by(|a, b| {
                 let by_score = if empty {
                     std::cmp::Ordering::Equal
                 } else {
@@ -981,6 +1017,8 @@ impl CommandPalette {
             Mode::Commands => (PLACEHOLDER, NO_MATCHES),
             Mode::Themes => (THEME_PLACEHOLDER, NO_THEMES),
             Mode::Colors => (COLOR_PLACEHOLDER, NO_COLORS),
+            Mode::Layouts if self.entries.is_empty() => (LAYOUT_PLACEHOLDER, NO_LAYOUTS_AT_ALL),
+            Mode::Layouts => (LAYOUT_PLACEHOLDER, NO_LAYOUTS),
         };
         PaletteView {
             query: self.query.text(),
@@ -1586,6 +1624,30 @@ mod tests {
         let p = themes(Some("Not Built In"));
         assert_eq!(p.selected().unwrap().title, "One Light");
         assert_eq!(p.view().selected, Some(1));
+    }
+
+    #[test]
+    fn layouts_are_found_by_name_and_tab_names() {
+        let entries = || {
+            vec![
+                Entry::layout("dev", vec!["code".into(), "server".into()]),
+                Entry::layout("logs", Vec::new()),
+                Entry::layout("ops", vec!["htop".into()]),
+            ]
+        };
+        let mut p = CommandPalette::layouts(entries(), true);
+        assert_eq!(p.mode(), Mode::Layouts);
+        assert_eq!(rows(&p), ["dev", "logs", "ops"]);
+        assert_eq!(p.view().placeholder, LAYOUT_PLACEHOLDER);
+        p.insert("serv");
+        assert_eq!(rows(&p), ["dev"]);
+        let enter = named(NamedKey::Enter);
+        let open = PaletteKey::Run(Command::OpenLayout("dev".into()));
+        assert_eq!(press(&mut p, &enter, NONE), open);
+        p.insert("zzz");
+        assert_eq!(p.view().no_matches, NO_LAYOUTS);
+        let empty = CommandPalette::layouts(Vec::new(), true);
+        assert_eq!(empty.view().no_matches, NO_LAYOUTS_AT_ALL);
     }
 
     #[test]

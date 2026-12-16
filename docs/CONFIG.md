@@ -401,6 +401,11 @@ and the program it runs. `meltty --layout NAME` (`-l NAME`) opens one
 instead of restoring the last session, `-d DIR` saying where its panes
 without a `cwd` start.
 
+The palette's and the Shell menu's Open Layout… (`open_layout`) lists the
+layouts by name (typing finds them by their tab names too); `enter` opens
+the chosen one's windows, always new ones, its panes without a `cwd`
+starting where a new window from the focused pane would (`panes.cwd`).
+
 Each layout is a table `[layouts.NAME]` (write them at the end of the
 file); the name is one line of at most 64 characters. A layout holds
 `tabs` (one window) or `windows = [{ tabs = [ … ] }, …]` (at most 16).
@@ -963,7 +968,7 @@ one tree with the context menu (ADR 0008):
 | Menu | Items |
 | --- | --- |
 | meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
-| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close |
+| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close, Open Layout… |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Select Theme…, Scroll ▸ |
 | Pane | Broadcast Input, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
@@ -1286,6 +1291,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `close_tab` | Close the current tab and all its panes |
 | `undo_close` | Bring back the pane or tab closed last, within window.undo_close_seconds: a pane where it was in its tab (next to what is left of its neighbours if the tab changed since, in a tab of its own if the tab is gone), a tab where it was in the tab bar |
 | `new_window` | Open a new window |
+| `open_layout` | Pick a named layout ([layouts] in the config file) from a list and open its windows (no default keys; the palette's and the Shell menu's Open Layout…), see [`[layouts]`](#layouts) |
 | `close_window` | Close the current window and all its tabs |
 | `quit` | Quit meltty |
 | `hide` | Hide meltty's windows until it is activated again (macOS) |

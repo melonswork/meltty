@@ -11,6 +11,10 @@
 //! `enter` asks it to write the theme to the config file
 //! ([`Request::SaveTheme`]).
 //!
+//! `open_layout` opens it on the named layouts of the config file;
+//! `enter` asks the application to open the chosen one's windows
+//! ([`Request::OpenLayout`]).
+//!
 //! `pane_color` opens it on colours for the focused pane
 //! ([`crate::pane_title::color_choices`]); `enter` gives the pane the
 //! chosen one.
@@ -157,6 +161,39 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
+    /// Open the palette on the named layouts (`open_layout`), or close
+    /// it. Like the command palette it replaces the paste history and
+    /// the password manager.
+    pub fn open_layout(&mut self, shared: &mut Shared) {
+        let open = self.overlays.palette.take();
+        if open.is_some_and(|p| p.palette.mode() == Mode::Layouts) || !self.palette_fits(shared) {
+            self.window.request_redraw();
+            return;
+        }
+        self.close_history();
+        self.close_passwords();
+        self.close_sessions();
+        self.close_find_all();
+        let entries = shared
+            .settings
+            .config
+            .layouts
+            .iter()
+            .map(|(name, layout)| {
+                let tabs = layout.windows.iter().flat_map(|w| &w.tabs);
+                Entry::layout(name, tabs.filter_map(|t| t.name.clone()).collect())
+            })
+            .collect();
+        let mac = Platform::current() == Platform::MacOs;
+        self.overlays.palette = Some(Palette {
+            pane: self.mux.focused_pane(),
+            palette: CommandPalette::layouts(entries, mac),
+            layout: None,
+            pressed: None,
+        });
+        self.window.request_redraw();
+    }
+
     /// The theme the open theme list has chosen, for the application to
     /// show in every window; `None` when no theme list is open, nothing
     /// in it matches or the theme in effect is chosen.
@@ -243,7 +280,8 @@ impl TermWindow {
                         | Action::PasteSelection
                         | Action::CommandPalette
                         | Action::SelectTheme
-                        | Action::PaneColor,
+                        | Action::PaneColor
+                        | Action::OpenLayout,
                     ) => {
                         return OverlayKey::BindingsOnly;
                     }
@@ -281,6 +319,12 @@ impl TermWindow {
             Command::PaneColor(color) => {
                 self.set_pane_color(open.pane, color.map(config::term_rgb));
                 return None;
+            }
+            Command::OpenLayout(name) => {
+                // Panes without a directory of their own start where a
+                // new window from here would.
+                let cwd = self.new_pane_launch(&shared.settings.config).cwd;
+                return Some(Request::OpenLayout { name, cwd });
             }
         };
         log::debug!("command palette → {action}");

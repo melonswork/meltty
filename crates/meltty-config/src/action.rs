@@ -101,6 +101,8 @@ actions! {
         => "Close Tab",
     NewWindow = "new_window": "Open a new window"
         => "New Window",
+    OpenLayout = "open_layout": "Pick a named layout ([layouts] in the config file) from a list and open its windows"
+        => "Open Layout…" ["arrangement", "workspace", "windows", "restore", "terminator"],
     CloseWindow = "close_window": "Close the current window and all its tabs"
         => "Close Window",
     Quit = "quit": "Quit meltty"

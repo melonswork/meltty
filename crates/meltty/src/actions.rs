@@ -7,6 +7,7 @@
 //! does not exist yet all go through [`not_available_yet`], so they are
 //! easy to find.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use meltty_config::Action;
@@ -47,6 +48,14 @@ pub enum Request {
     /// Write this theme (a built-in theme or a theme file's name) to the
     /// config file as the theme in effect, and apply it.
     SaveTheme(String),
+    /// Open the windows of this named layout, its panes without a `cwd`
+    /// in this directory.
+    OpenLayout {
+        /// The layout's name.
+        name: String,
+        /// Where its panes without a `cwd` start.
+        cwd: Option<PathBuf>,
+    },
     /// Open the jump-to-session picker on the panes of every window.
     JumpToSession,
     /// Go to this pane: its window to the front, its tab, the pane
@@ -148,6 +157,8 @@ pub enum Command {
     CommandPalette,
     /// Open or close the command palette's theme list.
     SelectTheme,
+    /// Open or close the palette's list of named layouts.
+    OpenLayout,
     /// Move the focused pane into a new window.
     MovePaneToNewWindow,
     /// Open the context menu at the cursor or the selection.
@@ -228,6 +239,7 @@ pub fn command(action: &Action) -> Command {
         Action::CommandPalette => C::CommandPalette,
         Action::JumpToSession => C::App(Request::JumpToSession),
         Action::SelectTheme => C::SelectTheme,
+        Action::OpenLayout => C::OpenLayout,
         Action::ContextMenu => C::ContextMenu,
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
@@ -303,6 +315,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::PasswordManager => window.password_manager(shared),
         Command::CommandPalette => window.command_palette(shared),
         Command::SelectTheme => window.select_theme(shared),
+        Command::OpenLayout => window.open_layout(shared),
         Command::MovePaneToNewWindow => return window.move_focused_to_new_window(),
         Command::ContextMenu => window.context_menu_at_cursor(shared),
         Command::App(request) => return Some(request),
@@ -397,6 +410,7 @@ mod tests {
             (Action::CommandPalette, Command::CommandPalette),
             (Action::ContextMenu, Command::ContextMenu),
             (Action::SelectTheme, Command::SelectTheme),
+            (Action::OpenLayout, Command::OpenLayout),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),

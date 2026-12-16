@@ -749,6 +749,12 @@ impl App {
                 }
             }
             Request::SaveTheme(name) => self.save_palette_theme(&name),
+            Request::OpenLayout { name, cwd } => {
+                if let Err(problem) = self.open_layout(event_loop, &name, cwd.as_deref()) {
+                    log::error!("{problem}");
+                    self.show_config_notice(Some(problem));
+                }
+            }
             Request::JumpToSession => self.jump_to_session(window),
             Request::FocusPane(pane) => self.focus_pane(pane),
             Request::MovePaneToNewWindow { pane, at } => {
