@@ -36,6 +36,16 @@ pub enum PaneClosed<P> {
     Window,
 }
 
+/// The result of [`Window::move_pane`] and [`Window::move_pane_to_new_tab`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moved {
+    /// The tab the pane is in now, which is active, with the pane focused.
+    pub tab: TabId,
+    /// The tab the pane left, if it was that tab's last pane: the tab is
+    /// gone.
+    pub closed: Option<TabId>,
+}
+
 /// A window's tabs, in tab bar order, one of them active.
 ///
 /// Like a [`Tab`], a window is never empty: it starts with one tab and
@@ -240,6 +250,65 @@ impl<P: Copy + Eq> Window<P> {
         self.tabs[index].split(target, direction, new)
     }
 
+    /// Moves `pane` to the `side` of `target`, in the same tab or another
+    /// one, like [`Tab::move_pane`]: the two share `target`'s space. A
+    /// tab left without panes closes. The tab `pane` ends up in is
+    /// activated and unzoomed, with `pane` focused.
+    pub fn move_pane(&mut self, pane: P, target: P, side: Direction) -> Result<Moved, MuxError> {
+        let from = self.tab_of(pane).ok_or(MuxError::NoSuchPane)?;
+        let to = self.tab_of(target).ok_or(MuxError::NoSuchPane)?;
+        let tab = self.tabs[to].id();
+        if from == to {
+            self.tabs[to].move_pane(pane, target, side)?;
+            self.select(to)?;
+            return Ok(Moved { tab, closed: None });
+        }
+        let closed = self.take_out(from, pane)?;
+        let to = self.index_of(tab).ok_or(MuxError::NoSuchTab)?;
+        self.tabs[to].split(target, side, pane)?;
+        self.select(to)?;
+        Ok(Moved { tab, closed })
+    }
+
+    /// Moves `pane` into a tab of its own, inserted before the tab at
+    /// `index` as the tabs are now (after the last one if `index` is
+    /// past it), and activates that tab. A pane alone in its tab moves
+    /// with the tab, which keeps its id (so no tab closes).
+    pub fn move_pane_to_new_tab(&mut self, pane: P, index: usize) -> Result<Moved, MuxError> {
+        let from = self.tab_of(pane).ok_or(MuxError::NoSuchPane)?;
+        if self.tabs[from].len() == 1 {
+            let to = if index > from { index - 1 } else { index };
+            let to = to.min(self.tabs.len() - 1);
+            self.move_tab(from, to)?;
+            self.select(to)?;
+            let tab = self.tabs[to].id();
+            return Ok(Moved { tab, closed: None });
+        }
+        self.take_out(from, pane)?;
+        let tab = Tab::new(pane);
+        let id = tab.id();
+        self.insert_tab(index, tab)?;
+        Ok(Moved {
+            tab: id,
+            closed: None,
+        })
+    }
+
+    /// Takes `pane` out of the tab at `index`, closing the tab if it was
+    /// its last pane (the window has other tabs). Returns the closed
+    /// tab's id.
+    fn take_out(&mut self, index: usize, pane: P) -> Result<Option<TabId>, MuxError> {
+        let id = self.tabs[index].id();
+        match self.tabs[index].close(pane)? {
+            Closed::Pane { .. } => Ok(None),
+            Closed::LastPane => match self.close_tab(index)? {
+                TabClosed::Tab(_) => Ok(Some(id)),
+                // Invariant: only called with another tab to go to.
+                TabClosed::LastTab => Err(MuxError::NoSuchTab),
+            },
+        }
+    }
+
     /// Closes `pane`, and its tab with it if it was the tab's last pane
     /// (see [`Window::close_tab`] for which tab becomes active then).
     pub fn close_pane(&mut self, pane: P) -> Result<PaneClosed<P>, MuxError> {
@@ -435,5 +504,116 @@ mod tests {
         assert_eq!(window.panes(), [10]);
         assert_eq!(window.close_pane(10), Ok(PaneClosed::Window));
         assert_eq!(window.close_pane(99), Err(MuxError::NoSuchPane));
+    }
+
+    #[test]
+    fn move_pane_into_another_tab() {
+        let mut window = window();
+        let (first, second) = (window.tab(0).unwrap().id(), window.tab(1).unwrap().id());
+        window.split(10, Direction::Right, 11).unwrap();
+        let moved = window.move_pane(11, 20, Direction::Down).unwrap();
+        assert_eq!(
+            moved,
+            Moved {
+                tab: second,
+                closed: None
+            }
+        );
+        assert_eq!(window.tab(0).unwrap().panes(), [10]);
+        assert_eq!(window.tab(1).unwrap().panes(), [20, 11]);
+        assert_eq!(window.active(), 1);
+        assert_eq!(window.focused_pane(), 11);
+        // The last pane of a tab takes the tab with it.
+        let moved = window.move_pane(10, 11, Direction::Left).unwrap();
+        assert_eq!(
+            moved,
+            Moved {
+                tab: second,
+                closed: Some(first)
+            }
+        );
+        assert_eq!(window.len(), 2);
+        assert_eq!(window.tab(0).unwrap().panes(), [20, 10, 11]);
+        assert_eq!(window.active(), 0);
+        assert_eq!(window.focused_pane(), 10);
+        assert_eq!(order(&window), [10, 30]);
+    }
+
+    #[test]
+    fn move_pane_within_its_tab_activates_it() {
+        let mut window = window();
+        window.split(10, Direction::Right, 11).unwrap();
+        let tab = window.tab(0).unwrap().id();
+        assert_eq!(window.active(), 2);
+        let moved = window.move_pane(10, 11, Direction::Right).unwrap();
+        assert_eq!(moved, Moved { tab, closed: None });
+        assert_eq!(window.tab(0).unwrap().panes(), [11, 10]);
+        assert_eq!(window.active(), 0);
+        assert_eq!(window.focused_pane(), 10);
+    }
+
+    #[test]
+    fn move_pane_refuses_unknown_panes() {
+        let mut window = window();
+        assert_eq!(
+            window.move_pane(99, 10, Direction::Left),
+            Err(MuxError::NoSuchPane)
+        );
+        assert_eq!(
+            window.move_pane(10, 99, Direction::Left),
+            Err(MuxError::NoSuchPane)
+        );
+        assert_eq!(
+            window.move_pane(10, 10, Direction::Left),
+            Err(MuxError::SamePane)
+        );
+        assert_eq!(
+            window.move_pane_to_new_tab(99, 0),
+            Err(MuxError::NoSuchPane)
+        );
+        assert_eq!(order(&window), [10, 20, 30]);
+    }
+
+    #[test]
+    fn move_pane_to_a_new_tab() {
+        let mut window = window();
+        window.split(10, Direction::Right, 11).unwrap();
+        window.split(11, Direction::Down, 12).unwrap();
+        let moved = window.move_pane_to_new_tab(11, 1).unwrap();
+        assert_eq!(moved.closed, None);
+        assert_eq!(window.index_of(moved.tab), Some(1));
+        assert_eq!(window.active(), 1);
+        assert_eq!(order(&window), [12, 11, 20, 30]);
+        assert_eq!(window.tab(0).unwrap().panes(), [10, 12]);
+        // Past the end: after the last tab.
+        let moved = window.move_pane_to_new_tab(12, 99).unwrap();
+        assert_eq!(window.index_of(moved.tab), Some(4));
+        assert_eq!(window.focused_pane(), 12);
+        assert_eq!(order(&window), [10, 11, 20, 30, 12]);
+    }
+
+    #[test]
+    fn a_lone_pane_moves_with_its_tab() {
+        let mut window = window();
+        let id = window.tab(0).unwrap().id();
+        // Before the tab at 2 (30): between 20 and 30.
+        let moved = window.move_pane_to_new_tab(10, 2).unwrap();
+        assert_eq!(
+            moved,
+            Moved {
+                tab: id,
+                closed: None
+            }
+        );
+        assert_eq!(order(&window), [20, 10, 30]);
+        assert_eq!(window.active(), 1);
+        let moved = window.move_pane_to_new_tab(30, 0).unwrap();
+        assert_eq!(window.index_of(moved.tab), Some(0));
+        assert_eq!(order(&window), [30, 20, 10]);
+        window.move_pane_to_new_tab(30, 3).unwrap();
+        assert_eq!(order(&window), [20, 10, 30]);
+        let mut single = Window::new(Tab::new(1));
+        let moved = single.move_pane_to_new_tab(1, 5).unwrap();
+        assert_eq!(single.index_of(moved.tab), Some(0));
     }
 }

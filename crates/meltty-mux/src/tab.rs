@@ -1,6 +1,7 @@
 //! A tab: a split tree of panes with focus.
 
 mod navigate;
+mod rearrange;
 mod reopen;
 mod resize;
 mod shape;

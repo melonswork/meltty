@@ -13,6 +13,10 @@
 //! - Focus moves by direction on screen ([`Tab::focus_direction`]) or in
 //!   tree order; panes resize by keyboard ([`Tab::resize_pane`]) or by
 //!   dragging a divider ([`Tab::begin_drag`]).
+//! - Panes move next to other panes, in the same tab or another one
+//!   ([`Window::move_pane`]), into tabs of their own
+//!   ([`Window::move_pane_to_new_tab`]), and a tab's layout turns a
+//!   quarter turn ([`Tab::rotate`]).
 //! - A closed pane can be put back where it was ([`Tab::place_of`],
 //!   [`Tab::reopen`]); a layout can be saved and rebuilt
 //!   ([`Tab::split_tree`], [`Tab::from_split_tree`]).
@@ -52,4 +56,4 @@ pub use geometry::{Axis, Direction, Point, Rect};
 pub use layout::{Divider, Layout, LayoutParams, PaneLayout, Size};
 pub use tab::{Closed, DividerDrag, Place, SplitTree, Tab, TabId};
 pub use tree::SplitId;
-pub use window::{PaneClosed, TabClosed, Window};
+pub use window::{Moved, PaneClosed, TabClosed, Window};

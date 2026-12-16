@@ -224,7 +224,11 @@ main thread ── winit event loop (App)
 - A window has tabs; a tab has a binary split tree of panes with ratios.
 - Operations: split (right/down), close, directional focus by geometry,
   next/previous, resize by keyboard or mouse drag on dividers, zoom (maximize
-  one pane, Terminator's "toggle zoom"), equalize, broadcast input, and
+  one pane, Terminator's "toggle zoom"), equalize, broadcast input,
+  moving a pane next to another one in any tab of the window or into a
+  tab of its own (`Window::move_pane`, `Window::move_pane_to_new_tab`;
+  a tab left empty closes), rotating a tab's layout a quarter turn
+  (`Tab::rotate`, Terminator's rotate), and
   reopening a closed pane where it was (`Tab::place_of` before the close,
   `Tab::reopen` after: next to what is left of its sibling subtree), and
   saving a layout as plain data and rebuilding it (`SplitTree`, for
