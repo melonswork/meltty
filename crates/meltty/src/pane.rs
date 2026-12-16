@@ -104,6 +104,10 @@ pub struct Pane {
     pub preedit: Option<Preedit>,
     /// What the pane shows in the tab bar.
     pub chrome: PaneChrome,
+    /// When it last got the focus, a
+    /// [`focus_stamp`](crate::sessions::focus_stamp) (0: never), for the
+    /// jump-to-session picker's order.
+    pub focused_at: u64,
     /// Text the triggers highlighted.
     highlights: Arc<Mutex<Highlights>>,
 }
@@ -172,6 +176,7 @@ impl Pane {
             render: PaneRender::default(),
             preedit: None,
             chrome: PaneChrome::default(),
+            focused_at: 0,
             highlights,
         })
     }

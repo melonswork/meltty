@@ -14,6 +14,7 @@ use crate::actions::Request;
 use crate::app::Shared;
 use crate::layout::{self, LayoutCommand, Outcome};
 use crate::pane::{Pane, PaneId, PaneLaunch};
+use crate::sessions;
 
 impl TermWindow {
     /// Start `launch` in `pane`, which the mux model already has.
@@ -93,8 +94,9 @@ impl TermWindow {
 
     /// Bring what follows the keyboard focus up to date after the window
     /// focus or the focused pane may have changed: focus reports (mode
-    /// 1004) to the pane that lost and the one that got the focus, the
-    /// title, the cursor blink, the input method.
+    /// 1004) to the pane that lost and the one that got the focus, when
+    /// it got it (for the jump-to-session picker), the title, the cursor
+    /// blink, the input method.
     pub(super) fn sync_focus(&mut self) {
         let now = (self.focused, self.mux.focused_pane());
         if now == self.synced_focus {
@@ -110,6 +112,17 @@ impl TermWindow {
             if let Some(pane) = after {
                 self.report_focus(pane, true);
             }
+        }
+        // For the jump-to-session picker's order: the pane got the focus
+        // in a focused window, or it moved there from a pane still open
+        // (a key, a click or a script; not a pane in the background
+        // closing).
+        let moved = was_pane != now.1 && self.panes.contains_key(&was_pane);
+        let gained = after.is_some() && before != after;
+        if (gained || moved)
+            && let Some(pane) = self.panes.get_mut(&now.1)
+        {
+            pane.focused_at = sessions::focus_stamp();
         }
         if was_pane != now.1 {
             // Text being composed belongs to the pane that had the focus.
