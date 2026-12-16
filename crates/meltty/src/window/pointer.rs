@@ -238,10 +238,13 @@ impl TermWindow {
             return;
         }
         if button == MouseButton::Left
-            && let Some(pane) = self.handle_at(point, shared)
+            && let Some(pane) = self
+                .handle_at(point, shared)
+                .or_else(|| self.title_bar_at(point, shared))
         {
             let _ = self.mux.focus_pane(pane);
-            if self.begin_pane_drag(pane, point) {
+            // A title bar with nowhere to go still only focuses.
+            if self.begin_pane_drag(pane, point) || self.title_bar_at(point, shared).is_some() {
                 return;
             }
         }

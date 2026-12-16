@@ -11,14 +11,15 @@
 //! lay panes out the same way, and the commands are tested without a
 //! window system.
 
-use meltty_config::Config;
 use meltty_config::schema::TabBarPosition;
+use meltty_config::{Config, PaneHandles};
 use meltty_font::CellMetrics;
 use meltty_mux::{Axis, Direction, LayoutParams, PaneLayout, Size, Tab};
 use meltty_render::Rect;
 use meltty_term::TermSize;
 
 use crate::pane::PaneId;
+use crate::pane_title;
 use crate::tabs::row;
 
 /// A window's tabs and splits, keyed by pane.
@@ -233,7 +234,10 @@ pub fn layout_params(
         min_pane: Size::new(metrics.cell_width * 2, metrics.cell_height),
         cell: Some(Size::new(metrics.cell_width, metrics.cell_height)),
         padding: 0,
-        title_bar: 0,
+        title_bar: match config.panes.handles {
+            PaneHandles::TitleBars => pane_title::bar_height(metrics.cell_height),
+            PaneHandles::Corner | PaneHandles::None => 0,
+        },
     }
 }
 
@@ -520,6 +524,42 @@ mod tests {
             meltty_mux::Rect::new(0, 0, 1000, 800),
             "the panes reach under a transparent title bar"
         );
+    }
+
+    #[test]
+    fn title_bars_take_their_height_from_the_terminals() {
+        let metrics = test_metrics();
+        let mut config = Config::default();
+        config.window.padding.x = 0.0;
+        config.window.padding.y = 0.0;
+        let size = (1000, 800);
+        let chrome = ChromeLayout::new(&config, size, 2.0, TopChrome::None, 0);
+        let plain = layout_params(&config, &metrics, size, 2.0, &chrome);
+        assert_eq!(plain.title_bar, 0, "corner handles take no room");
+        config.panes.handles = PaneHandles::TitleBars;
+        let p = layout_params(&config, &metrics, size, 2.0, &chrome);
+        assert_eq!(p.title_bar, pane_title::bar_height(20));
+        assert_eq!(p.title_bar, 24, "a line and a little");
+        let mut mux = Mux::new(Tab::new(PaneId::next()));
+        let top = mux.focused_pane();
+        let Outcome::Spawn(bottom) = apply(&mut mux, LayoutCommand::Split(Direction::Down), &p)
+        else {
+            panic!("split");
+        };
+        let layout = mux.active_tab().layout(&p);
+        let (top, bottom) = (layout.pane(top).unwrap(), layout.pane(bottom).unwrap());
+        assert_eq!(top.title_bar.map(|b| b.height), Some(24));
+        assert_eq!(top.content.y, 24, "the grid starts under the bar");
+        // 800 px less two bars and a 2 px divider, in rows of 20 px: the
+        // terminals (and their PTYs) get the rows the bars leave.
+        let rows = top.rows + bottom.rows;
+        assert_eq!(u32::from(rows), (800 - 2 * 24 - 2) / 20);
+        assert_eq!(term_size(top, &metrics).rows, top.rows);
+        // A lone pane has none.
+        let lone = Mux::new(Tab::new(PaneId::next()));
+        let layout = lone.active_tab().layout(&p);
+        assert_eq!(layout.panes[0].title_bar, None);
+        assert_eq!(layout.panes[0].rows, 40);
     }
 
     #[test]

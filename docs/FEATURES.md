@@ -45,10 +45,14 @@ not done (with the reason).
    - [x] swap panes by direction, rotate a tab's layout (Terminator's
      rotate, super+r / shift+super+r on Linux), move a pane into a tab
      or a window of its own (still running)
-   - [x] drag a pane by the handle in its corner (shown on hover), or with
-     cmd+alt+shift (macOS) / ctrl+alt+shift (Linux) from anywhere: onto
-     another pane's edge or middle, a tab, "+" or out of the window, with
-     a preview of where it lands; handles in Terminator's colours
+   - [x] Terminator-style title bars on panes (`panes.handles =
+     "title_bars"`): title or program and directory, bell mark, drag
+     handle; the grid shrinks to make room
+   - [x] drag a pane by the handle in its corner (shown on hover) or its
+     title bar, or with cmd+alt+shift (macOS) / ctrl+alt+shift (Linux)
+     from anywhere: onto another pane's edge or middle, a tab, "+" or out
+     of the window, with a preview of where it lands; title bars and
+     handles in Terminator's colours
      (`[colors.pane_title]`: focused red, broadcast receivers blue, muted
      into the theme by default)
    - [x] Terminator's keys on both platforms (ctrl+shift+o/e/w/t/x/z …), its

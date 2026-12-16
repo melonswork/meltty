@@ -290,7 +290,8 @@ icon.
   autoscroll, `links.rs` hovering and opening links, `pane_drag.rs`
   moving a pane by dragging it (the handle in its corner, whose
   geometry and colours are in `pane_title.rs`; where it lands, the
-  preview, the drop),
+  preview, the drop), `title_bars.rs` pane title bars (what they say,
+  a press on one),
   `reconfigure.rs`
   applies a reloaded config, `tab_bar.rs` decides where the tab bar goes,
   keeps tab titles fresh (and the names `rename_tab` gives, which

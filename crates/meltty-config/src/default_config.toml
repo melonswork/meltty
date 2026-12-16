@@ -163,8 +163,9 @@
 
 # What a pane is grabbed by to drag it to another place, tab or window:
 # "corner" (a small handle in its top-right corner, shown while the
-# pointer is there) or "none". mouse.move_pane_modifiers drags it from
-# anywhere.
+# pointer is there), "title_bars" (a title bar on every pane of a tab
+# with several, as Terminator has) or "none".
+# mouse.move_pane_modifiers drags it from anywhere.
 # handles = "corner"
 
 
@@ -239,8 +240,9 @@
 # error = "#ec6a72"
 # paused = "#e5c07b"
 
-# Pane handles, as Terminator colours its title bars: the focused pane
-# (red in Terminator), panes that get broadcast input (blue), the rest.
+# Pane title bars and handles, as Terminator colours its title bars: the
+# focused pane (red in Terminator), panes that get broadcast input
+# (blue), the rest.
 # [colors.pane_title]
 # active_foreground = "#d5d9e0"
 # active_background = "#563137"

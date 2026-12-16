@@ -648,6 +648,9 @@ pub enum PaneHandles {
     /// pointer is there.
     #[default]
     Corner,
+    /// A title bar on every pane of a tab with several, as Terminator
+    /// has: the pane's title, a bell mark, a handle to drag.
+    TitleBars,
     /// Nothing.
     None,
 }

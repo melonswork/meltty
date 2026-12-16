@@ -42,6 +42,7 @@ use crate::paint::tab_bar::{ChromePaint, RowPaint, TabBarPaint};
 use crate::paint::timestamps::Timestamps;
 use crate::paint::{FrameParams, Painter, PanePaint, images};
 use crate::pane::{Pane, PaneId};
+use crate::pane_title::TitleColors;
 use crate::platform;
 use crate::prompts::{self, Jump};
 use crate::secure_input;
@@ -76,6 +77,7 @@ mod select;
 mod session;
 mod shell;
 mod tab_bar;
+mod title_bars;
 mod title_row;
 mod undo;
 
@@ -638,7 +640,8 @@ impl TermWindow {
             closed.io().take_wake();
             return;
         }
-        if pane == self.mux.focused_pane() || self.names_a_tab(pane) {
+        let titled = self.tab_bar.pane_titles && self.mux.active_tab().contains(pane);
+        if pane == self.mux.focused_pane() || self.names_a_tab(pane) || titled {
             // Output often means another program took over the terminal.
             self.title_check.request(Instant::now());
         }
@@ -1351,6 +1354,10 @@ impl TermWindow {
         let phase = self.progress_phase(Instant::now());
         let pane_drag = self.pane_drag_paint(&layout, params.area, bounds, config);
         let corner_handle = self.corner_handle_paint(&layout, params.area, bounds, config);
+        let bar_texts = self.title_bar_texts(&layout, params.area, bounds);
+        self.tab_bar.pane_titles = !bar_texts.is_empty();
+        let paused = config::term_rgb(config.colors.progress.paused);
+        let title_bars = title_bars::paints(&bar_texts, &TitleColors::new(config), paused);
         let mut paints = Vec::with_capacity(layout.panes.len());
         for pane in self.panes.values_mut() {
             let Some(place) = layout.pane(pane.id()) else {
@@ -1426,6 +1433,7 @@ impl TermWindow {
                 now: unix_now(),
             }),
             palette: palette.as_ref(),
+            title_bars: &title_bars,
             corner_handle,
             pane_drag,
         };

@@ -146,7 +146,8 @@ impl Changes {
                 || old.panes.divider_width != new.panes.divider_width
                 || old.window.decorations != new.window.decorations
                 || old.tabs.visibility != new.tabs.visibility
-                || old.tabs.position != new.tabs.position,
+                || old.tabs.position != new.tabs.position
+                || old.panes.handles != new.panes.handles,
             terminal: term_config(old) != term_config(new),
             transparency: old.window.opacity != new.window.opacity
                 || old.window.blur != new.window.blur,
@@ -406,6 +407,9 @@ mod tests {
         let mut new = old.clone();
         new.tabs.position = meltty_config::schema::TabBarPosition::Bottom;
         assert!(Changes::between(&old, &new).layout);
+        let mut new = old.clone();
+        new.panes.handles = meltty_config::PaneHandles::TitleBars;
+        assert!(Changes::between(&old, &new).layout, "title bars take room");
 
         let mut new = old.clone();
         new.colors.background = meltty_config::Rgb::new(1, 2, 3);

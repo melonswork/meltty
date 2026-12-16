@@ -162,7 +162,8 @@ impl TermWindow {
 
     /// The pointer moved to `point` over the panes of `layout` (`area`
     /// laid out), no button held (`idle`): show the handle of the pane
-    /// whose corner it is in, and a hand over the handle.
+    /// whose corner it is in, a hand over the handle and an arrow over
+    /// title bars.
     pub(super) fn hover_corner(
         &mut self,
         layout: &Layout<PaneId>,
@@ -191,6 +192,13 @@ impl TermWindow {
             && on_handle(tile(place), cell, point)
         {
             self.set_pointer_icon(CursorIcon::Grab);
+        } else if layout.panes.iter().any(|place| {
+            place
+                .title_bar
+                .is_some_and(|bar| layout::tile_rect(bar, area, bounds).contains(point))
+        }) {
+            // Title bars are not text.
+            self.set_pointer_icon(CursorIcon::Default);
         }
     }
 

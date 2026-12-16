@@ -47,6 +47,9 @@ pub struct PaneChrome {
     pub activity: bool,
     /// The bell rang while its tab was in the background.
     pub bell: bool,
+    /// The bell rang while it was not the focused pane of its tab: its
+    /// title bar marks it until it gets the focus.
+    pub title_bell: bool,
 }
 
 /// A mark on a background tab: something happened there since it was

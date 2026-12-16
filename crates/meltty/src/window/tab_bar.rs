@@ -52,6 +52,9 @@ pub(super) struct TabBarState {
     pub(super) epoch: Instant,
     /// The last frame drew indeterminate progress.
     pub(super) animating: bool,
+    /// The last frame drew pane title bars: their foreground programs are
+    /// looked up too.
+    pub(super) pane_titles: bool,
     /// When the next animation frame is due.
     pub(super) next_frame: Option<Instant>,
 }
@@ -91,6 +94,7 @@ impl Default for TabBarState {
             drag: None,
             epoch: Instant::now(),
             animating: false,
+            pane_titles: false,
             next_frame: None,
         }
     }
@@ -254,16 +258,20 @@ impl TermWindow {
     }
 
     /// Look up the foreground program of the panes that name background
-    /// tabs (the focused one is looked up for the window title). Returns
-    /// whether a name changed.
+    /// tabs and of those with title bars (the focused one is looked up for
+    /// the window title). Returns whether a name changed.
     pub(super) fn refresh_tab_processes(&mut self) -> bool {
-        if self.mux.len() < 2 {
+        let bars = self.tab_bar.pane_titles;
+        if self.mux.len() < 2 && !bars {
             return false;
         }
         let focused = self.mux.focused_pane();
         let mut changed = false;
-        for tab in self.mux.tabs() {
-            let id = tab.focused();
+        // The panes that name tabs, and those with title bars.
+        let shown = self.mux.active_tab().panes();
+        let naming = self.mux.tabs().iter().map(|t| t.focused());
+        let ids: Vec<PaneId> = naming.chain(shown.into_iter().filter(|_| bars)).collect();
+        for id in ids {
             if id == focused {
                 continue;
             }
@@ -387,16 +395,21 @@ impl TermWindow {
         }
     }
 
-    /// The bell rang in `id`: mark its tab when it is in the background.
+    /// The bell rang in `id`: mark its tab when it is in the background,
+    /// and its title bar while it is not the focused pane of its tab.
     pub(super) fn mark_bell(&mut self, id: PaneId) {
-        if self.mux.tab_of(id) == Some(self.mux.active()) {
+        let Some(index) = self.mux.tab_of(id) else {
             return;
-        }
-        if let Some(pane) = self.panes.get_mut(&id)
-            && !pane.chrome.bell
-        {
-            pane.chrome.bell = true;
-            self.window.request_redraw();
+        };
+        let background = index != self.mux.active();
+        let unfocused = self.mux.tab(index).is_some_and(|t| t.focused() != id);
+        if let Some(pane) = self.panes.get_mut(&id) {
+            let chrome = &mut pane.chrome;
+            if (background && !chrome.bell) || (unfocused && !chrome.title_bell) {
+                chrome.bell |= background;
+                chrome.title_bell |= unfocused;
+                self.window.request_redraw();
+            }
         }
     }
 
@@ -405,14 +418,28 @@ impl TermWindow {
         self.tab_bar.quiet_until = Some(Instant::now() + RESIZE_QUIET);
     }
 
-    /// The marks of the active tab's panes have been seen.
+    /// The marks of the active tab's panes have been seen, and the bell
+    /// of its focused pane.
     pub(super) fn clear_active_marks(&mut self) {
         let tab = self.mux.active_tab();
         for (id, pane) in &mut self.panes {
             if tab.contains(*id) {
                 pane.chrome.clear_marks();
             }
+            if *id == tab.focused() {
+                pane.chrome.title_bell = false;
+            }
         }
+    }
+
+    /// What `pane`'s title bar says (see [`title::pane_title`]).
+    pub(super) fn pane_bar_title<'a>(&self, pane: &'a Pane) -> std::borrow::Cow<'a, str> {
+        title::pane_title(
+            pane.title.as_deref(),
+            pane.process_name.as_deref(),
+            pane.chrome.cwd.as_deref(),
+            self.tab_bar.home.as_deref(),
+        )
     }
 }
 

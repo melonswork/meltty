@@ -1,11 +1,15 @@
-//! Pane handles (`panes.handles`): the grab handle in a pane's corner,
-//! and the colours of handles with Terminator's meaning (see
-//! `[colors.pane_title]`): the focused pane, panes that get broadcast
-//! input, the rest.
+//! Pane handles (`panes.handles`): the grab handle in a pane's corner or
+//! Terminator-style title bars, and their colours with Terminator's
+//! meaning (see `[colors.pane_title]`): the focused pane, panes that get
+//! broadcast input, the rest.
 //!
-//! The window shows the handle while the pointer is near its corner
-//! (`window/pointer.rs`) and paints it on the UI layer (`paint/ui.rs`);
-//! pressing it picks the pane up (`window/pane_drag.rs`).
+//! The window shows the corner handle while the pointer is near its
+//! corner (`window/pointer.rs`) and paints it on the UI layer
+//! (`paint/ui.rs`). Title bars are laid out by the mux
+//! ([`meltty_mux::LayoutParams::title_bar`], [`bar_height`] high: the
+//! terminal grid shrinks by as much) and painted with the chrome
+//! (`paint/tab_bar.rs`). Pressing either picks the pane up
+//! (`window/pane_drag.rs`).
 
 use meltty_config::Config;
 use meltty_mux::{Point, Rect, Size};
@@ -19,6 +23,12 @@ const ZONE_WIDTH: u32 = 3;
 
 /// How many handle sides it reaches down from the pane's top edge.
 const ZONE_HEIGHT: u32 = 2;
+
+/// The height of pane title bars for cells `cell_height` pixels high:
+/// a line of text with a little room above and below.
+pub fn bar_height(cell_height: u32) -> u32 {
+    cell_height + 2 * (cell_height / 8).max(2)
+}
 
 /// Whose colours a pane's handle has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

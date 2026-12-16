@@ -319,7 +319,7 @@ the progress of all windows the same way, combined into one bar
 | `dim_inactive` | float, 0–1 | `0.2` | How much panes without focus are dimmed: 0 not at all, 1 black. |
 | `focus_follows_mouse` | bool | `false` | Focus the pane under the mouse pointer without clicking. |
 | `cwd` | `"inherit"`, `"home"` | `"inherit"` | Working directory of new panes, tabs and windows (`new_window`). `inherit`: the focused pane's directory (reported by the shell with OSC 7, else its foreground process's directory). `home`: `terminal.working_directory`, else the home directory. |
-| `handles` | `"corner"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `none`: only `mouse.move_pane_modifiers` drags panes. |
+| `handles` | `"corner"`, `"title_bars"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `title_bars`: a bar on top of every pane of a tab with several, as Terminator has (a lone pane or a zoomed one has none): the pane's title (the one its program set, else the program in it and its directory), a dot after the bell rang in it until it gets the focus, in the colours of `[colors.pane_title]`; a click focuses the pane, a drag moves it. The bars are a line of the terminal font high and the terminals get the rows they leave. `none`: only `mouse.move_pane_modifiers` drags panes. |
 
 ## `[colors]`
 
@@ -385,7 +385,8 @@ program reports with OSC 9;4.
 
 ### `[colors.pane_title]`
 
-Pane handles, with the meaning Terminator gives its title bar colours:
+Pane title bars and handles (`panes.handles`), with the meaning
+Terminator gives its title bar colours:
 the focused pane ("transmit", red in Terminator), panes that get its
 input while it is broadcast (`toggle_broadcast_input`, "receive", blue)
 and the rest. The defaults mix the theme's red and blue into its
@@ -395,15 +396,18 @@ bar's colours.
 | Key | Default | Description |
 | --- | --- | --- |
 | `active_foreground` | `"#d5d9e0"` | The focused pane's title. |
-| `active_background` | `"#563137"` | The focused pane's handle. |
+| `active_background` | `"#563137"` | The focused pane's title bar or handle. |
 | `receiving_foreground` | `"#d5d9e0"` | The titles of panes that get broadcast input. |
-| `receiving_background` | `"#2d435e"` | The handles of panes that get broadcast input. |
+| `receiving_background` | `"#2d435e"` | The title bars or handles of panes that get broadcast input. |
 | `inactive_foreground` | `"#8a92a3"` | The titles of the other panes. |
-| `inactive_background` | `"#0f1014"` | The handles of the other panes. |
+| `inactive_background` | `"#0f1014"` | The title bars or handles of the other panes. |
 
 Terminator's own colours, for the nostalgia:
 
 ```toml
+[panes]
+handles = "title_bars"
+
 [colors.pane_title]
 active_foreground = "#ffffff"
 active_background = "#c80003"
@@ -691,7 +695,8 @@ open with their default application; files that would run something
 ### Moving panes
 
 Drag the handle that shows in the top-right corner of the pane under
-the pointer (`panes.handles`), or hold `move_pane_modifiers`
+the pointer, or its title bar (`panes.handles`), or hold
+`move_pane_modifiers`
 (Command-Option-Shift on macOS, Ctrl-Alt-Shift on Linux, where Alt- and
 Super-drags move windows) and drag the pane from anywhere, to move it;
 the program in it keeps running. The pane dims and a translucent box
