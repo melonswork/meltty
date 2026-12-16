@@ -15,7 +15,12 @@
 //!
 //! A tab left without panes closes. Only panes that have somewhere to go
 //! are picked up: not the window's only pane.
+//!
+//! With `panes.handles = "corner"` a handle shows in the corner of the
+//! pane under the pointer (see [`crate::pane_title`]); a press on it
+//! picks the pane up without modifiers.
 
+use meltty_config::PaneHandles;
 use meltty_input::{Key, KeyState, NamedKey};
 use meltty_mux::{Direction, DropZone, Layout, MuxError, Point, Rect};
 use winit::window::CursorIcon;
@@ -26,8 +31,9 @@ use crate::app::Shared;
 use crate::config;
 use crate::input::keyboard::Keystroke;
 use crate::layout;
-use crate::paint::ui::PaneDragPaint;
+use crate::paint::ui::{CornerHandlePaint, PaneDragPaint};
 use crate::pane::PaneId;
+use crate::pane_title::{TitleColors, TitleState, corner_handle, corner_zone, on_handle};
 use crate::tabs::bar::{BarLayout, DRAG_THRESHOLD};
 
 /// Where a dragged pane lands.
@@ -154,12 +160,92 @@ impl TermWindow {
         !wanted.is_empty() && mods == wanted
     }
 
+    /// The pointer moved to `point` over the panes of `layout` (`area`
+    /// laid out), no button held (`idle`): show the handle of the pane
+    /// whose corner it is in, and a hand over the handle.
+    pub(super) fn hover_corner(
+        &mut self,
+        layout: &Layout<PaneId>,
+        area: Rect,
+        point: Point,
+        idle: bool,
+        shared: &Shared,
+    ) {
+        let config = &shared.settings.config;
+        let bounds = self.chrome_layout(config).bounds;
+        let cell = self.cell_size();
+        let tile =
+            |place: &meltty_mux::PaneLayout<PaneId>| layout::tile_rect(place.rect, area, bounds);
+        let corner = layout
+            .panes
+            .iter()
+            .filter(|_| idle && config.panes.handles == PaneHandles::Corner)
+            .find(|place| corner_zone(tile(place), cell).contains(point))
+            .filter(|place| self.can_give_pane(place.pane));
+        let pane = corner.map(|place| place.pane);
+        if pane != self.pointer.corner {
+            self.pointer.corner = pane;
+            self.window.request_redraw();
+        }
+        if let Some(place) = corner
+            && on_handle(tile(place), cell, point)
+        {
+            self.set_pointer_icon(CursorIcon::Grab);
+        }
+    }
+
+    /// The pane whose corner handle is at `point`, while it is shown.
+    pub(super) fn handle_at(&self, point: Point, shared: &Shared) -> Option<PaneId> {
+        let pane = self.pointer.corner?;
+        let config = &shared.settings.config;
+        let params = self.layout_params(config);
+        let layout = self.mux.active_tab().layout(&params);
+        let bounds = self.chrome_layout(config).bounds;
+        let place = layout.pane(pane)?;
+        let tile = layout::tile_rect(place.rect, params.area, bounds);
+        on_handle(tile, self.cell_size(), point).then_some(pane)
+    }
+
+    /// What a frame shows of the corner handle: the handle of the pane
+    /// whose corner the pointer is in, in the colours of its state, while
+    /// no pane is being dragged.
+    pub(super) fn corner_handle_paint(
+        &self,
+        layout: &Layout<PaneId>,
+        area: Rect,
+        bounds: Rect,
+        config: &meltty_config::Config,
+    ) -> Option<CornerHandlePaint> {
+        let pane = self.pointer.corner?;
+        if self.pointer.pane_drag.is_some_and(|d| d.moving)
+            || config.panes.handles != PaneHandles::Corner
+        {
+            return None;
+        }
+        let tile = layout::tile_rect(layout.pane(pane)?.rect, area, bounds);
+        let cell = self.cell_size();
+        let tab = self.mux.active_tab();
+        let state = TitleState::of(pane == tab.focused(), tab.is_broadcasting());
+        let (background, foreground) = TitleColors::new(config).of(state);
+        let hot = self
+            .pointer
+            .position()
+            .is_some_and(|point| on_handle(tile, cell, point));
+        Some(CornerHandlePaint {
+            rect: layout::rect(corner_handle(tile, cell)),
+            background,
+            foreground,
+            hot,
+        })
+    }
+
     /// Pick `pane` up with a press at `point`, if it has somewhere to go.
     /// Returns whether it was.
     pub(super) fn begin_pane_drag(&mut self, pane: PaneId, point: Point) -> bool {
         if !self.can_give_pane(pane) || !self.mux.active_tab().contains(pane) {
             return false;
         }
+        self.pointer.corner = None;
         self.pointer.pane_drag = Some(PaneDrag {
             pane,
             press: point,

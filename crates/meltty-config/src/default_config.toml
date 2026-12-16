@@ -161,6 +161,12 @@
 # directory).
 # cwd = "inherit"
 
+# What a pane is grabbed by to drag it to another place, tab or window:
+# "corner" (a small handle in its top-right corner, shown while the
+# pointer is there) or "none". mouse.move_pane_modifiers drags it from
+# anywhere.
+# handles = "corner"
+
 
 # Colours. The values below are the default theme (meltty Dark); every
 # entry here overrides the selected theme.
@@ -232,6 +238,16 @@
 # normal = "#62a8f5"
 # error = "#ec6a72"
 # paused = "#e5c07b"
+
+# Pane handles, as Terminator colours its title bars: the focused pane
+# (red in Terminator), panes that get broadcast input (blue), the rest.
+# [colors.pane_title]
+# active_foreground = "#d5d9e0"
+# active_background = "#563137"
+# receiving_foreground = "#d5d9e0"
+# receiving_background = "#2d435e"
+# inactive_foreground = "#8a92a3"
+# inactive_background = "#0f1014"
 
 
 # The text cursor. Programs can change its style and blinking; these are

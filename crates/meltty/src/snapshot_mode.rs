@@ -334,6 +334,7 @@ fn run_layout(
             now: unix_now(),
         }),
         palette: None,
+        corner_handle: None,
         pane_drag: None,
     };
     let mut painter = Painter::new();
@@ -436,6 +437,7 @@ pub fn render_terminal_with(
         decor: DecorParams::new(config),
         timestamps,
         palette: None,
+        corner_handle: None,
         pane_drag: None,
     };
     let mut panes = [PanePaint {

@@ -623,6 +623,8 @@ pub struct PanesConfig {
     pub focus_follows_mouse: bool,
     /// Working directory of new panes and tabs.
     pub cwd: NewPaneCwd,
+    /// What a pane is grabbed by to drag it somewhere else.
+    pub handles: PaneHandles,
 }
 
 impl Default for PanesConfig {
@@ -632,8 +634,22 @@ impl Default for PanesConfig {
             dim_inactive: 0.2,
             focus_follows_mouse: false,
             cwd: NewPaneCwd::Inherit,
+            handles: PaneHandles::Corner,
         }
     }
+}
+
+/// What a pane is grabbed by to drag it somewhere else (besides
+/// `mouse.move_pane_modifiers`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneHandles {
+    /// A small handle in the pane's top-right corner, shown while the
+    /// pointer is there.
+    #[default]
+    Corner,
+    /// Nothing.
+    None,
 }
 
 /// Working directory of new panes and tabs.
@@ -685,6 +701,8 @@ pub struct Colors {
     pub search: SearchColors,
     /// Tab progress bars.
     pub progress: ProgressColors,
+    /// Pane title bars and handles.
+    pub pane_title: PaneTitleColors,
     /// Text colours are raised to at least this WCAG contrast ratio
     /// against their background, 1.0 (off) to 21.0.
     #[serde(deserialize_with = "contrast_ratio")]
@@ -808,6 +826,24 @@ pub struct ProgressColors {
     pub error: Rgb,
     /// Paused / warning state.
     pub paused: Rgb,
+}
+
+/// `[colors.pane_title]`: pane title bars and handles, by Terminator's
+/// meaning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PaneTitleColors {
+    /// The focused pane's title (Terminator's "transmit").
+    pub active_foreground: Rgb,
+    /// The focused pane's bar.
+    pub active_background: Rgb,
+    /// The titles of panes that get broadcast input.
+    pub receiving_foreground: Rgb,
+    /// The bars of panes that get broadcast input.
+    pub receiving_background: Rgb,
+    /// The titles of the other panes.
+    pub inactive_foreground: Rgb,
+    /// The bars of the other panes.
+    pub inactive_background: Rgb,
 }
 
 // ---------------------------------------------------------------- cursor

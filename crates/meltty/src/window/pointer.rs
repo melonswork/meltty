@@ -75,6 +75,8 @@ pub(super) struct Pointer {
     link_press: Option<(PaneId, u32, u32)>,
     /// A pane picked up to move it somewhere else.
     pub(super) pane_drag: Option<PaneDrag>,
+    /// The pane whose corner the pointer is in: its handle shows.
+    pub(super) corner: Option<PaneId>,
 }
 
 impl Pointer {
@@ -123,6 +125,8 @@ impl TermWindow {
         let cell = self.cell_size();
         let hit = hit_test(&layout, point, cell);
         self.set_icon_and_hover(hit, shared);
+        let idle = self.pointer.held.is_empty();
+        self.hover_corner(&layout, params.area, point, idle, shared);
         if let Hit::Pane(pane, _) = hit
             && config.panes.focus_follows_mouse
             && self.pointer.held.is_empty()
@@ -146,6 +150,9 @@ impl TermWindow {
     pub(super) fn cursor_left(&mut self) {
         self.pointer.pos = None;
         self.pointer.last_motion = None;
+        if self.pointer.corner.take().is_some() {
+            self.window.request_redraw();
+        }
         self.clear_hover();
         self.palette_pointer_left();
         if self.title_row.hover.take().is_some() {
@@ -229,6 +236,14 @@ impl TermWindow {
                 self.pointer.capture = None;
             }
             return;
+        }
+        if button == MouseButton::Left
+            && let Some(pane) = self.handle_at(point, shared)
+        {
+            let _ = self.mux.focus_pane(pane);
+            if self.begin_pane_drag(pane, point) {
+                return;
+            }
         }
         if button == MouseButton::Left
             && let Some(drag) = self

@@ -133,6 +133,8 @@ pub struct FrameParams<'a> {
     pub timestamps: Option<timestamps::Timestamps<'a>>,
     /// The command palette, over everything else.
     pub palette: Option<&'a command_palette::PalettePaint<'a>>,
+    /// The grab handle in a pane's corner, while the pointer is near it.
+    pub corner_handle: Option<ui::CornerHandlePaint>,
     /// A pane being dragged somewhere else, over the chrome.
     pub pane_drag: Option<ui::PaneDragPaint>,
 }
@@ -346,6 +348,9 @@ impl Painter {
         }
         if let Some(chrome) = params.chrome {
             tab_bar::paint_chrome(&mut ui, &mut painter, chrome, &mut self.chrome)?;
+        }
+        if let Some(handle) = &params.corner_handle {
+            ui::paint_corner_handle(&mut ui, handle, outline);
         }
         if let Some(drag) = &params.pane_drag {
             ui::paint_pane_drag(&mut ui, drag, outline * 2.0);

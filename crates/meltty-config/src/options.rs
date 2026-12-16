@@ -472,6 +472,11 @@ const PANE_CWD: &[Choice] = &[
     choice("home", "The home directory"),
 ];
 
+const PANE_HANDLES: &[Choice] = &[
+    choice("corner", "A handle in the corner"),
+    choice("none", "None"),
+];
+
 const OSC52: &[Choice] = &[
     choice("copy", "Copy only"),
     choice("copy-paste", "Copy and paste (asks first)"),
@@ -546,6 +551,7 @@ const BRIGHT: &str = "Bright ANSI colours";
 const TAB_BAR: &str = "Tab bar";
 const SEARCH: &str = "Search";
 const PROGRESS: &str = "Progress";
+const PANE_TITLE: &str = "Pane handles";
 
 // One row per line reads as a table.
 #[rustfmt::skip]
@@ -607,6 +613,12 @@ const OPTIONS: &[OptionInfo] = &[
     row("colors.progress.normal", Colors, PROGRESS, "Progress", "Normal and indeterminate progress bars.", COLOR),
     row("colors.progress.error", Colors, PROGRESS, "Error", "Progress in the error state.", COLOR),
     row("colors.progress.paused", Colors, PROGRESS, "Paused", "Paused progress, the outline of broadcast panes and the bell mark on tabs.", COLOR),
+    row("colors.pane_title.active_foreground", Colors, PANE_TITLE, "Focused text", "The focused pane's title (Terminator's transmit).", COLOR),
+    row("colors.pane_title.active_background", Colors, PANE_TITLE, "Focused", "The focused pane's handle.", COLOR),
+    row("colors.pane_title.receiving_foreground", Colors, PANE_TITLE, "Receiving text", "The titles of panes that get broadcast input.", COLOR),
+    row("colors.pane_title.receiving_background", Colors, PANE_TITLE, "Receiving", "The handles of panes that get broadcast input.", COLOR),
+    row("colors.pane_title.inactive_foreground", Colors, PANE_TITLE, "Other text", "The titles of the other panes.", COLOR),
+    row("colors.pane_title.inactive_background", Colors, PANE_TITLE, "Other", "The handles of the other panes.", COLOR),
     // Window
     row("window.padding.x", Window, "Layout", "Horizontal padding", "Space left and right of the text, in points.", OptionKind::Padding(Axis::X)),
     row("window.padding.y", Window, "Layout", "Vertical padding", "Space above and below the text, in points.", OptionKind::Padding(Axis::Y)),
@@ -629,6 +641,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("panes.dim_inactive", Panes, "Panes", "Dim inactive panes", "0 not at all, 1 black.", float(0.0, 1.0, 0.05)),
     row("panes.focus_follows_mouse", Panes, "Panes", "Focus follows mouse", "Focus the pane under the pointer without clicking.", Bool),
     row("panes.cwd", Panes, "Panes", "Working directory", "Where new panes, tabs and windows start.", Pick(PANE_CWD)),
+    row("panes.handles", Panes, "Panes", "Handles", "What a pane is grabbed by to drag it somewhere else.", Pick(PANE_HANDLES)),
     // Terminal
     row("terminal.shell", Terminal, "Shell", "Shell", "The program to run; unset: your login shell.", text(true, "Login shell")),
     row("terminal.shell_args", Terminal, "Shell", "Arguments", "Arguments for the shell above, comma-separated; quote one with a comma: \"a,b\".", OptionKind::List { placeholder: "None" }),

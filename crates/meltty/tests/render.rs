@@ -487,6 +487,7 @@ fn ime_preedit_is_drawn_at_the_cursor() {
         decor: Default::default(),
         timestamps: None,
         palette: None,
+        corner_handle: None,
         pane_drag: None,
     };
     let mut painter = Painter::new();
@@ -550,6 +551,7 @@ fn broadcast_input_outlines_the_panes() {
         decor: Default::default(),
         timestamps: None,
         palette: None,
+        corner_handle: None,
         pane_drag: None,
     };
     let mut painter = Painter::new();
@@ -643,6 +645,7 @@ fn render_tab_bar(
         decor: Default::default(),
         timestamps: None,
         palette: None,
+        corner_handle: None,
         pane_drag: None,
     };
     let mut painter = Painter::new();
@@ -1012,6 +1015,7 @@ fn render_row(case: &RowCase<'_>, cols: u32) -> Option<RowShot> {
         decor: Default::default(),
         timestamps: None,
         palette: None,
+        corner_handle: None,
         pane_drag: None,
     };
     let mut painter = Painter::new();
@@ -1297,6 +1301,7 @@ fn the_command_palette_marks_matches_and_shows_keys() {
         decor: Default::default(),
         timestamps: None,
         palette: Some(&paint),
+        corner_handle: None,
         pane_drag: None,
     };
     let mut painter = Painter::new();
@@ -1405,6 +1410,7 @@ fn the_theme_list_shows_headers_and_each_themes_colours() {
         decor: Default::default(),
         timestamps: None,
         palette: Some(&paint),
+        corner_handle: None,
         pane_drag: None,
     };
     let mut painter = Painter::new();

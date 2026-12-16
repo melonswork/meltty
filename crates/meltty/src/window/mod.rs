@@ -1350,6 +1350,7 @@ impl TermWindow {
         };
         let phase = self.progress_phase(Instant::now());
         let pane_drag = self.pane_drag_paint(&layout, params.area, bounds, config);
+        let corner_handle = self.corner_handle_paint(&layout, params.area, bounds, config);
         let mut paints = Vec::with_capacity(layout.panes.len());
         for pane in self.panes.values_mut() {
             let Some(place) = layout.pane(pane.id()) else {
@@ -1425,6 +1426,7 @@ impl TermWindow {
                 now: unix_now(),
             }),
             palette: palette.as_ref(),
+            corner_handle,
             pane_drag,
         };
         self.painter

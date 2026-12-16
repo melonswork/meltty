@@ -1,5 +1,6 @@
 //! Window-level drawing on the unclipped UI layer: split dividers,
-//! dimming of inactive panes, outlines and a pane being dragged. The tab bar and progress bars
+//! dimming of inactive panes, outlines, the grab handle in a pane's
+//! corner and a pane being dragged. The tab bar and progress bars
 //! are in `tab_bar.rs`; the search bar is drawn over its pane (see
 //! [`overlay`](super::overlay)).
 
@@ -57,5 +58,49 @@ pub fn paint_pane_drag(layer: &mut Layer<'_>, drag: &PaneDragPaint, line: f32) {
             .with_border(line, color)
             .with_corner_radius(line * 2.0);
         layer.overlay_quad(quad);
+    }
+}
+
+/// The grab handle in a pane's corner (`panes.handles = "corner"`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CornerHandlePaint {
+    /// Where it is.
+    pub rect: Rect,
+    /// Its fill.
+    pub background: Rgb,
+    /// Its grip and outline.
+    pub foreground: Rgb,
+    /// The pointer is on it: fully opaque.
+    pub hot: bool,
+}
+
+/// How opaque a handle is while the pointer is near it but not on it.
+const HANDLE_NEAR: f32 = 0.8;
+
+/// Draw a corner handle: a rounded square with a grip of two columns of
+/// three dots, outlined `line` pixels thick so it shows on any
+/// background.
+pub fn paint_corner_handle(layer: &mut Layer<'_>, handle: &CornerHandlePaint, line: f32) {
+    let rect = handle.rect;
+    let opacity = if handle.hot { 1.0 } else { HANDLE_NEAR };
+    let outline = handle.foreground.mix(handle.background, 0.5);
+    let quad = Quad::new(rect, rgb(handle.background).with_opacity(opacity))
+        .with_border(line, rgb(outline).with_opacity(opacity))
+        .with_corner_radius((rect.width * 0.25).round());
+    layer.overlay_quad(quad);
+    let dot = (rect.width / 8.0).round().max(2.0);
+    let x0 = (rect.x + (rect.width - 3.0 * dot) / 2.0).round();
+    let y0 = (rect.y + (rect.height - 5.0 * dot) / 2.0).round();
+    let ink = rgb(handle.foreground).with_opacity(opacity);
+    for col in 0..2 {
+        for row in 0..3 {
+            let at = Rect::new(
+                x0 + 2.0 * dot * col as f32,
+                y0 + 2.0 * dot * row as f32,
+                dot,
+                dot,
+            );
+            layer.overlay_quad(Quad::new(at, ink).with_corner_radius(dot / 2.0));
+        }
     }
 }

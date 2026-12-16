@@ -32,9 +32,9 @@ pub use path::{config_path, default_config_path};
 pub use platform::Platform;
 pub use schema::{
     AnsiColors, Bell, Colors, Config, CursorConfig, CursorStyle, Decorations, FontConfig,
-    FontFeature, MacosConfig, MouseConfig, NewPaneCwd, OptionAsAlt, Osc52, Padding, PanesConfig,
-    ProgressColors, SearchColors, StartupMode, TabBarColors, TabBarPosition, TabBarVisibility,
-    TabsConfig, TerminalConfig, UnfocusedCursor, WindowConfig,
+    FontFeature, MacosConfig, MouseConfig, NewPaneCwd, OptionAsAlt, Osc52, Padding, PaneHandles,
+    PaneTitleColors, PanesConfig, ProgressColors, SearchColors, StartupMode, TabBarColors,
+    TabBarPosition, TabBarVisibility, TabsConfig, TerminalConfig, UnfocusedCursor, WindowConfig,
 };
 pub use theme::file::{ThemeFile, ThemeFileError, load_theme_file, theme_files, themes_dir};
 pub use theme::{

@@ -266,6 +266,15 @@ pub fn tile(r: meltty_mux::Rect, area: meltty_mux::Rect, width: u32, height: u32
 /// A pane's tile, extended over the window padding up to `bounds` where
 /// it touches the edge of the pane area (see [`pane_bounds`]).
 pub fn tile_in(r: meltty_mux::Rect, area: meltty_mux::Rect, bounds: meltty_mux::Rect) -> Rect {
+    rect(tile_rect(r, area, bounds))
+}
+
+/// [`tile_in`] in whole pixels.
+pub fn tile_rect(
+    r: meltty_mux::Rect,
+    area: meltty_mux::Rect,
+    bounds: meltty_mux::Rect,
+) -> meltty_mux::Rect {
     let left = if r.x <= area.x { bounds.x } else { r.x };
     let top = if r.y <= area.y { bounds.y } else { r.y };
     let right = if r.right() >= area.right() {
@@ -278,12 +287,8 @@ pub fn tile_in(r: meltty_mux::Rect, area: meltty_mux::Rect, bounds: meltty_mux::
     } else {
         r.bottom()
     };
-    Rect::new(
-        left as f32,
-        top as f32,
-        (right - left).max(0) as f32,
-        (bottom - top).max(0) as f32,
-    )
+    let extent = |from: i32, to: i32| u32::try_from(to - from).unwrap_or(0);
+    meltty_mux::Rect::new(left, top, extent(left, right), extent(top, bottom))
 }
 
 /// A change to a window's tabs and splits. Commands act on the focused
