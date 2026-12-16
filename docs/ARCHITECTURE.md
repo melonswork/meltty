@@ -333,7 +333,9 @@ icon.
   one after the other, newest match first in each, a slice of about
   1000 rows (one terminal locked) at a time within a time budget per
   frame (`Terminal::scan_matches`), keeping at most 2000 matches (200 a
-  pane) with a snippet of their line and counting the rest. `mod.rs` is
+  pane) with a snippet of their line and counting the rest; a pane whose
+  lines are renumbered (`Terminal::lines_epoch`: a resize) or that
+  switches screens is searched again, after the panes left. `mod.rs` is
   its list (the query, the toggles, the rows drawn in the command
   palette's box).
 - `links.rs`: which link-opening requests are allowed (URL schemes, local

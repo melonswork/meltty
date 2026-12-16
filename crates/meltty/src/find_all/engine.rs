@@ -3,11 +3,16 @@
 //! no frame waits long and no terminal stays locked for long. A slice
 //! holds one terminal's lock for about [`SLICE_ROWS`] rows.
 //!
-//! Panes are searched one after the other, in the order given, so
-//! results only ever come in at the end of the list. What is kept is
-//! capped ([`MAX_RESULTS`] in all, [`MAX_PER_PANE`] a pane), each with
-//! up to [`SNIPPET_CHARS`] characters of its line; matches past the caps
-//! are only counted.
+//! Panes are searched one after the other, in the order given. What is
+//! kept is capped ([`MAX_RESULTS`] in all, [`MAX_PER_PANE`] a pane),
+//! each with up to [`SNIPPET_CHARS`] characters of its line; matches
+//! past the caps are only counted.
+//!
+//! A pane whose lines are renumbered (a resize reflows them) or that
+//! switches screens is searched again, whether it was being searched or
+//! searched to the end: what was found in it no longer names its cells.
+//! It is searched again after the panes left to search, so one whose
+//! lines keep changing holds up no other.
 
 use std::fmt;
 use std::ops::Range;
@@ -71,9 +76,8 @@ pub struct Hit {
 pub struct PaneResults {
     target: Target,
     scan: MatchScan,
-    /// The damage epoch the scan started at: a reflow numbers the lines
-    /// anew, and the pane is searched again.
-    epoch: Option<u64>,
+    /// The lines the scan started on (see [`Lines`]), once it did.
+    lines: Option<Lines>,
     hits: Vec<Hit>,
     /// The snippets of the hits.
     text: String,
@@ -88,7 +92,7 @@ impl PaneResults {
         PaneResults {
             target,
             scan: MatchScan::new(),
-            epoch: None,
+            lines: None,
             hits: Vec::new(),
             text: String::new(),
             marks: Vec::new(),
@@ -99,7 +103,7 @@ impl PaneResults {
     /// Start over.
     fn reset(&mut self) {
         self.scan = MatchScan::new();
-        self.epoch = None;
+        self.lines = None;
         self.hits.clear();
         self.text.clear();
         self.marks.clear();
@@ -153,15 +157,37 @@ impl PaneResults {
     }
 }
 
+/// Which lines of a terminal a scan is over: its
+/// [`lines_epoch`](Terminal::lines_epoch) and whether the alternate
+/// screen is the active one. When either changes, the line numbers
+/// found no longer name the same cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Lines {
+    epoch: u64,
+    alt: bool,
+}
+
+impl Lines {
+    fn of(term: &Terminal) -> Lines {
+        Lines {
+            epoch: term.lines_epoch(),
+            alt: term.is_alt_screen(),
+        }
+    }
+}
+
 /// A search of many panes.
 #[derive(Debug)]
 pub struct PanesSearch {
     regex: Option<Arc<RegexSearch>>,
     panes: Vec<PaneResults>,
-    /// The pane being searched.
+    /// The pane being searched, or the one to look at first for a pane
+    /// left to search (going round to the first).
     next: usize,
     /// Hits kept in all.
     kept: usize,
+    /// Changes whenever what was found does.
+    changes: u64,
 }
 
 impl PanesSearch {
@@ -172,6 +198,7 @@ impl PanesSearch {
             panes: targets.into_iter().map(PaneResults::new).collect(),
             next: 0,
             kept: 0,
+            changes: 0,
         }
     }
 
@@ -180,6 +207,7 @@ impl PanesSearch {
         self.regex = regex;
         self.next = 0;
         self.kept = 0;
+        self.changes += 1;
         for pane in &mut self.panes {
             pane.reset();
         }
@@ -205,14 +233,22 @@ impl PanesSearch {
         self.kept
     }
 
-    /// Whether every pane was searched (or there is nothing to find).
-    pub fn is_done(&self) -> bool {
-        self.regex.is_none() || self.next >= self.panes.len()
+    /// A number that changes whenever what was found does (matches come
+    /// in, a pane is searched again), to know when to list them again.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
-    /// Search for about `budget`, a slice at a time. Returns whether
-    /// there is more to do.
+    /// Whether every pane was searched (or there is nothing to find).
+    pub fn is_done(&self) -> bool {
+        self.regex.is_none() || self.panes.iter().all(PaneResults::is_done)
+    }
+
+    /// Search for about `budget`, a slice at a time, after looking for
+    /// panes searched to the end whose lines changed since
+    /// ([`recheck`](Self::recheck)). Returns whether there is more to do.
     pub fn step(&mut self, budget: Duration) -> bool {
+        self.recheck();
         let start = Instant::now();
         while self.slice() {
             if start.elapsed() >= budget {
@@ -222,48 +258,80 @@ impl PanesSearch {
         false
     }
 
+    /// Search again the panes searched to the end whose lines were
+    /// renumbered or that switched screens since, after the pane being
+    /// searched and the others left (that one is looked at as it is
+    /// searched). A pane whose lock is taken is looked at the next time:
+    /// this never waits for a terminal.
+    pub fn recheck(&mut self) {
+        if self.regex.is_none() {
+            return;
+        }
+        for pane in &mut self.panes {
+            let Some(lines) = pane.lines.filter(|_| pane.is_done()) else {
+                continue;
+            };
+            let Some(now) = pane.target.term.try_lock().map(|t| Lines::of(&t)) else {
+                continue;
+            };
+            if now != lines {
+                self.kept -= pane.hits.len();
+                pane.reset();
+                self.changes += 1;
+            }
+        }
+    }
+
     /// Search one slice: about [`SLICE_ROWS`] rows of one pane, holding
     /// its lock for that long. Returns whether there is more to do.
     pub fn slice(&mut self) -> bool {
         let Some(regex) = self.regex.clone() else {
             return false;
         };
-        while let Some(pane) = self.panes.get_mut(self.next) {
-            if pane.is_done() {
-                self.next += 1;
-                continue;
-            }
-            let term = pane.target.term.clone();
-            let term = term.lock();
-            let epoch = term.damage_epoch();
-            if pane.epoch.is_some_and(|e| e != epoch) {
-                self.kept -= pane.hits.len();
-                pane.reset();
-            }
-            pane.epoch = Some(epoch);
-            let PaneResults {
-                scan,
-                hits,
-                text,
-                marks,
-                count,
-                ..
-            } = pane;
-            let kept = &mut self.kept;
-            let done = term.scan_matches(&regex, scan, SLICE_ROWS, |hit| {
-                *count += 1;
-                if hits.len() < MAX_PER_PANE && *kept < MAX_RESULTS {
-                    *kept += 1;
-                    hits.push(keep(&hit, text, marks));
-                }
-            });
-            drop(term);
-            if done {
-                self.next += 1;
-            }
-            return !self.is_done();
+        let n = self.panes.len();
+        // The pane being searched, else the next one left, going round.
+        let Some(i) = (0..n)
+            .map(|k| (self.next + k) % n)
+            .find(|&i| !self.panes[i].is_done())
+        else {
+            return false;
+        };
+        self.next = i;
+        let pane = &mut self.panes[i];
+        let term = pane.target.term.clone();
+        let term = term.lock();
+        let lines = Lines::of(&term);
+        if pane.lines.is_some_and(|l| l != lines) {
+            // Searched again after the others.
+            self.kept -= pane.hits.len();
+            pane.reset();
+            self.changes += 1;
+            self.next = (i + 1) % n;
+            return true;
         }
-        false
+        pane.lines = Some(lines);
+        let before = pane.count;
+        let PaneResults {
+            scan,
+            hits,
+            text,
+            marks,
+            count,
+            ..
+        } = pane;
+        let kept = &mut self.kept;
+        term.scan_matches(&regex, scan, SLICE_ROWS, |hit| {
+            *count += 1;
+            if hits.len() < MAX_PER_PANE && *kept < MAX_RESULTS {
+                *kept += 1;
+                hits.push(keep(&hit, text, marks));
+            }
+        });
+        drop(term);
+        if pane.count != before {
+            self.changes += 1;
+        }
+        !self.is_done()
     }
 }
 
@@ -487,6 +555,128 @@ mod tests {
         finish(&mut search);
         assert_eq!(search.panes()[0].count(), 3000, "not counted twice");
         assert_eq!(search.kept(), MAX_PER_PANE);
+    }
+
+    /// Every hit of `results` names the cells of the text it marks.
+    fn hits_name_their_cells(results: &PaneResults) {
+        let term = results.term().lock();
+        for hit in results.hits() {
+            let snippet: Vec<char> = results.snippet(hit).chars().collect();
+            let marked: String = results.marks(hit).iter().map(|&i| snippet[i]).collect();
+            assert_eq!(term.text_between(hit.found.start, hit.found.end), marked);
+        }
+    }
+
+    #[test]
+    fn a_pane_searched_to_the_end_is_searched_again_after_a_reflow() {
+        let lines: String = (0..20)
+            .map(|i| format!("error-{i:02}{}\r\n", "x".repeat(26)))
+            .collect();
+        let t = target_sized(&lines, 40, 5);
+        let term = t.term.clone();
+        let mut search = PanesSearch::new(vec![t], regex(r"error-\d+"));
+        finish(&mut search);
+        hits_name_their_cells(&search.panes()[0]);
+        let changes = search.changes();
+        // Each line now wraps: the lines found are numbered anew.
+        term.lock().resize(size(20, 5));
+        search.step(Duration::from_secs(1));
+        assert!(search.is_done());
+        assert_ne!(search.changes(), changes);
+        assert_eq!(search.panes()[0].count(), 20, "not counted twice");
+        assert_eq!(search.kept(), 20);
+        hits_name_their_cells(&search.panes()[0]);
+    }
+
+    #[test]
+    fn a_screen_switch_searches_the_pane_again() {
+        let t = target("error on the primary screen\r\n");
+        let term = t.term.clone();
+        let mut search = PanesSearch::new(vec![t], regex("error"));
+        finish(&mut search);
+        term.lock()
+            .advance(b"\x1b[?1049hno match on the alternate screen");
+        search.step(Duration::from_secs(1));
+        assert_eq!(search.total(), 0);
+        term.lock().advance(b"\x1b[?1049l");
+        search.step(Duration::from_secs(1));
+        assert_eq!(
+            snippets(&search.panes()[0]),
+            ["error on the primary screen"]
+        );
+    }
+
+    #[test]
+    fn redrawing_everything_does_not_search_a_pane_again() {
+        let lines: String = (0..8000).map(|i| format!("line {i}\r\n")).collect();
+        let busy = target_sized(&lines, 20, 5);
+        let term = busy.term.clone();
+        let quiet = target("line q");
+        let mut search = PanesSearch::new(vec![busy, quiet], regex("line"));
+        let mut slices = 0;
+        while search.slice() {
+            // A visible bell and a palette change between slices.
+            term.lock().advance(b"\x1b[?5h\x1b[?5l\x1b]11;#102030\x07");
+            slices += 1;
+            assert!(slices < 1000, "the search does not end");
+        }
+        let rows = search.panes()[0].rows_scanned();
+        assert!(rows < 8100, "searched once: {rows} rows");
+        assert_eq!(search.panes()[0].count(), 8000);
+        assert_eq!(search.panes()[1].count(), 1);
+    }
+
+    #[test]
+    fn a_pane_reflowed_all_the_time_does_not_hold_up_the_others() {
+        let lines: String = (0..8000).map(|i| format!("line {i}\r\n")).collect();
+        let busy = target_sized(&lines, 20, 5);
+        let term = busy.term.clone();
+        let quiet = target("line q");
+        let mut search = PanesSearch::new(vec![busy, quiet], regex("line"));
+        for i in 0..20 {
+            assert!(search.slice(), "the busy pane is never searched to the end");
+            term.lock().resize(size(21 + i % 2, 5));
+        }
+        assert!(search.panes()[1].is_done());
+        assert_eq!(search.panes()[1].count(), 1);
+        assert!(search.panes()[0].rows_scanned() <= SLICE_ROWS as u64 + 5);
+        assert!(!search.is_done());
+    }
+
+    #[test]
+    fn a_pane_searched_again_comes_after_the_ones_left() {
+        let lines: String = (0..3000).map(|i| format!("line {i}\r\n")).collect();
+        let first = target_sized(&lines, 20, 5);
+        let term = first.term.clone();
+        let second = target_sized(&lines, 20, 5);
+        let mut search = PanesSearch::new(vec![first, second], regex("line"));
+        assert!(search.slice());
+        term.lock().resize(size(30, 5));
+        // The first pane starts again once the second was searched.
+        while search.slice() && !search.panes()[1].is_done() {
+            assert_eq!(search.panes()[0].rows_scanned(), 0);
+        }
+        assert!(search.panes()[1].is_done());
+        finish(&mut search);
+        assert_eq!(search.panes()[0].count(), 3000);
+        assert_eq!(search.total(), 6000);
+    }
+
+    #[test]
+    fn a_pane_locked_elsewhere_is_looked_at_later() {
+        let t = target("needle\r\n");
+        let term = t.term.clone();
+        let mut search = PanesSearch::new(vec![t], regex("needle"));
+        finish(&mut search);
+        let mut locked = term.lock();
+        locked.resize(size(30, 5));
+        search.recheck();
+        assert!(search.is_done(), "not waited for");
+        drop(locked);
+        search.recheck();
+        assert!(!search.is_done());
+        finish(&mut search);
+        assert_eq!(search.total(), 1);
     }
 
     #[test]

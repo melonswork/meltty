@@ -1061,8 +1061,9 @@ either way). The query and the toggles are remembered while meltty
 runs. At most 2000 matches are listed (200 a pane); a pane with more
 says how many it has. The search runs a little every frame, a few
 thousand rows of one pane at a time, so long scrollbacks in many panes
-never hold up typing or drawing. A match that scrolled out of the
-history or moved (the pane was resized) by the time Enter is pressed
+never hold up typing or drawing. A pane resized while the box is open
+(its lines reflow) or switching between its screens is searched again.
+A match that scrolled out of the history by the time Enter is pressed
 only focuses its pane.
 
 ### Copy mode

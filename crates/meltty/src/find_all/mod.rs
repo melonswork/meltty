@@ -146,9 +146,10 @@ pub struct FindAll {
     lines: Vec<Line>,
     /// The header of each pane, by index in the search.
     headers: Vec<String>,
-    /// What [`lines`](Self::lines) and the count were built from: hits
-    /// kept, matches counted, whether the search was done.
-    built_for: Option<(usize, usize, bool)>,
+    /// What [`lines`](Self::lines) and the count were built from: the
+    /// search's [`changes`](PanesSearch::changes) and whether it was
+    /// done.
+    built_for: Option<(u64, bool)>,
     /// The chosen line.
     selected: usize,
     /// The choice was made with the keys or the mouse (else the first
@@ -296,17 +297,15 @@ impl FindAll {
     }
 
     /// Bring the lines, the headers and the count up to date with the
-    /// search.
+    /// search. A match chosen stays chosen while it is found; when its
+    /// pane is searched again, the nearest one is.
     fn refresh(&mut self) {
-        let key = (
-            self.search.kept(),
-            self.search.total(),
-            self.search.is_done(),
-        );
+        let key = (self.search.changes(), self.search.is_done());
         if self.built_for == Some(key) {
             return;
         }
         self.built_for = Some(key);
+        let chosen = self.selected().filter(|_| self.chosen);
         let panes = self.search.panes();
         self.headers.resize_with(panes.len(), String::new);
         self.lines.clear();
@@ -327,10 +326,33 @@ impl FindAll {
             (n, true) => matches_text(n),
             (n, false) => format!("{}…", matches_text(n)),
         };
-        if !self.chosen || self.hit_at(self.selected).is_none() {
-            self.selected = self.next_hit(0, true).unwrap_or(0);
+        self.hovered = self.hovered.filter(|&i| self.hit_at(i).is_some());
+        let last = self.lines.len().saturating_sub(1);
+        let selected = match &chosen {
+            None => self.next_hit(0, true),
+            Some(found) => self.line_of(found).or_else(|| {
+                let near = self.selected.min(last);
+                self.next_hit(near, true)
+                    .or_else(|| self.next_hit(near, false))
+            }),
+        };
+        let selected = selected.unwrap_or(0);
+        if selected != self.selected || chosen.is_none() {
+            self.selected = selected;
             self.keep_in_view();
         }
+        // Fewer lines than before.
+        self.first = self
+            .first
+            .min(self.lines.len().saturating_sub(self.shown.max(1)));
+    }
+
+    /// The line of `found`, if it is listed.
+    fn line_of(&self, found: &Found) -> Option<usize> {
+        (0..self.lines.len()).find(|&line| {
+            self.hit_at(line)
+                .is_some_and(|(pane, hit)| pane.pane() == found.pane && hit.found == found.found)
+        })
     }
 
     /// The pane and match on line `line`, if it is a match.
@@ -611,9 +633,13 @@ impl FindAll {
     /// What to draw.
     pub fn view(&self) -> PaletteView<'_> {
         let shown = self.shown.min(self.lines.len().saturating_sub(self.first));
-        let rows = self.lines[self.first..self.first + shown]
+        let rows = self
+            .lines
+            .get(self.first..self.first + shown)
+            .unwrap_or_default()
             .iter()
-            .map(|line| match *line {
+            .enumerate()
+            .map(|(row, line)| match *line {
                 Line::Header(pane) => RowView {
                     title: self.headers.get(pane).map_or("", String::as_str),
                     marks: &[],
@@ -621,12 +647,15 @@ impl FindAll {
                     swatch: None,
                     header: true,
                 },
-                Line::Hit(pane, hit) => {
-                    let results = &self.search.panes()[pane];
-                    let hit = &results.hits()[hit];
+                Line::Hit(..) => {
+                    let (title, marks) = self
+                        .hit_at(self.first + row)
+                        .map_or(("", &[][..]), |(results, hit)| {
+                            (results.snippet(hit), results.marks(hit))
+                        });
                     RowView {
-                        title: results.snippet(hit),
-                        marks: results.marks(hit),
+                        title,
+                        marks,
                         keys: &[],
                         swatch: None,
                         header: false,
@@ -950,6 +979,55 @@ mod tests {
         let chosen = f.selected();
         settle(&mut f);
         assert_eq!(f.selected(), chosen);
+    }
+
+    #[test]
+    fn a_chosen_match_stays_chosen_when_another_pane_is_searched_again() {
+        let mut f = open("e");
+        settle(&mut f);
+        // A match of the second pane.
+        while f.selected().map(|s| s.pane) == f.search().panes().first().map(|p| p.pane()) {
+            named(&mut f, NamedKey::ArrowDown);
+        }
+        named(&mut f, NamedKey::ArrowDown);
+        let chosen = f.selected().unwrap();
+        let first = f.search().panes()[0].term().clone();
+        first.lock().resize(TermSize {
+            cols: 20,
+            rows: 5,
+            cell_width: 10,
+            cell_height: 20,
+        });
+        settle(&mut f);
+        assert_eq!(f.selected(), Some(chosen));
+    }
+
+    #[test]
+    fn the_list_can_shrink_under_the_rows_shown() {
+        let many: String = (0..100).map(|i| format!("hit {i}\r\n")).collect();
+        let panes = vec![
+            candidate("first", &many, true),
+            candidate("second", "hit a\r\nhit b\r\n", true),
+        ];
+        let choices = Choices {
+            query: "hit".into(),
+            ..Choices::default()
+        };
+        let mut f = FindAll::new(panes, choices, false);
+        f.set_shown(5);
+        settle(&mut f);
+        // The last match chosen, the list scrolled to the end.
+        press(&mut f, Key::Named(NamedKey::End), None, Modifiers::CTRL);
+        assert_eq!(f.view().rows.last().map(|r| r.title), Some("hit a"));
+        let chosen = f.selected();
+        // The first pane shows another screen, without matches.
+        let first = f.search().panes()[0].term().clone();
+        first.lock().advance(b"\x1b[?1049h");
+        settle(&mut f);
+        assert_eq!(f.lines(), 3);
+        assert_eq!(rows(&f), ["[second  ·  2 matches]", "hit b", "hit a"]);
+        assert_eq!(f.selected(), chosen, "still chosen");
+        assert_eq!(f.view().selected, Some(2));
     }
 
     #[test]
