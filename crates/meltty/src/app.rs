@@ -293,8 +293,8 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         &settings.config,
     );
     let restore = cli.command.is_none() && cli.working_directory.is_none() && !cli.no_restore;
-    let session =
-        session_file(background).and_then(|path| SessionFile::claim(path, Instant::now()));
+    let session = session_file(background, settings.path.as_deref())
+        .and_then(|path| SessionFile::claim(path, Instant::now()));
     let mut app = App {
         shared: Shared {
             settings,
@@ -839,9 +839,10 @@ impl App {
     }
 }
 
-/// Where to save the session: in scripted runs (`background`) only a
-/// file named by `MELTTY_SESSION_FILE`, so they never touch the user's.
-fn session_file(background: bool) -> Option<PathBuf> {
+/// Where to save the session of meltty with the config file `config`: in
+/// scripted runs (`background`) only a file named by
+/// `MELTTY_SESSION_FILE`, so they never touch the user's.
+fn session_file(background: bool, config: Option<&std::path::Path>) -> Option<PathBuf> {
     let named = std::env::var_os(session::SESSION_FILE_ENV).is_some_and(|v| !v.is_empty());
     if background && !named {
         log::info!(
@@ -850,7 +851,7 @@ fn session_file(background: bool) -> Option<PathBuf> {
         );
         return None;
     }
-    session::session_path()
+    session::session_path(config)
 }
 
 /// The script in `MELTTY_DEBUG_ACTIONS`, if any.
