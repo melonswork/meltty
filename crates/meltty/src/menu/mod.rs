@@ -67,6 +67,23 @@ pub enum MenuCommand {
     Standard(Standard),
 }
 
+/// An item chosen in a native menu (macOS), on its way to the event
+/// loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuChoice {
+    /// In the context menu opened on `pane` of `window`.
+    Context {
+        /// The window it was opened in.
+        window: winit::window::WindowId,
+        /// The pane it is about.
+        pane: crate::pane::PaneId,
+        /// What was chosen.
+        command: MenuCommand,
+    },
+    /// In the menu bar: for the window in front.
+    Bar(MenuCommand),
+}
+
 /// An item that runs something.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {

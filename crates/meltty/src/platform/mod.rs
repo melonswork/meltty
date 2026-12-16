@@ -13,6 +13,8 @@ mod linux;
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_app;
+#[cfg(target_os = "macos")]
+pub mod macos_menu;
 #[cfg(target_os = "linux")]
 mod notify_linux;
 #[cfg(target_os = "macos")]
@@ -28,6 +30,8 @@ pub use linux::*;
 pub use macos::*;
 #[cfg(target_os = "macos")]
 pub use macos_app::*;
+#[cfg(target_os = "macos")]
+pub use macos_menu::{native_menus, on_menu_choice, popup_menu};
 #[cfg(target_os = "linux")]
 pub use notify_linux::notification_backend;
 #[cfg(target_os = "macos")]

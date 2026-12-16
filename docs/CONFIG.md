@@ -703,9 +703,14 @@ and the alternate screen. Unchecking one turns it off as the program
 would have; Reset Terminal and Reset and Clear Terminal follow. Items
 show the keys bound to their action.
 
-meltty draws the menu in the theme's colours: arrows, Enter, Escape,
-Left and Right (submenus) and first letters move through it, a click
-outside closes it.
+On macOS the menu is the system's own. Its items show the keys bound to
+their actions, but keys go to the keybinding table as always (not to the
+menu), and panes keep reading and drawing their programs' output while
+it is open. On Linux meltty draws the menu in the theme's colours:
+arrows, Enter, Escape, Left and Right (submenus) and first letters move
+through it, the pointer highlights, and a click outside, a resize or the
+window losing the focus closes it. `MELTTY_DRAWN_MENU=1` gives macOS the
+drawn menu too (for scripted checks).
 
 ### Context menu actions
 

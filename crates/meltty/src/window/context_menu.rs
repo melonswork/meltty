@@ -188,9 +188,14 @@ impl TermWindow {
         Some(context::context_menu(&target, &env))
     }
 
-    /// Show `menu` about `pane` at `at` (window pixels).
+    /// Show `menu` about `pane` at `at` (window pixels): the system's
+    /// menu on macOS, else one meltty draws.
     fn show_menu(&mut self, pane: PaneId, menu: Menu, at: (f32, f32)) {
         self.close_palette();
+        if platform::native_menus() {
+            platform::popup_menu(&self.window, &menu, at, pane);
+            return;
+        }
         let Some(drawn) = DrawnMenu::open(menu, Anchor::Point(at.0, at.1), self.menu_geometry())
         else {
             log::info!("context menu: the window is too small for it");
@@ -309,7 +314,7 @@ impl TermWindow {
     }
 
     /// Carry out `command` of a menu about `pane` (focused first).
-    pub(super) fn run_menu_command(
+    pub fn run_menu_command(
         &mut self,
         pane: Option<PaneId>,
         command: MenuCommand,

@@ -19,6 +19,11 @@ path = "src/lib.rs"
 name = "meltty"
 path = "src/main.rs"
 
+# AppKit menus belong to the main thread: this test has its own `main`.
+[[test]]
+name = "native_menu"
+harness = false
+
 [dependencies]
 meltty-vt.workspace = true
 meltty-term.workspace = true

@@ -225,6 +225,23 @@ pub fn check_secure_input_item(_on: bool) {}
 /// The application menu's Settings… item: there is no application menu.
 pub fn add_settings_item(_on_open: Box<dyn Fn() + Send + Sync>) {}
 
+/// Linux has no native menus: meltty draws them.
+pub fn native_menus() -> bool {
+    false
+}
+
+/// What is chosen in native menus: there are none on Linux.
+pub fn on_menu_choice(_on_choose: Box<dyn Fn(crate::menu::MenuChoice) + Send + Sync>) {}
+
+/// Native menus do not exist on Linux ([`native_menus`]).
+pub fn popup_menu(
+    _window: &Window,
+    _menu: &crate::menu::Menu,
+    _at: (f32, f32),
+    _pane: crate::pane::PaneId,
+) {
+}
+
 /// Play the desktop's bell sound with `canberra-gtk-play` if it is
 /// installed (most GTK desktops); otherwise there is no sound.
 pub fn beep() {

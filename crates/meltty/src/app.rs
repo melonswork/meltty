@@ -34,6 +34,7 @@ use crate::command_palette::recent::{self, RecentCommands};
 use crate::config::{self, Changes, Settings};
 use crate::hotkey::{self, Hotkey};
 use crate::io::Notify;
+use crate::menu::{MenuChoice, MenuCommand};
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
 use crate::passwords::{self, worker};
@@ -92,6 +93,8 @@ pub enum UserEvent {
     Passwords(worker::Ticket, Box<worker::Reply>),
     /// The installed monospace font families, for the settings window.
     FontFamilies(Vec<String>),
+    /// An item chosen in a native menu.
+    Menu(MenuChoice),
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -553,6 +556,39 @@ impl App {
         self.windows.values_mut().find(|w| w.has_pane(pane))
     }
 
+    /// An item chosen in a native menu: a context menu's for its pane, a
+    /// menu bar item's for the window in front.
+    fn menu_choice(&mut self, event_loop: &ActiveEventLoop, choice: MenuChoice) {
+        let (window, pane, command) = match choice {
+            MenuChoice::Context {
+                window,
+                pane,
+                command,
+            } => (Some(window), Some(pane), command),
+            MenuChoice::Bar(command) => (self.front_window(), None, command),
+        };
+        let Some(window) = window.filter(|id| self.windows.contains_key(id)) else {
+            if command == MenuCommand::Action(meltty_config::Action::Quit) {
+                event_loop.exit();
+            }
+            return;
+        };
+        let request = self
+            .windows
+            .get_mut(&window)
+            .and_then(|w| w.run_menu_command(pane, command, &mut self.shared));
+        if let Some(request) = request {
+            self.request(event_loop, window, request);
+        }
+    }
+
+    /// The window in front (the active one, else any).
+    fn front_window(&self) -> Option<WindowId> {
+        self.active_window
+            .filter(|id| self.windows.contains_key(id))
+            .or_else(|| self.windows.keys().next().copied())
+    }
+
     fn request(&mut self, event_loop: &ActiveEventLoop, window: WindowId, request: Request) {
         match request {
             Request::CloseWindow => {
@@ -885,6 +921,10 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = proxy.lock().send_event(UserEvent::Request(request));
             }));
             platform::sync_menu_keys(&self.shared.settings.config.keybindings);
+            let proxy = Mutex::new(self.shared.proxy.clone());
+            platform::on_menu_choice(Box::new(move |choice| {
+                let _ = proxy.lock().send_event(UserEvent::Menu(choice));
+            }));
             self.hotkeys_supported = platform::global_hotkeys(event_loop);
             self.sync_hotkey();
             if !platform::file_drops(event_loop) {
@@ -980,16 +1020,14 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::FontFamilies(families) => self.font_families(families),
             UserEvent::Request(request) => {
-                let window = self
-                    .active_window
-                    .filter(|id| self.windows.contains_key(id))
-                    .or_else(|| self.windows.keys().next().copied());
+                let window = self.front_window();
                 match window {
                     Some(window) => self.request(event_loop, window, request),
                     None if request == Request::Quit => event_loop.exit(),
                     None => {}
                 }
             }
+            UserEvent::Menu(choice) => self.menu_choice(event_loop, choice),
         }
     }
 
