@@ -24,8 +24,8 @@ use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::input::keyboard;
 use crate::input::mouse::{
-    self, Buttons, CellPos, DIVIDER_GRAB, Hit, Wheel, WheelTarget, cell_in, hit_test, reports,
-    wheel_target,
+    self, Buttons, CellPos, DIVIDER_GRAB, Hit, Wheel, WheelTarget, cell_in, hit_test,
+    opens_context_menu, reports, wheel_target,
 };
 use crate::input::selection::ClickCounter;
 use crate::pane::PaneId;
@@ -260,10 +260,7 @@ impl TermWindow {
         };
         let mods = self.mouse_mods();
         let mut report = reports(&modes, mods.contains(Modifiers::SHIFT));
-        let control_click = platform::CONTROL_CLICK_OPENS_MENU
-            && button == MouseButton::Left
-            && mods == Modifiers::CTRL;
-        if !report && (button == MouseButton::Right || control_click) {
+        if opens_context_menu(&modes, mods, button, platform::CONTROL_CLICK_OPENS_MENU) {
             // Not the program's: the context menu, the selection kept.
             let at = (point.x as f32, point.y as f32);
             self.open_context_menu(pane, pos, at, shared);

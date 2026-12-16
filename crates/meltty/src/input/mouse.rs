@@ -13,14 +13,15 @@
 //!   that macOS turned horizontal).
 //! - Buttons and motion are reported with [`meltty_input::encode_mouse`]
 //!   when the program asked ([`reports`]); holding Shift bypasses
-//!   reporting.
+//!   reporting. A right click that is not the program's opens the
+//!   context menu ([`opens_context_menu`]).
 //! - [`pointer_icon`]: a text cursor over panes, an arrow over panes whose
 //!   program takes the mouse, the shape a program asked for (OSC 22), a
 //!   resize cursor over dividers.
 //! - [`resize_edge`]: the edge or corner an undecorated window is resized
 //!   from where the window manager gives it none (Linux).
 
-use meltty_input::{MouseButton, MouseModes, MouseProtocol, uses_alternate_scroll};
+use meltty_input::{Modifiers, MouseButton, MouseModes, MouseProtocol, uses_alternate_scroll};
 use meltty_mux::{Axis, Layout, Point, Rect, Size};
 use meltty_term::PointerShape;
 use winit::window::{CursorIcon, ResizeDirection};
@@ -97,6 +98,22 @@ pub fn cell_in(layout: &Layout<PaneId>, pane: PaneId, point: Point, cell: Size) 
 /// Shift (the bypass) is not held.
 pub fn reports(modes: &MouseModes, shift: bool) -> bool {
     modes.protocol != MouseProtocol::Off && !shift
+}
+
+/// Whether a press of `button` with `mods` over a pane whose program has
+/// `modes` opens the context menu: a right click, or a Control-click
+/// where `control_click` says it is one (macOS), that is not the
+/// program's. A program that reports the mouse gets the click, unless
+/// Shift (the reporting bypass) is held.
+pub fn opens_context_menu(
+    modes: &MouseModes,
+    mods: Modifiers,
+    button: MouseButton,
+    control_click: bool,
+) -> bool {
+    let control_click = control_click && button == MouseButton::Left && mods == Modifiers::CTRL;
+    !reports(modes, mods.contains(Modifiers::SHIFT))
+        && (button == MouseButton::Right || control_click)
 }
 
 /// Where wheel scrolling goes.
@@ -434,6 +451,38 @@ mod tests {
             ..off
         };
         assert_eq!(wheel_target(&no_1007, true, false), WheelTarget::Scrollback);
+    }
+
+    #[test]
+    fn right_clicks_open_the_context_menu_unless_the_program_takes_them() {
+        use MouseButton::{Left, Middle, Right};
+        let none = Modifiers::empty();
+        let shift = Modifiers::SHIFT;
+        let ctrl = Modifiers::CTRL;
+        let off = MouseModes::default();
+        let reporting = MouseModes {
+            protocol: MouseProtocol::Normal,
+            ..off
+        };
+        let opens = |modes, mods, button, control_click| {
+            opens_context_menu(&modes, mods, button, control_click)
+        };
+        // No mouse reporting: a right click (with Shift too) is the menu's.
+        assert!(opens(off, none, Right, false));
+        assert!(opens(off, shift, Right, false));
+        assert!(opens(off, ctrl, Right, false));
+        assert!(!opens(off, none, Left, false));
+        assert!(!opens(off, none, Middle, true));
+        // vim, htop, tmux: their click, unless Shift bypasses reporting.
+        assert!(!opens(reporting, none, Right, false));
+        assert!(opens(reporting, shift, Right, false));
+        // macOS: a Control-click is a right click, the program's when it
+        // reports the mouse; only plain Control (Ctrl+Shift selects).
+        assert!(opens(off, ctrl, Left, true));
+        assert!(!opens(off, ctrl, Left, false), "not on Linux");
+        assert!(!opens(reporting, ctrl, Left, true));
+        assert!(!opens(off, ctrl | shift, Left, true));
+        assert!(!opens(off, ctrl | Modifiers::ALT, Left, true));
     }
 
     #[test]
