@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::options::CommandLine;
+use crate::process::{MAX_ARGS_BYTES, split_args};
 
 /// Login shells need no wrapper here: the shell runs with argv[0] `-<name>`.
 pub(crate) fn login_shell_command(_shell: &Path, _shell_args: &[OsString]) -> Option<CommandLine> {
@@ -26,6 +27,15 @@ pub(crate) fn process_name(pid: libc::pid_t) -> Option<String> {
     let comm = fs::read(format!("/proc/{pid}/comm")).ok()?;
     let comm = comm.strip_suffix(b"\n").unwrap_or(&comm);
     (!comm.is_empty()).then(|| String::from_utf8_lossy(comm).into_owned())
+}
+
+pub(crate) fn process_args(pid: libc::pid_t) -> Option<Vec<String>> {
+    use std::io::Read as _;
+    let file = fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(MAX_ARGS_BYTES).unwrap_or(u64::MAX);
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    Some(split_args(&bytes, usize::MAX))
 }
 
 pub(crate) fn parent_pid(pid: libc::pid_t) -> Option<libc::pid_t> {

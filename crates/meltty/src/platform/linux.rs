@@ -61,7 +61,8 @@ pub fn startup_token(
     }
 }
 
-/// Bring `window` to the front with the keyboard focus. Wayland lets an
+/// Bring `window` to the front with the keyboard focus, out of the
+/// taskbar when it is minimized (on X11). Wayland lets an
 /// app activate a window only with a token from the input that asked for
 /// it, which meltty does not have for notification clicks (notify-rust
 /// does not pass the notification server's token on), so there the
@@ -73,6 +74,11 @@ pub fn focus_window(window: &Window) {
         .window_handle()
         .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)));
     if !wayland {
+        // winit's `focus_window` leaves a minimized window minimized;
+        // un-minimizing asks the window manager to activate it.
+        if window.is_minimized() == Some(true) {
+            window.set_minimized(false);
+        }
         window.focus_window();
         return;
     }

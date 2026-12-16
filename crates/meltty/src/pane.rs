@@ -104,6 +104,10 @@ pub struct Pane {
     pub preedit: Option<Preedit>,
     /// What the pane shows in the tab bar.
     pub chrome: PaneChrome,
+    /// When it last got the focus, a
+    /// [`focus_stamp`](crate::sessions::focus_stamp) (0: never), for the
+    /// jump-to-session picker's order.
+    pub focused_at: u64,
     /// Text the triggers highlighted.
     highlights: Arc<Mutex<Highlights>>,
 }
@@ -172,6 +176,7 @@ impl Pane {
             render: PaneRender::default(),
             preedit: None,
             chrome: PaneChrome::default(),
+            focused_at: 0,
             highlights,
         })
     }
@@ -227,6 +232,12 @@ impl Pane {
     /// shell is.
     pub fn foreground_job(&self) -> Option<u32> {
         self.pty.foreground_job()
+    }
+
+    /// The shell's process (past `login` on macOS), `None` once it is
+    /// gone.
+    pub fn shell_pid(&self) -> Option<u32> {
+        self.pty.shell_pid()
     }
 
     /// The program in the foreground when it is not the shell: closing the

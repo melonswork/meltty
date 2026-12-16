@@ -14,6 +14,7 @@ use meltty_term::{Direction as SearchDirection, Scroll};
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::layout::LayoutCommand;
+use crate::pane::PaneId;
 use crate::prompts::Jump;
 use crate::window::TermWindow;
 
@@ -42,6 +43,11 @@ pub enum Request {
     /// Write this theme (a built-in theme or a theme file's name) to the
     /// config file as the theme in effect, and apply it.
     SaveTheme(String),
+    /// Open the jump-to-session picker on the panes of every window.
+    JumpToSession,
+    /// Go to this pane: its window to the front, its tab, the pane
+    /// focused.
+    FocusPane(PaneId),
 }
 
 /// Font zoom steps.
@@ -79,6 +85,8 @@ pub enum Command {
     CopyMode,
     /// Show or close the paste history.
     PasteHistory,
+    /// Forget the paste history.
+    ClearPasteHistory,
     /// Ask for a name for the current tab.
     RenameTab,
     /// Scroll the focused pane's view.
@@ -174,6 +182,7 @@ pub fn command(action: &Action) -> Command {
         Action::UndoClose => C::UndoClose,
         Action::PasswordManager => C::PasswordManager,
         Action::CommandPalette => C::CommandPalette,
+        Action::JumpToSession => C::App(Request::JumpToSession),
         Action::SelectTheme => C::SelectTheme,
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
@@ -185,6 +194,7 @@ pub fn command(action: &Action) -> Command {
         Action::FindPrevious => C::FindNext(SearchDirection::Forward),
         Action::CopyMode => C::CopyMode,
         Action::PasteHistory => C::PasteHistory,
+        Action::ClearPasteHistory => C::ClearPasteHistory,
         Action::RenameTab => C::RenameTab,
     }
 }
@@ -211,6 +221,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::FindNext(direction) => window.find_next(direction),
         Command::CopyMode => window.copy_mode(),
         Command::PasteHistory => window.paste_history(shared),
+        Command::ClearPasteHistory => window.clear_paste_history(shared),
         Command::RenameTab => window.rename_tab(),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
@@ -306,6 +317,7 @@ mod tests {
                 Command::App(Request::OpenConfigFile),
             ),
             (Action::OpenSettings, Command::App(Request::OpenSettings)),
+            (Action::JumpToSession, Command::App(Request::JumpToSession)),
             (Action::ScrollLineUp, Command::Scroll(Scroll::Delta(1))),
             (Action::ScrollPageDown, Command::Scroll(Scroll::PageDown)),
             (Action::PasteSelection, Command::Paste(Selection::Primary)),
@@ -322,6 +334,7 @@ mod tests {
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),
             (Action::PasteHistory, Command::PasteHistory),
+            (Action::ClearPasteHistory, Command::ClearPasteHistory),
             (Action::RenameTab, Command::RenameTab),
             (
                 Action::FindNext,

@@ -1060,7 +1060,7 @@ mod tests {
         let all = titles(&p);
         assert_eq!(
             all[..3],
-            ["New Tab", "Toggle Copy Mode", "Clear Scrollback"]
+            ["New Tab", "Toggle Copy Mode", "Clear Paste History"]
         );
         let rest = &all[2..];
         let mut sorted = rest.to_vec();

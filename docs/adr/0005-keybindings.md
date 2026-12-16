@@ -56,6 +56,7 @@ the search bar.
 | ctrl+alt+shift+z | undo close (ctrl+shift+z is toggle zoom) |
 | ctrl+alt+shift+f | password manager (iTerm2's cmd+alt+f) |
 | super+p, ctrl+alt+shift+p | command palette (macOS's cmd+p) |
+| super+e, ctrl+alt+shift+e | jump to session (macOS's cmd+e) |
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
 | ctrl+, | settings window (Zed, VS Code) |
 | ctrl+shift+, | open config file |
@@ -71,7 +72,9 @@ program. The command palette is on super+p, Super standing in for
 macOS's Command as the user asked, and also follows them
 (ctrl+alt+shift+p): GNOME and KDE Plasma switch displays with super+p
 and take it before meltty sees it, ctrl+shift+p is Terminator's previous
-pane and ctrl+p reaches programs.
+pane and ctrl+p reaches programs. Jumping to a session follows the
+same pattern (super+e, and ctrl+alt+shift+e because KDE Plasma and
+Ubuntu open the file manager with super+e).
 ctrl+alt+a is Terminator's and stays. Prompt jumps sit on alt+shift+arrows,
 next to the alt+arrows pane focus, because Terminator's ctrl+shift+arrows
 resize panes.
@@ -112,6 +115,7 @@ cmd+alt+arrows (iTerm2).
 | cmd+z | undo close of a pane or tab (iTerm2) |
 | cmd+alt+f | password manager (iTerm2) |
 | cmd+p | command palette |
+| cmd+e | jump to session: any pane of any window, the one focused before first |
 | cmd+alt+i | toggle broadcast input to all panes in tab |
 | cmd+shift+i | name the tab |
 | cmd+ctrl+f | fullscreen |

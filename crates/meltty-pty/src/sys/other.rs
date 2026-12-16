@@ -22,6 +22,10 @@ pub(crate) fn process_name(_pid: libc::pid_t) -> Option<String> {
     None
 }
 
+pub(crate) fn process_args(_pid: libc::pid_t) -> Option<Vec<String>> {
+    None
+}
+
 pub(crate) fn parent_pid(_pid: libc::pid_t) -> Option<libc::pid_t> {
     None
 }

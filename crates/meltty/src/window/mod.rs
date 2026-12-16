@@ -38,9 +38,10 @@ use crate::paint::command_palette::PaletteColors;
 use crate::paint::cursor::Preedit;
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
+use crate::paint::sessions::SessionColors;
 use crate::paint::tab_bar::{ChromePaint, RowPaint, TabBarPaint};
 use crate::paint::timestamps::Timestamps;
-use crate::paint::{FrameParams, Painter, PanePaint, images};
+use crate::paint::{FrameParams, Painter, PanePaint, Popup, images};
 use crate::pane::{Pane, PaneId};
 use crate::platform;
 use crate::prompts::{self, Jump};
@@ -72,6 +73,7 @@ mod progress;
 mod reconfigure;
 mod select;
 mod session;
+mod sessions;
 mod shell;
 mod tab_bar;
 mod title_row;
@@ -788,8 +790,9 @@ impl TermWindow {
         self.window.set_visible(visible);
     }
 
-    /// Bring the window to the front with the keyboard focus (on Wayland,
-    /// ask for attention: see [`platform::focus_window`]).
+    /// Bring the window to the front with the keyboard focus, restored
+    /// when it is minimized (on Wayland, ask for attention: see
+    /// [`platform::focus_window`]).
     pub fn focus(&self) {
         platform::focus_window(&self.window);
     }
@@ -926,11 +929,12 @@ impl TermWindow {
         physical: Option<PhysicalKey>,
         shared: &mut Shared,
     ) -> Option<Request> {
-        let palette = self.palette_has_keyboard();
+        let palette = self.palette_has_keyboard() || self.sessions_has_keyboard();
         match self.overlay_key(stroke, shared) {
             OverlayKey::Handled(request) => {
-                // The palette may close on this key (Enter, Escape): its
-                // release must not reach the program either.
+                // The palette or the session picker may close on this key
+                // (Enter, Escape): its release must not reach the program
+                // either.
                 if palette
                     && stroke.key.state != KeyState::Release
                     && let Some(physical) = physical
@@ -1132,9 +1136,8 @@ impl TermWindow {
     }
 
     /// Paste `text` into the focused pane (or its overlay), bracketed
-    /// when the program asked for it. Without bracketed paste, text that
-    /// could run commands or act as keys waits for a yes first
-    /// (`terminal.confirm_paste`).
+    /// when the program asked for it. Text that could run commands or act
+    /// as keys waits for a yes first, as `terminal.confirm_paste` says.
     pub(crate) fn paste_text(&mut self, text: &str, shared: &Shared) {
         if self.question_text(text.lines().next().unwrap_or_default()) || self.overlay_paste(text) {
             return;
@@ -1142,10 +1145,9 @@ impl TermWindow {
         let Some(bracketed) = self.focused_bracketed_paste() else {
             return;
         };
-        if shared.settings.config.terminal.confirm_paste
-            && let Some(danger) = meltty_input::paste_danger(text, bracketed)
-        {
-            self.ask_before_paste(text, danger);
+        let confirm = shared.settings.config.terminal.confirm_paste;
+        if let Some(danger) = confirm.danger(text, bracketed) {
+            self.ask_before_paste(text, danger, bracketed);
             return;
         }
         self.write_typed(Typed::Paste(text));
@@ -1330,6 +1332,7 @@ impl TermWindow {
         let (width, height) = self.surface.size();
         let bounds = chrome_layout.bounds;
         self.place_palette((width, height), bounds.y as f32);
+        self.place_sessions((width, height), bounds.y as f32);
         let tab = self.mux.active_tab();
         let layout = tab.layout(&params);
         let focused = tab.focused();
@@ -1353,9 +1356,13 @@ impl TermWindow {
                 .set_search(&config.colors.search);
             pane.update_snapshot();
             let is_focused = pane.id() == focused;
+            let tile = layout::tile_in(place.rect, params.area, bounds);
+            if let Some(history) = &mut self.overlays.history {
+                history.place(pane.id(), tile);
+            }
             paints.push(PanePaint {
                 render: &mut pane.render,
-                tile: layout::tile_in(place.rect, params.area, bounds),
+                tile,
                 origin: (place.content.x as f32, place.content.y as f32),
                 focused: self.focused && is_focused,
                 active: single || is_focused,
@@ -1378,6 +1385,11 @@ impl TermWindow {
             .palette
             .as_ref()
             .and_then(|open| open.paint(PaletteColors::new(config)));
+        let sessions = self
+            .overlays
+            .sessions
+            .as_ref()
+            .and_then(|open| open.paint(SessionColors::new(config)));
         let chrome = ChromePaint {
             row: row.as_ref().map(|layout| RowPaint {
                 layout,
@@ -1415,7 +1427,10 @@ impl TermWindow {
                 format,
                 now: unix_now(),
             }),
-            palette: palette.as_ref(),
+            palette: palette
+                .as_ref()
+                .map(Popup::Palette)
+                .or(sessions.as_ref().map(Popup::Sessions)),
         };
         self.painter
             .build(renderer, &mut self.fonts, &mut paints, &frame);
@@ -1461,8 +1476,8 @@ impl TermWindow {
 
     /// Tell the input method where the cursor is, for its candidate window.
     fn update_ime_area(&mut self, layout: &meltty_mux::Layout<PaneId>) {
-        if let Some((x, y, width, height)) = self.palette_ime_area() {
-            // The palette's query takes the text.
+        if let Some((x, y, width, height)) = self.palette_ime_area().or(self.sessions_ime_area()) {
+            // The palette's or the session picker's query takes the text.
             if self.ime_area != Some((x, y)) {
                 self.ime_area = Some((x, y));
                 self.window.set_ime_cursor_area(

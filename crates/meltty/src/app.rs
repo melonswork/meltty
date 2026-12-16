@@ -50,6 +50,7 @@ use crate::window::TermWindow;
 use crate::window::appearance;
 
 mod palette_theme;
+mod sessions;
 mod settings_window;
 
 use settings_window::ThemePreview;
@@ -92,6 +93,13 @@ pub enum UserEvent {
     Passwords(worker::Ticket, Box<worker::Reply>),
     /// The installed monospace font families, for the settings window.
     FontFamilies(Vec<String>),
+    /// What the lookup with this ticket found out about (some of) the
+    /// panes the jump-to-session picker of this window lists; a lookup
+    /// sends what it finds in several parts.
+    SessionDetails(WindowId, u64, Vec<(PaneId, crate::sessions::Details)>),
+    /// Texts were forgotten in the paste history: the pickers open in
+    /// other windows still show them.
+    PasteHistoryForgotten,
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -187,6 +195,20 @@ impl Shared {
             proxy: self.proxy.clone(),
             pane,
         })
+    }
+
+    /// Forget `text` in the paste history, in the pickers of the other
+    /// windows too.
+    pub fn forget_paste(&mut self, text: &str) {
+        self.clipboard.forget_paste(text);
+        let _ = self.proxy.send_event(UserEvent::PasteHistoryForgotten);
+    }
+
+    /// Forget the whole paste history, in the pickers of the other
+    /// windows too.
+    pub fn clear_paste_history(&mut self) {
+        self.clipboard.clear_history();
+        let _ = self.proxy.send_event(UserEvent::PasteHistoryForgotten);
     }
 }
 
@@ -591,6 +613,8 @@ impl App {
                 }
             }
             Request::SaveTheme(name) => self.save_palette_theme(&name),
+            Request::JumpToSession => self.jump_to_session(window),
+            Request::FocusPane(pane) => self.focus_pane(pane),
             Request::ReloadConfig => match self.shared.settings.path.clone() {
                 Some(path) => self.reload_config(meltty_config::load(&path)),
                 None => log::warn!("no config file location (no home directory)"),
@@ -980,6 +1004,14 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::FontFamilies(families) => self.font_families(families),
+            UserEvent::SessionDetails(window, ticket, details) => {
+                self.session_details(window, ticket, details);
+            }
+            UserEvent::PasteHistoryForgotten => {
+                for window in self.windows.values_mut() {
+                    window.paste_history_forgotten(&self.shared);
+                }
+            }
             UserEvent::Request(request) => {
                 let window = self
                     .active_window

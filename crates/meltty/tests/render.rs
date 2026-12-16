@@ -34,9 +34,20 @@ impl Shot {
     }
 
     /// [`Shot::new`] with `render`'s decorations.
-    fn with(input: &[u8], cols: u16, rows: u16, mut render: PaneRender) -> Option<Shot> {
-        let mut renderer = common::gpu()?;
+    fn with(input: &[u8], cols: u16, rows: u16, render: PaneRender) -> Option<Shot> {
         let config = LoadedConfig::defaults(Platform::current()).config;
+        Shot::with_config(input, cols, rows, render, config)
+    }
+
+    /// [`Shot::with`] in `config`.
+    fn with_config(
+        input: &[u8],
+        cols: u16,
+        rows: u16,
+        mut render: PaneRender,
+        config: Config,
+    ) -> Option<Shot> {
+        let mut renderer = common::gpu()?;
         let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
         let m = *fonts.metrics();
         let size = TermSize {
@@ -151,6 +162,62 @@ fn questions_cover_the_last_row() {
         "the text is drawn on the bar"
     );
     assert!(shot.has_ink(0, 1), "line 2 is still there");
+}
+
+#[test]
+fn paste_previews_rise_above_the_question() {
+    use meltty_app::paste_preview::PastePreview;
+    use meltty_config::Appearance;
+
+    let mut text = String::from("cd ~/src/meltty\n\x1b[31mred\x1b[0m\tand a tab\n");
+    text.push_str(&"a very long line that does not fit ".repeat(4));
+    text.push('\n');
+    for i in 0..37 {
+        text.push_str(&format!("echo {i}\n"));
+    }
+    for appearance in [Appearance::Dark, Appearance::Light] {
+        let mut render = PaneRender::default();
+        render.decor.banner =
+            Some("Paste 40 lines? They may run as commands.  Enter: yes  Esc: no".into());
+        render.decor.paste_preview = Some(PastePreview::new(&text));
+        let mut config = LoadedConfig::defaults(Platform::current()).config;
+        config.set_system_appearance(appearance);
+        let input = b"$ ls\r\nCargo.toml  crates  docs\r\n$ ";
+        let Some(shot) = Shot::with_config(input, 40, 12, render, config) else {
+            return;
+        };
+        if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+            let name = format!("paste-preview-{appearance:?}.png").to_lowercase();
+            let path = std::path::Path::new(&dir).join(name);
+            meltty_app::snapshot_mode::write_png(&path, &shot.image).unwrap();
+        }
+        // Half of 12 rows: the banner on row 11 and rows 6 to 10 above
+        // it, four lines of the text and how many more there are.
+        let bg = shot.background();
+        let panel = shot.centre(39, 6);
+        assert!(distance(panel, bg) > 10, "a panel: {panel:?} on {bg:?}");
+        assert_eq!(shot.centre(39, 10), panel, "to the banner");
+        assert_eq!(shot.centre(39, 5), bg, "half the pane at most");
+        assert!(shot.has_ink(0, 0), "the pane above shows");
+        // The Esc in red.
+        let red = config::term_rgb(shot.config.colors.normal.red);
+        let reddest = shot
+            .cell_pixels(1, 7, 1)
+            .iter()
+            .map(|&(_, _, p)| distance(p, red))
+            .min()
+            .unwrap();
+        assert!(reddest < 120, "the control character is red: {reddest}");
+        // The long line ends in `…` in the column before the last.
+        let ink = |col, row| {
+            shot.cell_pixels(col, row, 1)
+                .iter()
+                .any(|&(_, _, p)| distance(p, panel) > 60)
+        };
+        assert!(ink(38, 8), "the ellipsis");
+        assert!(!ink(39, 8), "the last column stays empty");
+        assert!(ink(1, 10), "+37 more lines");
+    }
 }
 
 #[test]
@@ -1251,7 +1318,7 @@ fn the_command_palette_marks_matches_and_shows_keys() {
     use meltty_app::command_palette::layout::PaletteLayout;
     use meltty_app::command_palette::{CommandPalette, Entry, shortcut_chips};
     use meltty_app::paint::command_palette::{PaletteColors, PalettePaint};
-    use meltty_app::paint::{FrameParams, Painter};
+    use meltty_app::paint::{FrameParams, Painter, Popup};
     use meltty_app::snapshot_mode::render_scene;
     use meltty_config::{Action, Keybindings};
 
@@ -1292,7 +1359,7 @@ fn the_command_palette_marks_matches_and_shows_keys() {
         chrome: None,
         decor: Default::default(),
         timestamps: None,
-        palette: Some(&paint),
+        palette: Some(Popup::Palette(&paint)),
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);
@@ -1352,7 +1419,7 @@ fn the_theme_list_shows_headers_and_each_themes_colours() {
     use meltty_app::command_palette::layout::PaletteLayout;
     use meltty_app::command_palette::{Command, CommandPalette, Entry, Section};
     use meltty_app::paint::command_palette::{PaletteColors, PalettePaint};
-    use meltty_app::paint::{FrameParams, Painter};
+    use meltty_app::paint::{FrameParams, Painter, Popup};
     use meltty_app::settings::themes;
     use meltty_app::snapshot_mode::render_scene;
 
@@ -1399,7 +1466,7 @@ fn the_theme_list_shows_headers_and_each_themes_colours() {
         chrome: None,
         decor: Default::default(),
         timestamps: None,
-        palette: Some(&paint),
+        palette: Some(Popup::Palette(&paint)),
     };
     let mut painter = Painter::new();
     painter.build(&mut renderer, &mut fonts, &mut [], &params);
@@ -1460,4 +1527,180 @@ fn the_theme_list_shows_headers_and_each_themes_colours() {
         config::term_rgb(light.normal.yellow),
         "its yellow"
     );
+}
+
+#[test]
+fn the_session_picker_shows_two_lines_a_pane_badges_and_a_preview() {
+    use meltty_app::paint::sessions::{SessionColors, SessionsPaint};
+    use meltty_app::paint::{FrameParams, Painter, Popup};
+    use meltty_app::pane::PaneId;
+    use meltty_app::sessions::layout::SessionLayout;
+    use meltty_app::sessions::{PickerMode, Session, SessionPicker};
+    use meltty_app::snapshot_mode::render_scene;
+    use meltty_app::tabs::Mark;
+    use meltty_config::Appearance;
+
+    let Some(mut renderer) = renderer_with_atlas(1024) else {
+        return;
+    };
+    let session = |process: &str, cwd: &str, tab: &str, window: usize, at: u64| Session {
+        process: process.into(),
+        cwd: Some(cwd.into()),
+        tab: tab.into(),
+        window,
+        focused_at: at,
+        ..Session::new(PaneId::next())
+    };
+    let mut editor = session("nvim src/main.rs", "~/src/meltty", "meltty", 1, 50);
+    editor.running = true;
+    editor.branch = Some("main".into());
+    let current = editor.pane;
+    let mut ssh = session("ssh prod-db", "/var/log", "servers", 1, 40);
+    ssh.running = true;
+    ssh.host = Some("prod-db".into());
+    ssh.title = Some("deploy@prod-db: /var/log".into());
+    ssh.preview = vec![
+        "deploy@prod-db:/var/log$ tail -f app.log".into(),
+        "12:00:01 GET /health 200 1ms".into(),
+        "12:00:02 POST /orders 201 12ms".into(),
+        "12:00:03 GET /orders/42 200 3ms".into(),
+        "12:00:04 GET /health 200 1ms".into(),
+    ];
+    let mut build = session("cargo build --release", "~/src/meltty", "meltty", 1, 30);
+    build.running = true;
+    build.progress = Some(42);
+    build.branch = Some("feature/jump".into());
+    let mut tests = session("zsh", "~/src/meltty", "tests", 2, 20);
+    tests.failed = Some(101);
+    tests.mark = Some(Mark::Bell);
+    tests.command = Some("cargo test --workspace".into());
+    let notes = session("zsh", "~/notes", "notes", 2, 0);
+    let all = vec![notes, tests, build, ssh, editor];
+    let config = LoadedConfig::defaults(Platform::current()).config;
+    let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+    let m = *fonts.metrics();
+    let (width, height) = (1600, 1300);
+    let cell = (m.cell_width, m.cell_height);
+    for (appearance, query) in [
+        (Appearance::Dark, ""),
+        (Appearance::Light, ""),
+        (Appearance::Dark, "melt"),
+        (Appearance::Light, "workspace"),
+    ] {
+        let mut config = config.clone();
+        config.set_system_appearance(appearance);
+        let mut picker = SessionPicker::new(all.clone(), Some(current), 2, PickerMode::Jump, true);
+        picker.insert(query);
+        let layout = SessionLayout::new((width, height), 0.0, cell, SCALE, picker.len())
+            .expect("the picker fits");
+        picker.set_shown(layout.palette.rows);
+        let paint = SessionsPaint {
+            layout,
+            view: picker.view(),
+            colors: SessionColors::new(&config),
+        };
+        let background = config::term_rgb(config.colors.background);
+        let foreground = config::term_rgb(config.colors.foreground);
+        let params = FrameParams {
+            background,
+            opacity: 1.0,
+            blink_on: true,
+            unfocused_cursor: config.cursor.unfocused,
+            dim_inactive: 0.0,
+            dividers: &[],
+            divider_color: background,
+            ligatures: false,
+            broadcast: None,
+            chrome: None,
+            decor: Default::default(),
+            timestamps: None,
+            palette: Some(Popup::Sessions(&paint)),
+        };
+        let mut painter = Painter::new();
+        painter.build(&mut renderer, &mut fonts, &mut [], &params);
+        let image = render_scene(&mut renderer, painter.scene(), width, height).expect("render");
+        if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+            let name = match query {
+                "" => format!("jump-{appearance:?}.png").to_lowercase(),
+                "melt" => "jump-query.png".to_owned(),
+                _ => "jump-command.png".to_owned(),
+            };
+            let path = std::path::Path::new(&dir).join(name);
+            meltty_app::snapshot_mode::write_png(&path, &image).unwrap();
+        }
+        let px = |x: f32, y: f32| {
+            let [r, g, b, _] = image.pixel(x as u32, y as u32).expect("pixel");
+            Rgb::new(r, g, b)
+        };
+        let near = |a: Rgb, b: Rgb| distance(a, b) <= 3;
+        let fill = background.mix(foreground, 0.06);
+        let selected = fill.mix(foreground, 0.13);
+        let l = &layout.palette;
+        assert_eq!(px(4.0, 4.0), background, "outside the box");
+        let band_x = l.panel.x + l.px(8.0);
+        let view = picker.view();
+        if query.is_empty() {
+            // Every pane, the one focused before first and chosen, the
+            // focused one last.
+            assert_eq!(view.rows.len(), 5);
+            assert!(view.rows[4].current);
+            assert_eq!(view.rows[0].line1, "ssh prod-db · deploy@prod-db: /var/log");
+            assert_eq!(view.rows[0].line2, "/var/log · servers › window 1");
+            assert!(near(px(band_x, l.row(0).y + 3.0), selected), "chosen row");
+            assert!(near(px(band_x, l.row(1).y + 3.0), fill), "other rows");
+            // Two lines of text in a row: ink in each.
+            let ink = |top: f32| {
+                let mut n = 0;
+                for y in top as u32..(top + l.cell.1) as u32 {
+                    for x in l.text_x as u32..(l.text_x + 10.0 * l.cell.0) as u32 {
+                        if distance(px(x as f32, y as f32), selected) > 60 {
+                            n += 1;
+                        }
+                    }
+                }
+                n
+            };
+            let row = l.row(0);
+            assert!(ink(row.y + layout.first_line) > 100, "first line");
+            assert!(ink(row.y + layout.second_line) > 100, "second line");
+            // The preview of the chosen pane, in a box of its own.
+            let preview = layout.preview.expect("room for the preview");
+            assert!(preview.y > l.panel.bottom());
+            let (x, y) = layout.preview_text().unwrap();
+            let mut lit = 0;
+            for yy in y as u32..(y + 5.0 * l.cell.1) as u32 {
+                for xx in x as u32..(x + 20.0 * l.cell.0) as u32 {
+                    if distance(px(xx as f32, yy as f32), fill) > 60 {
+                        lit += 1;
+                    }
+                }
+            }
+            assert!(lit > 500, "preview text: {lit}");
+            assert_eq!(px(4.0, preview.bottom() + 40.0), background, "below it");
+        } else {
+            // "melt" in the directory or the tab: the panes in
+            // ~/src/meltty, letters lit in the accent colour. The command
+            // (OSC 133) after the program in the first line.
+            let line = if query == "melt" {
+                assert!(view.rows.iter().all(|r| r.line2.contains("meltty")));
+                layout.second_line
+            } else {
+                assert_eq!(view.rows.len(), 1);
+                assert_eq!(view.rows[0].line1, "zsh · cargo test --workspace");
+                layout.first_line
+            };
+            let accent = config::term_rgb(config.colors.progress.normal);
+            let row = l.row(0);
+            let top = row.y + line;
+            let mut marked = 0;
+            for y in top as u32..(top + l.cell.1) as u32 {
+                for x in l.text_x as u32..(l.text_x + 30.0 * l.cell.0) as u32 {
+                    if distance(px(x as f32, y as f32), accent) < 90 {
+                        marked += 1;
+                    }
+                }
+            }
+            assert!(marked > 40, "marked letters: {marked}");
+        }
+    }
 }

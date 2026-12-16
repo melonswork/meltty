@@ -1482,7 +1482,7 @@ size = 13.0
     #[test]
     fn bindings_go_to_the_platform_table() {
         let out = edited("", |e| {
-            e.set_binding(combo("cmd+e"), Some(&Action::SplitRight), Platform::MacOs);
+            e.set_binding(combo("cmd+y"), Some(&Action::SplitRight), Platform::MacOs);
             e.set_binding(
                 combo("ctrl+shift+1"),
                 Some(&Action::GotoTab(1)),
@@ -1491,14 +1491,14 @@ size = 13.0
         });
         assert_eq!(
             out,
-            "[keybindings.macos]\n\"cmd+e\" = \"split_right\"\n\n\
+            "[keybindings.macos]\n\"cmd+y\" = \"split_right\"\n\n\
              [keybindings.linux]\n\"ctrl+shift+1\" = { goto_tab = 1 }\n"
         );
         assert_eq!(
-            bound(&out, "cmd+e", Platform::MacOs),
+            bound(&out, "cmd+y", Platform::MacOs),
             Some(Action::SplitRight)
         );
-        assert_eq!(bound(&out, "cmd+e", Platform::Linux), None);
+        assert_eq!(bound(&out, "cmd+y", Platform::Linux), None);
         assert_eq!(
             bound(&out, "ctrl+shift+1", Platform::Linux),
             Some(Action::GotoTab(1))

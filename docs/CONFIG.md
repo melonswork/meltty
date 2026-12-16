@@ -633,7 +633,7 @@ the values a reset returns to.
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. A narrower pane keeps the same lines in more rows (until it is wider again). |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
 | `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard (up to 8 MiB) but not read it, `copy-paste` also lets them read it after you allow it (a question in the pane, the first time each pane asks; the answer holds for that pane), `none` ignores OSC 52. Reads that are not allowed get an empty clipboard. Unless `none`, meltty advertises OSC 52 (attribute 52 in its device attributes reply, `Ms` through XTGETTCAP), so programs know they can copy. |
-| `confirm_paste` | bool | `true` | Ask before pasting text into a program that did not turn on bracketed paste when the text has a line break (a shell would run it) or control characters such as Esc or Ctrl-C (they would act as keys): a bar over the bottom of the pane says which; Enter or `y` pastes, Escape or `n` drops the paste. With bracketed paste (zsh, fish, bash 5.1 and later, most editors) control characters are removed and nothing is asked. |
+| `confirm_paste` | `"auto"`, `"always"`, `"never"` | `"auto"` | When to ask before pasting. `auto`: when the text has a line break (a shell would run it) or control characters such as Esc or Ctrl-C (they would act as keys) and the program did not turn on bracketed paste; with bracketed paste (zsh, fish, bash 5.1 and later, most editors) control characters are removed and the program decides what a line break does, so nothing is asked. `always`: also before any text with a line break, even with bracketed paste. `never`: never asks. A bar over the bottom of the pane says what the text has, with the first lines of the text above it (up to five, each cut to the pane's width; control characters shown in red as `␛` for Esc, `→` for a tab and `^C` for the others) and how many more lines there are and how big it is, half the pane at most; Enter or `y` pastes, Escape or `n` drops the paste. `true` and `false`, from before these values, mean `auto` and `never`. |
 | `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound (on Linux with `canberra-gtk-play` when it is installed), or nothing. Unless `none`, a bell in a window without focus also asks for attention (the Dock icon bounces once, or the taskbar entry flashes). |
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux, where a click focuses the pane and raises the window on X11 (Wayland does not let meltty raise it: the compositor is asked for attention instead). At most 5 per pane in 10 seconds. |
 | `notify_command_after_ms` | integer, 0–86400000 | `0` | Send a desktop notification when a command that ran at least this many milliseconds finishes in a pane without focus (a background tab, another window, or meltty in the background), with its exit status and how long it took. Needs the shell's OSC 133 marks (see `shell_integration`) and `notifications`. `0` turns it off. |
@@ -882,6 +882,8 @@ bar).
 | `ctrl+alt+shift+f` | `password_manager` | iTerm2's cmd+alt+f; `ctrl+alt+f` reaches programs (`ESC ^F`, Emacs's C-M-f) |
 | `super+p` | `command_palette` | Super standing in for macOS's Command; GNOME and KDE Plasma take it for switching displays |
 | `ctrl+alt+shift+p` | `command_palette` | For desktops that take `super+p`; `ctrl+shift+p` is Terminator's `previous_pane` |
+| `super+e` | `jump_to_session` | Super standing in for macOS's Command; KDE Plasma and Ubuntu take it for the file manager |
+| `ctrl+alt+shift+e` | `jump_to_session` | For desktops that take `super+e` |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
 | `alt+2` | `{ goto_tab = 2 }` | |
 | `alt+3` | `{ goto_tab = 3 }` | |
@@ -966,6 +968,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+z` | `undo_close` | iTerm2's Undo Close |
 | `cmd+alt+f` | `password_manager` | iTerm2's Password Manager |
 | `cmd+p` | `command_palette` | |
+| `cmd+e` | `jump_to_session` | |
 | `cmd+alt+i` | `toggle_broadcast_input` | Type into every pane of the tab |
 | `cmd+shift+i` | `rename_tab` | |
 | `cmd+ctrl+f` | `toggle_fullscreen` | |
@@ -1012,8 +1015,10 @@ unbound like the rest. Without inherited defaults
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
 | `paste_history` | Choose a recently copied or pasted text to paste |
+| `clear_paste_history` | Forget every recently copied or pasted text |
 | `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
 | `command_palette` | Find a command by typing part of its name, and run it, see [Command palette](#command-palette) |
+| `jump_to_session` | Go to a pane of any window, chosen from a list of them all, the one focused before first, see [Jump to session](#jump-to-session) |
 | `select_theme` | Pick the colour theme from a list that shows each theme in the windows as it is chosen (no default keys; the palette's Select Theme…), see [Picking a theme](#picking-a-theme) |
 | `select_all` | Select the whole scrollback and screen |
 | `find` | Open the search bar |
@@ -1173,14 +1178,72 @@ one theme, else as the theme of the appearance in effect
 `mode` stay. `escape`, a click outside or the palette's key goes back to
 the theme in effect without writing anything.
 
+### Jump to session
+
+`jump_to_session` (`cmd+e` on macOS, `super+e` or `ctrl+alt+shift+e` on
+Linux, where KDE Plasma and Ubuntu take Super+E for the file manager)
+lists every pane of every window in a box like the command palette's,
+two lines a pane:
+
+- the program in its foreground with its arguments (`nvim
+  src/main.rs`, `ssh prod-db`), else the shell, then the title the
+  program set and the command running or run last (when the shell marks
+  commands with OSC 133), each when it says something else (`zsh ·
+  cargo test`);
+- its directory (the home directory as `~`), its tab and, with more
+  than one window, its window (`~/src/meltty · meltty › window 2`);
+- at the right: its progress (OSC 9;4), the bell or new output while
+  its tab was in the background, whether a program runs there (a pane
+  started with a program that is not a shell, `meltty -e ssh host`,
+  runs as long as it is open), how the last command failed (`exit 1`,
+  when the shell marks commands with OSC 133) or idle, the host when
+  the shell reports its directory on another
+  machine (OSC 7, over ssh), and the git branch of its directory (read
+  from `.git/HEAD`, no `git` is run).
+
+Under the box are the last lines with text on the chosen pane's screen.
+The panes come most recently focused first and the focused one last, so
+with nothing typed the first row is the pane focused before: the key
+then `enter` goes back and forth between two panes, across tabs and
+windows. Typing filters the list like the palette's: the program and
+its arguments, the directory, the pane's title, the tab's, the command
+running or run last, the host and the branch each match on their own,
+the matched letters lit, and the words of a query of several may each
+be found in a different one ("vim notes"). Panes closed and kept for
+`undo_close` are not listed.
+
+The arguments, the directories of shells that do not report theirs and
+the branches are looked up in the background when the picker opens
+(each read is bounded), and appear as they arrive: the programs and
+directories first, then the branches one directory at a time, so a slow
+file system holds up no more than its own. Until then a pane shows the
+program's name.
+
+| Key | Does |
+| --- | --- |
+| typing, pasting, an input method | edit the query, as in the palette |
+| `up` `down` (`ctrl+p` `ctrl+n`), `page_up` `page_down`, `home` `end` (`cmd+up` `cmd+down` on macOS, `ctrl+home` `ctrl+end` on Linux) | choose |
+| `enter`, a click | go to the chosen pane: its window comes to the front (out of the Dock or taskbar when minimized) with its tab, the pane focused (out of a zoom that hides it) |
+| `escape`, `ctrl+c`, `ctrl+g`, its key again, a click outside | close |
+
+Other key combos close it and work as usual, as with the palette.
+Opening it closes the palette, the paste history and the password
+manager; a window too short to show a row of it does not open it.
+
 ### Paste history
 
 meltty remembers the last 20 texts copied to the clipboard or pasted (in
-memory only; texts over 1 MiB are skipped). `paste_history` lists them,
-newest first, in the middle of the focused pane: `up` and `down` (or
-`ctrl+p`, `ctrl+n`), `page_up`, `page_down`, `home` and `end` choose,
-`enter` pastes (bracketed when the program asked for it) and `escape`
-closes. Other key combos close the list and work as usual.
+memory only, never written anywhere; texts over 1 MiB are skipped).
+`paste_history` lists them, newest first, in the middle of the focused
+pane: `up` and `down` (or `ctrl+p`, `ctrl+n`), `page_up`, `page_down`,
+`home` and `end` choose, `enter` or a click pastes (bracketed when the
+program asked for it) and `escape` closes. `delete`, `shift+delete`,
+`ctrl+delete`, `cmd+backspace` or `ctrl+d` forgets the chosen text.
+Under the texts, **Clear History** (`enter` on it, or a click) forgets
+them all, as the `clear_paste_history` action does. The history is
+meltty's, not a window's: a text forgotten in one window is gone from
+the list open in another too. Other key combos close the list and work
+as usual.
 
 ### Password manager
 

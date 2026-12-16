@@ -290,7 +290,8 @@ icon.
   take the keyboard from a pane's program, in order: the command palette
   over the whole window (`command_palette.rs`: builds its entries, runs
   the chosen one through `perform` on the pane it opened on, takes the
-  mouse over its box), the password manager (`passwords.rs`), the paste
+  mouse over its box), the jump-to-session picker over the whole window
+  (`sessions.rs`), the password manager (`passwords.rs`), the paste
   history picker (`history.rs`), the search bar (`find.rs`) and copy
   mode (`copy.rs`). `events.rs` handles the terminal events beyond the
   basics: clipboard access (`osc52.rs`, as `terminal.osc52` allows) and
@@ -323,6 +324,22 @@ icon.
   (`layout.rs`) and the commands run last (`recent.rs`: kept in
   `command-history.json` in the state directory through `state_file.rs`,
   `MELTTY_COMMAND_HISTORY_FILE`, read back as untrusted input).
+- `sessions/`: the jump-to-session picker (`jump_to_session`): its pure
+  state (`mod.rs`: the panes of every window as rows, ordered by when
+  each last had the focus, matched field by field with the palette's
+  matcher, keys, the mouse, what to draw, the preview lines; a mode that
+  chooses a pane for something else instead of going there, turning it
+  into the request the feature that opened it asks for), its
+  geometry (`layout.rs`), what a thread looks up when it opens
+  (`probe.rs`: the arguments of the program in the foreground through
+  meltty-pty, a directory the shell did not report, branches) and
+  `git.rs`, which reads the branch a directory is on from the
+  repository's `HEAD` (through `.git` files of worktrees and submodules,
+  bounded reads, no git). `window/sessions.rs` lists a window's panes,
+  opens the picker and goes to the chosen pane; `app/sessions.rs`
+  gathers the panes of every window and runs the lookup
+  (`open_session_picker`, which other features call with a mode of
+  their own).
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
@@ -404,7 +421,8 @@ icon.
   selection, search matches and hovered links on snapshot rows (rows
   whose marks change are rebuilt); `overlay.rs` the boxes over a pane
   (search bar, lists, copy mode's cursor); `command_palette.rs` the
-  command palette, in a layer over everything else; `timestamps.rs` the strip of
+  command palette and `sessions.rs` the jump-to-session picker (with its
+  preview box), in a layer over everything else; `timestamps.rs` the strip of
   row times (`toggle_timestamps`, formatted by `crate::timestamps` with
   the C library's `localtime_r`/`strftime`); `ui.rs` window-level drawing
   (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar, the
@@ -413,7 +431,8 @@ icon.
   sizing characters one row of their block at a time (scaled glyphs
   clipped to the row); `images.rs` uploads the images placed in a pane
   and draws them by z-index; `decor.rs` prompt marks, trigger
-  highlights, the visual bell and the banner of questions and notices;
+  highlights, the visual bell and the banner of questions and notices
+  (with the start of a paste above it, `crate::paste_preview`);
   `contrast.rs` `colors.minimum_contrast`.
 - `settings/`: the settings window (ADR 0006), a page of controls for
   every option that edits `meltty.toml` in place. `view.rs` is an

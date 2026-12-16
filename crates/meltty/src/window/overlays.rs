@@ -1,7 +1,7 @@
 //! Modes that take the keyboard from a pane's program: the command
-//! palette (over the whole window), the password manager, the paste
-//! history picker, the search bar and copy mode, in that order (copy mode
-//! searches with the search bar).
+//! palette and the jump-to-session picker (over the whole window), the
+//! password manager, the paste history picker, the search bar and copy
+//! mode, in that order (copy mode searches with the search bar).
 //!
 //! [`Overlays`] holds their state; keys, input method text and pastes
 //! reach them before the keybindings and the program, and every frame
@@ -13,6 +13,7 @@ use super::copy::Copy;
 use super::find::Find;
 use super::history::History;
 use super::passwords::Passwords;
+use super::sessions::Sessions;
 use crate::app::Shared;
 use crate::input::keyboard::Keystroke;
 
@@ -31,6 +32,8 @@ pub(super) struct Overlays {
     pub passwords: Option<Passwords>,
     /// The command palette, over the window.
     pub palette: Option<Palette>,
+    /// The jump-to-session picker, over the window.
+    pub sessions: Option<Sessions>,
 }
 
 /// What an overlay made of a key.
@@ -50,6 +53,9 @@ impl TermWindow {
     pub(super) fn overlay_key(&mut self, stroke: &Keystroke, shared: &mut Shared) -> OverlayKey {
         if self.palette_has_keyboard() {
             return self.palette_key(stroke, shared);
+        }
+        if self.sessions_has_keyboard() {
+            return self.sessions_key(stroke, shared);
         }
         if self.passwords_has_keyboard() {
             return self.passwords_key(stroke, shared);
@@ -71,6 +77,10 @@ impl TermWindow {
     pub(super) fn overlay_ime(&mut self, commit: Option<&str>, preedit: Option<&str>) -> bool {
         if self.palette_has_keyboard() {
             self.palette_ime(commit, preedit);
+            return true;
+        }
+        if self.sessions_has_keyboard() {
+            self.sessions_ime(commit, preedit);
             return true;
         }
         if self.passwords_has_keyboard() {
@@ -96,6 +106,10 @@ impl TermWindow {
     pub(super) fn overlay_paste(&mut self, text: &str) -> bool {
         if self.palette_has_keyboard() {
             self.palette_paste(text);
+            return true;
+        }
+        if self.sessions_has_keyboard() {
+            self.sessions_paste(text);
             return true;
         }
         if self.passwords_has_keyboard() {

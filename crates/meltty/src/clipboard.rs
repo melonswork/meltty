@@ -92,4 +92,14 @@ impl Clipboard {
     pub fn record_paste(&mut self, text: &str) {
         self.history.record(text);
     }
+
+    /// Forget `text` in the paste history.
+    pub fn forget_paste(&mut self, text: &str) {
+        self.history.remove(text);
+    }
+
+    /// Forget the whole paste history.
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+    }
 }
