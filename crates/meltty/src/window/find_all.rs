@@ -141,8 +141,8 @@ impl TermWindow {
 
     /// Open find in all panes over `candidates`, with the query and
     /// toggles of the last one. It replaces the search bar, the paste
-    /// history, the password manager and the palette. A window too short
-    /// for a row of it does not open it.
+    /// history, the password manager, the palette and the jump-to-session
+    /// picker. A window too short for a row of it does not open it.
     pub fn open_find_all(&mut self, candidates: Vec<Candidate>, shared: &Shared) {
         let top = self.chrome_layout(&shared.settings.config).bounds.y as f32;
         if self.find_all_layout(self.surface.size(), top, 1).is_none() {
@@ -153,6 +153,7 @@ impl TermWindow {
         self.close_history();
         self.close_passwords();
         self.close_palette();
+        self.close_sessions();
         let mac = Platform::current() == Platform::MacOs;
         log::debug!("find in all panes: {} panes", candidates.len());
         self.overlays.find_all = Some(FindAllOverlay {

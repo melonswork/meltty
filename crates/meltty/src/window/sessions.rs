@@ -140,8 +140,9 @@ impl TermWindow {
 
     /// Open the picker for `mode` on `sessions` (of `windows` windows),
     /// waiting for the details of lookup `ticket`. It replaces the command
-    /// palette, the paste history and the password manager. Returns
-    /// whether it opened: a window too short for a row does not open it.
+    /// palette, find in all panes, the paste history and the password
+    /// manager. Returns whether it opened: a window too short for a row
+    /// does not open it.
     pub fn open_sessions(
         &mut self,
         sessions: Vec<Session>,
@@ -154,6 +155,7 @@ impl TermWindow {
             return false;
         }
         self.close_palette();
+        self.close_find_all();
         self.close_history();
         self.close_passwords();
         let mac = Platform::current() == Platform::MacOs;
