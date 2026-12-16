@@ -721,6 +721,19 @@ fn the_theme_mode_is_a_dropdown() {
 }
 
 #[test]
+fn the_theme_section_s_dropdowns_line_up() {
+    let Some(h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    let rect = |path: &str| h.view.target_rect(Target::Control(row(path))).unwrap();
+    let mode = rect("theme.mode");
+    for path in ["theme.light", "theme.dark", "font.family"] {
+        let other = rect(path);
+        assert_eq!((other.x, other.width), (mode.x, mode.width), "{path}");
+    }
+}
+
+#[test]
 fn a_click_inside_the_font_list_keeps_its_search_focused() {
     let Some(mut h) = Harness::new(None, Page::Appearance) else {
         return;

@@ -1890,8 +1890,8 @@ impl SettingsView {
         match kind {
             OptionKind::Bool => 40.0,
             OptionKind::Float { .. } | OptionKind::Int { .. } | OptionKind::Padding(_) => 136.0,
-            OptionKind::Choice(_) => 230.0,
-            OptionKind::Theme(_) | OptionKind::FontFamily { .. } => 240.0,
+            // Dropdowns and text fields line up in a section.
+            OptionKind::Choice(_) | OptionKind::Theme(_) | OptionKind::FontFamily { .. } => 240.0,
             OptionKind::Color { .. } => 148.0,
             OptionKind::Text { .. } | OptionKind::Modifiers | OptionKind::List { .. } => 240.0,
             OptionKind::KeyCombo => 170.0,
