@@ -108,10 +108,13 @@ not done (with the reason).
 | Maximize pane (zoom), resize with keys and mouse | [x] |
 | Broadcast input to all panes in a tab | [x] |
 | Find with regex, highlights, next/previous | [x] |
+| Find Globally (every pane of the tab, or of every tab) | [x] `find_in_all_panes` (cmd+shift+f / ctrl+alt+shift+g): matches listed by pane with their line, case and regex toggles, Enter goes to the match |
+| Grow the find match with Tab / Shift+Tab (mouseless copy) | [x] by words, across wrapped rows and line ends |
 | Copy mode (keyboard selection) | [x] |
 | Smart selection (double-click words, URLs, paths), triple-click lines, block selection | [x] |
 | Option-click moves the cursor | [x] on the cursor's line (a shell prompt), with arrow keys like iTerm2 |
 | Copy on select, paste history | [x] in memory only; forget one text or clear them all |
+| Copy on find (the match a search ends on) | [x] `find.copy_on_find`, on by default |
 | Warn before pasting line breaks or control characters | [x] `terminal.confirm_paste`: `"auto"` unless the program uses bracketed paste, `"always"` before any line break, or `"never"`; shows the first lines with control characters made visible |
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |

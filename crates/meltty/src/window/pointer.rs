@@ -123,9 +123,10 @@ impl TermWindow {
         }
         if self.palette_pointer(point.x as f32, point.y as f32)
             || self.sessions_pointer(point.x as f32, point.y as f32)
+            || self.find_all_pointer(point.x as f32, point.y as f32)
         {
-            // Over the palette or the session picker: nothing below
-            // hovers.
+            // Over the palette, the session picker or find in all panes:
+            // nothing below hovers.
             self.clear_hover();
             self.set_pointer_icon(CursorIcon::Default);
             return;
@@ -165,6 +166,7 @@ impl TermWindow {
         self.clear_hover();
         self.palette_pointer_left();
         self.sessions_pointer_left();
+        self.find_all_pointer_left();
         if self.title_row.hover.take().is_some() {
             self.window.request_redraw();
         }
@@ -361,7 +363,8 @@ impl TermWindow {
         }
         if let Some(point) = self.pointer.pos
             && (self.palette_wheel(dy, point.x as f32, point.y as f32)
-                || self.sessions_wheel(dy, point.x as f32, point.y as f32))
+                || self.sessions_wheel(dy, point.x as f32, point.y as f32)
+                || self.find_all_wheel(dy, point.x as f32, point.y as f32))
         {
             return;
         }
@@ -597,6 +600,15 @@ impl TermWindow {
                 state == ElementState::Pressed,
                 (point.x as f32, point.y as f32),
                 shared,
+            )
+        {
+            return request;
+        }
+        if let Some(point) = self.pointer.pos
+            && let Some(request) = self.find_all_button(
+                button == winit::event::MouseButton::Left,
+                state == ElementState::Pressed,
+                (point.x as f32, point.y as f32),
             )
         {
             return request;

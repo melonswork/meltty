@@ -1,17 +1,19 @@
 //! The search bar in a window: opening it on the focused pane (with the
-//! selected text or the last query), keys, typing and pastes, running
-//! the search a little every frame, and closing it with the current
-//! match selected. The bar itself is [`crate::find::FindBar`].
+//! selected text or the last query), keys, typing and pastes, growing
+//! the match by words, running the search a little every frame, and
+//! closing it with the current match selected and copied
+//! (`find.copy_on_find`, [`crate::find::copy_found`]). The bar itself is
+//! [`crate::find::FindBar`].
 
 use std::time::Duration;
 
 use meltty_config::Action;
-use meltty_term::{Direction, Point, SelectionType};
+use meltty_term::{Direction, Point};
 
 use super::TermWindow;
 use super::overlays::OverlayKey;
 use crate::app::Shared;
-use crate::find::{FindBar, FindKey};
+use crate::find::{FindBar, FindKey, copy_found};
 use crate::input::keyboard::Keystroke;
 use crate::paint::highlight::SearchMarks;
 use crate::paint::overlay::{FindView, Overlay};
@@ -54,6 +56,7 @@ impl TermWindow {
         }
         self.close_find(false);
         self.close_passwords();
+        self.close_find_all();
         let Some(p) = self.panes.get(&pane) else {
             return;
         };
@@ -98,28 +101,28 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
-    /// Close the search bar; with `select`, select its current match.
-    pub(super) fn close_find(&mut self, select: bool) {
-        let Some(find) = self.overlays.find.take() else {
-            return;
-        };
+    /// Close the search bar; with `select`, select its current match (as
+    /// grown). Returns the text selected (none when copy mode took the
+    /// match, or without one).
+    pub(super) fn close_find(&mut self, select: bool) -> Option<String> {
+        let find = self.overlays.find.take()?;
         self.overlays.last_query = find.bar.query().to_owned();
         if let Some(p) = self.panes.get_mut(&find.pane) {
             p.render.highlights.search = None;
             p.render.overlay = None;
         }
-        if select && let Some(m) = find.bar.current() {
+        let mut selected = None;
+        if select && let Some(m) = find.bar.shown_match() {
             let search = find.bar.search().map(|(regex, _)| regex);
             // Copy mode moves its cursor to the match instead.
             if !self.copy_mode_found(find.pane, m, search, find.bar.direction())
                 && let Some(p) = self.panes.get(&find.pane)
             {
-                p.term()
-                    .lock()
-                    .select(SelectionType::Simple, m.start, m.end);
+                selected = find.bar.select_shown(&mut p.term().lock());
             }
         }
         self.window.request_redraw();
+        selected
     }
 
     /// A key while the search bar has the keyboard.
@@ -136,7 +139,20 @@ impl TermWindow {
             FindKey::Edited | FindKey::Swallowed => {}
             FindKey::Next => find.bar.go(find.bar.direction()),
             FindKey::Previous => find.bar.go(opposite(find.bar.direction())),
-            FindKey::Close => self.close_find(true),
+            FindKey::Grow(side) => {
+                let Some(p) = self.panes.get(&find.pane) else {
+                    return OverlayKey::Handled(None);
+                };
+                if !find.bar.grow(&mut p.term().lock(), side) {
+                    return OverlayKey::Handled(None);
+                }
+            }
+            FindKey::Close => {
+                // Copied once, as the search ends.
+                if let Some(text) = self.close_find(true) {
+                    copy_found(&mut shared.clipboard, &shared.settings.config.find, &text);
+                }
+            }
             FindKey::NotMine => {
                 // Text sent by a binding would go to the program.
                 let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
@@ -194,7 +210,7 @@ impl TermWindow {
         p.render.highlights.search = find.bar.search().map(|(regex, serial)| SearchMarks {
             regex,
             serial,
-            current: find.bar.current(),
+            current: find.bar.shown_match(),
         });
         p.render.overlay = Some(Overlay::Find(FindView {
             query: find.bar.query().to_owned(),

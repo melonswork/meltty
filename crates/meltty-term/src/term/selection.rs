@@ -145,6 +145,25 @@ impl Terminal {
         selection::text(self.grid(), range)
     }
 
+    /// The last cell of the next word after `p`, as a double click finds
+    /// words (whitespace and the [word
+    /// separators](crate::TermConfig::word_separators) end them): of the
+    /// word `p` is in if it goes on after `p`, else of the first word
+    /// after the gap that follows, soft wraps followed and line ends
+    /// crossed. For growing a search match by a word; `None` when no
+    /// word follows (soon enough).
+    pub fn next_word_end(&self, p: Point) -> Option<Point> {
+        selection::next_word_end(self.grid(), p, &self.config.word_separators)
+    }
+
+    /// The first cell of the word before `p` (see
+    /// [`next_word_end`](Terminal::next_word_end)): of the word `p` is
+    /// in if it starts before `p`, else of the last word before the gap
+    /// in front of it.
+    pub fn previous_word_start(&self, p: Point) -> Option<Point> {
+        selection::previous_word_start(self.grid(), p, &self.config.word_separators)
+    }
+
     /// After output: clear the selection if a row it covers changed.
     ///
     /// Only screen rows change, so only the selection's rows on the

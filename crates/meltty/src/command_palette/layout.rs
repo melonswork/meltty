@@ -2,8 +2,11 @@
 //! of the panes, about [`WIDTH_PT`] wide (less in a narrow window), with
 //! the query field on top and up to [`MAX_ROWS`] rows under it. Pure
 //! geometry in physical pixels, shared by the painter and the mouse.
+//! Other lists in such a box (find in all panes) pick their own width
+//! and rows, and may have toggle chips at the right of the field.
 
 use meltty_render::Rect;
+use unicode_width::UnicodeWidthStr;
 
 /// Width of the box in points, in windows wide enough.
 pub const WIDTH_PT: f32 = 600.0;
@@ -28,6 +31,11 @@ const RADIUS_PT: f32 = 8.0;
 
 /// Fewest text columns a box is drawn with.
 const MIN_COLS: usize = 8;
+
+/// Space left and right of a chip's label, points.
+const CHIP_PAD_PT: f32 = 5.0;
+/// Space between chips, points.
+const CHIP_GAP_PT: f32 = 4.0;
 
 /// The palette's geometry.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,12 +75,25 @@ impl PaletteLayout {
         scale: f32,
         wanted: usize,
     ) -> Option<PaletteLayout> {
+        PaletteLayout::sized(size, top, cell, scale, wanted, (WIDTH_PT, MAX_ROWS))
+    }
+
+    /// As [`new`](Self::new), for a box `box_size.0` points wide in wide
+    /// windows, showing up to `box_size.1` rows.
+    pub fn sized(
+        size: (u32, u32),
+        top: f32,
+        cell: (u32, u32),
+        scale: f32,
+        wanted: usize,
+        (width_pt, max_rows): (f32, usize),
+    ) -> Option<PaletteLayout> {
         let px = |pt: f32| (pt * scale).round();
         let (win_w, win_h) = (size.0 as f32, size.1 as f32);
         let (cw, ch) = (cell.0.max(1) as f32, cell.1.max(1) as f32);
         let margin = px(MARGIN_PT);
         let pad = px(PAD_PT);
-        let width = px(WIDTH_PT).min(win_w - 2.0 * margin).floor();
+        let width = px(width_pt).min(win_w - 2.0 * margin).floor();
         let cols = ((width - 2.0 * pad) / cw).floor().max(0.0) as usize;
         if cols < MIN_COLS {
             return None;
@@ -86,7 +107,7 @@ impl PaletteLayout {
         }
         let room = win_h - margin - y - field_height - 2.0 * list_pad;
         let fit = (room / row_height).floor().max(0.0) as usize;
-        let rows = wanted.min(MAX_ROWS).min(fit);
+        let rows = wanted.min(max_rows).min(fit);
         if rows == 0 {
             return None;
         }
@@ -140,6 +161,57 @@ impl PaletteLayout {
     pub fn px(&self, pt: f32) -> f32 {
         (pt * self.scale).round()
     }
+
+    /// Where chips labelled `labels` go, in order, at the right end of
+    /// the query field. None fit in a field too narrow for them and a
+    /// little query.
+    pub fn chips(&self, labels: &[&str]) -> Vec<Rect> {
+        let (cw, ch) = self.cell;
+        let pad = self.px(CHIP_PAD_PT);
+        let gap = self.px(CHIP_GAP_PT);
+        let widths: Vec<f32> = labels
+            .iter()
+            .map(|label| label.width() as f32 * cw + 2.0 * pad)
+            .collect();
+        let total: f32 = widths.iter().map(|w| w + gap).sum();
+        let right = self.text_x + self.cols as f32 * cw;
+        if total + (MIN_COLS as f32) * cw > self.cols as f32 * cw {
+            return Vec::new();
+        }
+        let height = ch + self.px(4.0);
+        let y = (self.field.y + (self.field.height - height) / 2.0).round();
+        let mut x = right - total + gap;
+        widths
+            .into_iter()
+            .map(|width| {
+                let chip = Rect::new(x, y, width, height);
+                x += width + gap;
+                chip
+            })
+            .collect()
+    }
+
+    /// The chip of [`chips`](Self::chips) at `(x, y)`, if any.
+    pub fn chip_at(&self, labels: &[&str], x: f32, y: f32) -> Option<usize> {
+        self.chips(labels).iter().position(|c| inside(c, x, y))
+    }
+
+    /// Columns of the field left for the query when chips labelled
+    /// `labels` and `status` (text drawn left of them) are shown.
+    pub fn query_cols(&self, labels: &[&str], status: &str) -> usize {
+        let chips = self.chips(labels);
+        let Some(first) = chips.first() else {
+            return self.cols;
+        };
+        let (cw, _) = self.cell;
+        let left = ((first.x - self.text_x) / cw).floor().max(0.0) as usize;
+        let status = if status.is_empty() {
+            0
+        } else {
+            status.width() + 1
+        };
+        left.saturating_sub(status + 1).max(MIN_COLS.min(left))
+    }
 }
 
 /// Whether `(x, y)` is in `rect`.
@@ -185,6 +257,58 @@ mod tests {
         );
         assert!(PaletteLayout::new((600, 60), 0.0, CELL, 2.0, 3).is_none());
         assert!(PaletteLayout::new((600, 500), 0.0, CELL, 2.0, 0).is_none());
+    }
+
+    #[test]
+    fn other_boxes_choose_their_width_and_rows() {
+        let l = PaletteLayout::sized((2400, 1600), 0.0, CELL, 2.0, 40, (800.0, 16)).unwrap();
+        assert_eq!(l.panel.width, 1600.0);
+        assert_eq!(l.rows, 16);
+        assert_eq!(l.panel.x, 400.0, "centred");
+        let narrow = PaletteLayout::sized((1000, 1600), 0.0, CELL, 2.0, 40, (800.0, 16)).unwrap();
+        assert_eq!(narrow.panel.width, 1000.0 - 48.0);
+    }
+
+    #[test]
+    fn chips_sit_at_the_right_of_the_field() {
+        let l = PaletteLayout::sized((2400, 1600), 0.0, CELL, 2.0, 5, (800.0, 16)).unwrap();
+        let labels = ["This tab", "Aa", ".*"];
+        let chips = l.chips(&labels);
+        assert_eq!(chips.len(), 3);
+        let right = l.text_x + l.cols as f32 * 16.0;
+        assert_eq!(chips[2].right(), right);
+        assert!(chips[0].right() < chips[1].x && chips[1].right() < chips[2].x);
+        assert_eq!(
+            chips[1].width,
+            2.0 * 16.0 + 20.0,
+            "two cells and the padding"
+        );
+        assert!(
+            chips
+                .iter()
+                .all(|c| c.y >= l.field.y && c.bottom() <= l.field.bottom())
+        );
+        let middle = |r: &Rect| (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let (x, y) = middle(&chips[1]);
+        assert_eq!(l.chip_at(&labels, x, y), Some(1));
+        assert_eq!(l.chip_at(&labels, x, l.list.y + 1.0), None);
+        // The query keeps the rest, less the status.
+        let all = l.query_cols(&labels, "");
+        let less = l.query_cols(&labels, "12 matches");
+        assert_eq!(all - less, 11);
+        assert!(((chips[0].x - l.text_x) / 16.0) as usize > all);
+        assert_eq!(
+            l.query_cols(&[], "status"),
+            l.cols,
+            "no chips: the whole field"
+        );
+    }
+
+    #[test]
+    fn narrow_fields_have_no_chips() {
+        let l = PaletteLayout::new((360, 500), 0.0, CELL, 2.0, 5).unwrap();
+        assert!(l.chips(&["All tabs", "Aa", ".*"]).is_empty());
+        assert_eq!(l.query_cols(&["All tabs", "Aa", ".*"], "1 match"), l.cols);
     }
 
     #[test]

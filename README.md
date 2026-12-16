@@ -49,7 +49,7 @@ reports an error. Made with `meltty --snapshot` by
   is hidden, and on the Dock icon on macOS.
 - **iTerm2's everyday features**: regex search with highlights, vi-style
   copy mode, smart double-click selection, block selection, Option-click to
-  move the cursor, copy on select, paste history (forget one text or
+  move the cursor, copy on select/find, paste history (forget one text or
   clear them all), paste confirmation with a preview (when the program
   has no bracketed paste, always, or never), jumping to any pane of any
   window by typing,
@@ -329,6 +329,7 @@ removed in `[keybindings]`.
 | Select all | `cmd+a` | `ctrl+shift+a` |
 | Paste the primary selection | | `shift+insert` |
 | Find, next, previous | `cmd+f`, `cmd+g`, `cmd+shift+g` | `ctrl+shift+f`, then Enter / Shift+Enter |
+| Find in all panes (this tab or every tab) | `cmd+shift+f` | `ctrl+alt+shift+g` |
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |
 | Password manager | `cmd+alt+f` | `ctrl+alt+shift+f` |
@@ -445,8 +446,9 @@ several busy panes shows the most urgent state.
   shells, not the programs or their output.
 - Text sizing does not draw parts of a character (the protocol's `x`,
   `y`, `c` and `r` keys).
-- Keys inside copy mode, the search bar, the paste history list and the
-  password manager (its list, form and delete question) are fixed.
+- Keys inside copy mode, the search bar, find in all panes, the paste
+  history list and the password manager (its list, form and delete
+  question) are fixed.
 - macOS and Linux only.
 
 ## Documentation

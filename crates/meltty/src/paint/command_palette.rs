@@ -2,7 +2,9 @@
 //! else, with the query field on top and the matching commands under it
 //! (their matched letters in the accent colour, their keys as chips at
 //! the right, a theme's colours as a strip), in the theme's colours. Its
-//! geometry is [`PaletteLayout`]'s, shared with the mouse.
+//! geometry is [`PaletteLayout`]'s, shared with the mouse. Other lists
+//! drawn in the box (find in all panes) add toggle chips and a status at
+//! the right of the field.
 
 use meltty_config::Config;
 use meltty_render::{AtlasReset, Color, Layer, Quad, Rect};
@@ -65,6 +67,8 @@ pub(super) struct Shades {
     pub hover: Rgb,
     pub selected: Rgb,
     pub accent: Rgb,
+    /// Text on the accent colour (a lit chip).
+    pub on_accent: Rgb,
     pub selection: Rgb,
     pub scrollbar: Rgb,
 }
@@ -84,6 +88,7 @@ impl Shades {
             selected,
             // Readable on the chosen row, so on the others too.
             accent: contrast::ensure(c.accent, selected, 3.0),
+            on_accent: contrast::ensure(bg, c.accent, 4.5),
             selection: c.selection,
             scrollbar: mix(fill, fg, 0.28),
         }
@@ -231,7 +236,7 @@ pub(super) fn paint_query(
 ) -> Result<(), AtlasReset> {
     let (cw, ch) = l.cell;
     let top = text_top(l.field, l);
-    let room = l.cols;
+    let room = paint_field_end(layer, painter, l, view, shades, glyphs)?;
     let caret_width = (cw / 8.0).round().max(1.0);
     let preedit = view.preedit.unwrap_or("");
     if view.query.is_empty() && preedit.is_empty() {
@@ -295,6 +300,63 @@ pub(super) fn paint_query(
         );
     }
     Ok(())
+}
+
+/// The toggle chips at the right of the query field (lit ones in the
+/// accent colour) and the status left of them. Returns the columns left
+/// for the query.
+fn paint_field_end(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    l: &PaletteLayout,
+    view: &PaletteView<'_>,
+    shades: &Shades,
+    glyphs: &mut Vec<GlyphInst>,
+) -> Result<usize, AtlasReset> {
+    if view.chips.is_empty() {
+        return Ok(l.cols);
+    }
+    let labels: Vec<&str> = view.chips.iter().map(|c| c.label).collect();
+    let rects = l.chips(&labels);
+    let Some(first) = rects.first() else {
+        return Ok(l.cols);
+    };
+    let (cw, _) = l.cell;
+    let top = text_top(l.field, l);
+    for (chip, rect) in view.chips.iter().zip(&rects) {
+        let (fill, text) = if chip.on {
+            (shades.accent, shades.on_accent)
+        } else {
+            (shades.chip, shades.dim)
+        };
+        layer.background_quad(Quad::new(*rect, rgb(fill)).with_corner_radius(l.px(4.0)));
+        let x = rect.x + (rect.width - cells(chip.label) as f32 * cw) / 2.0;
+        paint_text(
+            layer,
+            painter,
+            glyphs,
+            (x.round(), top),
+            chip.label,
+            &[],
+            (text, text),
+        )?;
+    }
+    let room = l.query_cols(&labels, view.status);
+    if !view.status.is_empty() {
+        let x = first.x - l.px(6.0) - cells(view.status) as f32 * cw;
+        if x >= l.text_x + room as f32 * cw {
+            paint_text(
+                layer,
+                painter,
+                glyphs,
+                (x.round(), top),
+                view.status,
+                &[],
+                (shades.dim, shades.dim),
+            )?;
+        }
+    }
+    Ok(room)
 }
 
 /// Row `i`: the title, cut to leave room for the key chips or the
@@ -518,6 +580,7 @@ mod tests {
             (a.max(b) + 0.05) / (a.min(b) + 0.05)
         };
         assert!(ratio(shades.accent, shades.selected) >= 2.9);
+        assert!(ratio(shades.on_accent, colors.accent) >= 4.4, "lit chips");
         assert!(ratio(shades.text, shades.fill) > 4.5);
         assert!(ratio(shades.dim, shades.fill) > 2.0);
     }

@@ -102,6 +102,8 @@ pub fn paint_sessions(
         hovered: None,
         first: 0,
         total: 0,
+        chips: Vec::new(),
+        status: "",
     };
     paint_query(layer, painter, l, &query, &shades, glyphs)?;
     layer.background(

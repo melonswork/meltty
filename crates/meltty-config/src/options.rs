@@ -658,6 +658,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("terminal.confirm_paste", Terminal, "Behaviour", "Confirm paste", "When to ask before pasting: line breaks run commands, control characters act as keys.", Pick(CONFIRM_PASTE)),
     row("terminal.osc52", Terminal, "Behaviour", "Clipboard access", "What programs may do with the clipboard (OSC 52).", Pick(OSC52)),
     row("terminal.timestamps_format", Terminal, "Behaviour", "Timestamp format", "How toggle_timestamps writes the time of a line, as for strftime; unset: %H:%M:%S.", text(true, "%H:%M:%S")),
+    row("find.copy_on_find", Terminal, "Search", "Copy on find", "Copy the match a search ends on (Escape in the search bar, Enter in find in all panes) to the clipboard.", Bool),
     // Mouse
     row("mouse.hide_while_typing", Mouse, "Mouse", "Hide while typing", "Hide the pointer while typing; it comes back when moved.", Bool),
     row("mouse.copy_on_select", Mouse, "Mouse", "Copy on select", "Copy selected text to the clipboard right away.", Bool),

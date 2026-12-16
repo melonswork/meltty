@@ -61,6 +61,7 @@ mod confirm;
 mod copy;
 mod events;
 mod find;
+mod find_all;
 mod history;
 mod links;
 mod move_pane;
@@ -954,12 +955,14 @@ impl TermWindow {
             }
             return None;
         }
-        let palette = self.palette_has_keyboard() || self.sessions_has_keyboard();
+        let palette = self.palette_has_keyboard()
+            || self.sessions_has_keyboard()
+            || self.find_all_has_keyboard();
         match self.overlay_key(stroke, shared) {
             OverlayKey::Handled(request) => {
-                // The palette or the session picker may close on this key
-                // (Enter, Escape): its release must not reach the program
-                // either.
+                // The palette, the session picker or find in all panes
+                // may close on this key (Enter, Escape): its release must
+                // not reach the program either.
                 if palette
                     && stroke.key.state != KeyState::Release
                     && let Some(physical) = physical
@@ -1358,6 +1361,7 @@ impl TermWindow {
         let bounds = chrome_layout.bounds;
         self.place_palette((width, height), bounds.y as f32);
         self.place_sessions((width, height), bounds.y as f32);
+        self.place_find_all((width, height), bounds.y as f32, &params);
         let tab = self.mux.active_tab();
         let layout = tab.layout(&params);
         let focused = tab.focused();
@@ -1411,7 +1415,11 @@ impl TermWindow {
             .overlays
             .palette
             .as_ref()
-            .and_then(|open| open.paint(PaletteColors::new(config)));
+            .and_then(|open| open.paint(PaletteColors::new(config)))
+            .or_else(|| {
+                (self.overlays.find_all.as_ref())
+                    .and_then(|open| open.paint(PaletteColors::new(config)))
+            });
         let sessions = self
             .overlays
             .sessions
@@ -1506,8 +1514,13 @@ impl TermWindow {
 
     /// Tell the input method where the cursor is, for its candidate window.
     fn update_ime_area(&mut self, layout: &meltty_mux::Layout<PaneId>) {
-        if let Some((x, y, width, height)) = self.palette_ime_area().or(self.sessions_ime_area()) {
-            // The palette's or the session picker's query takes the text.
+        if let Some((x, y, width, height)) = self
+            .palette_ime_area()
+            .or(self.sessions_ime_area())
+            .or_else(|| self.find_all_ime_area())
+        {
+            // The palette's, the session picker's or find in all panes'
+            // query takes the text.
             if self.ime_area != Some((x, y)) {
                 self.ime_area = Some((x, y));
                 self.window.set_ime_cursor_area(

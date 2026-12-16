@@ -370,6 +370,15 @@
 # scroll_multiplier = 1.0
 
 
+# Searching.
+# [find]
+
+# Copy the match a search ends on to the clipboard and the paste
+# history: closing the search bar on a match (Escape), or going to a
+# match of find in all panes (Enter).
+# copy_on_find = true
+
+
 # Options that only apply on macOS.
 # [macos]
 

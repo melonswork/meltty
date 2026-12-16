@@ -70,6 +70,7 @@ impl TermWindow {
         self.close_history();
         self.close_palette();
         self.close_sessions();
+        self.close_find_all();
         self.close_find(false);
         let store = shared.password_store();
         let (picker, request) = PasswordPicker::open(store.name());

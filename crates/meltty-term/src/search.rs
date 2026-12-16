@@ -111,6 +111,16 @@ impl RegexSearch {
     }
 }
 
+/// Two searches are equal when they are for the same pattern, matching
+/// case alike (they find the same matches).
+impl PartialEq for RegexSearch {
+    fn eq(&self, other: &RegexSearch) -> bool {
+        self.case_sensitive == other.case_sensitive && self.regex.as_str() == other.regex.as_str()
+    }
+}
+
+impl Eq for RegexSearch {}
+
 /// `true` if `pattern` has an upper case letter in a literal or a class.
 fn has_uppercase_literal(pattern: &str) -> bool {
     struct Upper;
@@ -356,7 +366,112 @@ impl SearchJob {
     }
 }
 
+/// A scan for every match of a pattern, from the newest line up, a
+/// bounded number of rows at a time (see
+/// [`Terminal::scan_matches`]): for searching many terminals without
+/// holding any of them for long.
+#[derive(Debug, Clone, Default)]
+pub struct MatchScan {
+    /// The last line of the next chunk; `None` before the first step.
+    next: Option<u64>,
+    done: bool,
+    /// Rows scanned so far.
+    rows: u64,
+    text: LineText,
+    /// The matches of the chunk being reported, reused.
+    found: Vec<Range<usize>>,
+}
+
+/// A match a [`MatchScan`] found.
+#[derive(Debug, Clone)]
+pub struct ScanHit<'a> {
+    /// Its cells.
+    pub found: Match,
+    /// The text of the logical line it is in (soft wraps joined; for a
+    /// line longer than [`MAX_CHUNK_ROWS`] rows, the chunk searched).
+    pub text: &'a str,
+    /// Where the match is in `text`, in bytes.
+    pub range: Range<usize>,
+}
+
+impl MatchScan {
+    /// A scan that starts at the last line when it is first stepped.
+    pub fn new() -> MatchScan {
+        MatchScan::default()
+    }
+
+    /// Whether every line was scanned.
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+
+    /// Rows scanned so far.
+    pub fn rows_scanned(&self) -> u64 {
+        self.rows
+    }
+}
+
 impl Terminal {
+    /// Scan on, about `max_rows` rows (at least one chunk of a logical
+    /// line), calling `hit` with every match in them, newest first: the
+    /// lines from the bottom up, the matches of a line from its end.
+    /// Returns whether the scan is done.
+    ///
+    /// The scan covers the active screen and its history as they were
+    /// when it started: output after the first step is not scanned, and
+    /// lines that leave the history end it. Start a new one when the
+    /// lines are renumbered ([`lines_epoch`](Terminal::lines_epoch)
+    /// changes, as a resize reflows them) or the other screen becomes the
+    /// active one. Matches are found the way
+    /// [`search_step`](Terminal::search_step) finds them.
+    pub fn scan_matches(
+        &self,
+        search: &RegexSearch,
+        scan: &mut MatchScan,
+        max_rows: usize,
+        mut hit: impl FnMut(ScanHit<'_>),
+    ) -> bool {
+        if scan.done {
+            return true;
+        }
+        let grid = self.grid();
+        let (first, end) = (grid.first_line(), grid.end_line());
+        let mut next = scan.next.unwrap_or(end - 1).min(end - 1);
+        let mut scanned = 0;
+        loop {
+            if next < first {
+                scan.done = true;
+                return true;
+            }
+            if scanned >= max_rows.max(1) {
+                scan.next = Some(next);
+                return false;
+            }
+            let start = chunk_start(grid, next);
+            scan.text.fill(grid, start, next);
+            let rows = (next - start + 1) as usize;
+            scanned += rows;
+            scan.rows += rows as u64;
+            scan.found.clear();
+            let matches = search.regex.find_iter(&scan.text.text);
+            scan.found.extend(matches.map(|m| m.range()));
+            for range in scan.found.iter().rev() {
+                if let Some(found) = scan.text.match_points(grid, range.clone()) {
+                    hit(ScanHit {
+                        found,
+                        text: &scan.text.text,
+                        range: range.clone(),
+                    });
+                }
+            }
+            if start <= first {
+                scan.done = true;
+                return true;
+            }
+            next = start - 1;
+        }
+    }
+
     /// Continue `job` on the active screen, scanning about `max_rows`
     /// rows (at least one logical line or chunk). Call again while it
     /// returns [`SearchStep::Pending`].
@@ -387,6 +502,34 @@ impl Terminal {
                 SearchStep::Pending => {}
             }
         }
+    }
+
+    /// Whether `m`, a match of `search` found earlier, is one now: the
+    /// pattern still matches exactly those cells of the active screen,
+    /// with the rest of their logical line around them as it was searched
+    /// (so look-arounds like `\b`, `^` and `$` see the same context). For
+    /// a logical line longer than [`MAX_CHUNK_ROWS`] rows the context is
+    /// up to that many rows on either side. Output since, lines that left
+    /// the history and a reflow make it `false`.
+    pub fn is_match(&self, search: &RegexSearch, m: Match) -> bool {
+        let grid = self.grid();
+        if m.start > m.end
+            || m.start.line < grid.first_line()
+            || m.end.line >= grid.end_line()
+            || m.end.line - m.start.line >= MAX_CHUNK_ROWS as u64
+        {
+            return false;
+        }
+        let mut text = LineText::default();
+        text.fill(
+            grid,
+            chunk_start(grid, m.start.line),
+            chunk_end(grid, m.end.line),
+        );
+        search
+            .regex
+            .find_iter(&text.text)
+            .any(|found| text.match_points(grid, found.range()) == Some(m))
     }
 
     /// Every match that is at least partly in the viewport, in order (at
@@ -554,6 +697,126 @@ mod tests {
                 .regex()
                 .is_match("HELLO")
         );
+    }
+
+    #[test]
+    fn searches_for_the_same_pattern_and_case_are_equal() {
+        let search = |pattern, case| RegexSearch::with_case(pattern, case).unwrap();
+        assert_eq!(search("a.c", false), search("a.c", false));
+        assert_ne!(search("a.c", false), search("a.c", true));
+        assert_ne!(search("a.c", false), search("abc", false));
+        assert_eq!(RegexSearch::new("Abc").unwrap(), search("Abc", true));
+    }
+
+    fn term(cols: u16, rows: u16, text: &str) -> Terminal {
+        let size = crate::TermSize {
+            cols,
+            rows,
+            cell_width: 10,
+            cell_height: 20,
+        };
+        let mut t = Terminal::new(size, crate::TermConfig::default());
+        t.advance(text.as_bytes());
+        t
+    }
+
+    /// Every hit of a scan run to the end, `max_rows` at a time: the
+    /// matched text and the text of its line.
+    fn scan_all(t: &Terminal, pattern: &str, max_rows: usize) -> Vec<(String, String)> {
+        let search = RegexSearch::new(pattern).unwrap();
+        let mut scan = MatchScan::new();
+        let mut hits = Vec::new();
+        for _ in 0..10_000 {
+            let done = t.scan_matches(&search, &mut scan, max_rows, |hit| {
+                hits.push((hit.text[hit.range.clone()].to_owned(), hit.text.to_owned()));
+                assert_eq!(
+                    t.text_between(hit.found.start, hit.found.end),
+                    hit.text[hit.range.clone()],
+                    "the cells hold the text matched"
+                );
+            });
+            if done {
+                assert!(scan.is_done());
+                return hits;
+            }
+        }
+        panic!("the scan does not end");
+    }
+
+    #[test]
+    fn a_scan_reports_the_newest_match_first() {
+        let t = term(20, 4, "foo1 foo2\r\nbar\r\nfoo3\r\nx foo4 foo5");
+        let found: Vec<String> = scan_all(&t, r"foo\d", 1000)
+            .into_iter()
+            .map(|(m, _)| m)
+            .collect();
+        assert_eq!(found, ["foo5", "foo4", "foo3", "foo2", "foo1"]);
+        let (_, line) = &scan_all(&t, "foo3", 1000)[0];
+        assert_eq!(line, "foo3", "with the text of its line");
+    }
+
+    #[test]
+    fn a_scan_joins_soft_wrapped_rows_and_finds_wide_characters() {
+        // 14 characters in 10 columns: "needle" spans the wrap.
+        let t = term(10, 4, "xxxxxxxneedle\r\n日本語 ok");
+        let hits = scan_all(&t, "needle", 1000);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].1, "xxxxxxxneedle");
+        let hits = scan_all(&t, "本語", 1000);
+        assert_eq!(hits[0].0, "本語");
+        assert!(scan_all(&t, "x*", 1000).iter().all(|(m, _)| !m.is_empty()));
+    }
+
+    #[test]
+    fn a_scan_step_is_bounded_and_goes_on_where_it_stopped() {
+        let mut text = String::new();
+        for i in 0..3000 {
+            text.push_str(&format!("line {i}\r\n"));
+        }
+        let t = term(20, 5, &text);
+        let search = RegexSearch::new("line 1").unwrap();
+        let mut scan = MatchScan::new();
+        let mut hits = 0;
+        let done = t.scan_matches(&search, &mut scan, 100, |_| hits += 1);
+        assert!(!done);
+        assert_eq!(scan.rows_scanned(), 100, "one row a line");
+        assert_eq!(hits, 0, "lines 2905 up to 3000 (and the blank ones)");
+        let mut steps = 1;
+        while !t.scan_matches(&search, &mut scan, 100, |_| hits += 1) {
+            steps += 1;
+        }
+        assert_eq!(hits, 1111, "1, 10–19, 100–199, 1000–1999");
+        assert!(steps >= 30, "{steps} steps");
+        assert!(scan.rows_scanned() >= 3000);
+        // Done is done.
+        assert!(t.scan_matches(&search, &mut scan, 100, |_| hits += 1));
+        assert_eq!(hits, 1111);
+    }
+
+    #[test]
+    fn a_scan_ends_at_lines_that_left_the_history() {
+        let size = crate::TermSize {
+            cols: 20,
+            rows: 2,
+            cell_width: 10,
+            cell_height: 20,
+        };
+        let config = crate::TermConfig {
+            scrollback_lines: 10,
+            ..crate::TermConfig::default()
+        };
+        let mut t = Terminal::new(size, config);
+        t.advance(b"a\r\na\r\na\r\na\r\na\r\n");
+        let search = RegexSearch::new("a").unwrap();
+        let mut scan = MatchScan::new();
+        let mut hits = 0;
+        assert!(!t.scan_matches(&search, &mut scan, 1, |_| hits += 1));
+        for _ in 0..20 {
+            t.advance(b"x\r\n");
+        }
+        // The lines still to scan are gone.
+        assert!(t.scan_matches(&search, &mut scan, 1, |_| hits += 1));
+        assert_eq!(hits, 0);
     }
 
     #[test]

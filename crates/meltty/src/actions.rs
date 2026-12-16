@@ -7,9 +7,11 @@
 //! does not exist yet all go through [`not_available_yet`], so they are
 //! easy to find.
 
+use std::sync::Arc;
+
 use meltty_config::Action;
 use meltty_mux::Direction;
-use meltty_term::{Direction as SearchDirection, Scroll};
+use meltty_term::{Direction as SearchDirection, Match, RegexSearch, Scroll};
 
 use crate::app::Shared;
 use crate::clipboard::Selection;
@@ -56,6 +58,18 @@ pub enum Request {
         pane: PaneId,
         /// Where the new window goes.
         at: Option<(i32, i32)>,
+    },
+    /// Open find in all panes in the window, or close it: it searches
+    /// the panes of every window.
+    FindInAllPanes,
+    /// Go to a match find in all panes found: focus its pane (its tab,
+    /// its window) and, if the match is still one (the search finds
+    /// those cells), select it.
+    GoToMatch {
+        /// The pane.
+        pane: PaneId,
+        /// The match and the search that found it.
+        found: Option<(Match, Arc<RegexSearch>)>,
     },
 }
 
@@ -215,6 +229,7 @@ pub fn command(action: &Action) -> Command {
         Action::Find => C::Find,
         Action::FindNext => C::FindNext(SearchDirection::Backward),
         Action::FindPrevious => C::FindNext(SearchDirection::Forward),
+        Action::FindInAllPanes => C::App(Request::FindInAllPanes),
         Action::CopyMode => C::CopyMode,
         Action::PasteHistory => C::PasteHistory,
         Action::ClearPasteHistory => C::ClearPasteHistory,
@@ -352,6 +367,10 @@ mod tests {
             ),
             (Action::OpenSettings, Command::App(Request::OpenSettings)),
             (Action::JumpToSession, Command::App(Request::JumpToSession)),
+            (
+                Action::FindInAllPanes,
+                Command::App(Request::FindInAllPanes),
+            ),
             (Action::ScrollLineUp, Command::Scroll(Scroll::Delta(1))),
             (Action::ScrollPageDown, Command::Scroll(Scroll::PageDown)),
             (Action::PasteSelection, Command::Paste(Selection::Primary)),

@@ -283,6 +283,7 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         // file manager with super+e.
         ("ctrl+alt+shift+z", UndoClose),
         ("ctrl+alt+shift+f", PasswordManager),
+        ("ctrl+alt+shift+g", FindInAllPanes),
         ("super+p", CommandPalette),
         ("ctrl+alt+shift+p", CommandPalette),
         ("super+e", JumpToSession),
@@ -350,6 +351,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+f", Find),
         ("cmd+g", FindNext),
         ("cmd+shift+g", FindPrevious),
+        ("cmd+shift+f", FindInAllPanes),
         ("cmd+k", ClearScrollback),
         ("cmd+up", ScrollLineUp),
         ("cmd+down", ScrollLineDown),
@@ -490,6 +492,7 @@ mod tests {
             ("ctrl+shift+d", ToggleTimestamps),
             ("ctrl+alt+shift+z", UndoClose),
             ("ctrl+alt+shift+f", PasswordManager),
+            ("ctrl+alt+shift+g", FindInAllPanes),
             ("super+p", CommandPalette),
             ("ctrl+alt+shift+p", CommandPalette),
             ("super+e", JumpToSession),
@@ -501,7 +504,7 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 68);
+        assert_eq!(t.len(), 69);
         // Super is left to the desktop but for Terminator's broadcast
         // toggle, the palette and jumping to a session, Super standing in
         // for macOS's Command (GNOME and KDE Plasma take super+p, KDE and
@@ -599,6 +602,7 @@ mod tests {
             ("cmd+f", Find),
             ("cmd+g", FindNext),
             ("cmd+shift+g", FindPrevious),
+            ("cmd+shift+f", FindInAllPanes),
             ("cmd+k", ClearScrollback),
             ("cmd+up", ScrollLineUp),
             ("cmd+down", ScrollLineDown),
@@ -640,7 +644,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 74);
+        assert_eq!(t.len(), 32 + 75);
     }
 
     #[test]

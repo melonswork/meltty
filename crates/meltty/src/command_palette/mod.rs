@@ -391,6 +391,15 @@ pub struct RowView<'a> {
     pub header: bool,
 }
 
+/// A toggle at the right of the query field, lit when on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldChip {
+    /// What it says.
+    pub label: &'static str,
+    /// Lit.
+    pub on: bool,
+}
+
 /// The palette as drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaletteView<'a> {
@@ -416,6 +425,10 @@ pub struct PaletteView<'a> {
     pub first: usize,
     /// Lines in all (matches and headers).
     pub total: usize,
+    /// Toggles at the right of the query field (none in the palette).
+    pub chips: Vec<FieldChip>,
+    /// Dim text left of the chips (empty in the palette).
+    pub status: &'a str,
 }
 
 /// The palette's state.
@@ -981,6 +994,8 @@ impl CommandPalette {
             hovered: self.hovered.and_then(row_of),
             first: self.first,
             total: self.lines.len(),
+            chips: Vec::new(),
+            status: "",
         }
     }
 }

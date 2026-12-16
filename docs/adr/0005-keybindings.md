@@ -56,6 +56,7 @@ the search bar.
 | ctrl+shift+d | show or hide timestamps (iTerm2's cmd+shift+e is split right here) |
 | ctrl+alt+shift+z | undo close (ctrl+shift+z is toggle zoom) |
 | ctrl+alt+shift+f | password manager (iTerm2's cmd+alt+f) |
+| ctrl+alt+shift+g | find in all panes (iTerm2's cmd+shift+f, Find Globally) |
 | super+p, ctrl+alt+shift+p | command palette (macOS's cmd+p) |
 | super+e, ctrl+alt+shift+e | jump to session (macOS's cmd+e) |
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
@@ -74,8 +75,11 @@ and super+shift+arrows move windows between workspaces); the command
 palette has it. Programs get ctrl+alt+letter as ESC
 and the control character (Emacs's C-M-f is forward-sexp in `emacs
 -nw`), so new keys do not take them: undo close and the password
-manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f), and so does
-naming the pane (Terminator's ctrl+alt+x): the usual
+manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f), and so do
+naming the pane (Terminator's ctrl+alt+x) and find in all panes, on g
+for globally as f is taken (ctrl+alt+shift+g; super+shift+f would be
+iTerm2's own combo, but Super stays the desktop's unless asked for):
+the usual
 encoding sends those as the same bytes as without shift, so programs
 hardly ever bind them, and C-M-f typed without shift still reaches the
 program. The command palette is on super+p, Super standing in for
@@ -118,6 +122,7 @@ palette has it.
 | cmd+ctrl+arrows | resize pane |
 | cmd+alt+shift+arrows | swap the focused pane with its neighbour that way (the focus keys with shift) |
 | cmd+f, cmd+g, cmd+shift+g | find, next, previous |
+| cmd+shift+f | find in all panes (iTerm2's Find Globally) |
 | cmd+k | clear scrollback |
 | cmd+up / cmd+down | scroll a line (iTerm2) |
 | cmd+home / cmd+end | scroll to top / bottom (iTerm2) |

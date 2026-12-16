@@ -13,6 +13,14 @@
 //! - The bar counts the matches (from the newest, so the first match
 //!   found is 1) and shows "3/17". New output is counted as it arrives,
 //!   without counting the history again.
+//! - Tab grows the current match to the end of the next word, Shift+Tab
+//!   to the start of the word before it (iTerm2's mouseless copy):
+//!   words as a double click selects them, across wrapped rows and line
+//!   ends. The match shows grown, and closing the bar selects it so;
+//!   typing or going to another match starts from the match again.
+//! - Closing the bar (Escape) ends the search: the window selects the
+//!   match shown ([`FindBar::select_shown`]) and copies it once
+//!   ([`copy_found`], `find.copy_on_find`), never as the query is typed.
 //!
 //! Searching and counting are incremental ([`FindBar::step`] runs them
 //! for a time budget per frame), so a huge scrollback never blocks
@@ -22,12 +30,16 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use meltty_config::FindConfig;
 use meltty_input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use meltty_term::search::MAX_CHUNK_ROWS;
 use meltty_term::{
-    CellFlags, Direction, Grid, Match, Point, RegexSearch, SearchJob, SearchStep, Terminal,
+    CellFlags, Direction, Grid, Match, Point, RegexSearch, SearchError, SearchJob, SearchStep,
+    SelectionType, Side, Terminal,
 };
 use unicode_segmentation::UnicodeSegmentation;
+
+use crate::clipboard::{Clipboard, Selection};
 
 /// Longest query, in bytes.
 pub const MAX_QUERY: usize = 1024;
@@ -53,7 +65,7 @@ pub enum CaseMode {
 
 impl CaseMode {
     /// The next mode for Alt+C.
-    fn cycle(self) -> CaseMode {
+    pub fn cycle(self) -> CaseMode {
         match self {
             CaseMode::Smart => CaseMode::Sensitive,
             CaseMode::Sensitive => CaseMode::Insensitive,
@@ -71,6 +83,9 @@ pub enum FindKey {
     Next,
     /// Go to the previous match (down).
     Previous,
+    /// Grow the current match by a word: its end to the right
+    /// ([`Side::Right`], Tab), its start to the left (Shift+Tab).
+    Grow(Side),
     /// Close the bar.
     Close,
     /// Nothing to do, but the key belongs to the bar.
@@ -265,6 +280,8 @@ pub struct FindBar {
     direction: Direction,
     /// The match the bar is at.
     current: Option<Match>,
+    /// The current match grown by words (Tab, Shift+Tab).
+    grown: Option<Match>,
     /// A search for the current match, still running.
     job: Option<SearchJob>,
     /// The damage epoch `job` started in.
@@ -337,6 +354,48 @@ impl FindBar {
         self.current
     }
 
+    /// The current match as shown and selected when the bar closes:
+    /// grown by words if Tab or Shift+Tab grew it.
+    pub fn shown_match(&self) -> Option<Match> {
+        self.grown.or(self.current)
+    }
+
+    /// Grow the shown match by a word of `term`: its end to the end of
+    /// the next word (`Side::Right`), or its start to the start of the
+    /// word before it, scrolling the new end into view. Returns whether
+    /// it grew (not at the ends of the buffer, nor without a match).
+    pub fn grow(&mut self, term: &mut Terminal, side: Side) -> bool {
+        let Some(shown) = self.shown_match() else {
+            return false;
+        };
+        let grown = match side {
+            Side::Right => term
+                .next_word_end(shown.end)
+                .map(|end| Match { end, ..shown }),
+            Side::Left => term
+                .previous_word_start(shown.start)
+                .map(|start| Match { start, ..shown }),
+        };
+        let Some(grown) = grown else {
+            return false;
+        };
+        self.grown = Some(grown);
+        term.reveal_line(match side {
+            Side::Right => grown.end.line,
+            Side::Left => grown.start.line,
+        });
+        true
+    }
+
+    /// End the search on `term`, the terminal it searched: select the
+    /// match shown (as grown) and return the text selected, if there is
+    /// a match.
+    pub fn select_shown(&self, term: &mut Terminal) -> Option<String> {
+        let m = self.shown_match()?;
+        term.select(SelectionType::Simple, m.start, m.end);
+        term.selection_text()
+    }
+
     /// Select the query, so typing replaces it (`find` again).
     pub fn select_query(&mut self) {
         self.selected = !self.query.is_empty();
@@ -375,6 +434,11 @@ impl FindBar {
             Key::Named(NamedKey::ArrowDown) if !command => {
                 self.selected = false;
                 return FindKey::Previous;
+            }
+            // Ctrl+Tab and Ctrl+Shift+Tab go to the keybindings (the next
+            // and previous pane).
+            Key::Named(NamedKey::Tab) if !command && !alt => {
+                return FindKey::Grow(if shift { Side::Left } else { Side::Right });
             }
             Key::Named(NamedKey::Backspace) => {
                 if raw.contains(Modifiers::SUPER) {
@@ -486,23 +550,14 @@ impl FindBar {
         self.serial += 1;
         self.count = Count::default();
         self.current = None;
+        self.grown = None;
         self.job = None;
         self.invalid = false;
         self.search = None;
         if self.query.is_empty() {
             return;
         }
-        let pattern = if self.regex {
-            self.query.clone()
-        } else {
-            escape(&self.query)
-        };
-        let compiled = match self.case {
-            CaseMode::Smart => RegexSearch::new(&pattern),
-            CaseMode::Sensitive => RegexSearch::with_case(&pattern, true),
-            CaseMode::Insensitive => RegexSearch::with_case(&pattern, false),
-        };
-        match compiled {
+        match compile(&self.query, self.regex, self.case) {
             Ok(search) => {
                 self.search = Some(Arc::new(search));
                 self.job = Some(SearchJob::new(self.origin, self.direction));
@@ -519,6 +574,7 @@ impl FindBar {
         }
         let from = self.current.map_or(self.origin, |m| m.start);
         self.job = Some(SearchJob::new(from, direction));
+        self.grown = None;
     }
 
     /// Whether [`step`](FindBar::step) has work left (a search or the
@@ -547,6 +603,7 @@ impl FindBar {
                 match term.search_step(&search, job, ROWS_PER_STEP) {
                     SearchStep::Found(m) => {
                         self.current = Some(m);
+                        self.grown = None;
                         self.job = None;
                         term.reveal_line(m.end.line);
                         term.reveal_line(m.start.line);
@@ -555,6 +612,7 @@ impl FindBar {
                     }
                     SearchStep::NotFound => {
                         self.current = None;
+                        self.grown = None;
                         self.job = None;
                         changed = true;
                         break;
@@ -631,10 +689,38 @@ impl FindBar {
     }
 }
 
+/// Copy `text`, the match a search ended on, to the clipboard (and so
+/// the paste history) and the primary selection, if `config` says to
+/// (`find.copy_on_find`). Returns whether it did. Searches call it once,
+/// as they end.
+pub fn copy_found(clipboard: &mut Clipboard, config: &FindConfig, text: &str) -> bool {
+    if !config.copy_on_find || text.is_empty() {
+        return false;
+    }
+    clipboard.set_text(Selection::Clipboard, text);
+    clipboard.set_text(Selection::Primary, text);
+    true
+}
+
+/// The search for `query`: a regular expression with `regex`, else
+/// literal text, treating case as `case` says.
+pub fn compile(query: &str, regex: bool, case: CaseMode) -> Result<RegexSearch, SearchError> {
+    let pattern = if regex {
+        query.to_owned()
+    } else {
+        escape(query)
+    };
+    match case {
+        CaseMode::Smart => RegexSearch::new(&pattern),
+        CaseMode::Sensitive => RegexSearch::with_case(&pattern, true),
+        CaseMode::Insensitive => RegexSearch::with_case(&pattern, false),
+    }
+}
+
 /// Whether Option typed a character with `key`: on macOS, with Option not
 /// acting as Alt, the converted key has no Alt and its text is not the
 /// key's own character (`ć` for Option+C on Polish Pro).
-fn option_typed(key: &KeyEvent) -> bool {
+pub fn option_typed(key: &KeyEvent) -> bool {
     let Key::Char(c) = key.key else {
         return false;
     };
@@ -741,7 +827,14 @@ mod tests {
             FindKey::Previous
         );
         assert_eq!(bar.key(&named(NamedKey::Escape), NONE), FindKey::Close);
-        assert_eq!(bar.key(&named(NamedKey::Tab), NONE), FindKey::Swallowed);
+        let tab = named(NamedKey::Tab);
+        assert_eq!(bar.key(&tab, NONE), FindKey::Grow(Side::Right));
+        assert_eq!(bar.key(&tab, Modifiers::SHIFT), FindKey::Grow(Side::Left));
+        assert_eq!(
+            bar.key(&tab, Modifiers::CTRL),
+            FindKey::NotMine,
+            "next pane"
+        );
         // Shortcuts go to the keybindings.
         let v = press(Key::Char('v'), None);
         assert_eq!(bar.key(&v, Modifiers::SUPER), FindKey::NotMine);
@@ -1012,6 +1105,131 @@ mod tests {
             assert_eq!(total(&bar), fresh_total("foo", &mut t), "round {i}");
         }
         assert_eq!(total(&bar), "0");
+    }
+
+    /// The text of the shown match.
+    fn shown(bar: &FindBar, t: &Terminal) -> String {
+        let m = bar.shown_match().expect("a match");
+        t.text_between(m.start, m.end)
+    }
+
+    #[test]
+    fn tab_and_shift_tab_grow_the_match_by_words() {
+        let mut t = term(4, "say: foobar baz qux");
+        let mut bar = FindBar::new("bar", Point::new(u64::MAX, 0));
+        settle(&mut bar, &mut t);
+        assert_eq!(shown(&bar, &t), "bar");
+        assert!(bar.grow(&mut t, Side::Right));
+        assert_eq!(shown(&bar, &t), "bar baz", "past the blank, the next word");
+        assert!(bar.grow(&mut t, Side::Left));
+        assert_eq!(shown(&bar, &t), "foobar baz", "the rest of its word");
+        assert!(bar.grow(&mut t, Side::Left));
+        assert_eq!(
+            shown(&bar, &t),
+            "say: foobar baz",
+            "the colon is a separator"
+        );
+        assert!(!bar.grow(&mut t, Side::Left), "the start of the buffer");
+        assert_eq!(bar.counter(), "1/1", "the count is the match's");
+        assert_eq!(
+            bar.current().map(|m| t.text_between(m.start, m.end)),
+            Some("bar".into())
+        );
+        // A new query starts from its match again.
+        bar.set_query("baz".into());
+        settle(&mut bar, &mut t);
+        assert_eq!(shown(&bar, &t), "baz");
+    }
+
+    #[test]
+    fn growing_crosses_wrapped_rows_and_line_ends() {
+        // 20 columns: "alpha" wraps into "betagamma" on the next row.
+        let mut t = term(5, "xxxxxxxxxxxxxxx alphabetagamma\r\nnext line");
+        let mut bar = FindBar::new("alpha", Point::new(u64::MAX, 0));
+        settle(&mut bar, &mut t);
+        assert!(bar.grow(&mut t, Side::Right));
+        assert_eq!(shown(&bar, &t), "alphabetagamma", "the word goes on");
+        assert!(bar.grow(&mut t, Side::Right));
+        assert_eq!(
+            shown(&bar, &t),
+            "alphabetagamma\nnext",
+            "onto the next line"
+        );
+        assert!(bar.grow(&mut t, Side::Right));
+        assert!(!bar.grow(&mut t, Side::Right), "the end of the text");
+        assert_eq!(shown(&bar, &t), "alphabetagamma\nnext line");
+        // Going to the next match drops what grew.
+        bar.go(Direction::Backward);
+        settle(&mut bar, &mut t);
+        assert_eq!(shown(&bar, &t), "alpha");
+    }
+
+    #[test]
+    fn closing_selects_and_copies_the_grown_match_once() {
+        let mut t = term(4, "alpha beta gamma delta");
+        let mut bar = FindBar::new("", Point::new(u64::MAX, 0));
+        let mut clipboard = Clipboard::in_memory();
+        let config = FindConfig::default();
+        assert!(config.copy_on_find, "on by default");
+        // As the window does: a key, then a frame's search.
+        for c in "gam".chars() {
+            assert_eq!(bar.key(&typed(c), NONE), FindKey::Edited);
+            settle(&mut bar, &mut t);
+        }
+        // Tab twice: the rest of "gamma", then "delta".
+        for _ in 0..2 {
+            assert_eq!(
+                bar.key(&named(NamedKey::Tab), NONE),
+                FindKey::Grow(Side::Right)
+            );
+            assert!(bar.grow(&mut t, Side::Right));
+        }
+        assert_eq!(t.selection_text(), None, "nothing selected while searching");
+        assert_eq!(bar.key(&named(NamedKey::Escape), NONE), FindKey::Close);
+        let text = bar.select_shown(&mut t).expect("a match");
+        assert_eq!(text, "gamma delta");
+        assert_eq!(t.selection_text().as_deref(), Some("gamma delta"));
+        assert!(copy_found(&mut clipboard, &config, &text));
+        assert_eq!(
+            clipboard.text(Selection::Clipboard).as_deref(),
+            Some("gamma delta")
+        );
+        assert_eq!(
+            clipboard.text(Selection::Primary).as_deref(),
+            Some("gamma delta")
+        );
+        let history: Vec<&str> = clipboard.history().entries().map(|e| &**e).collect();
+        assert_eq!(history, ["gamma delta"], "one entry, not one a key");
+    }
+
+    #[test]
+    fn copy_on_find_off_or_no_match_copies_nothing() {
+        let mut t = term(4, "alpha beta");
+        let mut clipboard = Clipboard::in_memory();
+        let off = FindConfig {
+            copy_on_find: false,
+        };
+        let mut bar = FindBar::new("beta", Point::new(u64::MAX, 0));
+        settle(&mut bar, &mut t);
+        let text = bar.select_shown(&mut t).expect("a match");
+        assert_eq!(text, "beta", "still selected");
+        assert!(!copy_found(&mut clipboard, &off, &text));
+        assert!(!copy_found(&mut clipboard, &FindConfig::default(), ""));
+        assert_eq!(clipboard.text(Selection::Clipboard), None);
+        assert_eq!(clipboard.text(Selection::Primary), None);
+        assert!(clipboard.history().is_empty());
+        let mut bar = FindBar::new("nothing", Point::new(u64::MAX, 0));
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.select_shown(&mut t), None);
+    }
+
+    #[test]
+    fn growing_without_a_match_does_nothing() {
+        let mut t = term(4, "hello");
+        let mut bar = FindBar::new("nothing", Point::new(u64::MAX, 0));
+        settle(&mut bar, &mut t);
+        assert!(!bar.grow(&mut t, Side::Right));
+        assert_eq!(bar.shown_match(), None);
     }
 
     #[test]

@@ -55,7 +55,9 @@ pub use notification::{Notification, NotificationTimeout, NotifyWhen, Urgency};
 pub use point::Point;
 pub use pointer::PointerShape;
 pub use row::{Row, RowFlags};
-pub use search::{Direction, Match, RegexSearch, SearchError, SearchJob, SearchStep};
+pub use search::{
+    Direction, Match, MatchScan, RegexSearch, ScanHit, SearchError, SearchJob, SearchStep,
+};
 pub use selection::{Selection, SelectionRange, SelectionType, Side};
 pub use snapshot::{CursorColors, RenderCursor, RenderRow, RenderSnapshot};
 pub use term::{TermSize, Terminal};

@@ -118,7 +118,9 @@ main thread ── winit event loop (App)
   `advance(&[u8])` (or `advance_until_image` + `finish_image`),
   `resize(cols, rows, cell_px)`, `drain_events()`,
   viewport/scrollback access, `modes()`, `cursor()`, selection API, regex
-  search, hyperlink lookup, prompt marks, graphics state, dynamic colors.
+  search (the next match, or every match from the newest line up in
+  bounded steps: `scan_matches`), hyperlink lookup, prompt marks,
+  graphics state, dynamic colors.
 - Grid: rows of cells, scrollback as a ring buffer with a configurable line
   limit (a reflow to a narrower width keeps every line, in more rows, until
   the width grows again). Every line has a stable **absolute line index**
@@ -302,15 +304,19 @@ icon.
   bars on a reload),
   `progress.rs` keeps the progress programs report (OSC 9;4) and animates
   it. `overlays.rs` routes keys, IME text and pastes to the modes that
-  take the keyboard from a pane's program, in order: the command palette
-  over the whole window (`command_palette.rs`: builds its entries, runs
-  the chosen one through `perform` on the pane it opened on, takes the
-  mouse over its box), the jump-to-session picker over the whole window
-  (`sessions.rs`), the password manager (`passwords.rs`), the paste
-  history picker (`history.rs`), the search bar (`find.rs`) and copy
-  mode (`copy.rs`). `events.rs` handles the terminal events beyond the
-  basics: clipboard access (`osc52.rs`, as `terminal.osc52` allows) and
-  desktop notifications (`notifications.rs`); `shell.rs` what the OSC 133
+  take the keyboard from a pane's program, in order: find in all panes
+  over the whole window (`find_all.rs`: gathers the panes the
+  application offers it, searches a little every frame, scrolls the
+  chosen match into view and asks the application to go to it), the
+  command palette over the whole window (`command_palette.rs`: builds
+  its entries, runs the chosen one through `perform` on the pane it
+  opened on, takes the mouse over its box), the jump-to-session picker
+  over the whole window (`sessions.rs`), the password manager
+  (`passwords.rs`), the paste history picker (`history.rs`), the search
+  bar (`find.rs`) and copy mode (`copy.rs`). `events.rs` handles the
+  terminal events beyond the basics: clipboard access (`osc52.rs`, as
+  `terminal.osc52` allows) and desktop notifications
+  (`notifications.rs`); `shell.rs` what the OSC 133
   marks drive (copying the last output, notifying about long commands);
   `bell.rs` the bell; `appearance.rs` the dark or light appearance: the
   system's, which a theme with `mode = "system"` follows (the app keeps
@@ -355,6 +361,15 @@ icon.
   gathers the panes of every window and runs the lookup
   (`open_session_picker`, which other features call with a mode of
   their own).
+- `find_all/`: find in all panes. `engine.rs` searches many terminals
+  one after the other, newest match first in each, a slice of about
+  1000 rows (one terminal locked) at a time within a time budget per
+  frame (`Terminal::scan_matches`), keeping at most 2000 matches (200 a
+  pane) with a snippet of their line and counting the rest; a pane whose
+  lines are renumbered (`Terminal::lines_epoch`: a resize) or that
+  switches screens is searched again, after the panes left. `mod.rs` is
+  its list (the query, the toggles, the rows drawn in the command
+  palette's box).
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
@@ -483,6 +498,9 @@ icon.
   (`script.rs`) runs actions and simulated mouse, keyboard (`mods=` holds
   modifiers for the mouse steps after it) and file drop input in the
   window, which then opens without taking the keyboard focus.
+  `MELTTY_TEST_CLIPBOARD=memory` (debug builds) keeps the clipboard and
+  the primary selection in memory, so such runs never read or replace
+  what the user copied.
 
 ## Building and installing
 
