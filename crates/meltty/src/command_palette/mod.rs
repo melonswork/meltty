@@ -1279,19 +1279,15 @@ mod tests {
         // The fewest modifiers on Linux.
         assert_eq!(linux_chips(Action::NextPane), ["Ctrl", "Tab"]);
         assert_eq!(linux_chips(Action::SplitRight), ["Ctrl", "Shift", "E"]);
-        assert_eq!(
-            linux_chips(Action::CommandPalette),
-            ["Ctrl", "Alt", "Shift", "P"]
-        );
+        assert_eq!(linux_chips(Action::CommandPalette), ["Super", "P"]);
         assert!(linux_chips(Action::Quit).is_empty(), "unbound");
         // The user's [keybindings] count.
         let mut custom = Keybindings::defaults(Platform::Linux);
-        custom.bind("super+p".parse().unwrap(), Action::CommandPalette);
+        custom.unbind("super+p".parse().unwrap());
         assert_eq!(
             chips(&custom, Action::CommandPalette, Platform::Linux),
-            ["Super", "P"]
+            ["Ctrl", "Alt", "Shift", "P"]
         );
-        custom.unbind("super+p".parse().unwrap());
         custom.unbind("ctrl+alt+shift+p".parse().unwrap());
         assert!(chips(&custom, Action::CommandPalette, Platform::Linux).is_empty());
     }

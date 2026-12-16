@@ -807,7 +807,8 @@ bar).
 | `ctrl+shift+d` | `toggle_timestamps` | |
 | `ctrl+alt+shift+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom`; `ctrl+alt+z` reaches programs (`ESC ^Z`) |
 | `ctrl+alt+shift+f` | `password_manager` | iTerm2's cmd+alt+f; `ctrl+alt+f` reaches programs (`ESC ^F`, Emacs's C-M-f) |
-| `ctrl+alt+shift+p` | `command_palette` | `ctrl+shift+p` is Terminator's `previous_pane`; GNOME and KDE Plasma take `super+p` |
+| `super+p` | `command_palette` | Super standing in for macOS's Command; GNOME and KDE Plasma take it for switching displays |
+| `ctrl+alt+shift+p` | `command_palette` | For desktops that take `super+p`; `ctrl+shift+p` is Terminator's `previous_pane` |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
 | `alt+2` | `{ goto_tab = 2 }` | |
 | `alt+3` | `{ goto_tab = 3 }` | |
@@ -1026,7 +1027,7 @@ dropped); pasting leaves copy mode.
 
 ### Command palette
 
-`command_palette` (`cmd+p` on macOS, `ctrl+alt+shift+p` on Linux) lists every
+`command_palette` (`cmd+p` on macOS, `super+p` or `ctrl+alt+shift+p` on Linux) lists every
 action that takes no argument, by its title, and "Go to Tab" for each
 tab of the window, in a box at the top of the window. Typing filters
 the list: the letters of the query must appear in the title in that
@@ -1071,15 +1072,10 @@ palette reaches a program. Opening it closes the paste history and the password 
 the search bar stays. A window too short to show a row of it does not
 open it, and making the window that short closes it.
 
-On Linux the palette is not on Super+P (Super standing in for macOS's
-Command): GNOME and KDE Plasma switch displays with it, and take the key
-before meltty sees it. Where the desktop leaves it free, it can be
-added:
-
-```toml
-[keybindings.linux]
-"super+p" = "command_palette"
-```
+On Linux the palette is on Super+P, Super standing in for macOS's
+Command, and on Ctrl+Alt+Shift+P: GNOME and KDE Plasma switch displays
+with Super+P and take the key before meltty sees it, so there the second
+one opens it (or free Super+P in the desktop's keyboard settings).
 
 #### Picking a theme
 

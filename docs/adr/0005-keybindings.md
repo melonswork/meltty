@@ -55,7 +55,7 @@ the search bar.
 | ctrl+shift+d | show or hide timestamps (iTerm2's cmd+shift+e is split right here) |
 | ctrl+alt+shift+z | undo close (ctrl+shift+z is toggle zoom) |
 | ctrl+alt+shift+f | password manager (iTerm2's cmd+alt+f) |
-| ctrl+alt+shift+p | command palette (macOS's cmd+p) |
+| super+p, ctrl+alt+shift+p | command palette (macOS's cmd+p) |
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
 | ctrl+, | settings window (Zed, VS Code) |
 | ctrl+shift+, | open config file |
@@ -67,10 +67,11 @@ and the control character (Emacs's C-M-f is forward-sexp in `emacs
 manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f): the usual
 encoding sends those as the same bytes as without shift, so programs
 hardly ever bind them, and C-M-f typed without shift still reaches the
-program. The command palette follows them (ctrl+alt+shift+p):
-ctrl+shift+p is Terminator's previous pane, ctrl+p reaches programs,
-and super+p, Super standing in for macOS's Command, is switching
-displays in GNOME and KDE Plasma, which take it before meltty sees it.
+program. The command palette is on super+p, Super standing in for
+macOS's Command as the user asked, and also follows them
+(ctrl+alt+shift+p): GNOME and KDE Plasma switch displays with super+p
+and take it before meltty sees it, ctrl+shift+p is Terminator's previous
+pane and ctrl+p reaches programs.
 ctrl+alt+a is Terminator's and stays. Prompt jumps sit on alt+shift+arrows,
 next to the alt+arrows pane focus, because Terminator's ctrl+shift+arrows
 resize panes.

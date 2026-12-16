@@ -271,11 +271,13 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("ctrl+shift+h", PasteHistory),
         ("ctrl+shift+d", ToggleTimestamps),
         // Not ctrl+alt+letter: programs get those as ESC ^letter
-        // (Emacs's C-M-f, C-M-z). Not super+p for the palette either:
-        // GNOME and KDE Plasma switch displays with it (and ctrl+shift+p
-        // is Terminator's previous pane).
+        // (Emacs's C-M-f, C-M-z). The palette is on super+p, Super
+        // standing in for macOS's Command, and also on ctrl+alt+shift+p,
+        // because GNOME and KDE Plasma switch displays with super+p and
+        // take it first (ctrl+shift+p is Terminator's previous pane).
         ("ctrl+alt+shift+z", UndoClose),
         ("ctrl+alt+shift+f", PasswordManager),
+        ("super+p", CommandPalette),
         ("ctrl+alt+shift+p", CommandPalette),
         ("alt+1", GotoTab(1)),
         ("alt+2", GotoTab(2)),
@@ -473,6 +475,7 @@ mod tests {
             ("ctrl+shift+d", ToggleTimestamps),
             ("ctrl+alt+shift+z", UndoClose),
             ("ctrl+alt+shift+f", PasswordManager),
+            ("super+p", CommandPalette),
             ("ctrl+alt+shift+p", CommandPalette),
             ("alt+1", GotoTab(1)),
             ("alt+9", GotoTab(9)),
@@ -481,15 +484,20 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 64);
+        assert_eq!(t.len(), 65);
         // Super is left to the desktop but for Terminator's broadcast
-        // toggle (GNOME and KDE Plasma take super+p, for one).
+        // toggle and the palette, Super standing in for macOS's Command
+        // (GNOME and KDE Plasma take super+p; ctrl+alt+shift+p is there
+        // for them).
         let super_combos: HashSet<_> = t
             .iter()
             .filter(|b| b.combo.mods.contains(Modifiers::SUPER))
             .map(|b| b.combo)
             .collect();
-        assert_eq!(super_combos, HashSet::from([combo("super+t")]));
+        assert_eq!(
+            super_combos,
+            HashSet::from([combo("super+t"), combo("super+p")])
+        );
     }
 
     #[test]
