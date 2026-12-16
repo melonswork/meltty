@@ -39,7 +39,7 @@ impl TermWindow {
     }
 
     /// The menus the menu button opens, built for now.
-    fn button_menu(&self, shared: &Shared) -> crate::menu::Menu {
+    pub(super) fn button_menu(&self, shared: &Shared) -> crate::menu::Menu {
         let keys = Keys {
             keybindings: &shared.settings.config.keybindings,
             platform: Platform::current(),

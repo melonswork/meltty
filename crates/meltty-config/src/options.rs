@@ -608,7 +608,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("window.padding.x", Window, "Layout", "Horizontal padding", "Space left and right of the text, in points.", OptionKind::Padding(Axis::X)),
     row("window.padding.y", Window, "Layout", "Vertical padding", "Space above and below the text, in points.", OptionKind::Padding(Axis::Y)),
     row("window.decorations", Window, "Layout", "Title bar", "The system title bar, one row with the tabs, a transparent one or none.", Pick(DECORATIONS)),
-    row("window.menu_button", Window, "Layout", "Menu button", "A button in the title row that opens the menus: every action, by topic (Linux).", Bool),
+    row("window.menu_button", Window, "Layout", "Menu button", "A button in the title row that opens the menus: every action, by topic. Without that row, the context menu ends with them (Linux).", Bool),
     row("window.opacity", Window, "Layout", "Background opacity", "0 is transparent, 1 opaque; text stays opaque.", float(0.0, 1.0, 0.05)),
     row("window.blur", Window, "Layout", "Blur", "Blur what is behind a translucent window (macOS only).", Bool),
     row("window.columns", Window, "New windows", "Columns", "The width of a new window, in cells.", int(10, 1000, 1)),

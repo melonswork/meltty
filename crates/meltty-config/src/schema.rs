@@ -272,8 +272,9 @@ pub struct WindowConfig {
     pub blur: bool,
     /// Title bar and border style.
     pub decorations: Decorations,
-    /// A button in the unified title row that opens the menus (Linux;
-    /// macOS has the menu bar).
+    /// A button in the unified title row that opens the menus, or
+    /// without that row the context menu's last item (Linux; macOS has
+    /// the menu bar).
     pub menu_button: bool,
     /// Width of a new window, in cells.
     #[serde(deserialize_with = "window_columns")]

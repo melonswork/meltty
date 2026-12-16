@@ -107,7 +107,8 @@
 
 # A button (three lines) next to "+" in the unified title row that opens
 # the menus: every action, by topic, with its keys (Linux; macOS has the
-# menu bar).
+# menu bar). Without that row ("full" decorations) the context menu
+# ends with them instead.
 # menu_button = true
 
 # Size of new windows in cells: columns 10 to 1000, lines 2 to 1000.

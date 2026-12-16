@@ -11,7 +11,9 @@
 //!   select the output, run it again in a split), the selection (copy,
 //!   with colours, search the web);
 //! - always: paste (and the paste history), the pane (splits, zoom,
-//!   broadcast, close) and Terminal State.
+//!   broadcast, close) and Terminal State;
+//! - the menus of the menu bar, where nothing else opens them (Linux
+//!   without the unified title row's menu button).
 //!
 //! Detection only looks: a path counts when the file exists, a hash
 //! when the pane's directory is in a git work tree (a `.git` above it,
@@ -401,6 +403,10 @@ pub struct Env<'a> {
     pub editor: Option<&'a str>,
     /// `[[context_menu.actions]]`.
     pub actions: &'a [ContextAction],
+    /// The menus of the menu bar, where the window has neither a menu bar
+    /// nor a menu button to open them (Linux with the window manager's
+    /// title bar): the menu ends with them.
+    pub menus: Option<Menu>,
 }
 
 fn item(title: impl Into<String>, command: ContextCommand) -> Item {
@@ -502,6 +508,13 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
         menu: terminal_state_menu(&env.terminal),
         role: None,
     })]);
+    if let Some(menus) = &env.menus {
+        menu.section([Item::Submenu(Submenu {
+            title: "Menus".into(),
+            menu: menus.clone(),
+            role: None,
+        })]);
+    }
     menu
 }
 
@@ -804,6 +817,7 @@ mod tests {
             search_url: "https://www.google.com/search?q={query}",
             editor: Some("nvim"),
             actions: &[],
+            menus: None,
         }
     }
 
@@ -1091,6 +1105,27 @@ mod tests {
             history.entries()[1].command,
             MenuCommand::Context(ContextCommand::Paste("two\nlines".into()))
         );
+    }
+
+    #[test]
+    fn without_a_menu_button_the_menus_come_last() {
+        let table = Keybindings::defaults(Platform::Linux);
+        let mut env = env(&table);
+        let keys = Keys {
+            keybindings: &table,
+            platform: Platform::Linux,
+        };
+        let bar = crate::menu::bar::linux_menu(&keys, &crate::menu::bar::BarState::default());
+        env.menus = Some(bar.clone());
+        let menu = context_menu(&Target::default(), &env);
+        let outline = menu.outline();
+        assert_eq!(
+            outline[outline.len() - 4..],
+            ["---", "Terminal State ▸", "---", "Menus ▸"]
+        );
+        let menus = menu.submenu(&[menu.items.len() - 1]).unwrap();
+        assert_eq!(menus.outline(), bar.outline());
+        assert_eq!(menus.outline()[0], "Shell ▸");
     }
 
     #[test]

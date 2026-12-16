@@ -192,8 +192,22 @@ impl TermWindow {
             search_url: &config.context_menu.search_url,
             editor: editor.as_deref(),
             actions: &config.context_menu.actions,
+            menus: self.menus_without_button(shared),
         };
         Some(context::context_menu(&target, &env))
+    }
+
+    /// The menu button's menus, for the end of the context menu, where
+    /// the window has no menu bar (macOS) and no menu button to open them:
+    /// on Linux with the window manager's title bar (`window.decorations
+    /// = "full"`, the default), unless `window.menu_button` is off.
+    fn menus_without_button(&self, shared: &Shared) -> Option<Menu> {
+        let config = &shared.settings.config;
+        let button = self
+            .row_layout(config)
+            .is_some_and(|row| row.menu.is_some());
+        let wanted = !platform::native_menus() && config.window.menu_button && !button;
+        wanted.then(|| self.button_menu(shared))
     }
 
     /// Show `menu` about `pane` at `at` (window pixels): the system's
