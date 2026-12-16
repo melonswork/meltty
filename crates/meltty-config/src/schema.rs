@@ -1047,7 +1047,8 @@ impl Default for MouseConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FindConfig {
     /// Copy the match a search ends on to the clipboard (and the paste
-    /// history): closing the search bar on a match.
+    /// history): closing the search bar on a match, going to a match of
+    /// find in all panes.
     pub copy_on_find: bool,
 }
 

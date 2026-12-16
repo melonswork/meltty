@@ -116,6 +116,11 @@ impl PaneResults {
         &self.target.label
     }
 
+    /// Its terminal.
+    pub fn term(&self) -> &Arc<FairMutex<Terminal>> {
+        &self.target.term
+    }
+
     /// The matches kept, newest first.
     pub fn hits(&self) -> &[Hit] {
         &self.hits

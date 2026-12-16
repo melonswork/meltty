@@ -9,11 +9,12 @@
 
 use meltty_config::Action;
 use meltty_mux::Direction;
-use meltty_term::{Direction as SearchDirection, Scroll};
+use meltty_term::{Direction as SearchDirection, Match, Scroll};
 
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::layout::LayoutCommand;
+use crate::pane::PaneId;
 use crate::prompts::Jump;
 use crate::window::TermWindow;
 
@@ -42,6 +43,18 @@ pub enum Request {
     /// Write this theme (a built-in theme or a theme file's name) to the
     /// config file as the theme in effect, and apply it.
     SaveTheme(String),
+    /// Open find in all panes in the window, or close it: it searches
+    /// the panes of every window.
+    FindInAllPanes,
+    /// Go to a match find in all panes found: focus its pane (its tab,
+    /// its window) and, if the match is still there (its cells and their
+    /// text), select it.
+    GoToMatch {
+        /// The pane.
+        pane: PaneId,
+        /// The match and the text it was, if it is still there.
+        found: Option<(Match, String)>,
+    },
 }
 
 /// Font zoom steps.
@@ -183,6 +196,7 @@ pub fn command(action: &Action) -> Command {
         Action::Find => C::Find,
         Action::FindNext => C::FindNext(SearchDirection::Backward),
         Action::FindPrevious => C::FindNext(SearchDirection::Forward),
+        Action::FindInAllPanes => C::App(Request::FindInAllPanes),
         Action::CopyMode => C::CopyMode,
         Action::PasteHistory => C::PasteHistory,
         Action::RenameTab => C::RenameTab,
@@ -306,6 +320,10 @@ mod tests {
                 Command::App(Request::OpenConfigFile),
             ),
             (Action::OpenSettings, Command::App(Request::OpenSettings)),
+            (
+                Action::FindInAllPanes,
+                Command::App(Request::FindInAllPanes),
+            ),
             (Action::ScrollLineUp, Command::Scroll(Scroll::Delta(1))),
             (Action::ScrollPageDown, Command::Scroll(Scroll::PageDown)),
             (Action::PasteSelection, Command::Paste(Selection::Primary)),

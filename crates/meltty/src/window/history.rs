@@ -38,6 +38,7 @@ impl TermWindow {
         self.close_history();
         self.close_passwords();
         self.close_palette();
+        self.close_find_all();
         self.close_find(false);
         self.overlays.history = Some(History {
             pane: self.mux.focused_pane(),

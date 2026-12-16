@@ -1461,3 +1461,193 @@ fn the_theme_list_shows_headers_and_each_themes_colours() {
         "its yellow"
     );
 }
+
+/// Find in all panes over three panes of two tabs, all tabs searched for
+/// "error", drawn in `config`'s colours at `scale`: the image, its layout
+/// and the state drawn.
+fn paint_find_all(
+    config: &Config,
+    name: &str,
+    scale: f32,
+) -> Option<(
+    RgbaImage,
+    meltty_app::command_palette::layout::PaletteLayout,
+    meltty_app::find_all::FindAll,
+)> {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use meltty_app::command_palette::layout::PaletteLayout;
+    use meltty_app::find_all::{self, Candidate, Choices, FindAll, Scope, Target};
+    use meltty_app::paint::command_palette::{PaletteColors, PalettePaint};
+    use meltty_app::paint::{FrameParams, Painter};
+    use meltty_app::pane::PaneId;
+    use meltty_app::snapshot_mode::render_scene;
+
+    let mut renderer = renderer_with_atlas(1024)?;
+    let mut fonts = Fonts::new(None, &config::font_spec(config), scale).expect("fonts");
+    let m = *fonts.metrics();
+    let (width, height) = ((900.0 * scale) as u32, (500.0 * scale) as u32);
+    let pane = |label: &str, text: &str, in_tab: bool| {
+        let size = TermSize {
+            cols: 80,
+            rows: 6,
+            cell_width: 10,
+            cell_height: 20,
+        };
+        let mut t = Terminal::new(size, meltty_term::TermConfig::default());
+        t.advance(text.as_bytes());
+        Candidate {
+            target: Target {
+                pane: PaneId::next(),
+                term: Arc::new(FairMutex::new(t)),
+                label: label.to_owned(),
+            },
+            in_tab,
+        }
+    };
+    let candidates = vec![
+        pane(
+            "Tab 1: cargo › ~/dev/meltty",
+            "$ cargo build\r\nerror[E0308]: mismatched types\r\nerror: could not compile `meltty`\r\n",
+            true,
+        ),
+        pane(
+            "Tab 1: cargo › tail",
+            "INFO started\r\nERROR disk full on /dev/sda1\r\n",
+            true,
+        ),
+        pane(
+            "Tab 2: logs",
+            "12:00:01 error: timed out\r\n12:00:02 warn: retrying\r\n12:00:03 error: connection refused\r\n",
+            false,
+        ),
+    ];
+    let choices = Choices {
+        query: "error".into(),
+        scope: Scope::All,
+        ..Choices::default()
+    };
+    let mut find = FindAll::new(candidates, choices, true);
+    let later = Instant::now() + find_all::DEBOUNCE * 2;
+    while find.step(later, Duration::from_millis(50)) {}
+    let layout = PaletteLayout::sized(
+        (width, height),
+        0.0,
+        (m.cell_width, m.cell_height),
+        scale,
+        find.lines(),
+        (find_all::WIDTH_PT, find_all::MAX_ROWS),
+    )
+    .expect("the box fits");
+    find.set_shown(layout.rows);
+    let paint = PalettePaint {
+        layout,
+        view: find.view(),
+        colors: PaletteColors::new(config),
+    };
+    let background = config::term_rgb(config.colors.background);
+    let params = FrameParams {
+        background,
+        opacity: 1.0,
+        blink_on: true,
+        unfocused_cursor: config.cursor.unfocused,
+        dim_inactive: 0.0,
+        dividers: &[],
+        divider_color: background,
+        ligatures: false,
+        broadcast: None,
+        chrome: None,
+        decor: Default::default(),
+        timestamps: None,
+        palette: Some(&paint),
+    };
+    let mut painter = Painter::new();
+    painter.build(&mut renderer, &mut fonts, &mut [], &params);
+    let image = render_scene(&mut renderer, painter.scene(), width, height).expect("render");
+    if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+        let path = std::path::Path::new(&dir).join(name);
+        meltty_app::snapshot_mode::write_png(&path, &image).unwrap();
+    }
+    Some((image, layout, find))
+}
+
+#[test]
+fn find_in_all_panes_lists_matches_under_their_panes() {
+    use meltty_config::Appearance;
+
+    let dark = LoadedConfig::defaults(Platform::current()).config;
+    let mut light = dark.clone();
+    light.set_system_appearance(Appearance::Light);
+    let shots = [
+        (&dark, "find_all_dark.png", SCALE),
+        (&light, "find_all_light.png", SCALE),
+        (&light, "find_all_light_1x.png", 1.0),
+    ];
+    for (config, name, scale) in shots {
+        let Some((image, l, find)) = paint_find_all(config, name, scale) else {
+            return;
+        };
+        let view = find.view();
+        let titles: Vec<&str> = view.rows.iter().map(|r| r.title).collect();
+        assert_eq!(
+            titles,
+            [
+                "Tab 1: cargo › ~/dev/meltty  ·  2 matches",
+                "error: could not compile `meltty`",
+                "error[E0308]: mismatched types",
+                "Tab 1: cargo › tail  ·  1 match",
+                "ERROR disk full on /dev/sda1",
+                "Tab 2: logs  ·  2 matches",
+                "12:00:03 error: connection refused",
+                "12:00:01 error: timed out",
+            ]
+        );
+        assert_eq!(view.status, "5 matches");
+        let px = |x: f32, y: f32| {
+            let [r, g, b, _] = image.pixel(x as u32, y as u32).expect("pixel");
+            Rgb::new(r, g, b)
+        };
+        let background = config::term_rgb(config.colors.background);
+        let foreground = config::term_rgb(config.colors.foreground);
+        let accent = config::term_rgb(config.colors.progress.normal);
+        let fill = background.mix(foreground, 0.06);
+        let selected = fill.mix(foreground, 0.13);
+        let near = |a: Rgb, b: Rgb| distance(a, b) <= 3;
+        let band_x = l.panel.x + l.px(8.0);
+        assert!(
+            near(px(band_x, l.row(0).y + 3.0), fill),
+            "{name}: no band on a header"
+        );
+        assert!(
+            near(px(band_x, l.row(1).y + 3.0), selected),
+            "{name}: the first match"
+        );
+        // "error" in the accent colour at the start of the first match.
+        let count = |rect: meltty_render::Rect, f: &dyn Fn(Rgb) -> bool| {
+            let mut n = 0;
+            for y in rect.y as u32..rect.bottom() as u32 {
+                for x in rect.x as u32..rect.right() as u32 {
+                    if f(px(x as f32, y as f32)) {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+        let row = l.row(1);
+        let word = meltty_render::Rect::new(l.text_x, row.y, 5.0 * l.cell.0, row.height);
+        let marked = count(word, &|p| distance(p, accent) < 90);
+        assert!(
+            marked as f32 > 10.0 * scale * scale,
+            "{name}: marked letters {marked}"
+        );
+        // The chips: All tabs lit, Aa and .* not.
+        let chips = l.chips(&find.labels());
+        assert_eq!(chips.len(), 3);
+        let lit =
+            |rect: meltty_render::Rect| near(px(rect.x + 2.0, rect.y + rect.height / 2.0), accent);
+        assert!(lit(chips[0]), "{name}: All tabs lit");
+        assert!(!lit(chips[1]) && !lit(chips[2]), "{name}: the others not");
+    }
+}

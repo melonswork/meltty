@@ -78,6 +78,7 @@ impl TermWindow {
         }
         self.close_history();
         self.close_passwords();
+        self.close_find_all();
         let entries = self.palette_entries(shared);
         let mac = Platform::current() == Platform::MacOs;
         let palette = CommandPalette::new(entries, shared.recent_commands.names(), mac);
@@ -102,6 +103,7 @@ impl TermWindow {
         }
         self.close_history();
         self.close_passwords();
+        self.close_find_all();
         let config = &shared.settings.config;
         let active = config.theme.active(shared.appearance);
         let path = shared.settings.path.as_deref();

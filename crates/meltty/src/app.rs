@@ -591,10 +591,50 @@ impl App {
                 }
             }
             Request::SaveTheme(name) => self.save_palette_theme(&name),
+            Request::FindInAllPanes => self.find_in_all_panes(window),
+            Request::GoToMatch { pane, found } => {
+                let shared = &mut self.shared;
+                if let Some(target) = self.windows.values_mut().find(|w| w.has_pane(pane)) {
+                    target.go_to_match(pane, found, shared);
+                    // Scripted runs leave the keyboard focus where it is.
+                    if target.id() != window && !shared.background {
+                        target.focus();
+                    }
+                }
+            }
             Request::ReloadConfig => match self.shared.settings.path.clone() {
                 Some(path) => self.reload_config(meltty_config::load(&path)),
                 None => log::warn!("no config file location (no home directory)"),
             },
+        }
+    }
+
+    /// Open find in all panes in `window`, or close it there. It offers
+    /// every pane of every window: this window's current tab first (its
+    /// focused pane first), then its other tabs, then the other windows
+    /// in the order they were opened, numbered when there are several. It
+    /// closes in the other windows.
+    fn find_in_all_panes(&mut self, window: WindowId) {
+        let Some(searching) = self.windows.get_mut(&window) else {
+            return;
+        };
+        if searching.close_find_all() {
+            return;
+        }
+        let several = self.order.len() > 1;
+        let others = self.order.iter().copied().filter(|&id| id != window);
+        let mut candidates = Vec::new();
+        for id in std::iter::once(window).chain(others) {
+            let number = self.order.iter().position(|&o| o == id).map(|i| i + 1);
+            if let Some(w) = self.windows.get_mut(&id) {
+                if id != window {
+                    w.close_find_all();
+                }
+                candidates.extend(w.find_candidates(number.filter(|_| several), id == window));
+            }
+        }
+        if let Some(searching) = self.windows.get_mut(&window) {
+            searching.open_find_all(candidates, &self.shared);
         }
     }
 

@@ -1,0 +1,599 @@
+//! Find in all panes in a window (`find_in_all_panes`): the
+//! [`FindAll`] list in the command palette's box, over the whole window.
+//!
+//! The application gathers the panes of every window
+//! ([`TermWindow::find_candidates`]) and opens it in one. It searches a
+//! little every frame. The chosen match is scrolled to and highlighted
+//! when its pane is in view (this window's current tab), and Escape
+//! scrolls those panes back. Enter asks the application to go to the
+//! match ([`Request::GoToMatch`]): to its window, tab and pane, where it
+//! is selected and copied (`find.copy_on_find`,
+//! [`TermWindow::go_to_match`]).
+//!
+//! While it is open it takes the keys, input method text and pastes, as
+//! the palette does: keys it does not use go to the keybindings only
+//! (closing it first), and text a binding would send is dropped.
+
+use std::time::{Duration, Instant};
+
+use meltty_config::{Action, Platform};
+use meltty_mux::LayoutParams;
+use meltty_term::{Match, Scroll, SelectionType};
+
+use super::TermWindow;
+use super::find::copy_found;
+use super::overlays::OverlayKey;
+use crate::actions::Request;
+use crate::app::Shared;
+use crate::command_palette::layout::PaletteLayout;
+use crate::find_all::{self, Candidate, Choices, FindAll, FindAllKey, Found, Target};
+use crate::input::keyboard::Keystroke;
+use crate::paint::command_palette::{PaletteColors, PalettePaint};
+use crate::paint::highlight::SearchMarks;
+use crate::pane::PaneId;
+use crate::settings::window::SystemClipboard;
+use crate::tabs::title::tab_title;
+
+/// Time spent searching per frame.
+const SEARCH_BUDGET: Duration = Duration::from_millis(4);
+
+/// Find in all panes, open in a window.
+#[derive(Debug)]
+pub(super) struct FindAllOverlay {
+    state: FindAll,
+    /// Where it was drawn last, for the mouse.
+    layout: Option<PaletteLayout>,
+    /// What a left press went down on: releasing it there acts.
+    pressed: Option<Press>,
+    /// Panes of this window scrolled to show a match, and where their
+    /// view was (`None`: at the bottom).
+    moved: Vec<(PaneId, Option<u64>)>,
+    /// The match shown in its pane, with the serial of its pattern.
+    shown: Option<(Found, u64)>,
+    /// A line of a pane to scroll into view below the box, once the box
+    /// is placed.
+    reveal: Option<(PaneId, u64)>,
+}
+
+/// What a press went down on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Row(usize),
+    Chip(usize),
+}
+
+impl FindAllOverlay {
+    /// What to draw, in `colors`, if it fits the window.
+    pub(super) fn paint(&self, colors: PaletteColors) -> Option<PalettePaint<'_>> {
+        Some(PalettePaint {
+            layout: self.layout?,
+            view: self.state.view(),
+            colors,
+        })
+    }
+}
+
+impl TermWindow {
+    /// Whether find in all panes is open (it takes the keys).
+    pub(super) fn find_all_has_keyboard(&self) -> bool {
+        self.overlays.find_all.is_some()
+    }
+
+    /// The panes of this window for find in all panes, labelled with
+    /// their tab (and `window`'s number, when given) and, in tabs of
+    /// several panes, their own title. `searching`: this is the window
+    /// it opens in, whose current tab comes first, its focused pane
+    /// first, and is the scope "This tab".
+    pub fn find_candidates(&mut self, window: Option<usize>, searching: bool) -> Vec<Candidate> {
+        self.tab_bar.update_titles(&self.mux, &self.panes);
+        let home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(std::path::PathBuf::from);
+        let views = self.tab_bar.views(self.mux.active());
+        let active = self.mux.active();
+        let mut order: Vec<usize> = (0..self.mux.len()).collect();
+        if searching {
+            order.retain(|&i| i != active);
+            order.insert(0, active);
+        }
+        let mut candidates = Vec::new();
+        for index in order {
+            let Some(tab) = self.mux.tab(index) else {
+                continue;
+            };
+            let mut panes = tab.panes();
+            // The focused pane first, the others in their order.
+            panes.sort_by_key(|&p| p != tab.focused());
+            let tab_name = views.get(index).map_or("", |v| v.title);
+            for pane in panes {
+                let Some(p) = self.panes.get(&pane) else {
+                    continue;
+                };
+                let mut label = String::new();
+                if let Some(n) = window {
+                    label.push_str(&format!("Window {n} › "));
+                }
+                label.push_str(&format!("Tab {}: {tab_name}", index + 1));
+                if tab.len() > 1 {
+                    let title = tab_title(
+                        p.title.as_deref(),
+                        p.process_name.as_deref(),
+                        p.chrome.cwd.as_deref(),
+                        home.as_deref(),
+                    );
+                    label.push_str(" › ");
+                    label.push_str(&title);
+                }
+                candidates.push(Candidate {
+                    target: Target {
+                        pane,
+                        term: p.term().clone(),
+                        label,
+                    },
+                    in_tab: searching && index == active,
+                });
+            }
+        }
+        candidates
+    }
+
+    /// Open find in all panes over `candidates`, with the query and
+    /// toggles of the last one. It replaces the search bar, the paste
+    /// history, the password manager and the palette. A window too short
+    /// for a row of it does not open it.
+    pub fn open_find_all(&mut self, candidates: Vec<Candidate>, shared: &Shared) {
+        let top = self.chrome_layout(&shared.settings.config).bounds.y as f32;
+        if self.find_all_layout(self.surface.size(), top, 1).is_none() {
+            log::info!("find in all panes: the window is too small for it");
+            return;
+        }
+        self.close_find(false);
+        self.close_history();
+        self.close_passwords();
+        self.close_palette();
+        let mac = Platform::current() == Platform::MacOs;
+        log::debug!("find in all panes: {} panes", candidates.len());
+        self.overlays.find_all = Some(FindAllOverlay {
+            state: FindAll::new(candidates, Choices::last(), mac),
+            layout: None,
+            pressed: None,
+            moved: Vec::new(),
+            shown: None,
+            reveal: None,
+        });
+        self.window.request_redraw();
+    }
+
+    /// Close find in all panes, scrolling the panes it moved back.
+    /// Returns whether it was open.
+    pub fn close_find_all(&mut self) -> bool {
+        self.close_find_all_but(None)
+    }
+
+    /// Close find in all panes, scrolling the panes it moved back but
+    /// `keep`. Returns whether it was open.
+    fn close_find_all_but(&mut self, keep: Option<PaneId>) -> bool {
+        let Some(open) = self.overlays.find_all.take() else {
+            return false;
+        };
+        open.state.choices().remember();
+        let shown = open.shown.as_ref().map(|(found, _)| found.pane);
+        for (pane, view) in &open.moved {
+            let Some(p) = self.panes.get_mut(pane) else {
+                continue;
+            };
+            p.render.highlights.search = None;
+            if Some(*pane) == keep {
+                continue;
+            }
+            let mut term = p.term().lock();
+            match view {
+                None => term.scroll_display(Scroll::Bottom),
+                Some(top) => term.scroll_to_line(*top),
+            };
+        }
+        if let Some(p) = shown.and_then(|pane| self.panes.get_mut(&pane)) {
+            p.render.highlights.search = None;
+        }
+        self.window.request_redraw();
+        true
+    }
+
+    /// A key while find in all panes is open.
+    pub(super) fn find_all_key(&mut self, stroke: &Keystroke, shared: &mut Shared) -> OverlayKey {
+        let key = &stroke.key;
+        // With Option held even when it types characters on macOS (the
+        // toggles tell the two apart).
+        let raw = self.mouse_mods() | key.mods;
+        let Some(open) = &mut self.overlays.find_all else {
+            return OverlayKey::Pass;
+        };
+        let mut clipboard = SystemClipboard(&mut shared.clipboard);
+        match open.state.key(key, raw, Instant::now(), &mut clipboard) {
+            FindAllKey::Redraw => self.window.request_redraw(),
+            FindAllKey::Swallowed => {}
+            FindAllKey::Close => {
+                self.close_find_all();
+            }
+            FindAllKey::Go(found) => {
+                return OverlayKey::Handled(Some(self.go_from_find_all(found)));
+            }
+            FindAllKey::Bindings => {
+                let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
+                match binding.map(|b| &b.action) {
+                    // Nothing typed here reaches a program.
+                    None | Some(Action::SendText(_)) => {}
+                    // Into the query, or closing it.
+                    Some(Action::Paste | Action::PasteSelection | Action::FindInAllPanes) => {
+                        return OverlayKey::BindingsOnly;
+                    }
+                    Some(_) => {
+                        self.close_find_all();
+                        return OverlayKey::BindingsOnly;
+                    }
+                }
+            }
+        }
+        OverlayKey::Handled(None)
+    }
+
+    /// Close find in all panes to go to `found`: what to ask of the
+    /// application, with the match's text if its cells still match.
+    fn go_from_find_all(&mut self, found: Found) -> Request {
+        let text = self
+            .overlays
+            .find_all
+            .as_ref()
+            .and_then(|open| match_text(&open.state, &found));
+        self.close_find_all_but(Some(found.pane));
+        log::debug!("find in all panes → {}", found.pane);
+        Request::GoToMatch {
+            pane: found.pane,
+            found: text.map(|text| (found.found, text)),
+        }
+    }
+
+    /// Go to `found`, a match of find in all panes in `pane` of this
+    /// window: focus the pane (its tab) and, if its cells still hold the
+    /// text matched, select the match, scroll to it and copy it
+    /// (`find.copy_on_find`). Without it the pane is only focused.
+    pub fn go_to_match(
+        &mut self,
+        pane: PaneId,
+        found: Option<(Match, String)>,
+        shared: &mut Shared,
+    ) {
+        if !self.panes.contains_key(&pane) {
+            return;
+        }
+        if pane != self.mux.focused_pane() && self.mux.focus_pane(pane).is_ok() {
+            self.relayout();
+            self.sync_focus();
+        }
+        if let Some((m, text)) = found
+            && let Some(p) = self.panes.get(&pane)
+        {
+            let mut term = p.term().lock();
+            let grid = term.grid();
+            let there = m.start.line >= grid.first_line()
+                && m.end.line < grid.end_line()
+                && term.text_between(m.start, m.end) == text;
+            if there {
+                term.select(SelectionType::Simple, m.start, m.end);
+                term.reveal_line(m.start.line);
+                let selected = term.selection_text();
+                drop(term);
+                if let Some(selected) = selected {
+                    copy_found(shared, &selected);
+                }
+            } else {
+                log::debug!("find in all panes: the match moved, {pane} only focused");
+            }
+        }
+        self.window.request_redraw();
+    }
+
+    /// Input method text for the query.
+    pub(super) fn find_all_ime(&mut self, commit: Option<&str>, preedit: Option<&str>) {
+        let Some(open) = &mut self.overlays.find_all else {
+            return;
+        };
+        match commit {
+            Some(text) => {
+                open.state.insert(text, Instant::now());
+            }
+            None => open.state.set_preedit(preedit),
+        }
+        self.window.request_redraw();
+    }
+
+    /// Pasted text, for the query.
+    pub(super) fn find_all_paste(&mut self, text: &str) {
+        if let Some(open) = &mut self.overlays.find_all
+            && open.state.insert(text, Instant::now())
+        {
+            self.window.request_redraw();
+        }
+    }
+
+    /// Before a frame: search a little, and show the chosen match in its
+    /// pane if that is in view.
+    pub(super) fn update_find_all(&mut self) {
+        let Some(open) = &mut self.overlays.find_all else {
+            return;
+        };
+        if open.state.step(Instant::now(), SEARCH_BUDGET) {
+            self.window.request_redraw();
+        }
+        let want = open
+            .state
+            .selected()
+            .zip(open.state.pattern())
+            .map(|(found, (regex, serial))| (found, regex, serial));
+        let key = want
+            .as_ref()
+            .map(|(found, _, serial)| (found.clone(), *serial));
+        if key == open.shown {
+            return;
+        }
+        if let Some((old, _)) = open.shown.take()
+            && let Some(p) = self.panes.get_mut(&old.pane)
+        {
+            p.render.highlights.search = None;
+        }
+        open.shown = key;
+        self.window.request_redraw();
+        let Some((found, regex, serial)) = want else {
+            return;
+        };
+        if !self.mux.active_tab().contains(found.pane) {
+            return;
+        }
+        let Some(p) = self.panes.get_mut(&found.pane) else {
+            return;
+        };
+        if !open.moved.iter().any(|(pane, _)| *pane == found.pane) {
+            let term = p.term().lock();
+            let view = (term.display_offset() > 0).then(|| term.grid().viewport_top_line());
+            open.moved.push((found.pane, view));
+        }
+        open.reveal = Some((found.pane, found.found.start.line));
+        p.render.highlights.search = Some(SearchMarks {
+            regex,
+            serial,
+            current: Some(found.found),
+        });
+    }
+
+    /// Before a frame: where the box goes in a window `size` big whose
+    /// panes start `top` pixels down and are laid out with `params`. A
+    /// window made too short for a row closes it. The chosen match is
+    /// then scrolled into view below the box.
+    pub(super) fn place_find_all(&mut self, size: (u32, u32), top: f32, params: &LayoutParams) {
+        let Some(open) = &self.overlays.find_all else {
+            return;
+        };
+        let layout = self.find_all_layout(size, top, open.state.lines().max(1));
+        match layout {
+            Some(layout) => {
+                if let Some(open) = &mut self.overlays.find_all {
+                    open.layout = Some(layout);
+                    open.state.set_shown(layout.rows);
+                }
+                self.reveal_found(params);
+            }
+            None => {
+                log::debug!("find in all panes: no room for a row, closed");
+                self.close_find_all();
+            }
+        }
+    }
+
+    /// Scroll the pane of the chosen match so that its line shows below
+    /// the box, if it does not already.
+    fn reveal_found(&mut self, params: &LayoutParams) {
+        let Some(open) = &mut self.overlays.find_all else {
+            return;
+        };
+        let (Some((pane, line)), Some(layout)) = (open.reveal.take(), open.layout) else {
+            return;
+        };
+        let tiles = self.mux.active_tab().layout(params);
+        let (Some(place), Some(p)) = (tiles.pane(pane), self.panes.get(&pane)) else {
+            return;
+        };
+        let content = place.content;
+        let panel = layout.panel;
+        let beside = panel.right() <= content.x as f32
+            || panel.x >= (content.x + content.width as i32) as f32;
+        let cell = self.fonts.metrics().cell_height.max(1) as f32;
+        let covered = (panel.bottom() - content.y as f32) / cell;
+        let hidden = if beside {
+            0
+        } else {
+            covered.ceil().max(0.0) as u64
+        };
+        let mut term = p.term().lock();
+        let grid = term.grid();
+        if line < grid.first_line() {
+            return;
+        }
+        let rows = grid.rows() as u64;
+        if let Some(to) = preview_top(line, grid.viewport_top_line(), rows, hidden) {
+            term.scroll_to_line(to);
+        }
+    }
+
+    /// The box in a window `size` big whose panes start `top` pixels
+    /// down, for `wanted` rows.
+    fn find_all_layout(&self, size: (u32, u32), top: f32, wanted: usize) -> Option<PaletteLayout> {
+        let m = self.fonts.metrics();
+        let scale = self.fonts.system().scale_factor();
+        PaletteLayout::sized(
+            size,
+            top,
+            (m.cell_width, m.cell_height),
+            scale,
+            wanted,
+            (find_all::WIDTH_PT, find_all::MAX_ROWS),
+        )
+    }
+
+    /// Where the query's caret is, for the input method.
+    pub(super) fn find_all_ime_area(&self) -> Option<(i32, i32, u32, u32)> {
+        let layout = self.overlays.find_all.as_ref()?.layout?;
+        let (cw, ch) = layout.cell;
+        let y = layout.field.y + (layout.field.height - ch) / 2.0;
+        Some((layout.text_x as i32, y as i32, cw as u32, ch as u32))
+    }
+
+    /// The pointer moved to `(x, y)`. Returns whether the box is under
+    /// it (the panes below must not see it).
+    pub(super) fn find_all_pointer(&mut self, x: f32, y: f32) -> bool {
+        let Some(open) = &mut self.overlays.find_all else {
+            return false;
+        };
+        let Some(layout) = open.layout else {
+            return false;
+        };
+        if open.state.hover(layout.row_at(x, y)) {
+            self.window.request_redraw();
+        }
+        layout.contains(x, y)
+    }
+
+    /// The pointer left the window.
+    pub(super) fn find_all_pointer_left(&mut self) {
+        if let Some(open) = &mut self.overlays.find_all
+            && open.state.hover(None)
+        {
+            self.window.request_redraw();
+        }
+    }
+
+    /// A button press or release at `(x, y)` while find in all panes is
+    /// open; `left` for the left button: a click on a match goes there,
+    /// one on a chip toggles it. Returns `None` when it is not the box's
+    /// (a press outside closes it and goes on to what is under it), else
+    /// what going to a match asks of the application.
+    pub(super) fn find_all_button(
+        &mut self,
+        left: bool,
+        pressed: bool,
+        (x, y): (f32, f32),
+    ) -> Option<Option<Request>> {
+        let open = self.overlays.find_all.as_mut()?;
+        let layout = open.layout?;
+        if !layout.contains(x, y) {
+            if pressed {
+                self.close_find_all();
+            }
+            return None;
+        }
+        if !left {
+            return Some(None);
+        }
+        let labels = open.state.labels();
+        let under = layout
+            .chip_at(&labels, x, y)
+            .map(Press::Chip)
+            .or_else(|| layout.row_at(x, y).map(Press::Row));
+        if pressed {
+            open.pressed = under;
+            return Some(None);
+        }
+        let Some(under) = under.filter(|&u| open.pressed.take() == Some(u)) else {
+            return Some(None);
+        };
+        match under {
+            Press::Chip(chip) => {
+                open.state.toggle(chip);
+                self.window.request_redraw();
+                Some(None)
+            }
+            Press::Row(row) => match open.state.click(row) {
+                Some(FindAllKey::Go(found)) => Some(Some(self.go_from_find_all(found))),
+                _ => Some(None),
+            },
+        }
+    }
+
+    /// The wheel turned `lines` (positive is up) over `(x, y)`. Returns
+    /// whether the box took it.
+    pub(super) fn find_all_wheel(&mut self, lines: i32, x: f32, y: f32) -> bool {
+        let Some(open) = &mut self.overlays.find_all else {
+            return false;
+        };
+        if !open.layout.is_some_and(|l| l.contains(x, y)) {
+            return false;
+        }
+        if open.state.scroll(lines) {
+            let row = open.layout.and_then(|l| l.row_at(x, y));
+            open.state.hover(row);
+            self.window.request_redraw();
+        }
+        true
+    }
+}
+
+/// Where the view of a pane `rows` high, whose `hidden` top rows are
+/// under the box, should start to show `line` below the box: `None` if
+/// it already does, else with the line in the middle of the rows that
+/// show (at least the last row shows).
+fn preview_top(line: u64, top: u64, rows: u64, hidden: u64) -> Option<u64> {
+    let hidden = hidden.min(rows.saturating_sub(1));
+    if (top + hidden..top + rows).contains(&line) {
+        return None;
+    }
+    let shown = rows - hidden;
+    Some(line.saturating_sub(hidden + shown / 2))
+}
+
+/// The text of `found` in its pane, if its cells still match the
+/// pattern of `state` (lines may have left the history since).
+fn match_text(state: &FindAll, found: &Found) -> Option<String> {
+    let (regex, _) = state.pattern()?;
+    let pane = state
+        .search()
+        .panes()
+        .iter()
+        .find(|p| p.pane() == found.pane)?;
+    let term = pane.term().lock();
+    let grid = term.grid();
+    let m = found.found;
+    if m.start.line < grid.first_line() || m.end.line >= grid.end_line() {
+        return None;
+    }
+    let text = term.text_between(m.start, m.end);
+    regex.regex().is_match(&text).then_some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_top;
+
+    #[test]
+    fn a_match_below_the_box_stays_where_it_is() {
+        // 30 rows from line 100, the top 10 under the box.
+        assert_eq!(preview_top(115, 100, 30, 10), None);
+        assert_eq!(preview_top(110, 100, 30, 10), None);
+        assert_eq!(preview_top(129, 100, 30, 10), None);
+    }
+
+    #[test]
+    fn a_match_under_the_box_or_off_screen_goes_to_the_middle_below_it() {
+        // Lines 110 to 129 show: the middle one is 120.
+        assert_eq!(preview_top(105, 100, 30, 10), Some(85));
+        assert_eq!(preview_top(500, 100, 30, 10), Some(480));
+        assert_eq!(preview_top(20, 100, 30, 10), Some(0));
+        // Nothing hidden: the middle of the pane.
+        assert_eq!(preview_top(500, 100, 30, 0), Some(485));
+    }
+
+    #[test]
+    fn a_pane_under_the_whole_box_shows_the_match_in_its_last_row() {
+        assert_eq!(preview_top(500, 100, 30, 40), Some(471));
+        assert_eq!(preview_top(129, 100, 30, 40), None);
+        assert_eq!(preview_top(5, 0, 0, 0), Some(5));
+    }
+}

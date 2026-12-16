@@ -159,6 +159,8 @@ actions! {
         => "Find Next" ["search", "match"],
     FindPrevious = "find_previous": "Go to the previous search match"
         => "Find Previous" ["search", "match"],
+    FindInAllPanes = "find_in_all_panes": "Search every pane of this tab, or of every tab, and go to a match"
+        => "Find in All Panes" ["search", "global", "everywhere", "tabs"],
     ClearScrollback = "clear_scrollback": "Clear the scrollback and the screen above the cursor line"
         => "Clear Scrollback" ["clear screen", "history", "cls"],
     ResetTerminal = "reset_terminal": "Reset terminal state (modes, colours, charsets), keep the text"

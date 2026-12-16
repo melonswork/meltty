@@ -277,6 +277,7 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         // take it first (ctrl+shift+p is Terminator's previous pane).
         ("ctrl+alt+shift+z", UndoClose),
         ("ctrl+alt+shift+f", PasswordManager),
+        ("ctrl+alt+shift+g", FindInAllPanes),
         ("super+p", CommandPalette),
         ("ctrl+alt+shift+p", CommandPalette),
         ("alt+1", GotoTab(1)),
@@ -338,6 +339,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+f", Find),
         ("cmd+g", FindNext),
         ("cmd+shift+g", FindPrevious),
+        ("cmd+shift+f", FindInAllPanes),
         ("cmd+k", ClearScrollback),
         ("cmd+up", ScrollLineUp),
         ("cmd+down", ScrollLineDown),
@@ -475,6 +477,7 @@ mod tests {
             ("ctrl+shift+d", ToggleTimestamps),
             ("ctrl+alt+shift+z", UndoClose),
             ("ctrl+alt+shift+f", PasswordManager),
+            ("ctrl+alt+shift+g", FindInAllPanes),
             ("super+p", CommandPalette),
             ("ctrl+alt+shift+p", CommandPalette),
             ("alt+1", GotoTab(1)),
@@ -484,7 +487,7 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 65);
+        assert_eq!(t.len(), 66);
         // Super is left to the desktop but for Terminator's broadcast
         // toggle and the palette, Super standing in for macOS's Command
         // (GNOME and KDE Plasma take super+p; ctrl+alt+shift+p is there
@@ -568,6 +571,7 @@ mod tests {
             ("cmd+f", Find),
             ("cmd+g", FindNext),
             ("cmd+shift+g", FindPrevious),
+            ("cmd+shift+f", FindInAllPanes),
             ("cmd+k", ClearScrollback),
             ("cmd+up", ScrollLineUp),
             ("cmd+down", ScrollLineDown),
@@ -607,7 +611,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 68);
+        assert_eq!(t.len(), 32 + 69);
     }
 
     #[test]

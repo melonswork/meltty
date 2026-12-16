@@ -658,11 +658,12 @@ open with their default application; files that would run something
 
 ## `[find]`
 
-Searching (see [the search bar](#the-search-bar)).
+Searching (see [the search bar](#the-search-bar) and [find in all
+panes](#find-in-all-panes)).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `copy_on_find` | bool | `true` | Copy the match a search ends on to the clipboard and the paste history, like iTerm2: closing the search bar on a match (`escape`, which selects it), as grown with `tab`. Copied once, when the search ends; on Linux the primary selection is set too. |
+| `copy_on_find` | bool | `true` | Copy the match a search ends on to the clipboard and the paste history, like iTerm2: closing the search bar on a match (`escape`, which selects it), as grown with `tab`, or going to a match of [find in all panes](#find-in-all-panes) (`enter`). Copied once, when the search ends; on Linux the primary selection is set too. |
 
 ## `[macos]`
 
@@ -828,6 +829,7 @@ bar).
 | `ctrl+shift+d` | `toggle_timestamps` | |
 | `ctrl+alt+shift+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom`; `ctrl+alt+z` reaches programs (`ESC ^Z`) |
 | `ctrl+alt+shift+f` | `password_manager` | iTerm2's cmd+alt+f; `ctrl+alt+f` reaches programs (`ESC ^F`, Emacs's C-M-f) |
+| `ctrl+alt+shift+g` | `find_in_all_panes` | iTerm2's Find Globally (cmd+shift+f); `ctrl+shift+f` is `find`, `ctrl+alt+shift+f` the password manager |
 | `super+p` | `command_palette` | Super standing in for macOS's Command; GNOME and KDE Plasma take it for switching displays |
 | `ctrl+alt+shift+p` | `command_palette` | For desktops that take `super+p`; `ctrl+shift+p` is Terminator's `previous_pane` |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
@@ -895,6 +897,7 @@ unbound like the rest. Without inherited defaults
 | `cmd+f` | `find` | |
 | `cmd+g` | `find_next` | |
 | `cmd+shift+g` | `find_previous` | |
+| `cmd+shift+f` | `find_in_all_panes` | iTerm2's Find Globally |
 | `cmd+k` | `clear_scrollback` | |
 | `cmd+up` | `scroll_line_up` | |
 | `cmd+down` | `scroll_line_down` | |
@@ -967,6 +970,7 @@ unbound like the rest. Without inherited defaults
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
 | `find_previous` | Go to the previous search match |
+| `find_in_all_panes` | Search every pane of this tab, or of every tab, and go to a match, see [Find in all panes](#find-in-all-panes) |
 | `clear_scrollback` | Clear the scrollback and the screen above the cursor line |
 | `reset_terminal` | Reset terminal state (modes, colours, charsets), keep the text |
 | `reset_and_clear` | Reset terminal state and clear the screen and scrollback |
@@ -1028,6 +1032,38 @@ them); growing follows wrapped rows and goes on across line ends.
 Editing the query or going to another match starts from the match again.
 Other key combos work as usual; text they would send to the program is
 dropped while the bar is open.
+
+### Find in all panes
+
+`find_in_all_panes` (`cmd+shift+f` on macOS, `ctrl+alt+shift+g` on
+Linux), like iTerm2's Find Globally, searches every pane of the current
+tab, or of every tab of every window, and lists the matches in a box at
+the top of the window: under a header for each pane (its tab, and its
+title or directory when the tab has several; the window's number when
+there are several), each match with a little of its line, newest first,
+the matched text in the accent colour. The count of matches is at the
+right of the query, with the toggles:
+
+| Key | Does |
+| --- | --- |
+| typing, pasting, an input method | edit the query; the panes are searched again when typing pauses |
+| `up`, `down`, `page_up`, `page_down`, `ctrl+p`, `ctrl+n` | choose a match; one in a pane in view is highlighted and scrolled to below the box |
+| `enter`, a click on a match | go there: its tab and window come to the front, the pane gets the focus, the match is selected (and copied, `find.copy_on_find`) |
+| `alt+a`, `cmd+alt+a`, a click on the chip | this tab (`This tab`) or every tab (`All tabs`, lit) |
+| `alt+c`, `cmd+alt+c`, a click on the chip | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
+| `alt+r`, `cmd+alt+r`, a click on the chip | toggle regular expressions (`.*`) |
+| `escape`, `ctrl+c`, `ctrl+g`, a click outside | close, scrolling the panes back where they were |
+
+As in the search bar, the search is literal and smart about case
+unless toggled, and Option+A, C and R type their characters on macOS
+unless `macos.option_as_alt` makes Option Alt (`cmd+alt+…` toggle
+either way). The query and the toggles are remembered while meltty
+runs. At most 2000 matches are listed (200 a pane); a pane with more
+says how many it has. The search runs a little every frame, a few
+thousand rows of one pane at a time, so long scrollbacks in many panes
+never hold up typing or drawing. A match that scrolled out of the
+history or moved (the pane was resized) by the time Enter is pressed
+only focuses its pane.
 
 ### Copy mode
 

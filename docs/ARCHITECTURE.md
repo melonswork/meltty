@@ -289,14 +289,18 @@ icon.
   bars on a reload),
   `progress.rs` keeps the progress programs report (OSC 9;4) and animates
   it. `overlays.rs` routes keys, IME text and pastes to the modes that
-  take the keyboard from a pane's program, in order: the command palette
-  over the whole window (`command_palette.rs`: builds its entries, runs
-  the chosen one through `perform` on the pane it opened on, takes the
-  mouse over its box), the password manager (`passwords.rs`), the paste
-  history picker (`history.rs`), the search bar (`find.rs`) and copy
-  mode (`copy.rs`). `events.rs` handles the terminal events beyond the
-  basics: clipboard access (`osc52.rs`, as `terminal.osc52` allows) and
-  desktop notifications (`notifications.rs`); `shell.rs` what the OSC 133
+  take the keyboard from a pane's program, in order: find in all panes
+  over the whole window (`find_all.rs`: gathers the panes the
+  application offers it, searches a little every frame, scrolls the
+  chosen match into view and asks the application to go to it), the
+  command palette over the whole window (`command_palette.rs`: builds
+  its entries, runs the chosen one through `perform` on the pane it
+  opened on, takes the mouse over its box), the password manager
+  (`passwords.rs`), the paste history picker (`history.rs`), the search
+  bar (`find.rs`) and copy mode (`copy.rs`). `events.rs` handles the
+  terminal events beyond the basics: clipboard access (`osc52.rs`, as
+  `terminal.osc52` allows) and desktop notifications
+  (`notifications.rs`); `shell.rs` what the OSC 133
   marks drive (copying the last output, notifying about long commands);
   `bell.rs` the bell; `appearance.rs` the dark or light appearance: the
   system's, which a theme with `mode = "system"` follows (the app keeps
@@ -329,7 +333,9 @@ icon.
   one after the other, newest match first in each, a slice of about
   1000 rows (one terminal locked) at a time within a time budget per
   frame (`Terminal::scan_matches`), keeping at most 2000 matches (200 a
-  pane) with a snippet of their line and counting the rest.
+  pane) with a snippet of their line and counting the rest. `mod.rs` is
+  its list (the query, the toggles, the rows drawn in the command
+  palette's box).
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
 - `layout.rs`: pure window geometry (padding, the title bar over the
