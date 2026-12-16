@@ -185,7 +185,8 @@ pub enum OptionKind {
     Modifiers,
     /// A key combo, recorded from the keyboard; empty is none.
     KeyCombo,
-    /// An array of strings, edited as one comma-separated line.
+    /// An array of strings, edited as one comma-separated line (an item
+    /// with a comma in quotes).
     List {
         /// Shown in the empty field.
         placeholder: &'static str,
@@ -528,7 +529,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("panes.cwd", Panes, "Panes", "Working directory", "Where new panes, tabs and windows start.", Pick(PANE_CWD)),
     // Terminal
     row("terminal.shell", Terminal, "Shell", "Shell", "The program to run; unset: your login shell.", text(true, "Login shell")),
-    row("terminal.shell_args", Terminal, "Shell", "Arguments", "Arguments for the shell above, comma-separated.", OptionKind::List { placeholder: "None" }),
+    row("terminal.shell_args", Terminal, "Shell", "Arguments", "Arguments for the shell above, comma-separated; quote one with a comma: \"a,b\".", OptionKind::List { placeholder: "None" }),
     row("terminal.working_directory", Terminal, "Shell", "Start in", "The directory the first shell of a window starts in.", text(true, "Home directory")),
     row("terminal.env", Terminal, "Shell", "Environment", "Extra environment variables for the shell.", OptionKind::Table),
     row("terminal.scrollback_lines", Terminal, "Behaviour", "Scrollback", "Lines of scrollback per pane.", int(0, 1_000_000, 1000)),

@@ -90,6 +90,7 @@ pub fn value_text(option: &OptionInfo, value: Option<&toml::Value>, platform: Pl
         }
         (OptionKind::Table, Some(V::Table(t))) => count(t.len(), "entry", "entries"),
         (OptionKind::Table, Some(V::Array(a))) => count(a.len(), "trigger", "triggers"),
+        (OptionKind::List { .. }, Some(V::Array(items))) => list_text(items),
         (_, Some(V::Array(items))) => items
             .iter()
             .map(|v| match v {
@@ -99,6 +100,86 @@ pub fn value_text(option: &OptionInfo, value: Option<&toml::Value>, platform: Pl
             .collect::<Vec<_>>()
             .join(", "),
         (_, Some(other)) => other.to_string(),
+    }
+}
+
+/// A list as one line: the items joined by `, `. An item that would not
+/// read back as itself (it holds a comma, starts with a quote, starts or
+/// ends with a space, or is empty) is quoted, with `\"` and `\\` for a
+/// quote and a backslash inside.
+fn list_text(items: &[toml::Value]) -> String {
+    let mut out = String::new();
+    for (n, item) in items.iter().enumerate() {
+        if n > 0 {
+            out.push_str(", ");
+        }
+        let text = match item {
+            toml::Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        let quote =
+            text.is_empty() || text.contains(',') || text.starts_with('"') || text.trim() != text;
+        if quote {
+            out.push('"');
+            for c in text.chars() {
+                if matches!(c, '"' | '\\') {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+            out.push('"');
+        } else {
+            out.push_str(&text);
+        }
+    }
+    out
+}
+
+/// The items of a list typed as one line (as [`list_text`] writes it):
+/// separated by commas, each trimmed, empty ones left out, unless quoted.
+fn parse_list(text: &str) -> Result<Vec<String>, String> {
+    let mut items = Vec::new();
+    let mut chars = text.chars().peekable();
+    loop {
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        match chars.peek() {
+            None => return Ok(items),
+            Some(',') => {
+                chars.next();
+            }
+            Some('"') => {
+                chars.next();
+                let mut item = String::new();
+                loop {
+                    match chars.next() {
+                        None => return Err("A quote is not closed".to_owned()),
+                        Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            Some(c @ ('"' | '\\')) => item.push(c),
+                            Some(c) => {
+                                item.push('\\');
+                                item.push(c);
+                            }
+                            None => return Err("A quote is not closed".to_owned()),
+                        },
+                        Some(c) => item.push(c),
+                    }
+                }
+                while chars.next_if(|c| c.is_whitespace()).is_some() {}
+                if chars.next().is_some_and(|c| c != ',') {
+                    return Err("Expected a comma after a quoted item".to_owned());
+                }
+                items.push(item);
+            }
+            Some(_) => {
+                let mut item = String::new();
+                while let Some(c) = chars.next_if(|c| *c != ',') {
+                    item.push(c);
+                }
+                chars.next();
+                items.push(item.trim_end().to_owned());
+            }
+        }
     }
 }
 
@@ -187,14 +268,10 @@ pub fn parse_input(
         }
         OptionKind::Modifiers => Ok(Some(V::String(trimmed.to_lowercase()))),
         OptionKind::KeyCombo => Ok(Some(V::String(trimmed.to_owned()))),
-        OptionKind::List { .. } => Ok(Some(V::Array(
-            trimmed
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| V::String(s.to_owned()))
-                .collect(),
-        ))),
+        OptionKind::List { .. } => {
+            let items = parse_list(text)?;
+            Ok(Some(V::Array(items.into_iter().map(V::String).collect())))
+        }
         OptionKind::Bool
         | OptionKind::Choice(_)
         | OptionKind::Theme
@@ -397,6 +474,41 @@ mod tests {
         };
         assert_eq!(t.get("x"), Some(&V::Float(9.0)));
         assert_eq!(t.get("y"), Some(&V::Float(4.0)));
+    }
+
+    #[test]
+    fn list_items_with_commas_and_spaces_are_quoted() {
+        use toml::Value as V;
+        let args = option("terminal.shell_args").unwrap();
+        let list =
+            |items: &[&str]| V::Array(items.iter().map(|s| V::String((*s).into())).collect());
+        let cases: &[(&[&str], &str)] = &[
+            (
+                &["-c", "exec tmux new -s a,b"],
+                r#"-c, "exec tmux new -s a,b""#,
+            ),
+            (&[" lead", "", "trail "], r#"" lead", "", "trail ""#),
+            (&[r#""q"#, r#"--opt="x""#], r#""\"q", --opt="x""#),
+            (&[r"C:\dir,x", r"a\b"], r#""C:\\dir,x", a\b"#),
+            (&[], ""),
+        ];
+        for (items, text) in cases {
+            let value = list(items);
+            assert_eq!(value_text(args, Some(&value), Platform::Linux), *text);
+            // What the field shows reads back as the same list.
+            assert_eq!(parse_input(args, text, None), Ok(Some(value)), "{text}");
+        }
+        // Typed by hand.
+        assert_eq!(
+            parse_input(args, r#"-c, "exec tmux new -s a,b", -x"#, None),
+            Ok(Some(list(&["-c", "exec tmux new -s a,b", "-x"])))
+        );
+        assert_eq!(
+            parse_input(args, " a ,, b,", None),
+            Ok(Some(list(&["a", "b"])))
+        );
+        assert!(parse_input(args, r#"-c, "unclosed"#, None).is_err());
+        assert!(parse_input(args, r#""a" b"#, None).is_err());
     }
 
     #[test]

@@ -337,6 +337,23 @@ fn enter_writes_a_text_field_at_once() {
 }
 
 #[test]
+fn list_items_holding_a_comma_stay_whole() {
+    let src = "[terminal]\nshell_args = [\"-c\", \"exec tmux new -s a,b\"]\n";
+    let Some(mut h) = Harness::new(Some(src), Page::Terminal) else {
+        return;
+    };
+    let args = row("terminal.shell_args");
+    h.click(Target::Field(args));
+    h.key("end");
+    h.type_text(", -x");
+    h.key("enter");
+    assert_eq!(
+        h.file(),
+        "[terminal]\nshell_args = [\"-c\", \"exec tmux new -s a,b\", \"-x\"]\n"
+    );
+}
+
+#[test]
 fn dropdowns_open_and_take_a_choice_from_the_keyboard() {
     let Some(mut h) = Harness::new(None, Page::Appearance) else {
         return;
