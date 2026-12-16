@@ -31,13 +31,24 @@ pub struct Settings {
 /// Load the configuration from `--config PATH` or the default location,
 /// logging every problem.
 pub fn load(explicit: Option<&Path>) -> Settings {
-    load_from(meltty_config::config_path(explicit)).0
+    load_from(meltty_config::config_path(explicit), explicit.is_some()).0
 }
 
 /// Load the configuration from `path` (`None`: no home directory),
 /// logging every problem. Also returns what the window shows about them.
-pub fn load_from(path: Option<PathBuf>) -> (Settings, Option<String>) {
+/// `named`: the file was named with `--config`, so its absence is worth
+/// a word (a typo would silently give the defaults); the default file
+/// may well not exist.
+pub fn load_from(path: Option<PathBuf>, named: bool) -> (Settings, Option<String>) {
     let (config, notice) = match &path {
+        Some(path) if named && matches!(path.try_exists(), Ok(false)) => {
+            let (config, notice) = load_file(path);
+            log::warn!(
+                "--config {}: no such file; using the defaults until it is created",
+                path.display()
+            );
+            (config, notice.or_else(|| Some(missing_notice(path))))
+        }
         Some(path) => load_file(path),
         None => {
             log::warn!("no home directory: using the default configuration");
@@ -81,6 +92,15 @@ pub fn problems_notice(loaded: &LoadedConfig, path: &Path) -> Option<String> {
         1 => format!("{name}: {first}"),
         n => format!("{name} ({n} problems): {first}"),
     })
+}
+
+/// What a window shows about a file named with `--config` that does not
+/// exist: its whole path, where a typo shows, last (a long one is cut).
+fn missing_notice(path: &Path) -> String {
+    format!(
+        "--config file not found, using the defaults: {}",
+        shown_path(path)
+    )
 }
 
 /// What a window shows about a file that could not be loaded at all;
@@ -473,6 +493,29 @@ mod tests {
         let settings = load(Some(&dir.join("nope.toml")));
         assert_eq!(settings.config, Config::default());
         assert!(settings.path.is_some());
+    }
+
+    #[test]
+    fn a_missing_file_named_with_config_is_reported() {
+        let dir = std::env::temp_dir().join(format!("meltty-config-named-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("work.toml");
+        let (settings, notice) = load_from(Some(path.clone()), true);
+        assert_eq!(settings.config, Config::default());
+        let notice = notice.expect("a notice");
+        assert!(
+            notice.starts_with("--config file not found, using the defaults: /"),
+            "{notice}"
+        );
+        assert!(notice.ends_with("/work.toml"), "{notice}");
+        // The default file need not exist.
+        assert_eq!(load_from(Some(path.clone()), false).1, None);
+        // Once it exists, nothing to say.
+        std::fs::write(&path, "[font]\nsize = 15\n").unwrap();
+        let (settings, notice) = load_from(Some(path.clone()), true);
+        assert_eq!(settings.config.font.size, 15.0);
+        assert_eq!(notice, None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

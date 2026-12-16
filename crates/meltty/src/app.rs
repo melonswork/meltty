@@ -274,7 +274,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             let _ = proxy.send_event(UserEvent::Appearance(appearance));
         })
     };
-    let (settings, config_notice) = config::load_from(path);
+    let (settings, config_notice) = config::load_from(path, cli.config.is_some());
     triggers::install(&settings.config);
     log::info!(
         "meltty {} (config {:?}, theme {}, font {} {} pt)",
