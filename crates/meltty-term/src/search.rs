@@ -111,6 +111,16 @@ impl RegexSearch {
     }
 }
 
+/// Two searches are equal when they are for the same pattern, matching
+/// case alike (they find the same matches).
+impl PartialEq for RegexSearch {
+    fn eq(&self, other: &RegexSearch) -> bool {
+        self.case_sensitive == other.case_sensitive && self.regex.as_str() == other.regex.as_str()
+    }
+}
+
+impl Eq for RegexSearch {}
+
 /// `true` if `pattern` has an upper case letter in a literal or a class.
 fn has_uppercase_literal(pattern: &str) -> bool {
     struct Upper;
@@ -687,6 +697,15 @@ mod tests {
                 .regex()
                 .is_match("HELLO")
         );
+    }
+
+    #[test]
+    fn searches_for_the_same_pattern_and_case_are_equal() {
+        let search = |pattern, case| RegexSearch::with_case(pattern, case).unwrap();
+        assert_eq!(search("a.c", false), search("a.c", false));
+        assert_ne!(search("a.c", false), search("a.c", true));
+        assert_ne!(search("a.c", false), search("abc", false));
+        assert_eq!(RegexSearch::new("Abc").unwrap(), search("Abc", true));
     }
 
     fn term(cols: u16, rows: u16, text: &str) -> Terminal {
