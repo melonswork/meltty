@@ -413,7 +413,8 @@ icon.
   sizing characters one row of their block at a time (scaled glyphs
   clipped to the row); `images.rs` uploads the images placed in a pane
   and draws them by z-index; `decor.rs` prompt marks, trigger
-  highlights, the visual bell and the banner of questions and notices;
+  highlights, the visual bell and the banner of questions and notices
+  (with the start of a paste above it, `crate::paste_preview`);
   `contrast.rs` `colors.minimum_contrast`.
 - `settings/`: the settings window (ADR 0006), a page of controls for
   every option that edits `meltty.toml` in place. `view.rs` is an

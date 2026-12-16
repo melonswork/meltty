@@ -320,6 +320,17 @@ impl Painter {
                 // Its own layer, over everything else: the bar covers the
                 // cursor, copy mode's cursor and the search bar.
                 let mut layer = self.scene.layer(clip);
+                if let Some(preview) = &pane.render.decor.paste_preview {
+                    decor::paint_paste_preview(
+                        &mut layer,
+                        &mut painter,
+                        snapshot,
+                        pane.tile,
+                        (x, y),
+                        preview,
+                        &mut self.glyphs,
+                    )?;
+                }
                 decor::paint_banner(
                     &mut layer,
                     &mut painter,

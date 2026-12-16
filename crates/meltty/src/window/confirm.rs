@@ -22,6 +22,7 @@ use crate::actions::{Command, Request};
 use crate::app::Shared;
 use crate::layout::LayoutCommand;
 use crate::pane::PaneId;
+use crate::paste_preview::PastePreview;
 
 /// A question waiting for an answer.
 #[derive(Debug)]
@@ -269,6 +270,12 @@ impl TermWindow {
     pub(super) fn ask_before_paste(&mut self, text: &str, danger: PasteDanger, bracketed: bool) {
         let question = paste_question(text, danger, bracketed);
         self.ask(question, OnYes::Paste(text.to_owned()));
+        let Some(question) = &self.question else {
+            return;
+        };
+        if let Some(pane) = self.panes.get_mut(&question.pane) {
+            pane.render.decor.paste_preview = Some(PastePreview::new(text));
+        }
     }
 
     /// Ask whether the program in `pane` may read the clipboard.
@@ -346,6 +353,7 @@ impl TermWindow {
         let question = self.question.take()?;
         if let Some(pane) = self.panes.get_mut(&question.pane) {
             pane.render.decor.banner = None;
+            pane.render.decor.paste_preview = None;
         }
         self.window.request_redraw();
         Some(question)

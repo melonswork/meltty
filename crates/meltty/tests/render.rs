@@ -34,9 +34,20 @@ impl Shot {
     }
 
     /// [`Shot::new`] with `render`'s decorations.
-    fn with(input: &[u8], cols: u16, rows: u16, mut render: PaneRender) -> Option<Shot> {
-        let mut renderer = common::gpu()?;
+    fn with(input: &[u8], cols: u16, rows: u16, render: PaneRender) -> Option<Shot> {
         let config = LoadedConfig::defaults(Platform::current()).config;
+        Shot::with_config(input, cols, rows, render, config)
+    }
+
+    /// [`Shot::with`] in `config`.
+    fn with_config(
+        input: &[u8],
+        cols: u16,
+        rows: u16,
+        mut render: PaneRender,
+        config: Config,
+    ) -> Option<Shot> {
+        let mut renderer = common::gpu()?;
         let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
         let m = *fonts.metrics();
         let size = TermSize {
@@ -151,6 +162,62 @@ fn questions_cover_the_last_row() {
         "the text is drawn on the bar"
     );
     assert!(shot.has_ink(0, 1), "line 2 is still there");
+}
+
+#[test]
+fn paste_previews_rise_above_the_question() {
+    use meltty_app::paste_preview::PastePreview;
+    use meltty_config::Appearance;
+
+    let mut text = String::from("cd ~/src/meltty\n\x1b[31mred\x1b[0m\tand a tab\n");
+    text.push_str(&"a very long line that does not fit ".repeat(4));
+    text.push('\n');
+    for i in 0..37 {
+        text.push_str(&format!("echo {i}\n"));
+    }
+    for appearance in [Appearance::Dark, Appearance::Light] {
+        let mut render = PaneRender::default();
+        render.decor.banner =
+            Some("Paste 40 lines? They may run as commands.  Enter: yes  Esc: no".into());
+        render.decor.paste_preview = Some(PastePreview::new(&text));
+        let mut config = LoadedConfig::defaults(Platform::current()).config;
+        config.set_system_appearance(appearance);
+        let input = b"$ ls\r\nCargo.toml  crates  docs\r\n$ ";
+        let Some(shot) = Shot::with_config(input, 40, 12, render, config) else {
+            return;
+        };
+        if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+            let name = format!("paste-preview-{appearance:?}.png").to_lowercase();
+            let path = std::path::Path::new(&dir).join(name);
+            meltty_app::snapshot_mode::write_png(&path, &shot.image).unwrap();
+        }
+        // Half of 12 rows: the banner on row 11 and rows 6 to 10 above
+        // it, four lines of the text and how many more there are.
+        let bg = shot.background();
+        let panel = shot.centre(39, 6);
+        assert!(distance(panel, bg) > 10, "a panel: {panel:?} on {bg:?}");
+        assert_eq!(shot.centre(39, 10), panel, "to the banner");
+        assert_eq!(shot.centre(39, 5), bg, "half the pane at most");
+        assert!(shot.has_ink(0, 0), "the pane above shows");
+        // The Esc in red.
+        let red = config::term_rgb(shot.config.colors.normal.red);
+        let reddest = shot
+            .cell_pixels(1, 7, 1)
+            .iter()
+            .map(|&(_, _, p)| distance(p, red))
+            .min()
+            .unwrap();
+        assert!(reddest < 120, "the control character is red: {reddest}");
+        // The long line ends in `…` in the column before the last.
+        let ink = |col, row| {
+            shot.cell_pixels(col, row, 1)
+                .iter()
+                .any(|&(_, _, p)| distance(p, panel) > 60)
+        };
+        assert!(ink(38, 8), "the ellipsis");
+        assert!(!ink(39, 8), "the last column stays empty");
+        assert!(ink(1, 10), "+37 more lines");
+    }
 }
 
 #[test]

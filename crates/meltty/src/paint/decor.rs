@@ -1,6 +1,6 @@
 //! Pane decorations around and over the cells: prompt marks in the left
-//! padding, trigger highlights, the visual bell and the banner of inline
-//! questions.
+//! padding, trigger highlights, the visual bell, the banner of inline
+//! questions and the start of a paste above it.
 
 use meltty_config::Config;
 use meltty_render::{AtlasReset, Layer, Quad, Rect};
@@ -10,6 +10,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::cells::{CellPainter, GlyphInst, rgb};
 use super::snapshot::PaneSnapshot;
+use crate::paste_preview::PastePreview;
 use crate::triggers::Highlights;
 
 /// How far the mark of a successful prompt is mixed from the text colour
@@ -20,11 +21,22 @@ const MARK_FADE: f32 = 0.55;
 /// the background: an inverted bar, slightly softened.
 const BANNER_FADE: f32 = 0.12;
 
+/// How far the paste preview's panel is mixed from the background
+/// towards the text colour: a shade off the pane.
+const PREVIEW_FADE: f32 = 0.1;
+
+/// How far the preview's "+N more lines" is mixed from the text colour
+/// towards the background.
+const MORE_FADE: f32 = 0.4;
+
 /// A pane's decoration state, kept between frames.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct PaneDecor {
     /// A one-line message over the pane's last row (an inline question).
     pub banner: Option<String>,
+    /// The start of the text a paste question asks about, shown on the
+    /// rows above the banner.
+    pub paste_preview: Option<PastePreview>,
     /// Strength of the visual bell's flash, 0 (none) to 1.
     pub flash: f32,
     /// Trigger highlights on the visible rows.
@@ -191,6 +203,123 @@ pub fn paint_banner(
     Ok(())
 }
 
+/// How much of `preview` shows over a pane of `rows` rows: how many of
+/// its lines, and whether a line below them says how much more there is.
+/// Banner and preview take half the pane at most.
+pub fn preview_rows(preview: &PastePreview, rows: usize) -> (usize, bool) {
+    let room = (rows / 2).saturating_sub(1);
+    let lines = preview.lines.len();
+    if lines == preview.total_lines && lines <= room {
+        (lines, false)
+    } else if room >= 2 {
+        (lines.min(room - 1), true)
+    } else {
+        (lines.min(room), false)
+    }
+}
+
+/// Draw the start of a paste on a panel over the rows above the banner
+/// (see [`preview_rows`]): its lines from column 1, cut to the pane's
+/// width with `…`, control characters in red, and how much more there is.
+pub fn paint_paste_preview(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    snapshot: &PaneSnapshot,
+    tile: Rect,
+    origin: (f32, f32),
+    preview: &PastePreview,
+    glyphs: &mut Vec<GlyphInst>,
+) -> Result<(), AtlasReset> {
+    let rows = snapshot.rows.len();
+    let (shown, more) = preview_rows(preview, rows);
+    let count = shown + usize::from(more);
+    // The banner takes the last row.
+    let Some(first) = rows.checked_sub(1 + count).filter(|_| count > 0) else {
+        return Ok(());
+    };
+    let ch = painter.metrics().cell_height as f32;
+    let top = origin.1 + first as f32 * ch;
+    let colors = &snapshot.colors;
+    let panel = colors.background.mix(colors.foreground, PREVIEW_FADE);
+    layer.background(
+        Rect::new(tile.x, top, tile.width, count as f32 * ch),
+        rgb(panel),
+    );
+    let cols = snapshot.cols;
+    let text = (colors.foreground, colors.red);
+    for (i, line) in preview.lines[..shown].iter().enumerate() {
+        let y = top + i as f32 * ch;
+        paint_preview_line(
+            layer,
+            painter,
+            cols,
+            (origin.0, y),
+            &line.text,
+            &line.controls,
+            text,
+            glyphs,
+        )?;
+    }
+    if more && let Some(line) = preview.more(shown) {
+        let dim = colors.foreground.mix(panel, MORE_FADE);
+        let y = top + shown as f32 * ch;
+        paint_preview_line(
+            layer,
+            painter,
+            cols,
+            (origin.0, y),
+            &line,
+            &[],
+            (dim, dim),
+            glyphs,
+        )?;
+    }
+    Ok(())
+}
+
+/// Draw `text` on the row at `origin` from column 1 to the column before
+/// the last, cut with `…` when it is longer, its `controls` (sorted byte
+/// ranges) in the second colour of `(color, control)`.
+#[allow(clippy::too_many_arguments)]
+fn paint_preview_line(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    cols: usize,
+    origin: (f32, f32),
+    text: &str,
+    controls: &[(usize, usize)],
+    (color, control): (Rgb, Rgb),
+    glyphs: &mut Vec<GlyphInst>,
+) -> Result<(), AtlasReset> {
+    glyphs.clear();
+    let end = cols.saturating_sub(1);
+    let cut = 1 + text.width() > end;
+    // Room for the `…` when cut.
+    let limit = if cut { end.saturating_sub(1) } else { end };
+    let mut col = 1;
+    let mut ranges = controls.iter().peekable();
+    for (at, grapheme) in text.grapheme_indices(true) {
+        let width = grapheme.width().clamp(1, 2);
+        if col + width > limit {
+            break;
+        }
+        while ranges.next_if(|&&(_, stop)| stop <= at).is_some() {}
+        let is_control = ranges.peek().is_some_and(|&&(start, _)| start <= at);
+        if grapheme != " " {
+            let c = if is_control { control } else { color };
+            painter.cluster_glyphs(grapheme, col, width as u8, c, glyphs)?;
+        }
+        col += width;
+    }
+    if cut && col < end {
+        painter.cluster_glyphs("…", col, 1, color, glyphs)?;
+    }
+    for g in glyphs.iter() {
+        layer.glyph(origin.0 + g.x, origin.1 + g.y, g.glyph, g.color);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +348,28 @@ mod tests {
         let mut scene = Scene::new();
         paint_prompt_marks(&mut scene.layer(None), &s, tile, (1.0, 8.0), 20.0);
         assert_eq!(scene.quad_count(), 0, "no room");
+    }
+
+    #[test]
+    fn paste_previews_take_half_the_pane_at_most() {
+        let few = PastePreview::new("make\nmake install\n");
+        let many = PastePreview::new(&"echo\n".repeat(40));
+        // Rows of the pane: lines shown, and the line saying how many more.
+        assert_eq!(preview_rows(&few, 24), (2, false));
+        assert_eq!(preview_rows(&many, 24), (5, true));
+        assert_eq!(preview_rows(&few, 6), (2, false));
+        assert_eq!(
+            preview_rows(&many, 6),
+            (1, true),
+            "half of 6, the banner too"
+        );
+        assert_eq!(preview_rows(&many, 4), (1, false));
+        assert_eq!(preview_rows(&few, 3), (0, false), "no room");
+        assert_eq!(preview_rows(&few, 0), (0, false));
+        // Five lines exactly and room for five: no "more" line.
+        let five = PastePreview::new("1\n2\n3\n4\n5");
+        assert_eq!(preview_rows(&five, 12), (5, false));
+        assert_eq!(preview_rows(&five, 10), (3, true));
     }
 
     #[test]

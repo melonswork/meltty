@@ -23,6 +23,7 @@ pub mod paint;
 pub mod pane;
 pub mod passwords;
 pub mod paste_history;
+pub mod paste_preview;
 pub mod platform;
 pub mod prompts;
 pub mod script;
