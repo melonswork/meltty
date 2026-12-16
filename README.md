@@ -179,7 +179,11 @@ mise run run              # debug build (extra arguments go to meltty)
 mise run run:release      # optimized build
 mise run links            # the icat and imgcat links (target/*/meltty-bin);
                           # build and run tasks make them too
-mise run check            # what every commit must pass: fmt, clippy, tests
+mise run pre-commit       # what every commit must pass (the git hook runs it):
+                          # fmt, clippy for macOS and Linux, unit tests
+mise run check            # what a merge into main must pass: all of it with
+                          # every test (the pre-merge-commit hook runs it)
+mise run test:unit        # the fast unit tests only
 mise run bench            # parser and renderer benchmarks
 ```
 

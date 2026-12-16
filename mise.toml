@@ -30,6 +30,12 @@ run = "cargo run --release -p meltty --"
 description = "Run all workspace tests"
 run = "cargo test --workspace"
 
+# The unit tests next to the code: seconds, unlike the integration tests
+# (real windows, GPU renders, PTYs) under crates/*/tests/.
+[tasks."test:unit"]
+description = "Run the workspace's unit tests only (the fast ones)"
+run = "cargo test --workspace --lib"
+
 [tasks.fmt]
 description = "Format all Rust code"
 run = "cargo fmt --all"
@@ -62,12 +68,16 @@ fi
 """
 
 [tasks.check]
-description = "Everything a commit must pass: fmt, clippy (also for Linux), tests"
+description = "Everything a merge into main must pass: fmt, clippy (also for Linux), all tests"
 depends = ["fmt:check", "lint", "lint:linux", "test"]
 
+# The git hooks .git/hooks/pre-commit and .git/hooks/pre-merge-commit run
+# `mise run pre-commit` and `mise run check`. Write them by hand (two lines:
+# `#!/bin/sh`, `exec mise run TASK`): `mise generate git-pre-commit` writes
+# into core.hooksPath, which may be a global directory of other hooks.
 [tasks.pre-commit]
-description = "Checks that run before every commit"
-depends = ["check"]
+description = "Checks that run before every commit: fmt, clippy (also for Linux), unit tests"
+depends = ["fmt:check", "lint", "lint:linux", "test:unit"]
 
 [tasks.bench]
 description = "Benchmarks: terminal core throughput and renderer frame encoding"

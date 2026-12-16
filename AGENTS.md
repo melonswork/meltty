@@ -10,8 +10,9 @@ These are not suggestions. Breaking one is a bug in your work.
    - One concern per commit: a feature, a fix, a refactor, a dependency bump,
      a formatting pass and a docs change are separate commits. Never mix a
      refactor with a behaviour change.
-   - Every commit builds and passes `mise run check` (fmt, clippy with
-     warnings as errors, tests) on its own. No "fix the previous commit"
+   - Every commit builds and passes `mise run pre-commit` (fmt, clippy
+     with warnings as errors for macOS and Linux, unit tests) on its own;
+     the git pre-commit hook runs it. No "fix the previous commit"
      commits, no WIP commits, no broken intermediate states.
    - Commit as you go: when a logical unit is done and green, commit it before
      starting the next one. Do not save everything for one big commit at the end.
@@ -30,7 +31,9 @@ These are not suggestions. Breaking one is a bug in your work.
      summary>` within 72 characters. A conflict resolution keeps both
      sides' intent and changes no behaviour; anything else the merged code
      needs (a fix, a behaviour change, a refactor) is its own atomic commit
-     right after the merge. The merge commit must pass `mise run check` too.
+     right after the merge. The merge commit must pass `mise run check`
+     (everything, all tests included); the git pre-merge-commit hook runs
+     it, and a merge with conflicts must run it by hand before committing.
 2. **Use mise.** Run the toolchain through mise tasks (`mise run build`,
    `mise run test`, `mise run lint`, `mise run check`, `mise run run`).
    Do not install a different toolchain; the version is pinned in `mise.toml`.
