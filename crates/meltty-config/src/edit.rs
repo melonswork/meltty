@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
+use toml_edit::{Decor, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use meltty_input::KeyCombo;
 
@@ -152,6 +152,9 @@ impl ConfigEditor {
         let Some((last, parents)) = path.split_last() else {
             return;
         };
+        if parents.is_empty() && !self.doc.contains_key(last) {
+            self.open_top_level();
+        }
         let next_position = self.next_table_position();
         let Some(item) = self.item_mut(parents, Some(next_position)) else {
             return;
@@ -348,6 +351,37 @@ impl ConfigEditor {
         Some(item)
     }
 
+    /// Make room for the first top-level value of a file that starts with
+    /// a table. Top-level values are written before every table, so the
+    /// comments at the top of the file, which belong to the first table's
+    /// header, would end up below the new value: the file's header (the
+    /// comments up to the last blank line) goes to the top of the file
+    /// instead, the comments right above the table stay with it, and a
+    /// blank line sets the table apart from the new value.
+    fn open_top_level(&mut self) {
+        if !self.doc.as_table().get_values().is_empty() {
+            return;
+        }
+        let Some(first) = first_header(&self.doc) else {
+            return;
+        };
+        let Some(decor) = header_decor_mut(&mut self.doc, &first) else {
+            return;
+        };
+        let prefix = decor.prefix().map(raw).unwrap_or("").to_owned();
+        let (header, own) = split_header(&prefix);
+        let own = if own.lines().next().is_some_and(|l| l.trim().is_empty()) {
+            own.to_owned()
+        } else {
+            format!("\n{own}")
+        };
+        decor.set_prefix(own);
+        if !header.is_empty() {
+            let top = self.doc.decor().prefix().map(raw).unwrap_or("").to_owned();
+            self.doc.decor_mut().set_prefix(format!("{top}{header}"));
+        }
+    }
+
     /// A position after every table in the document.
     fn next_table_position(&self) -> isize {
         let mut max = 0;
@@ -461,6 +495,103 @@ fn comment_lines(prefix: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// A table header of the file: a standard table by path, or entry
+/// `entry` of the array of tables at `path`.
+#[derive(Debug, Clone, PartialEq)]
+struct HeaderAt {
+    path: Vec<String>,
+    entry: Option<usize>,
+}
+
+/// The table header written first in the file, if any (the order
+/// `toml_edit` writes tables in: by position, a table without one right
+/// after the table before it).
+fn first_header(doc: &DocumentMut) -> Option<HeaderAt> {
+    fn walk(
+        table: &Table,
+        path: &mut Vec<String>,
+        last: &mut isize,
+        out: &mut Vec<(isize, HeaderAt)>,
+    ) {
+        for (key, item) in table.iter() {
+            match item {
+                Item::Table(t) => {
+                    if let Some(pos) = t.position() {
+                        *last = pos;
+                    }
+                    path.push(key.to_owned());
+                    if is_visible(t) {
+                        let at = HeaderAt {
+                            path: path.clone(),
+                            entry: None,
+                        };
+                        out.push((*last, at));
+                    }
+                    walk(t, path, last, out);
+                    path.pop();
+                }
+                Item::ArrayOfTables(array) => {
+                    path.push(key.to_owned());
+                    for (n, t) in array.iter().enumerate() {
+                        if let Some(pos) = t.position() {
+                            *last = pos;
+                        }
+                        let at = HeaderAt {
+                            path: path.clone(),
+                            entry: Some(n),
+                        };
+                        out.push((*last, at));
+                    }
+                    path.pop();
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut headers = Vec::new();
+    let mut last = doc.as_table().position().unwrap_or(0);
+    walk(doc.as_table(), &mut Vec::new(), &mut last, &mut headers);
+    // The first of the lowest position, as a stable sort would put it.
+    headers
+        .into_iter()
+        .enumerate()
+        .min_by_key(|(n, (pos, _))| (*pos, *n))
+        .map(|(_, (_, at))| at)
+}
+
+/// The decor (comments before and after the header line) of a header.
+fn header_decor_mut<'d>(doc: &'d mut DocumentMut, at: &HeaderAt) -> Option<&'d mut Decor> {
+    let (last, parents) = at.path.split_last()?;
+    let mut table = doc.as_table_mut();
+    for key in parents {
+        table = table.get_mut(key)?.as_table_mut()?;
+    }
+    let table = match at.entry {
+        None => table.get_mut(last)?.as_table_mut()?,
+        Some(n) => table.get_mut(last)?.as_array_of_tables_mut()?.get_mut(n)?,
+    };
+    Some(table.decor_mut())
+}
+
+/// Split the comments above a file's first table header into the file's
+/// header (up to and including the last blank line after a comment) and
+/// the table's own comments (what follows, right above the header line).
+fn split_header(prefix: &str) -> (&str, &str) {
+    let mut seen_comment = false;
+    let mut split = 0;
+    let mut at = 0;
+    for line in prefix.split_inclusive('\n') {
+        at += line.len();
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            seen_comment = true;
+        } else if trimmed.is_empty() && seen_comment {
+            split = at;
+        }
+    }
+    prefix.split_at(split)
 }
 
 /// The comments before and after a table's header line.
@@ -783,12 +914,36 @@ size = 13.0
     }
 
     #[test]
-    fn top_level_values_go_before_the_first_table() {
-        let src = "# header\n\n[window]\ncolumns = 100\n";
+    fn top_level_values_go_below_the_header_and_before_the_first_table() {
+        let src = "# header\n# more\n\n# the window\n[window]\ncolumns = 100\n";
         let out = edited(src, |e| e.set(&["theme"], &string("Dracula")));
         assert_eq!(
             out,
-            "theme = \"Dracula\"\n# header\n\n[window]\ncolumns = 100\n"
+            "# header\n# more\n\ntheme = \"Dracula\"\n\n# the window\n[window]\ncolumns = 100\n"
+        );
+        // Reset, the file is as it was.
+        assert_eq!(edited(&out, |e| assert!(e.remove(&["theme"]))), src);
+        // The next one goes after it.
+        let out = edited(&out, |e| e.set(&["hotkey"], &string("f12")));
+        assert!(
+            out.contains("theme = \"Dracula\"\nhotkey = \"f12\"\n\n# the window\n"),
+            "{out}"
+        );
+        // Comments right above the table are the table's.
+        let src = "# the window\n[window]\ncolumns = 100\n";
+        let out = edited(src, |e| e.set(&["theme"], &string("Dracula")));
+        assert_eq!(out, format!("theme = \"Dracula\"\n\n{src}"));
+        // Without comments.
+        let out = edited("[window]\ncolumns = 100\n", |e| {
+            e.set(&["theme"], &string("Dracula"))
+        });
+        assert_eq!(out, "theme = \"Dracula\"\n\n[window]\ncolumns = 100\n");
+        // An array of tables first.
+        let src = "# triggers\n\n[[triggers]]\nregex = \"x\"\n\n[window]\ncolumns = 1\n";
+        let out = edited(src, |e| e.set(&["theme"], &string("Dracula")));
+        assert_eq!(
+            out,
+            "# triggers\n\ntheme = \"Dracula\"\n\n[[triggers]]\nregex = \"x\"\n\n[window]\ncolumns = 1\n"
         );
     }
 
@@ -1157,6 +1312,14 @@ size = 13.0
         assert_eq!(
             text,
             format!("{NEW_FILE_HEADER}theme = \"dracula\"\n\n[window]\nopacity = 0.5\n")
+        );
+        // A table first, then a top-level value: below the header too.
+        fs::remove_file(&path).unwrap();
+        edit_config_file(&path, |e| e.set(&["font", "size"], &float(15.0))).unwrap();
+        let text = edit_config_file(&path, |e| e.set(&["theme"], &string("dracula"))).unwrap();
+        assert_eq!(
+            text,
+            format!("{NEW_FILE_HEADER}\ntheme = \"dracula\"\n\n[font]\nsize = 15.0\n")
         );
     }
 
