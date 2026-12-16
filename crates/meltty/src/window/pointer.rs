@@ -13,6 +13,7 @@ use meltty_mux::{DividerDrag, Point, Size};
 use meltty_term::Scroll;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseScrollDelta, TouchPhase};
+use winit::keyboard::ModifiersState;
 use winit::window::{CursorIcon, ResizeDirection};
 
 use super::TermWindow;
@@ -483,6 +484,18 @@ impl TermWindow {
         }
         self.sync_focus();
         request
+    }
+
+    /// Simulated modifier keys from `MELTTY_DEBUG_ACTIONS` (`mods=`), held
+    /// until the next `mods=` step.
+    pub fn simulate_modifiers(&mut self, mods: Modifiers, shared: &Shared) {
+        let mut state = ModifiersState::empty();
+        state.set(ModifiersState::SHIFT, mods.contains(Modifiers::SHIFT));
+        state.set(ModifiersState::CONTROL, mods.contains(Modifiers::CTRL));
+        state.set(ModifiersState::ALT, mods.contains(Modifiers::ALT));
+        state.set(ModifiersState::SUPER, mods.contains(Modifiers::SUPER));
+        self.modifiers = state.into();
+        self.refresh_pointer(shared);
     }
 
     /// The pointer moved: panes, dividers, then a tab being dragged and

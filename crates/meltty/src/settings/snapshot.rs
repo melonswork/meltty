@@ -112,7 +112,7 @@ pub fn run(args: &SettingsSnapshotArgs, settings: &Settings) -> anyhow::Result<(
                 log::info!("settings snapshot: {action} is not run headless");
                 Vec::new()
             }
-            Step::Drop(_) => Vec::new(),
+            Step::Drop(_) | Step::Modifiers(_) => Vec::new(),
             Step::Appearance(appearance) => {
                 // As the application does when the system switches.
                 let config = view.model().config().clone();

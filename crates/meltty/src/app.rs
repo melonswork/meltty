@@ -794,6 +794,10 @@ impl App {
                     window.simulate_text(text);
                     None
                 }
+                Step::Modifiers(mods) => {
+                    window.simulate_modifiers(mods, &self.shared);
+                    None
+                }
                 Step::Drop(path) => {
                     window.handle_event(WindowEvent::DroppedFile(path), &mut self.shared)
                 }

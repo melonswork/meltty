@@ -455,9 +455,10 @@ icon.
 - Debugging the GUI: `MELTTY_DEBUG_FRAME_PNG=/path.png` writes every drawn
   frame to that file; `MELTTY_DEBUG_ACTIONS="split_right,sleep=200,
   send_text=ls\r,move=400x300,press=left,release=left,wheel=-3,
-  key=enter,type=hello,drop=/tmp/f,quit"` (`script.rs`) runs actions and
-  simulated mouse, keyboard and file drop input in the window, which then
-  opens without taking the keyboard focus.
+  key=enter,type=hello,mods=cmd+alt+shift,drop=/tmp/f,quit"`
+  (`script.rs`) runs actions and simulated mouse, keyboard (`mods=` holds
+  modifiers for the mouse steps after it) and file drop input in the
+  window, which then opens without taking the keyboard focus.
 
 ## Building and installing
 

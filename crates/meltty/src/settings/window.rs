@@ -357,6 +357,7 @@ impl SettingsWindow {
             }
             // Actions and appearances are the application's.
             Step::Mouse(_)
+            | Step::Modifiers(_)
             | Step::Action(_)
             | Step::Drop(_)
             | Step::Sleep(_)
