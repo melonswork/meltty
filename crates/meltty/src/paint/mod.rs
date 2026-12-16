@@ -355,8 +355,7 @@ impl Painter {
             command_palette::paint_palette(&mut layer, &mut painter, palette, &mut self.glyphs)?;
         }
         if let Some(menu) = params.menu {
-            let mut layer = self.scene.layer(None);
-            menu::paint_menu(&mut layer, &mut painter, menu, &mut self.glyphs)?;
+            menu::paint_menu(&mut self.scene, &mut painter, menu, &mut self.glyphs)?;
         }
         Ok(())
     }

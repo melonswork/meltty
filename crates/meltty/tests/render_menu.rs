@@ -1,10 +1,11 @@
 //! Pixel tests of the menus meltty draws: a context menu with a submenu
-//! open, and the menus of the menu button (Linux) under the button with
-//! View open, in a dark and a light theme, at 1× and 2×.
+//! open, the menus of the menu button (Linux) under the button with
+//! View open, and a submenu of a submenu that flips over the root, in a
+//! dark and a light theme, at 1× and 2×.
 //!
 //! With `MELTTY_TEST_PNG_DIR` set, each picture is written there as
-//! `menu-<theme>-<scale>x.png` and `bar-menu-<theme>-<scale>x.png` to
-//! look at.
+//! `menu-<theme>-<scale>x.png`, `bar-menu-<theme>-<scale>x.png` and
+//! `deep-menu-<theme>-<scale>x.png` to look at.
 
 mod common;
 
@@ -290,6 +291,85 @@ fn the_menu_buttons_menus_open_under_it_in_light_and_dark_themes() {
                 distance(band, highlight) <= 4,
                 "{theme} {scale}: band {band:?}, not {highlight:?}"
             );
+        }
+    }
+}
+
+/// A menu ending with a submenu that holds the menu button's menus,
+/// three levels deep, its other entries titled `title`.
+fn deep_sample(title: fn(usize) -> String) -> Menu {
+    let mut menu = Menu::new();
+    menu.section(
+        (0..8).map(|i| Item::Entry(Entry::new(title(i), MenuCommand::Action(Action::Copy)))),
+    );
+    menu.section([Item::Submenu(Submenu {
+        title: "Menus".into(),
+        menu: bar_sample(),
+        role: None,
+    })]);
+    menu
+}
+
+/// Menus ▸ View open: View flips left, over the root.
+fn deep_scene(name: &'static str, title: fn(usize) -> String) -> Scene {
+    Scene {
+        name,
+        menu: deep_sample(title),
+        anchor: |_, scale| Anchor::Point(250.0 * scale, 200.0 * scale),
+        keys: &[
+            MenuKey::End,
+            MenuKey::Right,
+            MenuKey::Down,
+            MenuKey::Down,
+            MenuKey::Right,
+        ],
+    }
+}
+
+#[test]
+fn a_submenu_over_its_grandparent_hides_it() {
+    for theme in [DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME] {
+        for scale in [1.0, 2.0] {
+            let size = (812.0, 490.0);
+            let Some(p) = render_scene_of(
+                deep_scene("deep-menu", |i| format!("Item number {i} written out")),
+                theme,
+                scale,
+                size,
+            ) else {
+                return;
+            };
+            let other = render_scene_of(
+                deep_scene("deep-menu-other", |_| "#".repeat(25)),
+                theme,
+                scale,
+                size,
+            )
+            .expect("a GPU");
+            let levels = p.menu.levels();
+            assert_eq!(levels.len(), 3, "Menus ▸ View is open");
+            let (root, top) = (&levels[0], &levels[2]);
+            let rects = |m: &DrawnMenu| m.levels().iter().map(|l| l.rect).collect::<Vec<_>>();
+            assert_eq!(rects(&p.menu), rects(&other.menu));
+            // View lies over the root…
+            assert!(
+                top.rect.x < root.rect.right() && top.rect.right() > root.rect.x,
+                "{theme} {scale}: {:?} over {:?}",
+                top.rect,
+                root.rect
+            );
+            // …and none of the root's titles shows through it: in View's
+            // box the pictures with other titles there agree.
+            let r = top.rect;
+            let mut differ = 0;
+            for y in r.y as u32..r.bottom() as u32 {
+                for x in r.x as u32..r.right() as u32 {
+                    if p.image.pixel(x, y) != other.image.pixel(x, y) {
+                        differ += 1;
+                    }
+                }
+            }
+            assert_eq!(differ, 0, "{theme} {scale}: pixels showing through");
         }
     }
 }

@@ -4,7 +4,7 @@
 //! they cannot be chosen, headers too), the keys as chips and an arrow
 //! for submenus at the right, separators as lines.
 
-use meltty_render::{AtlasReset, Color, Layer, Quad, Rect};
+use meltty_render::{AtlasReset, Color, Layer, Quad, Rect, Scene};
 use meltty_term::Rgb;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -62,9 +62,11 @@ const SHADOW_STEPS: usize = 7;
 /// Opacity each shadow layer adds, out of 255.
 const SHADOW_ALPHA: u8 = 5;
 
-/// Draw `paint`'s menu: the root first, each submenu over its parent.
+/// Draw `paint`'s menu: the root first, each submenu over its parent,
+/// each in a layer of its own over everything before (a submenu that
+/// flips over its parent's parent hides its text too).
 pub fn paint_menu(
-    layer: &mut Layer<'_>,
+    scene: &mut Scene,
     painter: &mut CellPainter<'_>,
     paint: &MenuPaint<'_>,
     glyphs: &mut Vec<GlyphInst>,
@@ -73,7 +75,8 @@ pub fn paint_menu(
     let menu = paint.menu;
     let g = menu.geometry();
     for level in menu.levels() {
-        paint_level(layer, painter, menu, level, g, &shades, glyphs)?;
+        let mut layer = scene.layer(None);
+        paint_level(&mut layer, painter, menu, level, g, &shades, glyphs)?;
     }
     Ok(())
 }
