@@ -1,10 +1,10 @@
 //! The application's side of the command palette's theme list
 //! (`select_theme`): every window shows the theme the list has chosen,
 //! as the settings window's theme list previews them, and goes back when
-//! the list closes; Enter writes the theme to the config file with the
-//! settings window's writer, which keeps the rest of the file as it is.
+//! the list closes or the theme in effect is chosen again; Enter writes
+//! the theme to the config file with the settings window's writer, which
+//! keeps the rest of the file as it is.
 
-use meltty_config::options::same_theme;
 use meltty_config::{Appearance, Platform};
 
 use super::App;
@@ -24,9 +24,10 @@ pub(super) struct PaletteTheme {
 
 impl App {
     /// Show the theme an open theme list has chosen in every window, or
-    /// go back to the configuration in effect once no list is open. Runs
-    /// before the event loop waits: with no list open and nothing shown
-    /// it only asks each window.
+    /// go back to the configuration in effect once no list is open or it
+    /// has the theme in effect chosen (as it has when it opens). Runs
+    /// before the event loop waits: with nothing to show it only asks
+    /// each window.
     pub(super) fn sync_palette_theme(&mut self) {
         let wanted = self.windows.values().find_map(TermWindow::palette_theme);
         let Some(name) = wanted else {
@@ -35,11 +36,8 @@ impl App {
             }
             return;
         };
-        match &self.palette_theme {
-            Some(theme) if theme.shown == name => return,
-            // The list opens on the theme in effect.
-            None if self.is_theme_in_effect(name) => return,
-            _ => {}
+        if self.palette_theme.as_ref().is_some_and(|t| t.shown == name) {
+            return;
         }
         let name = name.to_owned();
         let model = match self.palette_theme.take() {
@@ -88,12 +86,6 @@ impl App {
             Platform::current(),
             self.shared.appearance,
         )
-    }
-
-    /// Whether `name` selects the theme in effect.
-    fn is_theme_in_effect(&self, name: &str) -> bool {
-        let config = &self.shared.settings.config;
-        same_theme(name, config.theme.active(self.shared.appearance))
     }
 }
 

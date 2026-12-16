@@ -135,10 +135,12 @@ pub fn is_theme_path(name: &str) -> bool {
         || EXTENSIONS.iter().any(|e| lower.ends_with(&format!(".{e}")))
 }
 
-/// The file the theme `name` refers to: a path (relative ones to
-/// `config_dir`), or a file in `config_dir/themes` with that name. `None`
-/// if it is no path and no such file exists.
-pub(crate) fn resolve(name: &str, config_dir: Option<&Path>) -> Option<PathBuf> {
+/// The file the theme `name` refers to, as the loader finds it when no
+/// built-in theme has that name: a path (relative ones to `config_dir`,
+/// the config file's directory), or a file in `config_dir/themes` with
+/// that name (matched as built-in theme names are). `None` if it is no
+/// path and no such file exists.
+pub fn resolve(name: &str, config_dir: Option<&Path>) -> Option<PathBuf> {
     if is_theme_path(name) {
         let path = expand_tilde(Path::new(name), home_dir().as_deref());
         return Some(match config_dir {

@@ -4,8 +4,9 @@
 //! through the same [`TermWindow::perform`] as its keys.
 //!
 //! `select_theme` opens it on the themes instead (the theme files of the
-//! themes directory and the built-in themes). The
-//! application previews the chosen one in every window
+//! themes directory and the built-in themes), on the theme in effect as
+//! the config loader finds it (a theme file is named in many ways). The
+//! application previews any other chosen one in every window
 //! ([`TermWindow::palette_theme`]) and goes back when the list closes;
 //! `enter` asks it to write the theme to the config file
 //! ([`Request::SaveTheme`]).
@@ -15,10 +16,11 @@
 //! does not use go to the keybindings only (closing it first), and text
 //! a binding would send is dropped.
 
+use std::fs;
 use std::path::Path;
 
 use meltty_config::schema::{MAX_FONT_SIZE, MIN_FONT_SIZE};
-use meltty_config::{Action, Platform};
+use meltty_config::{Action, Appearance, Colors, Platform};
 
 use super::TermWindow;
 use super::overlays::OverlayKey;
@@ -100,14 +102,14 @@ impl TermWindow {
         }
         self.close_history();
         self.close_passwords();
-        let entries = theme_entries(shared.settings.path.as_deref());
         let config = &shared.settings.config;
         let active = config.theme.active(shared.appearance);
-        let current = meltty_config::builtin_theme_info(active).map_or(active, |info| info.name);
+        let path = shared.settings.path.as_deref();
+        let (entries, current) = theme_entries(path, active, &config.colors);
         let mac = Platform::current() == Platform::MacOs;
         self.overlays.palette = Some(Palette {
             pane: self.mux.focused_pane(),
-            palette: CommandPalette::themes(entries, Some(current), mac),
+            palette: CommandPalette::themes(entries, Some(&current), mac),
             layout: None,
             pressed: None,
         });
@@ -115,14 +117,10 @@ impl TermWindow {
     }
 
     /// The theme the open theme list has chosen, for the application to
-    /// show in every window; `None` when no theme list is open (or
-    /// nothing in it matches).
+    /// show in every window; `None` when no theme list is open, nothing
+    /// in it matches or the theme in effect is chosen.
     pub fn palette_theme(&self) -> Option<&str> {
-        let open = self.overlays.palette.as_ref()?;
-        match &open.palette.selected()?.command {
-            Command::Theme(name) => Some(name),
-            _ => None,
-        }
+        self.overlays.palette.as_ref()?.palette.chosen_theme()
     }
 
     /// The palette's commands: every action without an argument, then
@@ -375,10 +373,14 @@ impl TermWindow {
         let Some(row) = row.filter(|&r| open.pressed.take() == Some(r)) else {
             return Some(None);
         };
-        let Some(command) = open.palette.click(row) else {
-            return Some(None);
-        };
-        Some(self.run_palette_command(command, shared))
+        match open.palette.click(row) {
+            Some(PaletteKey::Run(command)) => Some(self.run_palette_command(command, shared)),
+            Some(PaletteKey::Close) => {
+                self.close_palette();
+                Some(None)
+            }
+            _ => Some(None),
+        }
     }
 
     /// The wheel turned `lines` (positive is up) over `(x, y)`. Returns
@@ -403,39 +405,55 @@ impl TermWindow {
 /// directory next to the config file at `config`, then the built-in
 /// themes, each under its appearance. The files are read now (when the
 /// list opens), as the settings window's theme list reads them.
-fn theme_entries(config: Option<&Path>) -> Vec<Entry> {
+///
+/// Also the title of the entry of `active`, the name of the theme in
+/// effect, found as the config loader finds it: a built-in theme by any
+/// of its names, a theme file by its name in any case or by a path to it.
+/// A theme the list does not hold (a file elsewhere, or one that cannot
+/// be read any more) is listed first under its appearance, as the config
+/// file names it, in `colors` (the colours in effect): choosing it then
+/// shows and writes nothing new, as for any theme in effect.
+fn theme_entries(config: Option<&Path>, active: &str, colors: &Colors) -> (Vec<Entry>, String) {
     let files = config.map(themes::file_choices).unwrap_or_default();
-    files
-        .iter()
-        .chain(themes::choices())
-        .map(|choice| {
-            let section = if choice.dark {
-                Section::Dark
-            } else {
-                Section::Light
-            };
-            Entry::theme(&choice.name, &choice.family, section, choice.strip)
-        })
-        .collect()
+    let entry = |name: &str, family: &str, dark: bool, strip| {
+        let section = if dark { Section::Dark } else { Section::Light };
+        Entry::theme(name, family, section, strip)
+    };
+    let in_effect = match meltty_config::builtin_theme_info(active) {
+        Some(info) => Some(info.name.to_owned()),
+        None => {
+            let dir = config.and_then(Path::parent);
+            let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+            meltty_config::theme::file::resolve(active, dir).and_then(|file| {
+                let file = canonical(&file);
+                files
+                    .iter()
+                    .find(|f| f.path.as_deref().is_some_and(|p| canonical(p) == file))
+                    .map(|f| f.name.clone())
+            })
+        }
+    };
+    let mut entries = Vec::with_capacity(files.len() + themes::choices().len() + 1);
+    let current = in_effect.unwrap_or_else(|| {
+        let dark = Appearance::of_background(colors.background) == Appearance::Dark;
+        entries.push(entry(active, "", dark, themes::strip(colors)));
+        active.to_owned()
+    });
+    entries.extend(
+        files
+            .iter()
+            .chain(themes::choices())
+            .map(|c| entry(&c.name, &c.family, c.dark, c.strip)),
+    );
+    (entries, current)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn theme_files_lead_their_section_of_the_theme_list() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join("meltty.toml");
-        let builtin = themes::choices().len();
-        assert_eq!(theme_entries(None).len(), builtin);
-        assert_eq!(
-            theme_entries(Some(&config)).len(),
-            builtin,
-            "no themes directory"
-        );
-        let themes_dir = dir.path().join("themes");
-        std::fs::create_dir(&themes_dir).unwrap();
+    /// A Ghostty theme file with Nord's colours on `background`.
+    fn ghostty_theme(background: meltty_config::Rgb) -> String {
         let nord = meltty_config::builtin_theme("Nord").unwrap();
         let palette = nord
             .normal
@@ -443,19 +461,35 @@ mod tests {
             .into_iter()
             .chain(nord.bright.to_array());
         let mut file = format!(
-            "background = {}\nforeground = {}\n",
-            nord.background, nord.foreground
+            "background = {background}\nforeground = {}\n",
+            nord.foreground
         );
         for (i, c) in palette.enumerate() {
             file.push_str(&format!("palette = {i}={c}\n"));
         }
-        std::fs::write(themes_dir.join("Ember"), file).unwrap();
+        file
+    }
+
+    #[test]
+    fn theme_files_lead_their_section_of_the_theme_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("meltty.toml");
+        let colors = Colors::default();
+        let builtin = themes::choices().len();
+        let (entries, current) = theme_entries(None, "Nord", &colors);
+        assert_eq!((entries.len(), current.as_str()), (builtin, "Nord"));
+        let (entries, _) = theme_entries(Some(&config), "Nord", &colors);
+        assert_eq!(entries.len(), builtin, "no themes directory");
+        let themes_dir = dir.path().join("themes");
+        std::fs::create_dir(&themes_dir).unwrap();
+        let nord = meltty_config::builtin_theme("Nord").unwrap();
+        std::fs::write(themes_dir.join("Ember"), ghostty_theme(nord.background)).unwrap();
         std::fs::write(themes_dir.join("Broken.toml"), "nothing = 1").unwrap();
-        let entries = theme_entries(Some(&config));
+        let (entries, current) = theme_entries(Some(&config), "Ember", &colors);
         assert_eq!(entries.len(), builtin + 1, "the broken file left out");
         assert_eq!(entries[0].command, Command::Theme("Ember".into()));
         assert_eq!(entries[0].section, Some(Section::Dark));
-        let mut palette = CommandPalette::themes(entries, Some("Ember"), true);
+        let mut palette = CommandPalette::themes(entries, Some(&current), true);
         palette.set_shown(12);
         let view = palette.view();
         let chosen = &view.rows[view.selected.unwrap()];
@@ -463,5 +497,60 @@ mod tests {
         // First under Dark.
         let dark = view.rows.iter().position(|r| r.header && r.title == "Dark");
         assert_eq!(dark.map(|i| i + 1), view.selected);
+    }
+
+    #[test]
+    fn the_theme_in_effect_is_found_as_the_loader_finds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let config = root.join("meltty.toml");
+        let themes_dir = root.join("themes");
+        std::fs::create_dir(&themes_dir).unwrap();
+        let dark = meltty_config::Rgb::new(0x10, 0x20, 0x30);
+        std::fs::write(themes_dir.join("Ember"), ghostty_theme(dark)).unwrap();
+        // Named like a built-in theme: listed by its path.
+        std::fs::write(themes_dir.join("Nord.conf"), ghostty_theme(dark)).unwrap();
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("Mine.conf"), ghostty_theme(dark)).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&themes_dir, root.join("link")).unwrap();
+        let colors = Colors::default();
+        let current = |active: &str| theme_entries(Some(&config), active, &colors).1;
+        let ember = themes_dir.join("Ember");
+        for active in [
+            "Ember",
+            "ember",
+            "EMBER",
+            ember.to_str().unwrap(),
+            "themes/Ember",
+            "./themes/Ember",
+            "elsewhere/../themes/Ember",
+            "link/Ember",
+        ] {
+            assert_eq!(current(active), "Ember", "{active}");
+        }
+        assert_eq!(current("themes/Nord.conf"), "themes/Nord.conf");
+        // Built-in names come first, as they do for the loader.
+        assert_eq!(current("Nord"), "Nord");
+        assert_eq!(current("catppuccin-mocha"), "Catppuccin Mocha");
+        // Listed nowhere: first under its appearance, in the colours in
+        // effect, the one chosen and never previewed.
+        let mine = elsewhere.join("Mine.conf");
+        let mine = mine.to_str().unwrap();
+        let light = Colors {
+            background: meltty_config::Rgb::new(0xfa, 0xfa, 0xf0),
+            ..Colors::default()
+        };
+        let (entries, current) = theme_entries(Some(&config), mine, &light);
+        assert_eq!(current, mine);
+        assert_eq!(entries[0].command, Command::Theme(mine.to_owned()));
+        assert_eq!(entries[0].section, Some(Section::Light));
+        assert_eq!(entries[0].swatch, Some(themes::strip(&light)));
+        let palette = CommandPalette::themes(entries, Some(&current), true);
+        assert_eq!(palette.selected().unwrap().title, mine);
+        assert_eq!(palette.chosen_theme(), None);
+        let (_, current) = theme_entries(Some(&config), "Gone", &colors);
+        assert_eq!(current, "Gone", "a file that went away");
     }
 }

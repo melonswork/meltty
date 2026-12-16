@@ -6,7 +6,10 @@
 //!
 //! The same box picks a theme (`select_theme`, [`CommandPalette::themes`]):
 //! the built-in themes under a Light and a Dark header, each with its
-//! colours, the theme in effect chosen at first.
+//! colours, the theme in effect chosen at first. That one is never
+//! previewed or written ([`CommandPalette::chosen_theme`]): choosing it
+//! shows the configuration as it is, and Enter on it only closes the
+//! list.
 //!
 //! The window builds the [`Entry`]s when the palette opens: each action's
 //! title, the keys bound to it (as chips) and the tabs to go to. The
@@ -404,6 +407,8 @@ pub struct CommandPalette {
     hovered: Option<usize>,
     /// macOS key conventions in the query.
     mac: bool,
+    /// The entry of the theme in effect, in a theme list.
+    in_effect: Option<usize>,
 }
 
 impl CommandPalette {
@@ -423,16 +428,16 @@ impl CommandPalette {
     }
 
     /// A theme picker over `entries` ([`Entry::theme`]), listed under
-    /// their sections' headers in the order given, the theme `current`
-    /// chosen.
+    /// their sections' headers in the order given. The theme in effect
+    /// is the first titled `current` (the caller finds it as the config
+    /// loader would): it is chosen, and never previewed or written. With
+    /// none, nothing is in effect and the first theme is chosen.
     pub fn themes(entries: Vec<Entry>, current: Option<&str>, mac: bool) -> CommandPalette {
         let recency = vec![usize::MAX; entries.len()];
         let mut palette = CommandPalette::with(Mode::Themes, entries, recency, mac);
+        palette.in_effect = current.and_then(|c| palette.entries.iter().position(|e| e.title == c));
         let line = palette.lines.iter().position(|line| match *line {
-            Line::Item(m) => {
-                let entry = &palette.entries[palette.matches[m].entry];
-                Some(entry.title.as_str()) == current
-            }
+            Line::Item(m) => Some(palette.matches[m].entry) == palette.in_effect,
             Line::Header(_) => false,
         });
         if let Some(line) = line {
@@ -464,6 +469,7 @@ impl CommandPalette {
             shown: layout::MAX_ROWS,
             hovered: None,
             mac,
+            in_effect: None,
         };
         palette.refilter();
         palette
@@ -507,12 +513,39 @@ impl CommandPalette {
         self.entry_at(self.selected)
     }
 
-    /// The entry on line `line`, if it is not a header.
-    fn entry_at(&self, line: usize) -> Option<&Entry> {
+    /// The theme to show while the theme list is open: the chosen one,
+    /// unless it is the theme in effect (which the configuration shows
+    /// as it is) or nothing is chosen.
+    pub fn chosen_theme(&self) -> Option<&str> {
+        let i = self.entry_index(self.selected)?;
+        match &self.entries[i].command {
+            Command::Theme(name) if Some(i) != self.in_effect => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The index in `entries` of the entry on line `line`, if it is not
+    /// a header.
+    fn entry_index(&self, line: usize) -> Option<usize> {
         match *self.lines.get(line)? {
-            Line::Item(m) => Some(&self.entries[self.matches[m].entry]),
+            Line::Item(m) => Some(self.matches[m].entry),
             Line::Header(_) => None,
         }
+    }
+
+    /// What choosing the chosen entry does: run it, or only close the
+    /// list for the theme in effect (there is nothing to write).
+    fn run_selected(&self) -> PaletteKey {
+        match self.entry_index(self.selected) {
+            Some(i) if Some(i) == self.in_effect => PaletteKey::Close,
+            Some(i) => PaletteKey::Run(self.entries[i].command.clone()),
+            None => PaletteKey::Swallowed,
+        }
+    }
+
+    /// The entry on line `line`, if it is not a header.
+    fn entry_at(&self, line: usize) -> Option<&Entry> {
+        self.entry_index(line).map(|i| &self.entries[i])
     }
 
     /// Match the entries against the query again and choose the best.
@@ -688,12 +721,7 @@ impl CommandPalette {
         let (to, down) = match key.key {
             Key::Named(NamedKey::Escape) => return PaletteKey::Close,
             Key::Char('c' | 'g') if ctrl => return PaletteKey::Close,
-            Key::Named(NamedKey::Enter) if plain.is_empty() => {
-                return match self.selected() {
-                    Some(entry) => PaletteKey::Run(entry.command.clone()),
-                    None => PaletteKey::Swallowed,
-                };
-            }
+            Key::Named(NamedKey::Enter) if plain.is_empty() => return self.run_selected(),
             Key::Named(NamedKey::ArrowUp) if plain.is_empty() => (at.saturating_sub(1), false),
             Key::Named(NamedKey::ArrowDown) if plain.is_empty() => ((at + 1).min(last), true),
             Key::Char('p') if ctrl => (at.saturating_sub(1), false),
@@ -819,15 +847,17 @@ impl CommandPalette {
         changed
     }
 
-    /// A click on shown row `row`: what it runs (nothing for a header).
-    pub fn click(&mut self, row: usize) -> Option<Command> {
+    /// A click on shown row `row`: it is chosen, and what Enter would
+    /// do then is done ([`PaletteKey::Run`] or [`PaletteKey::Close`]).
+    /// `None` for a header or no row.
+    pub fn click(&mut self, row: usize) -> Option<PaletteKey> {
         if row >= self.shown {
             return None;
         }
         let i = self.first + row;
-        let command = self.entry_at(i)?.command.clone();
+        self.entry_index(i)?;
         self.selected = i;
-        Some(command)
+        Some(self.run_selected())
     }
 
     /// What to draw.
@@ -1209,7 +1239,7 @@ mod tests {
         assert!(p.scroll(-1000));
         assert_eq!(p.view().first, p.len() - 4);
         let third = p.matches().nth(p.len() - 2).unwrap().command.clone();
-        assert_eq!(p.click(2), Some(third));
+        assert_eq!(p.click(2), Some(PaletteKey::Run(third)));
         assert_eq!(p.click(4), None, "not shown");
         assert!(p.hover(None));
     }
@@ -1517,11 +1547,45 @@ mod tests {
         assert_eq!(p.view().hovered, None);
         assert_eq!(p.click(0), None);
         assert!(p.hover(Some(2)));
-        assert_eq!(p.click(2), Some(Command::Theme("Nord".into())));
+        let nord = PaletteKey::Run(Command::Theme("Nord".into()));
+        assert_eq!(p.click(2), Some(nord.clone()));
+        assert_eq!(press(&mut p, &named(NamedKey::Enter), NONE), nord);
+    }
+
+    #[test]
+    fn the_theme_in_effect_is_neither_previewed_nor_written() {
+        let mut p = themes(Some("Nord"));
+        assert_eq!(p.selected().unwrap().title, "Nord");
+        assert_eq!(p.chosen_theme(), None, "the configuration shows it");
         assert_eq!(
             press(&mut p, &named(NamedKey::Enter), NONE),
-            PaletteKey::Run(Command::Theme("Nord".into()))
+            PaletteKey::Close
         );
+        press(&mut p, &named(NamedKey::ArrowDown), NONE);
+        assert_eq!(p.chosen_theme(), Some("Solarized Dark"));
+        press(&mut p, &named(NamedKey::ArrowUp), NONE);
+        assert_eq!(p.chosen_theme(), None);
+        let nord_row = p.view().selected.unwrap();
+        assert_eq!(p.click(nord_row), Some(PaletteKey::Close));
+        // Found by a query, it is still the one in effect.
+        p.insert("nord");
+        assert_eq!(p.selected().unwrap().title, "Nord");
+        assert_eq!(p.chosen_theme(), None);
+        // The first of equal titles is the one in effect.
+        let strip = [Rgb::default(); 8];
+        let twice = vec![
+            Entry::theme("Ember", "", Section::Dark, strip),
+            Entry::theme("Ember", "", Section::Dark, strip),
+        ];
+        let mut p = CommandPalette::themes(twice, Some("Ember"), true);
+        assert_eq!(p.chosen_theme(), None);
+        press(&mut p, &named(NamedKey::ArrowDown), NONE);
+        assert_eq!(p.chosen_theme(), Some("Ember"));
+        // Nothing in effect: the first theme, previewed.
+        let p = themes(Some("Not Listed"));
+        assert_eq!(p.chosen_theme(), Some("One Light"));
+        let p = themes(None);
+        assert_eq!(p.chosen_theme(), Some("One Light"));
     }
 
     #[test]

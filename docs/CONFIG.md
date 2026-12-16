@@ -1076,12 +1076,16 @@ default keys) turns it into a list of the themes under a Light and a
 Dark header, the theme files of the `themes` directory (see [Theme
 files](#theme-files)) first in theirs, then the built-in themes, each
 with a strip of its colours (its background, text colour, red, green,
-yellow, blue, magenta and cyan), the theme in effect chosen. Typing
+yellow, blue, magenta and cyan), the theme in effect chosen, however
+the config file names it (`"ember"` or a path for `themes/Ember`); a
+theme file from elsewhere is listed first under its appearance, by the
+path the file gives. Typing
 filters it as it filters commands, a theme's family and "light" or
 "dark" matching too; the header of the best match comes first. Every window shows the chosen theme while you move
 through the list, with the rest of the config file (`[colors]`
 overrides included) as it is. `enter` or a click writes it to the
-config file, changing only the theme and keeping the file's comments
+config file (on the theme in effect they only close the list),
+changing only the theme and keeping the file's comments
 and order, as the settings window does: as `theme` when the file sets
 one theme, else as the theme of the appearance in effect
 (`theme.dark` or `theme.light`), so the other appearance's theme and
