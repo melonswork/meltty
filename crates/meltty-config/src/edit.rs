@@ -211,14 +211,19 @@ impl ConfigEditor {
         if let Some(comments) = header_comments.filter(|c| !c.is_empty()) {
             self.carry_comments(path, &comments, true);
         }
+        let inline = self
+            .item_mut(parents, None)
+            .is_some_and(|item| item.is_value());
         let Some(table) = self.table_mut(parents, None) else {
             return false;
         };
-        let comments = if table.get(last).is_some_and(Item::is_value) {
-            remove_from(table, last)
-        } else {
-            table.remove(last).map(|_| String::new())
-        };
+        let comments = removing(table, inline, last, |table| {
+            if table.get(last).is_some_and(Item::is_value) {
+                remove_from(table, last)
+            } else {
+                table.remove(last).map(|_| String::new())
+            }
+        });
         let Some(comments) = comments else {
             return false;
         };
@@ -374,7 +379,11 @@ impl ConfigEditor {
                     }
                     Item::Table(t)
                 };
-                table.insert(key, child);
+                if inline {
+                    insert_inline(table, key, child);
+                } else {
+                    table.insert(key, child);
+                }
             }
             item = table.get_mut(key)?;
         }
@@ -479,8 +488,11 @@ impl ConfigEditor {
                 // Carry from this table's place: it is still in the order.
                 self.carry_comments(&path[..depth], &comments, true);
             }
+            let inline = self
+                .item_mut(parents, None)
+                .is_some_and(|item| item.is_value());
             if let Some(parent) = self.table_mut(parents, None) {
-                parent.remove(key);
+                removing(parent, inline, key, |parent| parent.remove(key));
             }
         }
     }
@@ -645,10 +657,11 @@ fn is_visible(table: &Table) -> bool {
 /// the decor of a value there.
 fn set_in(table: &mut dyn TableLike, inline: bool, key: &str, value: &toml::Value) {
     if !table.contains_key(key) {
-        table.insert(key, Item::Value(to_edit_value(value)));
+        let item = Item::Value(to_edit_value(value));
         if inline {
-            // Spacing of the new last entry; inline tables have no comments.
-            table.fmt();
+            insert_inline(table, key, item);
+        } else {
+            table.insert(key, item);
         }
         return;
     }
@@ -684,6 +697,57 @@ fn set_in(table: &mut dyn TableLike, inline: bool, key: &str, value: &toml::Valu
         None => {
             table.insert(key, Item::Value(new));
         }
+    }
+}
+
+/// Add `key` at the end of an inline table, spaced like the entries
+/// before it: the space the last entry had before the `}` moves to the
+/// new last one, so `{ a = 1 }` becomes `{ a = 1, b = 2 }`, not
+/// `{ a = 1 , b = 2 }`.
+fn insert_inline(table: &mut dyn TableLike, key: &str, item: Item) {
+    let space = take_last_space(table);
+    table.insert(key, item);
+    if let Some(space) = space {
+        set_last_space(table, space);
+    }
+}
+
+/// Remove `key` from `table` with `remove`; in an inline table, the
+/// space before the `}` goes to the entry that is last now.
+fn removing<R>(
+    table: &mut dyn TableLike,
+    inline: bool,
+    key: &str,
+    remove: impl FnOnce(&mut dyn TableLike) -> R,
+) -> R {
+    let last = inline && table.iter().last().is_some_and(|(k, _)| k == key);
+    let space = if last { take_last_space(table) } else { None };
+    let removed = remove(table);
+    if let Some(space) = space {
+        set_last_space(table, space);
+    }
+    removed
+}
+
+/// Take the space after the value of an inline table's last entry
+/// (before the `}`), if that is what follows it.
+fn take_last_space(table: &mut dyn TableLike) -> Option<String> {
+    let (_, item) = table.iter_mut().last()?;
+    let value = item.as_value_mut()?;
+    let space = value.decor().suffix().map(raw)?.to_owned();
+    if !space.trim().is_empty() {
+        return None;
+    }
+    value.decor_mut().set_suffix("");
+    Some(space)
+}
+
+/// Put `space` after the value of an inline table's last entry.
+fn set_last_space(table: &mut dyn TableLike, space: String) {
+    if let Some((_, item)) = table.iter_mut().last()
+        && let Some(value) = item.as_value_mut()
+    {
+        value.decor_mut().set_suffix(space);
     }
 }
 
@@ -989,6 +1053,32 @@ size = 13.0
             out,
             "window.opacity = 0.9\nwindow.blur = true\nfont = { size = 14.0, family = \"Menlo\" }\n"
         );
+    }
+
+    #[test]
+    fn inline_tables_keep_their_spacing() {
+        let src = "keybindings = { \"cmd+d\" = \"new_tab\" }\n";
+        let out = edited(src, |e| {
+            e.set_binding(combo("cmd+e"), Some(&Action::SplitRight), Platform::MacOs)
+        });
+        assert_eq!(
+            out,
+            "keybindings = { \"cmd+d\" = \"new_tab\", macos = { \"cmd+e\" = \"split_right\" } }\n"
+        );
+        // Removing the last entry: the one before it is last now.
+        let out = edited(&out, |e| {
+            assert!(e.remove(&["keybindings", "macos", "cmd+e"]));
+        });
+        assert_eq!(out, src);
+        let out = edited("font = { size = 12.0, family = \"Menlo\" }\n", |e| {
+            assert!(e.remove(&["font", "family"]));
+        });
+        assert_eq!(out, "font = { size = 12.0 }\n");
+        // Spacing of the user's own is kept.
+        let out = edited("font = {size = 12.0}\n", |e| {
+            e.set(&["font", "family"], &string("Menlo"));
+        });
+        assert_eq!(out, "font = {size = 12.0, family = \"Menlo\"}\n");
     }
 
     #[test]
