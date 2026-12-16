@@ -79,6 +79,29 @@ impl Choices {
     pub fn remember(self) {
         *LAST.lock() = Some(self);
     }
+
+    /// The last choices searching for `text` as it is (no regular
+    /// expression), for the next opening.
+    pub fn remember_text(text: String) {
+        Choices {
+            query: text,
+            regex: false,
+            ..Choices::last()
+        }
+        .remember();
+    }
+}
+
+/// The query a paste of `text` makes: its first line that is not blank,
+/// within [`MAX_QUERY`] bytes; `None` when every line is blank.
+pub fn query_of(text: &str) -> Option<String> {
+    let line = text.lines().find(|l| !l.trim().is_empty())?;
+    let line = line.trim_end_matches('\r');
+    let mut end = line.len().min(MAX_QUERY);
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(line[..end].to_owned())
 }
 
 /// A pane that may be searched.
@@ -1084,7 +1107,28 @@ mod tests {
         let last = Choices::last();
         assert_eq!(last.query, "disk");
         assert!(last.regex);
-        let f = FindAll::new(three_panes(), last, false);
+        let f = FindAll::new(three_panes(), last.clone(), false);
         assert_eq!(f.view().selection, Some(0..4), "the query is selected");
+        // Text to find (the context menu's selection) is searched as it
+        // is, the other toggles kept.
+        Choices::remember_text("a.b(".into());
+        let text = Choices::last();
+        assert_eq!(text.query, "a.b(");
+        assert!(!text.regex);
+        assert_eq!((text.scope, text.case), (last.scope, last.case));
+    }
+
+    #[test]
+    fn a_query_from_text_is_its_first_line_within_the_cap() {
+        assert_eq!(
+            query_of("\n  \r\n  disk\r\nfull").as_deref(),
+            Some("  disk")
+        );
+        assert_eq!(query_of(" \n\t\n"), None);
+        assert_eq!(query_of(""), None);
+        let long = "é".repeat(MAX_QUERY);
+        let query = query_of(&long).expect("a query");
+        assert!(query.len() <= MAX_QUERY && query.len() > MAX_QUERY - 2);
+        assert!(query.chars().all(|c| c == 'é'));
     }
 }

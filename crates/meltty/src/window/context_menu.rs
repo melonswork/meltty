@@ -19,6 +19,7 @@ use super::overlays::OverlayKey;
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::clipboard::Selection;
+use crate::find_all::Choices;
 use crate::image_out;
 use crate::input::keyboard::Keystroke;
 use crate::input::mouse::{self, CellPos};
@@ -485,6 +486,13 @@ impl TermWindow {
                 if let Err(e) = platform::open_url(&url) {
                     log::warn!("cannot open {url}: {e}");
                 }
+            }
+            C::FindInAllPanes(query) => {
+                // Closed first: the request opens one that is closed and
+                // closes one that is open.
+                self.close_find_all();
+                Choices::remember_text(query);
+                return Some(Request::FindInAllPanes);
             }
             C::Paste(text) => {
                 shared.clipboard.record_paste(&text);

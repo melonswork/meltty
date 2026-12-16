@@ -833,7 +833,7 @@ group of items for each thing found:
 | a git hash (7 to 40 hex digits, when the pane's directory is in a git work tree) | Copy Hash, Show in New Split (`git show HASH` typed into a new split's shell) |
 | an image (kitty graphics, iTerm2, sixel) | Copy Image, Save Image As…, Open in Default Viewer |
 | a command block (shell integration) | Copy Command, Copy Output, Copy Command and Output, Select Output, Run Again in New Split (typed into a new split's shell in the same directory, which stays open after; only when the screen shows the command line where it was typed, every character of it visible: the command line a shell sends with its output mark is shown nowhere, and any program can print a command block) |
-| a selection | Copy, Copy with Colours, Search the Web |
+| a selection | Copy, Copy with Colours, Search the Web, Find in All Panes (its first line, as text, not a regular expression) |
 
 Open in Editor runs `$VISUAL` (else `$EDITOR`) in a new split, at the
 line when the text had one (`src/main.rs:12`): `+LINE FILE` for vi, vim,
@@ -1375,7 +1375,8 @@ thousand rows of one pane at a time, so long scrollbacks in many panes
 never hold up typing or drawing. A pane resized while the box is open
 (its lines reflow) or switching between its screens is searched again.
 A match that changed or scrolled out of the history by the time Enter
-is pressed only focuses its pane.
+is pressed only focuses its pane. The context menu's Find in All Panes
+opens it on the selection.
 
 ### Copy mode
 

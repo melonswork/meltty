@@ -375,6 +375,9 @@ pub enum ContextCommand {
     SelectOutput(u64),
     /// Open a web search for the text.
     SearchWeb(String),
+    /// Search every pane for the text: find in all panes, opened afresh
+    /// with it as the query.
+    FindInAllPanes(String),
     /// Paste text from the paste history.
     Paste(Arc<str>),
     /// A `[[context_menu.actions]]` program, its placeholders filled in,
@@ -467,7 +470,9 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
         if let Some(url) = search_url(env.search_url, selection) {
             items.push(item("Search the Web", C::SearchWeb(url)));
         }
-        // Find in All Panes goes here once that action exists.
+        if let Some(query) = crate::find_all::query_of(selection) {
+            items.push(item("Find in All Panes", C::FindInAllPanes(query)));
+        }
         menu.section(items);
     }
     menu.section(custom_items(target, env.actions));
@@ -1078,6 +1083,7 @@ mod tests {
                 "Copy",
                 "Copy with Colours",
                 "Search the Web",
+                "Find in All Panes",
                 "---",
                 "Paste",
                 "Paste from History ▸",
@@ -1099,7 +1105,11 @@ mod tests {
                 "https://www.google.com/search?q=hello%20world".into()
             ))
         );
-        let history = menu.submenu(&[5]).unwrap();
+        assert_eq!(
+            entries[3].command,
+            MenuCommand::Context(ContextCommand::FindInAllPanes("hello world".into()))
+        );
+        let history = menu.submenu(&[6]).unwrap();
         assert_eq!(history.outline(), ["one", "two↵lines"]);
         assert_eq!(
             history.entries()[1].command,
