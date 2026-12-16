@@ -85,7 +85,8 @@ in `PATH` (kitty's, iTerm2's, The Sleuth Kit's) still wins, and nothing
 lands in your `bin`. Elsewhere, `meltty icat` and `meltty imgcat` do the
 same. `icat` takes the options of kitty's `icat` and `imgcat` those of
 iTerm2's `imgcat` (`icat --help`). PNG, JPEG, GIF, WebP,
-BMP and TIFF; images are never scaled up unless asked (`--scale-up`). It
+BMP and TIFF of up to 67 megapixels (8192 × 8192); images are never
+scaled up unless asked (`--scale-up`). It
 asks the terminal what it supports and shows images with the kitty
 graphics protocol, by file or shared memory when the terminal is on the
 same machine and in the escape codes otherwise, so it works in kitty,

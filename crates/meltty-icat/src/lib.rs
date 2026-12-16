@@ -49,7 +49,7 @@ pub enum Error {
     #[error("{0}")]
     Decode(String),
     /// The image is too large to decode.
-    #[error("the image is too large")]
+    #[error("the image is too large (at most 67 megapixels, 30000 pixels a side)")]
     TooLarge,
     /// Writing the output failed.
     #[error("{0}")]

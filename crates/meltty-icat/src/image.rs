@@ -1,8 +1,10 @@
 //! Reading and decoding images.
 //!
 //! Files are untrusted: sizes are capped before anything is allocated
-//! (the file, the decoder's buffers, the frames of an animation), and a
-//! bad file is an error, never a panic.
+//! (the file, the image's pixels, the decoder's buffers, the frames of an
+//! animation), and a bad file is an error, never a panic. An image is
+//! decoded once at its own size, in its own colour type, and scaled
+//! before anything else (rotating, converting to RGBA) touches it.
 
 use std::fs::File;
 use std::io::{Cursor, Read};
@@ -13,10 +15,11 @@ use std::process::{Command, Stdio};
 use image::codecs::gif::GifDecoder;
 use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
-use image::imageops::{self, FilterType};
+use image::imageops::FilterType;
 use image::metadata::{LoopCount, Orientation};
 use image::{
-    AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage,
+    AnimationDecoder, DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader,
+    Limits, RgbaImage,
 };
 
 use crate::Error;
@@ -27,7 +30,15 @@ pub const MAX_FILE: u64 = 256 << 20;
 /// Largest width or height decoded.
 const MAX_DECODED_DIMENSION: u32 = 30_000;
 
-/// Most memory a decoder may take, the decoded image included.
+/// Most pixels an image (or an animation's canvas) may have: 8192 × 8192,
+/// about 67 megapixels. Decoders keep up to a dozen bytes a pixel (a
+/// progressive JPEG all its coefficients, a 16-bit PNG eight bytes), so
+/// this, checked from the header before decoding, is what bounds their
+/// memory: about 700 MB at worst (a progressive CMYK JPEG).
+pub const MAX_PIXELS: u64 = 1 << 26;
+
+/// Most memory a decoder may take for its own buffers, the decoded image
+/// included.
 const MAX_DECODER_BYTES: u64 = 1 << 30;
 
 /// Most frames of an animation shown.
@@ -135,6 +146,14 @@ fn read_capped(reader: impl Read, name: &str) -> Result<Vec<u8>, Error> {
     Ok(data)
 }
 
+/// Refuse an image of more than [`MAX_PIXELS`] pixels.
+fn check_pixels(width: u32, height: u32) -> Result<(), Error> {
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(Error::TooLarge);
+    }
+    Ok(())
+}
+
 fn limits() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DECODED_DIMENSION);
@@ -167,15 +186,9 @@ pub fn header(data: &[u8]) -> Result<Header, Error> {
     let format = reader.format().ok_or(Error::UnknownFormat)?;
     let mut decoder = reader.into_decoder().map_err(decode_error)?;
     let (w, h) = decoder.dimensions();
+    check_pixels(w, h)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let swap = matches!(
-        orientation,
-        Orientation::Rotate90
-            | Orientation::Rotate270
-            | Orientation::Rotate90FlipH
-            | Orientation::Rotate270FlipH
-    );
-    let (width, height) = if swap { (h, w) } else { (w, h) };
+    let (width, height) = if swaps(orientation) { (h, w) } else { (w, h) };
     let animated = match format {
         ImageFormat::Gif => true,
         ImageFormat::Png => PngDecoder::with_limits(Cursor::new(data), limits())
@@ -198,6 +211,18 @@ pub fn header(data: &[u8]) -> Result<Header, Error> {
     })
 }
 
+/// Whether `orientation` turns the image on its side (width and height
+/// swap).
+fn swaps(orientation: Orientation) -> bool {
+    matches!(
+        orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
+}
+
 fn decode_error(e: image::ImageError) -> Error {
     match e {
         image::ImageError::Limits(_) => Error::TooLarge,
@@ -207,29 +232,50 @@ fn decode_error(e: image::ImageError) -> Error {
 }
 
 /// Decode a still image to RGBA, rotated or flipped as the file asks,
-/// and scaled to `size`.
+/// and scaled to `size` (as shown, after the rotation).
+///
+/// It is scaled first, in the colour type it was decoded to: rotating it
+/// or converting it to RGBA at its own size would take another copy of
+/// it, four bytes a pixel for RGBA (3.6 GB for 30000 × 30000 grey pixels).
 pub fn decode(data: &[u8], size: (u32, u32)) -> Result<RgbaImage, Error> {
     let mut reader = ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .map_err(|e| Error::Decode(e.to_string()))?;
     reader.limits(limits());
     let mut decoder = reader.into_decoder().map_err(decode_error)?;
+    let (w, h) = decoder.dimensions();
+    check_pixels(w, h)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut image = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
+    let image = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
+    let stored = if swaps(orientation) {
+        (size.1, size.0)
+    } else {
+        size
+    };
+    let mut image = scale(image, stored);
     image.apply_orientation(orientation);
-    Ok(scale(image.into_rgba8(), size))
+    Ok(image.into_rgba8())
 }
 
-/// Scale `image` to `size`: averaging when it shrinks, a smooth filter
-/// when it grows.
-pub fn scale(image: RgbaImage, size: (u32, u32)) -> RgbaImage {
+/// Scale `image` to `size`: averaging where it shrinks, a smooth filter
+/// where it grows. Shrinking comes first, so the filter's buffer (the
+/// source's width by the new height, 16 bytes a pixel) never has more
+/// pixels than the result.
+pub fn scale(image: DynamicImage, size: (u32, u32)) -> DynamicImage {
     let (w, h) = size;
     if image.dimensions() == (w, h) {
+        return image;
+    }
+    let shrunk = (w.min(image.width()), h.min(image.height()));
+    let image = if shrunk == image.dimensions() {
         image
-    } else if w <= image.width() && h <= image.height() {
-        imageops::thumbnail(&image, w, h)
     } else {
-        imageops::resize(&image, w, h, FilterType::CatmullRom)
+        image.thumbnail_exact(shrunk.0, shrunk.1)
+    };
+    if image.dimensions() == (w, h) {
+        image
+    } else {
+        image.resize_exact(w, h, FilterType::CatmullRom)
     }
 }
 
@@ -318,7 +364,7 @@ fn frames<'a>(
         let ms = num.checked_div(den).unwrap_or(0);
         // Like browsers: (almost) no delay means the common default.
         let delay_ms = if ms <= 10 { 100 } else { ms };
-        let image = scale(frame.into_buffer(), size);
+        let image = scale(DynamicImage::ImageRgba8(frame.into_buffer()), size).into_rgba8();
         animation.frames.push(Frame { image, delay_ms });
     }
     if animation.frames.is_empty() {
@@ -429,6 +475,112 @@ pub(crate) mod tests {
         data.extend_from_slice(&crc32(&ihdr).to_be_bytes());
         assert!(header(&data).is_err());
         assert!(decode(&data, (10, 10)).is_err());
+    }
+
+    /// A PNG of `w × h` (colour type `ct`, 8 bits) whose image data is
+    /// empty: its header reads fine, decoding it fails.
+    fn png_header_only(w: u32, h: u32, ct: u8) -> Vec<u8> {
+        let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = w.to_be_bytes().to_vec();
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[8, ct, 0, 0, 0]);
+        push_chunk(&mut data, b"IHDR", &ihdr);
+        push_chunk(&mut data, b"IDAT", &[]);
+        push_chunk(&mut data, b"IEND", &[]);
+        data
+    }
+
+    fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        let mut crc_input = kind.to_vec();
+        crc_input.extend_from_slice(body);
+        out.extend_from_slice(&crc_input);
+        out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+    }
+
+    #[test]
+    fn images_of_too_many_pixels_are_refused_before_decoding() {
+        // Within the 30000 pixels a side, over the pixel count: a grey
+        // image like this took 4.3 GB to show.
+        for (w, h) in [(8193, 8193), (30_000, 30_000), (30_000, 2300)] {
+            let data = png_header_only(w, h, 0);
+            assert!(matches!(header(&data), Err(Error::TooLarge)), "{w}x{h}");
+            assert!(matches!(decode(&data, (10, 10)), Err(Error::TooLarge)));
+        }
+        // The canvas of an animation counts too.
+        let mut gif = b"GIF89a\x00\x30\x00\x30\x00\x00\x00".to_vec();
+        gif.extend_from_slice(b",\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00;");
+        assert!(matches!(header(&gif), Err(Error::TooLarge)));
+    }
+
+    /// A PNG of `w × h`, its left half red and its right half blue, with
+    /// an EXIF orientation (an `eXIf` chunk before the image data).
+    fn oriented_png(w: u32, h: u32, orientation: u16) -> Vec<u8> {
+        let img = RgbaImage::from_fn(w, h, |x, _| {
+            if x < w / 2 {
+                Rgba([255, 0, 0, 255])
+            } else {
+                Rgba([0, 0, 255, 255])
+            }
+        });
+        let mut plain = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut plain)
+            .write_image(img.as_raw(), w, h, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        // Big-endian TIFF header, one IFD entry: orientation (0x0112),
+        // SHORT, one value.
+        let mut exif =
+            b"MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01".to_vec();
+        exif.extend_from_slice(&orientation.to_be_bytes());
+        exif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        // Signature (8) and IHDR (25) first.
+        let mut out = plain[..33].to_vec();
+        push_chunk(&mut out, b"eXIf", &exif);
+        out.extend_from_slice(&plain[33..]);
+        out
+    }
+
+    #[test]
+    fn oriented_images_are_scaled_then_turned() {
+        // 6: turn 90 degrees clockwise, so the left half goes on top.
+        let data = oriented_png(40, 20, 6);
+        let h = header(&data).unwrap();
+        assert!(h.oriented);
+        assert_eq!((h.width, h.height), (20, 40));
+        for size in [(20, 40), (10, 20), (30, 60), (5, 50)] {
+            let img = decode(&data, size).unwrap();
+            assert_eq!(img.dimensions(), size);
+            let (w, h) = size;
+            assert_eq!(img.get_pixel(w / 2, 1), &Rgba([255, 0, 0, 255]), "{size:?}");
+            assert_eq!(img.get_pixel(w / 2, h - 2), &Rgba([0, 0, 255, 255]));
+        }
+    }
+
+    #[test]
+    fn grey_and_deep_images_are_scaled_in_their_own_type() {
+        let mut grey = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut grey)
+            .write_image(&[200; 64 * 32], 64, 32, image::ExtendedColorType::L8)
+            .unwrap();
+        let img = decode(&grey, (16, 8)).unwrap();
+        assert_eq!(img.dimensions(), (16, 8));
+        assert_eq!(img.get_pixel(3, 3), &Rgba([200, 200, 200, 255]));
+        let deep: Vec<u8> = [0xc8u8, 0xc8].repeat(64 * 32);
+        let mut png16 = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png16)
+            .write_image(&deep, 64, 32, image::ExtendedColorType::L16)
+            .unwrap();
+        let img = decode(&png16, (128, 64)).unwrap();
+        assert_eq!(img.dimensions(), (128, 64));
+        assert_eq!(img.get_pixel(70, 40), &Rgba([200, 200, 200, 255]));
+    }
+
+    #[test]
+    fn stretching_shrinks_one_side_and_grows_the_other() {
+        let wide = DynamicImage::ImageRgba8(RgbaImage::from_pixel(100, 10, Rgba([9, 8, 7, 255])));
+        let tall = scale(wide, (10, 100)).into_rgba8();
+        assert_eq!(tall.dimensions(), (10, 100));
+        assert_eq!(tall.get_pixel(5, 50), &Rgba([9, 8, 7, 255]));
     }
 
     fn crc32(data: &[u8]) -> u32 {
