@@ -782,7 +782,10 @@ field, which finds any item by name and points at it in its menu. The
 keys shown are those of `[keybindings]`, so a rebound or removed key
 changes its item. A key still goes through the keybinding table (and
 the search bar, copy mode, the palette) as always while a terminal
-window has the keyboard: the menu bar only shows it. Settings…, Hide
+window has the keyboard: the menu bar only shows it. In a dialog (the
+file name of Save Image As…), `cmd+x`, `cmd+c`, `cmd+v`, `cmd+a`,
+`cmd+z` and `cmd+shift+z` cut, copy, paste, select all, undo and redo
+in its text field as in any macOS app. Settings…, Hide
 meltty, Hide Others and Quit meltty keep `cmd+,`, `cmd+h`, `cmd+alt+h`
 and `cmd+q` without inherited defaults
 (`keybindings_inherit_defaults = false`) unless `[keybindings]` binds

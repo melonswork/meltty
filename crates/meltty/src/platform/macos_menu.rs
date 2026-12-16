@@ -8,8 +8,9 @@
 //! except the standard keys that nothing in the table claims (cmd+q,
 //! cmd+h, cmd+alt+h, cmd+,), which the menu answers as macOS apps do.
 //! With another window in front (the About panel, a save panel) the bar
-//! answers its keys, and Copy, Paste, Select All, Close and Minimize go
-//! to that window.
+//! answers its keys, the standard editing keys (cut, copy, paste, select
+//! all, undo, redo) go to that window's text field first, and Copy,
+//! Paste, Select All, Close and Minimize go to that window.
 //!
 //! A context menu tracks the mouse in a nested run loop. It is shown from
 //! the run loop (`performSelector:afterDelay:`), not from inside winit's
@@ -176,12 +177,12 @@ define_class!(
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
             let app = NSApplication::sharedApplication(self.mtm());
-            if bar_takes_key(app.keyWindow().as_deref(), event) {
-                // SAFETY: NSMenu's own implementation, with the same event.
-                unsafe { msg_send![super(self), performKeyEquivalent: event] }
-            } else {
-                false
-            }
+            let key_window = app.keyWindow();
+            bar_takes_key(key_window.as_deref(), event)
+                && ((key_window.is_some() && self.edit_in_panel(&app, event))
+                    // SAFETY: NSMenu's own implementation, with the same
+                    // event.
+                    || unsafe { msg_send![super(self), performKeyEquivalent: event] })
         }
     }
 );
@@ -292,6 +293,22 @@ impl MelttyMenu {
 }
 
 impl MelttyBarMenu {
+    /// The menu bar (`self` is its top menu) sends a standard editing key
+    /// to the key window's text field, a panel's: whether one took it.
+    /// The field edits with the standard keys whatever the items show
+    /// (cmd+z is Undo Close's).
+    fn edit_in_panel(&self, app: &NSApplication, event: &NSEvent) -> bool {
+        let top = app
+            .mainMenu()
+            .is_some_and(|m| std::ptr::eq(&*m, self.as_super()));
+        match editing_action(event) {
+            // SAFETY: a standard responder action, which takes the
+            // sender, sent along the key window's responder chain.
+            Some(action) if top => unsafe { app.sendAction_to_from(action, None, Some(self)) },
+            _ => false,
+        }
+    }
+
     fn new(mtm: MainThreadMarker, title: &str) -> Retained<MelttyBarMenu> {
         let this = MelttyBarMenu::alloc(mtm).set_ivars(());
         // SAFETY: `initWithTitle:` is NSMenu's designated initializer.
@@ -328,6 +345,34 @@ fn is_fallback(event: &NSEvent) -> bool {
     BAR.with_borrow(|bar| {
         bar.as_ref()
             .is_some_and(|bar| bar.fallbacks.iter().any(|f| f.0 == key && f.1 == mods))
+    })
+}
+
+/// The standard text editing action of the key `event` (cmd+x, cmd+c,
+/// cmd+v, cmd+a, cmd+z, cmd+shift+z), which the menu bar sends to a
+/// panel's text field (the file name of Save Image As…) before looking
+/// at its items: none of them has Cut or Redo, and cmd+z shows on Undo
+/// Close.
+pub fn editing_action(event: &NSEvent) -> Option<Sel> {
+    let key = event
+        .charactersIgnoringModifiers()?
+        .to_string()
+        .to_lowercase();
+    let mods = event.modifierFlags()
+        & (NSEventModifierFlags::Command
+            | NSEventModifierFlags::Shift
+            | NSEventModifierFlags::Option
+            | NSEventModifierFlags::Control);
+    let cmd = NSEventModifierFlags::Command;
+    let cmd_shift = cmd | NSEventModifierFlags::Shift;
+    Some(match key.as_str() {
+        "x" if mods == cmd => sel!(cut:),
+        "c" if mods == cmd => sel!(copy:),
+        "v" if mods == cmd => sel!(paste:),
+        "a" if mods == cmd => sel!(selectAll:),
+        "z" if mods == cmd => sel!(undo:),
+        "z" if mods == cmd_shift => sel!(redo:),
+        _ => return None,
     })
 }
 

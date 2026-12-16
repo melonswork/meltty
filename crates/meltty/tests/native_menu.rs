@@ -107,6 +107,21 @@ fn terminal_windows_keep_their_keys(
     meltty_app::platform::set_menu_keys(&meltty_config::Keybindings::empty());
     assert!(bar_takes_key(Some(&terminal), &quit), "a standard key");
     assert!(!bar_takes_key(Some(&terminal), &broadcast));
+
+    // In a panel the standard editing keys go to its text field.
+    use meltty_app::platform::macos_menu::editing_action;
+    use objc2::sel;
+    let shift = NSEventModifierFlags::Shift;
+    let action = |key: &str, mods| editing_action(&key_event(key, mods));
+    assert_eq!(action("x", cmd), Some(sel!(cut:)));
+    assert_eq!(action("c", cmd), Some(sel!(copy:)));
+    assert_eq!(action("v", cmd), Some(sel!(paste:)));
+    assert_eq!(action("a", cmd), Some(sel!(selectAll:)));
+    assert_eq!(action("z", cmd), Some(sel!(undo:)));
+    assert_eq!(action("Z", cmd | shift), Some(sel!(redo:)));
+    assert_eq!(action("x", cmd | shift), None);
+    assert_eq!(action("q", cmd), None);
+    assert_eq!(action("z", NSEventModifierFlags::Control), None);
 }
 
 #[cfg(target_os = "macos")]
