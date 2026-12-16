@@ -26,18 +26,37 @@ pub fn unique() -> u64 {
     z ^ (z >> 31)
 }
 
-/// The directory for temporary files: `/dev/shm` on Linux (memory, like
-/// shared memory), else the system's temporary directory.
+/// The directory for temporary files: one in memory where the system
+/// has it (like shared memory), else the system's temporary directory.
 fn temp_dir() -> PathBuf {
-    let shm = Path::new("/dev/shm");
-    if cfg!(target_os = "linux") && shm.is_dir() {
+    platform::memory_dir().unwrap_or_else(std::env::temp_dir)
+}
+
+#[cfg(target_os = "linux")]
+mod platform {
+    //! Linux has `/dev/shm`, a memory file system every user may write
+    //! to, which terminals accept temporary files from.
+
+    use std::path::{Path, PathBuf};
+
+    /// `/dev/shm`, when it is a directory this user can write to.
+    pub(super) fn memory_dir() -> Option<PathBuf> {
+        let shm = Path::new("/dev/shm");
         // SAFETY: `access` only checks the NUL-terminated path.
         let writable = unsafe { libc::access(c"/dev/shm".as_ptr(), libc::W_OK) == 0 };
-        if writable {
-            return shm.to_path_buf();
-        }
+        (shm.is_dir() && writable).then(|| shm.to_path_buf())
     }
-    std::env::temp_dir()
+}
+
+#[cfg(not(target_os = "linux"))]
+mod platform {
+    //! macOS has no memory file system for temporary files.
+
+    use std::path::PathBuf;
+
+    pub(super) fn memory_dir() -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Write `data` to a new temporary file the terminal may delete: its name
