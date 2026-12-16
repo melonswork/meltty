@@ -257,10 +257,6 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+up", FocusPaneUp),
         ("alt+down", FocusPaneDown),
         ("super+t", ToggleBroadcastInput),
-        // Super as macOS's Command: no Ctrl or Alt combo is left that
-        // programs do not get (ctrl+shift+p is Terminator's previous
-        // pane).
-        ("super+p", CommandPalette),
         ("ctrl+alt+a", RenameTab),
         ("ctrl+shift+a", SelectAll),
         ("shift+insert", PasteSelection),
@@ -275,9 +271,12 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("ctrl+shift+h", PasteHistory),
         ("ctrl+shift+d", ToggleTimestamps),
         // Not ctrl+alt+letter: programs get those as ESC ^letter
-        // (Emacs's C-M-f, C-M-z).
+        // (Emacs's C-M-f, C-M-z). Not super+p for the palette either:
+        // GNOME and KDE Plasma switch displays with it (and ctrl+shift+p
+        // is Terminator's previous pane).
         ("ctrl+alt+shift+z", UndoClose),
         ("ctrl+alt+shift+f", PasswordManager),
+        ("ctrl+alt+shift+p", CommandPalette),
         ("alt+1", GotoTab(1)),
         ("alt+2", GotoTab(2)),
         ("alt+3", GotoTab(3)),
@@ -458,7 +457,6 @@ mod tests {
             ("alt+up", FocusPaneUp),
             ("alt+down", FocusPaneDown),
             ("super+t", ToggleBroadcastInput),
-            ("super+p", CommandPalette),
             ("ctrl+alt+a", RenameTab),
             ("ctrl+shift+r", ResetTerminal),
             ("ctrl+shift+a", SelectAll),
@@ -475,6 +473,7 @@ mod tests {
             ("ctrl+shift+d", ToggleTimestamps),
             ("ctrl+alt+shift+z", UndoClose),
             ("ctrl+alt+shift+f", PasswordManager),
+            ("ctrl+alt+shift+p", CommandPalette),
             ("alt+1", GotoTab(1)),
             ("alt+9", GotoTab(9)),
             ("ctrl+,", OpenSettings),
@@ -484,17 +483,13 @@ mod tests {
         }
         assert_eq!(t.len(), 64);
         // Super is left to the desktop but for Terminator's broadcast
-        // toggle and the command palette (Super as macOS's Command, and
-        // no Ctrl or Alt combo is left that programs do not get).
+        // toggle (GNOME and KDE Plasma take super+p, for one).
         let super_combos: HashSet<_> = t
             .iter()
             .filter(|b| b.combo.mods.contains(Modifiers::SUPER))
             .map(|b| b.combo)
             .collect();
-        assert_eq!(
-            super_combos,
-            HashSet::from([combo("super+t"), combo("super+p")])
-        );
+        assert_eq!(super_combos, HashSet::from([combo("super+t")]));
     }
 
     #[test]

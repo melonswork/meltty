@@ -780,7 +780,6 @@ bar).
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
 | `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
-| `super+p` | `command_palette` | Super as macOS's Command; GNOME may take it first, see [Command palette](#command-palette) |
 | `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
 | `ctrl+shift+a` | `select_all` | |
 | `shift+insert` | `paste_selection` | The primary selection, as in xterm and VTE |
@@ -796,6 +795,7 @@ bar).
 | `ctrl+shift+d` | `toggle_timestamps` | |
 | `ctrl+alt+shift+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom`; `ctrl+alt+z` reaches programs (`ESC ^Z`) |
 | `ctrl+alt+shift+f` | `password_manager` | iTerm2's cmd+alt+f; `ctrl+alt+f` reaches programs (`ESC ^F`, Emacs's C-M-f) |
+| `ctrl+alt+shift+p` | `command_palette` | `ctrl+shift+p` is Terminator's `previous_pane`; GNOME and KDE Plasma take `super+p` |
 | `alt+1` | `{ goto_tab = 1 }` | GNOME Terminal and Konsole |
 | `alt+2` | `{ goto_tab = 2 }` | |
 | `alt+3` | `{ goto_tab = 3 }` | |
@@ -1014,7 +1014,7 @@ dropped); pasting leaves copy mode.
 
 ### Command palette
 
-`command_palette` (`cmd+p` on macOS, `super+p` on Linux) lists every
+`command_palette` (`cmd+p` on macOS, `ctrl+alt+shift+p` on Linux) lists every
 action that takes no argument, by its title, and "Go to Tab" for each
 tab of the window, in a box at the top of the window. Typing filters
 the list: the letters of the query must appear in the title in that
@@ -1053,14 +1053,14 @@ to the program is dropped): nothing typed in the palette reaches a
 program. Opening it closes the paste history and the password manager;
 the search bar stays.
 
-On Linux, GNOME binds Super+P to switching displays (and some desktops
-open their launcher on Super alone), so the desktop may take the key
-before meltty sees it. Bind the palette to another key, or free Super+P
-in the desktop's settings:
+On Linux the palette is not on Super+P (Super standing in for macOS's
+Command): GNOME and KDE Plasma switch displays with it, and take the key
+before meltty sees it. Where the desktop leaves it free, it can be
+added:
 
 ```toml
 [keybindings.linux]
-"ctrl+alt+shift+p" = "command_palette"
+"super+p" = "command_palette"
 ```
 
 #### Picking a theme

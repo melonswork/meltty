@@ -260,7 +260,7 @@ removed in `[keybindings]`.
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |
 | Password manager | `cmd+alt+f` | `ctrl+alt+shift+f` |
-| Command palette (every command, found by typing) | `cmd+p` | `super+p` |
+| Command palette (every command, found by typing) | `cmd+p` | `ctrl+alt+shift+p` |
 | Show when each line was written | `cmd+shift+e` | `ctrl+shift+d` |
 | Previous / next prompt | `cmd+shift+up` / `cmd+shift+down` | `alt+shift+up` / `alt+shift+down` |
 | Select and copy the last output | `cmd+shift+a` | `alt+shift+a` |
