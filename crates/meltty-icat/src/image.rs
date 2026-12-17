@@ -284,6 +284,34 @@ pub fn decode(data: &[u8], size: (u32, u32)) -> Result<RgbaImage, Error> {
     Ok(image.into_rgba8())
 }
 
+/// Extensions of the files a directory given to icat shows.
+const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
+
+/// Add the image files in directory `dir` and under it to `out`, by
+/// name, depth first: the files with an extension of a format icat
+/// reads. Symbolic links to directories are not followed (no loops);
+/// directories that cannot be read are skipped.
+pub fn image_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let is_image = || {
+            path.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        };
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => image_files(&path, out),
+            Ok(_) if is_image() && path.is_file() => out.push(path),
+            _ => {}
+        }
+    }
+}
+
 /// Change the pixels as `--mirror` and `--background` ask: flip, then
 /// compose transparent pixels over the background colour.
 pub fn adjust(image: &mut RgbaImage, background: Option<[u8; 3]>, mirror: Mirror) {

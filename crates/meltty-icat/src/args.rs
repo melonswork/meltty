@@ -36,13 +36,14 @@ impl Flavor {
 
 /// `icat --help`.
 pub const ICAT_USAGE: &str = "\
-usage: icat [OPTIONS] FILE|URL...
+usage: icat [OPTIONS] FILE|DIRECTORY|URL...
        COMMAND | icat [OPTIONS]
 
 Show images in the terminal with the kitty graphics protocol (meltty,
 kitty, Ghostty, WezTerm, Konsole …), also inside tmux. PNG, JPEG, GIF,
-WebP, BMP and TIFF; animated GIF, PNG and WebP play. Images wider than
-the window are shrunk to fit it. Same as `meltty icat`.
+WebP, BMP and TIFF; animated GIF, PNG and WebP play. A directory shows
+the files with those extensions in it and under it, by name. Images
+wider than the window are shrunk to fit it. Same as `meltty icat`.
 
 Options:
       --align left|center|right  Where the image goes in the line

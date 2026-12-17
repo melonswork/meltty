@@ -250,11 +250,25 @@ impl Terminal {
 /// The images to show: the command line's, and standard input when
 /// `--stdin` says so.
 fn inputs(options: &Options) -> Vec<Input> {
-    let mut inputs = options.inputs.clone();
+    let mut inputs = Vec::new();
+    for input in &options.inputs {
+        match &input.source {
+            Source::File(path) if path.is_dir() => {
+                let mut files = Vec::new();
+                image::image_files(path, &mut files);
+                inputs.extend(files.into_iter().map(|file| Input {
+                    source: Source::File(file),
+                    ..input.clone()
+                }));
+            }
+            _ => inputs.push(input.clone()),
+        }
+    }
     let read_stdin = match options.stdin {
         Stdin::Yes => true,
         Stdin::No => false,
-        Stdin::Detect => inputs.is_empty() && !io::stdin().is_terminal(),
+        // Not when the files given were directories without images.
+        Stdin::Detect => options.inputs.is_empty() && !io::stdin().is_terminal(),
     };
     if read_stdin && !inputs.iter().any(|i| i.source == Source::Stdin) {
         inputs.push(Input {
@@ -860,6 +874,27 @@ mod tests {
         assert_eq!(status, 0);
         assert!(text(&out).contains("\x1b]1337;File="));
         assert_eq!(shown_pixels(&out), [255, 255, 255, 255, 255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_directory_shows_the_images_in_it_and_under_it() {
+        let dir = std::env::temp_dir().join(format!("meltty-icat-dir-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("b.PNG"), png(10, 10)).unwrap();
+        std::fs::write(dir.join("sub/a.png"), png(20, 10)).unwrap();
+        std::fs::write(dir.join("notes.txt"), "not an image").unwrap();
+        let options = args::parse(Flavor::Icat, [dir.as_os_str().to_owned()]).unwrap();
+        let files: Vec<Source> = inputs(&options).into_iter().map(|i| i.source).collect();
+        assert_eq!(
+            files,
+            [
+                Source::File(dir.join("b.PNG")),
+                Source::File(dir.join("sub/a.png"))
+            ]
+        );
+        let out = icat(&[dir.to_str().unwrap()]);
+        assert_eq!(draws(&mut term(&out)).len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
