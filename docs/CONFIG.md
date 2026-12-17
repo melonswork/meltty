@@ -929,7 +929,7 @@ panes](#find-in-all-panes)).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `copy_on_find` | bool | `true` | Copy the match a search ends on to the clipboard and the paste history, like iTerm2: closing the search bar on a match (`escape`, which selects it), as grown with `tab`, or going to a match of [find in all panes](#find-in-all-panes) (`enter`). Copied once, when the search ends; on Linux the primary selection is set too. |
+| `copy_on_find` | bool | `true` | Copy the match you choose in a search to the clipboard and the paste history, like iTerm2: in the search bar the match `enter` takes or goes to (and `up`, `down`, `find_next`, `find_previous`), as `tab` grows it; in [find in all panes](#find-in-all-panes) the match `enter` goes to. Never as you type, and never on `escape`, which only closes. A search leaves one entry in the paste history, its last match; on Linux the primary selection is set too. |
 
 ## `[context_menu]`
 
@@ -1494,15 +1494,16 @@ letter. In the bar:
 
 | Key | Does |
 | --- | --- |
-| typing, pasting, an input method | edit the query; matches in view are highlighted as you type |
-| `enter`, `up` | next match up into the scrollback (`find_next`) |
-| `shift+enter`, `down` | previous match, back down (`find_previous`) |
+| typing, pasting, an input method | edit the query; matches in view are highlighted as you type, the nearest one above the bottom of the view current |
+| `enter` | take the current match (copying it, `find.copy_on_find`); again, the next match up into the scrollback |
+| `up` | next match up into the scrollback (`find_next`), copying it |
+| `shift+enter`, `down` | previous match, back down (`find_previous`), copying it |
 | `alt+r`, `cmd+alt+r` | toggle regular expressions |
 | `alt+c`, `cmd+alt+c` | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
-| `tab` | grow the current match to the end of the next word |
-| `shift+tab` | grow it to the start of the word before it |
+| `tab` | grow the current match to the end of the next word, copying it |
+| `shift+tab` | grow it to the start of the word before it, copying it |
 | `backspace`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character, a word, everything |
-| `escape` | close the bar and select the current match (as grown), copying it (`find.copy_on_find`) |
+| `escape` | close the bar, leaving the match taken, gone to or grown selected (nothing is copied, and nothing selected when you only typed) |
 
 On macOS, where Option types characters unless `macos.option_as_alt`
 makes it Alt, Option+R and Option+C type their characters (`ć` on Polish
@@ -1519,7 +1520,8 @@ search bar open on the pane, else of the next `find`, `find_next` and
 or not, as text, not as a regular expression.
 
 `tab` and `shift+tab` select text without the mouse, like iTerm2: find
-the start of what you want, grow the match word by word, then `escape`.
+the start of what you want, grow the match word by word (each step is
+copied), then `escape`.
 Words are what a double click selects (`mouse.word_separators` ends
 them); growing follows wrapped rows and goes on across line ends.
 Editing the query or going to another match starts from the match again.

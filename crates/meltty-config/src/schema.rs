@@ -1214,9 +1214,10 @@ impl Default for MouseConfig {
 /// `[find]`: searching.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FindConfig {
-    /// Copy the match a search ends on to the clipboard (and the paste
-    /// history): closing the search bar on a match, going to a match of
-    /// find in all panes.
+    /// Copy the match chosen in a search to the clipboard (and the paste
+    /// history): the one Enter takes or goes to in the search bar, as Tab
+    /// grows it, the one Enter goes to in find in all panes. Never as the
+    /// query is typed, never on Escape.
     pub copy_on_find: bool,
 }
 

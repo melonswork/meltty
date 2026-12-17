@@ -1346,7 +1346,7 @@ impl TermWindow {
         if self.animate_bell(Instant::now()) {
             self.window.request_redraw();
         }
-        self.update_overlays();
+        self.update_overlays(shared);
         let config = &shared.settings.config;
         let Some(renderer) = shared.renderer.as_mut() else {
             return Ok(FrameStatus::Skipped);
