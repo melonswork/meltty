@@ -214,6 +214,10 @@ fn paint_tabs(
     let line = m.box_thickness.max(1) as f32;
     let thickness = bar::progress_thickness(m.cell_height) as f32;
     let separator = colors.foreground.mix(colors.background, 0.7);
+    // The tabs share their room by cells: the narrowest sets it for all,
+    // so a pixel more does not give one a cell more than its neighbour.
+    let narrowest = bar.tabs.iter().map(|r| r.width).min().unwrap_or(0) as f32;
+    let room = ((narrowest - 2.0 * cw) / cw).floor().max(0.0) as usize;
     for (index, rect) in bar.shown() {
         let Some(tab) = tabs.get(index) else {
             continue;
@@ -230,7 +234,6 @@ fn paint_tabs(
             let y = rect.y + ((rect.height - height) / 2.0).round();
             layer.background(Rect::new(rect.x, y, line, height), rgb(separator));
         }
-        let room = ((rect.width - 2.0 * cw) / cw).floor().max(0.0) as usize;
         // The shortcut, where it leaves room for some of the title.
         let shortcut = tab
             .shortcut

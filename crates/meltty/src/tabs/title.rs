@@ -84,13 +84,15 @@ pub fn ellipsize(text: &str, max_cells: usize, out: &mut String) -> usize {
     for (offset, grapheme) in text.grapheme_indices(true) {
         let width = grapheme_cells(grapheme);
         if cut.is_none() && cells + width > max_cells - 1 {
-            cut = Some((offset, cells));
+            cut = Some(offset);
         }
         if cells + width > max_cells {
-            let (offset, cells) = cut.unwrap_or((offset, cells));
-            out.push_str(&text[..offset]);
+            let offset = cut.unwrap_or(offset);
+            // No space left dangling before the ellipsis.
+            let kept = text[..offset].trim_end();
+            out.push_str(kept);
             out.push(ELLIPSIS);
-            return cells + 1;
+            return text_cells(kept) + 1;
         }
         cells += width;
     }
@@ -322,6 +324,12 @@ mod tests {
         assert_eq!(fit("zsh", 10), ("zsh".into(), 3));
         assert_eq!(fit("  zsh  ", 3), ("zsh".into(), 3));
         assert_eq!(fit("", 3), (String::new(), 0));
+    }
+
+    #[test]
+    fn no_space_dangles_before_the_ellipsis() {
+        assert_eq!(fit("Tab 1 with a long title", 6), ("Tab 1…".into(), 6));
+        assert_eq!(fit("Tab 1 with a long title", 5), ("Tab…".into(), 4));
     }
 
     #[test]
