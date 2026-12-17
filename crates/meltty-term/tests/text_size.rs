@@ -227,10 +227,8 @@ fn osc66_detection_on_the_last_row_scrolls() {
 }
 
 #[test]
-fn osc66_detection_of_drawing_parts_finds_no_support() {
-    // Drawing part of a character (keys x, y, c, r) is not supported: the
-    // unknown key makes the command ignored, so the cursor does not move,
-    // which is what the spec's detection expects of such terminals.
+fn osc66_with_an_unknown_key_is_ignored() {
+    // Like kitty: the whole command, so the cursor does not move.
     let input = format!("\r\x1b[6n{}\x1b[6n", osc66("w=2:c=1", " "));
     let (t, events) = feed(20, 5, input.as_bytes());
     assert_eq!(replies(&events), "\x1b[1;1R\x1b[1;1R");

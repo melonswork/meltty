@@ -44,9 +44,8 @@ not done (with the reason).
      fallback
    - [ ] sixel output in the viewer (for terminals with neither protocol)
 5. **kitty text sizing protocol** (OSC 66, as used by presenterm)
-   - [x] scaled text (s=1–7), width (w=), fractional scale (n/d), alignment (v/h)
-   - [ ] drawing part of a character (keys x, y, c, r of protocol 1.0): such
-     commands are ignored, so programs detect the feature as missing
+   - [x] scaled text (s=1–7), width (w=), fractional scale (n/d), alignment (v/h):
+     every key the spec defines
 6. **Pane splits with Terminator shortcuts**
    - [x] split right/down, close, directional focus, resize, zoom, tabs — ADR 0005
    - [x] swap panes by direction or with one picked from every window's
