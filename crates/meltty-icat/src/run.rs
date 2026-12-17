@@ -409,14 +409,31 @@ fn show<W: Write>(
     match terminal.protocol {
         Protocol::Iterm => {
             let stretched = req.stretch && req.width.is_some() && req.height.is_some();
+            // Changed pixels go as a PNG (an animation as its first frame).
+            let changed = match options.changes_pixels() {
+                true => Some(adjusted_png(options, &source.data, size)?),
+                false => None,
+            };
+            let data = changed.as_deref().unwrap_or(&source.data);
             layout.before(out, false)?;
-            iterm::show(out, &source.name, &source.data, cols, rows, !stretched)?;
+            iterm::show(out, &source.name, data, cols, rows, !stretched)?;
             layout.after_iterm(out)?;
         }
         Protocol::Kitty => show_kitty(options, terminal, out, source, &header, size, &layout)?,
         Protocol::None => {}
     }
     Ok(())
+}
+
+/// The image decoded at `size`, changed as the options ask, as a PNG.
+fn adjusted_png(options: &Options, data: &[u8], size: (u32, u32)) -> Result<Vec<u8>, Error> {
+    let mut still = image::decode(data, size)?;
+    image::adjust(&mut still, options.background, options.mirror);
+    let mut png = Vec::new();
+    still
+        .write_to(&mut io::Cursor::new(&mut png), ::image::ImageFormat::Png)
+        .map_err(|e| Error::Decode(e.to_string()))?;
+    Ok(png)
 }
 
 /// Where an image goes and where the cursor goes after it.
@@ -522,17 +539,21 @@ fn show_kitty<W: Write>(
     layout: &Layout,
 ) -> Result<(), Error> {
     let animate = header.animated && options.loops != Some(0);
-    let animation = if animate {
+    let mut animation = if animate {
         Some(image::decode_animation(&source.data, header.format, size)?)
     } else {
         None
     };
-    let still;
+    for frame in animation.iter_mut().flat_map(|a| &mut a.frames) {
+        image::adjust(&mut frame.image, options.background, options.mirror);
+    }
+    let mut still;
     let first = match &animation {
         Some(a) => Pixels::Rgba(&a.frames[0].image),
         // A PNG that needs no change goes as it is, if it is whole.
         None if header.format == ::image::ImageFormat::Png
             && !header.oriented
+            && !options.changes_pixels()
             && size == (header.width, header.height)
             && image::png_decodes(&source.data) =>
         {
@@ -543,6 +564,7 @@ fn show_kitty<W: Write>(
         }
         None => {
             still = image::decode(&source.data, size)?;
+            image::adjust(&mut still, options.background, options.mirror);
             Pixels::Rgba(&still)
         }
     };
@@ -801,6 +823,43 @@ mod tests {
         assert_eq!(drawn(&out), (300.0, 0.0, 200.0, 100.0));
         let t = term(&out);
         assert_eq!((t.cursor().row, t.cursor().col), (5, 0));
+    }
+
+    /// A 2 × 1 PNG: a transparent pixel, then a red one.
+    fn half_transparent() -> Vec<u8> {
+        let img = ::image::RgbaImage::from_raw(2, 1, vec![0, 0, 255, 0, 255, 0, 0, 255]).unwrap();
+        let mut out = Vec::new();
+        img.write_to(&mut io::Cursor::new(&mut out), ::image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    /// The pixels of the one image drawn.
+    fn shown_pixels(bytes: &[u8]) -> Vec<u8> {
+        let mut t = term(bytes);
+        let key = draws(&mut t)[0].image;
+        t.image_pixels(key).unwrap().rgba.to_vec()
+    }
+
+    #[test]
+    fn background_and_mirror_change_the_pixels() {
+        let file = scratch("half.png", &half_transparent());
+        let out = icat(&["--background=#00ff00", "--mirror=horizontal", &file]);
+        assert!(!text(&out).contains("f=100"), "not the file as it is");
+        assert_eq!(shown_pixels(&out), [255, 0, 0, 255, 0, 255, 0, 255]);
+        // Over iTerm2's protocol, as a PNG.
+        let (out, status) = run_with(
+            Flavor::Icat,
+            &["--background=white", &file],
+            Support {
+                answered: true,
+                version: Some("iTerm2 3.5.10".into()),
+                ..Support::default()
+            },
+        );
+        assert_eq!(status, 0);
+        assert!(text(&out).contains("\x1b]1337;File="));
+        assert_eq!(shown_pixels(&out), [255, 255, 255, 255, 255, 0, 0, 255]);
     }
 
     #[test]
