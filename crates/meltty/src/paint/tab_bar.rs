@@ -257,19 +257,18 @@ fn paint_tabs(
         // until it is.
         if let Some(mark) = tab.mark.filter(|m| !tab.active || *m == Mark::Watched) {
             // A dot in the padding before the title.
-            let size = (ch * 0.25).round().max(4.0);
-            let dot = Rect::new(
-                (x - 0.75 * cw - size / 2.0).round().max(rect.x + 1.0),
-                (rect.y + (rect.height - size) / 2.0).round(),
-                size,
-                size,
-            );
             let color = match mark {
                 Mark::Activity => foreground,
                 Mark::Bell => colors.paused,
                 Mark::Watched => colors.normal,
             };
-            layer.overlay_quad(Quad::new(dot, rgb(color)).with_corner_radius(size / 2.0));
+            paint_dot(
+                layer,
+                x - 0.75 * cw,
+                rect,
+                (ch * 0.25).round().max(4.0),
+                color,
+            );
         }
         if let Some(progress) = tab.progress {
             // Under the title, as wide as the room for it.
@@ -426,6 +425,18 @@ fn paint_button_icon(layer: &mut Layer<'_>, button: RowButton, square: Rect, ink
     }
 }
 
+/// A dot `size` across centred at `x` in `rect` (a tab or a title bar),
+/// kept inside it: a mark before a title.
+fn paint_dot(layer: &mut Layer<'_>, x: f32, rect: Rect, size: f32, color: Rgb) {
+    let dot = Rect::new(
+        (x - size / 2.0).round().max(rect.x + 1.0),
+        (rect.y + (rect.height - size) / 2.0).round(),
+        size,
+        size,
+    );
+    layer.overlay_quad(Quad::new(dot, rgb(color)).with_corner_radius(size / 2.0));
+}
+
 /// A small ring centred at `x` in `rect` (a tab or a title bar), in
 /// `color`: the pane is watched (`watch_activity`, `watch_silence`).
 fn paint_ring(layer: &mut Layer<'_>, x: f32, rect: Rect, ch: f32, color: Rgb) {
@@ -480,14 +491,13 @@ pub fn paint_title_bars(
             );
         }
         if let Some(color) = bar.bell {
-            let size = (ch * 0.3).round().max(4.0);
-            let dot = Rect::new(
-                (x - 0.75 * cw - size / 2.0).round().max(bar.bar.x + 1.0),
-                (bar.bar.y + (bar.bar.height - size) / 2.0).round(),
-                size,
-                size,
+            paint_dot(
+                layer,
+                x - 0.75 * cw,
+                bar.bar,
+                (ch * 0.3).round().max(4.0),
+                color,
             );
-            layer.overlay_quad(Quad::new(dot, rgb(color)).with_corner_radius(size / 2.0));
         }
     }
     Ok(())
