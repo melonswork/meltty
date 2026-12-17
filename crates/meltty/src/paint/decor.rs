@@ -121,15 +121,18 @@ impl DecorParams {
 }
 
 /// Draw a short rounded bar in the left padding next to every prompt row
-/// (red when the command run from it failed). `tile` is the pane's tile,
-/// `origin` where its cells start: without room between them (a pane
-/// that is not at the window's left edge) nothing is drawn.
+/// when `prompts` (red when the command run from it failed), and a yellow
+/// one next to every row marked with Set Mark, where the jumps stop.
+/// `tile` is the pane's tile, `origin` where its cells start: without
+/// room between them (a pane that is not at the window's left edge)
+/// nothing is drawn.
 pub fn paint_prompt_marks(
     layer: &mut Layer<'_>,
     snapshot: &PaneSnapshot,
     tile: Rect,
     origin: (f32, f32),
     cell_height: f32,
+    prompts: bool,
 ) {
     let gap = origin.0 - tile.x;
     if gap < 3.0 || cell_height < 4.0 {
@@ -141,10 +144,11 @@ pub fn paint_prompt_marks(
     let colors = &snapshot.colors;
     let muted = colors.foreground.mix(colors.background, MARK_FADE);
     for (i, row) in snapshot.rows.iter().enumerate() {
-        if !row.flags.contains(RowFlags::PROMPT) {
+        let color = if row.flags.contains(RowFlags::MARK) {
+            colors.yellow
+        } else if !prompts || !row.flags.contains(RowFlags::PROMPT) {
             continue;
-        }
-        let color = if row.flags.contains(RowFlags::FAILED) {
+        } else if row.flags.contains(RowFlags::FAILED) {
             colors.red
         } else {
             muted
@@ -342,11 +346,11 @@ mod tests {
         let s = snapshot(TWO_COMMANDS);
         let mut scene = Scene::new();
         let tile = Rect::new(0.0, 0.0, 200.0, 80.0);
-        paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0);
+        paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0, true);
         assert_eq!(scene.quad_count(), 2, "one per prompt");
 
         let mut scene = Scene::new();
-        paint_prompt_marks(&mut scene.layer(None), &s, tile, (1.0, 8.0), 20.0);
+        paint_prompt_marks(&mut scene.layer(None), &s, tile, (1.0, 8.0), 20.0, true);
         assert_eq!(scene.quad_count(), 0, "no room");
     }
 
@@ -373,11 +377,20 @@ mod tests {
     }
 
     #[test]
+    fn marked_rows_get_a_mark_even_without_prompt_marks() {
+        let s = snapshot(b"one\x1b]1337;SetMark\x07\r\ntwo");
+        let mut scene = Scene::new();
+        let tile = Rect::new(0.0, 0.0, 200.0, 80.0);
+        paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0, false);
+        assert_eq!(scene.quad_count(), 1, "the marked row only");
+    }
+
+    #[test]
     fn rows_without_prompts_get_none() {
         let s = snapshot(b"plain\r\ntext");
         let mut scene = Scene::new();
         let tile = Rect::new(0.0, 0.0, 200.0, 80.0);
-        paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0);
+        paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0, true);
         assert_eq!(scene.quad_count(), 0);
     }
 }

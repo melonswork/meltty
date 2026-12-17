@@ -132,7 +132,7 @@ not done (with the reason).
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] zsh, bash 4.4+ and fish, loaded without editing startup files |
-| Set Mark, jump between marks (they are stops for the prompt jumps) | [x] |
+| Set Mark, jump between marks (they are stops for the prompt jumps) | [x] a yellow bar in the left padding shows each mark |
 | Alert on next mark | [-] `notify_command_after_ms` notifies when a long command ends |
 | Alert on activity / silence (Terminator ActivityWatch, tmux monitor-activity / monitor-silence) | [x] `watch_activity` and `watch_silence` (palette, Pane menu, context menu): a pane watched for activity that prints out of sight marks its tab and title bar and notifies once until looked at; one watched for silence notifies once when it printed and then nothing for `terminal.silence_seconds` (default 30), its next output arming it again; a ring marks watched panes; the watch moves with the pane (not saved in the session or layouts) |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it cannot raise the window |
