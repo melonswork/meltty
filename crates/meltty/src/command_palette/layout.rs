@@ -197,19 +197,26 @@ impl PaletteLayout {
     }
 
     /// Columns of the field left for the query when chips labelled
-    /// `labels` and `status` (text drawn left of them) are shown.
+    /// `labels` and `status` (text drawn left of them, or at the right
+    /// end of the field without chips) are shown.
     pub fn query_cols(&self, labels: &[&str], status: &str) -> usize {
+        let status = if status.is_empty() {
+            0
+        } else {
+            status.width() + 1
+        };
+        if labels.is_empty() {
+            return self
+                .cols
+                .saturating_sub(status)
+                .max(MIN_COLS.min(self.cols));
+        }
         let chips = self.chips(labels);
         let Some(first) = chips.first() else {
             return self.cols;
         };
         let (cw, _) = self.cell;
         let left = ((first.x - self.text_x) / cw).floor().max(0.0) as usize;
-        let status = if status.is_empty() {
-            0
-        } else {
-            status.width() + 1
-        };
         left.saturating_sub(status + 1).max(MIN_COLS.min(left))
     }
 }
@@ -297,10 +304,11 @@ mod tests {
         let less = l.query_cols(&labels, "12 matches");
         assert_eq!(all - less, 11);
         assert!(((chips[0].x - l.text_x) / 16.0) as usize > all);
+        assert_eq!(l.query_cols(&[], ""), l.cols, "no chips: the whole field");
         assert_eq!(
             l.query_cols(&[], "status"),
-            l.cols,
-            "no chips: the whole field"
+            l.cols - 7,
+            "less a status at its end"
         );
     }
 

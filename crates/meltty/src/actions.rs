@@ -7,6 +7,7 @@
 //! does not exist yet all go through [`not_available_yet`], so they are
 //! easy to find.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use meltty_config::Action;
@@ -47,6 +48,17 @@ pub enum Request {
     /// Write this theme (a built-in theme or a theme file's name) to the
     /// config file as the theme in effect, and apply it.
     SaveTheme(String),
+    /// Save the window the request came from as the named layout, in
+    /// the config file.
+    SaveLayout(String),
+    /// Open the windows of this named layout, its panes without a `cwd`
+    /// in this directory.
+    OpenLayout {
+        /// The layout's name.
+        name: String,
+        /// Where its panes without a `cwd` start.
+        cwd: Option<PathBuf>,
+    },
     /// Open the jump-to-session picker on the panes of every window.
     JumpToSession,
     /// Go to this pane: its window to the front, its tab, the pane
@@ -124,6 +136,10 @@ pub enum Command {
     RenamePane,
     /// Open the palette on colours for the focused pane.
     PaneColor,
+    /// Watch the focused pane for activity, or stop.
+    WatchActivity,
+    /// Watch the focused pane for silence, or stop.
+    WatchSilence,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
@@ -152,6 +168,11 @@ pub enum Command {
     CommandPalette,
     /// Open or close the command palette's theme list.
     SelectTheme,
+    /// Open or close the palette's list of named layouts.
+    OpenLayout,
+    /// Open or close the palette's field naming the layout to save the
+    /// window as.
+    SaveLayout,
     /// Move the focused pane into a new window.
     MovePaneToNewWindow,
     /// Open the context menu at the cursor or the selection.
@@ -232,6 +253,8 @@ pub fn command(action: &Action) -> Command {
         Action::CommandPalette => C::CommandPalette,
         Action::JumpToSession => C::App(Request::JumpToSession),
         Action::SelectTheme => C::SelectTheme,
+        Action::OpenLayout => C::OpenLayout,
+        Action::SaveLayout => C::SaveLayout,
         Action::ContextMenu => C::ContextMenu,
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
@@ -250,6 +273,8 @@ pub fn command(action: &Action) -> Command {
         Action::RenameTab => C::RenameTab,
         Action::RenamePane => C::RenamePane,
         Action::PaneColor => C::PaneColor,
+        Action::WatchActivity => C::WatchActivity,
+        Action::WatchSilence => C::WatchSilence,
     }
 }
 
@@ -284,6 +309,8 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::RenameTab => window.rename_tab(),
         Command::RenamePane => window.rename_pane(),
         Command::PaneColor => window.pane_color(shared),
+        Command::WatchActivity => window.toggle_watch_activity(),
+        Command::WatchSilence => window.toggle_watch_silence(),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
         Command::SetMark => window.update_focused(shared, |term| term.set_mark()),
@@ -311,6 +338,8 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::PasswordManager => window.password_manager(shared),
         Command::CommandPalette => window.command_palette(shared),
         Command::SelectTheme => window.select_theme(shared),
+        Command::OpenLayout => window.open_layout(shared),
+        Command::SaveLayout => window.save_layout(shared),
         Command::MovePaneToNewWindow => return window.move_focused_to_new_window(),
         Command::ContextMenu => window.context_menu_at_cursor(shared),
         Command::App(request) => return Some(request),
@@ -405,6 +434,8 @@ mod tests {
             (Action::CommandPalette, Command::CommandPalette),
             (Action::ContextMenu, Command::ContextMenu),
             (Action::SelectTheme, Command::SelectTheme),
+            (Action::OpenLayout, Command::OpenLayout),
+            (Action::SaveLayout, Command::SaveLayout),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),
@@ -415,6 +446,8 @@ mod tests {
             (Action::RenameTab, Command::RenameTab),
             (Action::RenamePane, Command::RenamePane),
             (Action::PaneColor, Command::PaneColor),
+            (Action::WatchActivity, Command::WatchActivity),
+            (Action::WatchSilence, Command::WatchSilence),
             (Action::MovePaneToNewWindow, Command::MovePaneToNewWindow),
             (
                 Action::FindNext,

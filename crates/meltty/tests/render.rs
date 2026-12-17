@@ -699,6 +699,7 @@ fn title_bars_keep_their_colours_over_dimmed_panes() {
             background: active_bg,
             foreground: active_fg,
             bell: None,
+            watched: false,
         },
         TitleBarPaint {
             rect: bar(pane_width),
@@ -707,6 +708,7 @@ fn title_bars_keep_their_colours_over_dimmed_panes() {
             background: inactive_bg,
             foreground: inactive_fg,
             bell: Some(bell),
+            watched: true,
         },
     ];
     let background = config::term_rgb(config.colors.background);
@@ -756,6 +758,12 @@ fn title_bars_keep_their_colours_over_dimmed_panes() {
     ));
     assert!(!ink(0, 4 * m.cell_width, active_fg), "nothing at the left");
     assert!(ink(right_x + 4 * m.cell_width, right_x + middle, bell));
+    // A watched pane's ring after its title, none after the other's.
+    let after = |x: u32| (x + 12 * m.cell_width, x + 14 * m.cell_width);
+    let (x0, x1) = after(right_x);
+    assert!(ink(x0, x1, inactive_fg), "the ring after \"make\"");
+    let (x0, x1) = after(0);
+    assert!(!ink(x0, x1, active_fg), "no ring after \"vim\"");
 }
 
 #[test]
@@ -861,6 +869,7 @@ fn the_tab_bar_shows_titles_and_each_tabs_progress() {
             color: None,
             mark: None,
             shortcut: None,
+            watched: false,
         },
         TabView {
             title: "test",
@@ -869,6 +878,7 @@ fn the_tab_bar_shows_titles_and_each_tabs_progress() {
             color: None,
             mark: None,
             shortcut: None,
+            watched: false,
         },
         TabView {
             title: "fetch",
@@ -877,6 +887,7 @@ fn the_tab_bar_shows_titles_and_each_tabs_progress() {
             color: None,
             mark: None,
             shortcut: None,
+            watched: false,
         },
     ];
     let Some((image, layout, m, config)) = render_tab_bar(&tabs, 60) else {
@@ -939,6 +950,7 @@ fn a_coloured_tab_is_filled_with_its_colour() {
         color,
         mark: None,
         shortcut: None,
+        watched: false,
     };
     let tabs = [
         tab("plain", false, None),
@@ -974,6 +986,7 @@ fn background_tabs_show_activity_and_bell_marks() {
         color: None,
         mark,
         shortcut: None,
+        watched: false,
     };
     let marked = [
         tab("output", false, Some(Mark::Activity)),
@@ -1020,6 +1033,59 @@ fn background_tabs_show_activity_and_bell_marks() {
 }
 
 #[test]
+fn watched_tabs_have_a_ring_and_their_mark_on_the_active_tab_too() {
+    use meltty_app::tabs::{ChromeColors, Mark, TabView};
+
+    let tab = |title, active, mark, watched| TabView {
+        title,
+        active,
+        progress: None,
+        color: None,
+        mark,
+        shortcut: None,
+        watched,
+    };
+    let marked = [
+        tab("watched", true, Some(Mark::Watched), true),
+        tab("ring", false, None, true),
+        tab("plain", false, None, false),
+    ];
+    let plain = [
+        tab("watched", true, None, false),
+        tab("ring", false, None, false),
+        tab("plain", false, None, false),
+    ];
+    let (Some((image, layout, m, config)), Some((before, _, _, _))) =
+        (render_tab_bar(&marked, 60), render_tab_bar(&plain, 60))
+    else {
+        return;
+    };
+    let colors = ChromeColors::new(&config);
+    let count = |image: &meltty_render::RgbaImage, i: usize, color: Rgb| {
+        let tab = layout.tab(i).expect("tab");
+        (0..layout.rect.height)
+            .flat_map(|y| (tab.x as u32..tab.right() as u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, g, b, _] = image.pixel(x, y).expect("pixel");
+                distance(Rgb::new(r, g, b), color) < 60
+            })
+            .count()
+    };
+    let dot = ((m.cell_height as f32 * 0.25).round().max(4.0) as usize).pow(2);
+    assert!(
+        count(&image, 0, colors.normal) >= dot / 2,
+        "the active tab shows a watched pane's activity"
+    );
+    let ring = count(&image, 1, colors.foreground) - count(&before, 1, colors.foreground);
+    assert!(ring >= 4, "a ring after the title: {ring}");
+    assert_eq!(
+        count(&image, 2, colors.foreground),
+        count(&before, 2, colors.foreground),
+        "nothing on a tab not watched"
+    );
+}
+
+#[test]
 fn tabs_show_their_shortcut_dimmed_at_the_right() {
     use meltty_app::tabs::TabView;
 
@@ -1030,6 +1096,7 @@ fn tabs_show_their_shortcut_dimmed_at_the_right() {
         color: None,
         mark: None,
         shortcut,
+        watched: false,
     };
     let with = [
         tab("one", false, Some("⌘1")),
@@ -1249,6 +1316,7 @@ fn the_unified_row_shows_tabs_between_the_window_buttons_and_plus() {
             color: Some(red),
             mark: None,
             shortcut: Some("⌘1"),
+            watched: false,
         },
         TabView {
             title: "active",
@@ -1257,6 +1325,7 @@ fn the_unified_row_shows_tabs_between_the_window_buttons_and_plus() {
             color: None,
             mark: None,
             shortcut: Some("⌘2"),
+            watched: false,
         },
         TabView {
             title: "build",
@@ -1268,6 +1337,7 @@ fn the_unified_row_shows_tabs_between_the_window_buttons_and_plus() {
             color: None,
             mark: None,
             shortcut: Some("⌘3"),
+            watched: false,
         },
     ];
     let case = RowCase {
@@ -1366,6 +1436,7 @@ fn an_inactive_windows_row_fades() {
         color: None,
         mark: None,
         shortcut: None,
+        watched: false,
     };
     let tabs = [tab("one", false), tab("two", true), tab("three", false)];
     let active = RowCase {

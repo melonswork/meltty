@@ -11,7 +11,7 @@
 //! watcher thread sends reloaded configurations the same way.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,7 @@ use crate::hotkey::{self, Hotkey};
 use crate::io::Notify;
 use crate::menu::bar::{self, BarState};
 use crate::menu::{MenuChoice, MenuCommand};
+use crate::named_layouts;
 use crate::notify::{Feedback, FeedbackSink, Notifier, Resolved};
 use crate::pane::{PaneId, PaneLaunch};
 use crate::passwords::{self, worker};
@@ -238,8 +239,11 @@ pub struct App {
     script: Script,
     /// What the first window runs (`-e`, `--working-directory`).
     first_launch: Option<PaneLaunch>,
+    /// `--layout NAME`: the named layout opened instead of the first
+    /// window.
+    first_layout: Option<String>,
     /// The saved session may be opened instead of the first window (no
-    /// `-e`, `-d` or `--no-restore`).
+    /// `-e`, `-d`, `--layout` or `--no-restore`).
     restore: bool,
     /// Where the session is saved; `None` without a home directory, while
     /// another meltty process has the session, and in scripted runs
@@ -330,7 +334,10 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         cli.working_directory.clone(),
         &settings.config,
     );
-    let restore = cli.command.is_none() && cli.working_directory.is_none() && !cli.no_restore;
+    let restore = cli.command.is_none()
+        && cli.working_directory.is_none()
+        && cli.layout.is_none()
+        && !cli.no_restore;
     let session = session_file(background, settings.path.as_deref())
         .and_then(|path| SessionFile::claim(path, Instant::now()));
     let mut app = App {
@@ -353,6 +360,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
         active_window: None,
         script,
         first_launch: Some(launch),
+        first_layout: cli.layout.clone(),
         restore,
         session,
         started,
@@ -452,6 +460,94 @@ impl App {
             event_loop.exit();
         } else if let Some(session) = &mut self.session {
             session.changed(Instant::now());
+        }
+    }
+
+    /// Open the windows of the layout `name`, the first one on top; its
+    /// panes without a `cwd` start in `cwd`. Returns how many opened, or
+    /// what is wrong.
+    fn open_layout(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        name: &str,
+        cwd: Option<&Path>,
+    ) -> Result<usize, String> {
+        let config = &self.shared.settings.config;
+        let Some(layout) = config.layouts.get(name) else {
+            return Err(named_layouts::unknown(name, config));
+        };
+        let mut setups = named_layouts::window_setups(layout, &config.colors);
+        let mut opened = 0;
+        for mut setup in setups.drain(..).rev() {
+            for (_, launch) in &mut setup.launches {
+                if launch.cwd.is_none() {
+                    launch.cwd = cwd.map(Path::to_path_buf);
+                }
+            }
+            match self.open_window(event_loop, setup) {
+                Ok(_) => opened += 1,
+                Err(e) => log::error!("layout {name}: cannot open a window: {e:#}"),
+            }
+        }
+        log::info!("layout {name}: opened {opened} windows");
+        match opened {
+            0 => Err(format!("layout \"{name}\": no window could open")),
+            n => Ok(n),
+        }
+    }
+
+    /// Save window `id` as the layout `name` in the config file (one of
+    /// that name is replaced) and load the file again; says how it went
+    /// in the window.
+    fn save_layout(&mut self, id: WindowId, name: &str) {
+        let Some(window) = self.windows.get(&id) else {
+            return;
+        };
+        let home = meltty_config::path::home_dir();
+        let layout = window.as_layout(&self.shared.settings.config.colors);
+        let table = match layout.to_toml(home.as_deref()) {
+            Ok(table) => table,
+            Err(e) => {
+                // It would not load back: nothing is written.
+                log::warn!("layout {name} not saved: {e}");
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.show_notice(format!("Layout not saved: {e}"));
+                }
+                return;
+            }
+        };
+        let Some(path) = self.shared.settings.path.clone() else {
+            self.show_config_notice(Some("Layout not saved: no config file location".into()));
+            return;
+        };
+        let file = path.file_name().map(|f| f.to_string_lossy().into_owned());
+        let file = file.unwrap_or_default();
+        let mut written = true;
+        let edit = |e: &mut meltty_config::edit::ConfigEditor| written = e.set_layout(name, &table);
+        match meltty_config::edit::edit_config_file(&path, edit) {
+            Ok(_) if !written => {
+                log::warn!("layout {name} not saved: `layouts` is not a table");
+                if let Some(window) = self.windows.get_mut(&id) {
+                    let text = format!("Layout not saved: `layouts` in {file} is not a table");
+                    window.show_notice(text);
+                }
+            }
+            Ok(_) => {
+                log::info!("layout {name} saved to {}", path.display());
+                let update = meltty_config::load(&path);
+                // Problems in the file stay what the window says.
+                let clean = update
+                    .as_ref()
+                    .is_ok_and(|loaded| config::problems_notice(loaded, &path).is_none());
+                self.reload_config(update);
+                if let Some(window) = self.windows.get_mut(&id).filter(|_| clean) {
+                    window.show_notice(format!("Saved the layout “{name}” in {file}"));
+                }
+            }
+            Err(e) => {
+                log::error!("cannot save the layout {name}: {e}");
+                self.show_config_notice(Some(format!("Layout not saved: {e}")));
+            }
         }
     }
 
@@ -717,6 +813,13 @@ impl App {
                 }
             }
             Request::SaveTheme(name) => self.save_palette_theme(&name),
+            Request::SaveLayout(name) => self.save_layout(window, &name),
+            Request::OpenLayout { name, cwd } => {
+                if let Err(problem) = self.open_layout(event_loop, &name, cwd.as_deref()) {
+                    log::error!("{problem}");
+                    self.show_config_notice(Some(problem));
+                }
+            }
             Request::JumpToSession => self.jump_to_session(window),
             Request::FocusPane(pane) => self.focus_pane(pane),
             Request::MovePaneToNewWindow { pane, at } => {
@@ -790,7 +893,8 @@ impl App {
     }
 
     /// Show a problem with the config file in the active window, or take
-    /// down what an earlier load showed (`None`: no problems now).
+    /// down what an earlier load showed (`None`: no problems now). Other
+    /// notices stay.
     fn show_config_notice(&mut self, notice: Option<String>) {
         let active = self
             .active_window
@@ -798,8 +902,8 @@ impl App {
             .or_else(|| self.windows.keys().next().copied());
         for (id, window) in &mut self.windows {
             match &notice {
-                Some(text) if Some(*id) == active => window.show_notice(text.clone()),
-                _ => window.hide_notice(),
+                Some(text) if Some(*id) == active => window.show_config_notice(text.clone()),
+                _ => window.hide_config_notice(),
             }
         }
     }
@@ -1100,8 +1204,9 @@ impl ApplicationHandler<UserEvent> for App {
             if self.gpu_retry.is_some_and(|t| t <= now) {
                 self.recover_gpu(event_loop);
             }
+            let shared = &mut self.shared;
             for window in self.windows.values_mut() {
-                window.on_timer(now);
+                window.on_timer(now, shared);
             }
             self.run_script(event_loop, now);
         }
@@ -1124,14 +1229,26 @@ impl ApplicationHandler<UserEvent> for App {
             .settings
             .config
             .set_system_appearance(appearance);
-        if !self.restore_session(event_loop)
-            && let Err(e) = self.open_window(event_loop, WindowSetup::new(launch))
-        {
+        let mut layout_notice = None;
+        let opened = match self.first_layout.take() {
+            Some(name) => match self.open_layout(event_loop, &name, launch.cwd.as_deref()) {
+                Ok(_) => true,
+                Err(problem) => {
+                    log::error!("{problem}");
+                    layout_notice = Some(problem);
+                    false
+                }
+            },
+            None => self.restore_session(event_loop),
+        };
+        if !opened && let Err(e) = self.open_window(event_loop, WindowSetup::new(launch)) {
             self.error = Some(e);
             event_loop.exit();
             return;
         }
-        let notice = self.config_notice.take();
+        // A problem with the config file may be why the layout is not
+        // there: that one first.
+        let notice = self.config_notice.take().or(layout_notice);
         if notice.is_some() {
             self.show_config_notice(notice);
         }
@@ -1144,8 +1261,9 @@ impl ApplicationHandler<UserEvent> for App {
         }
         match event {
             UserEvent::Wake(pane) => {
-                if let Some(window) = self.window_of(pane) {
-                    window.on_wake(pane);
+                let shared = &mut self.shared;
+                if let Some(window) = self.windows.values_mut().find(|w| w.has_pane(pane)) {
+                    window.on_wake(pane, shared);
                 }
             }
             UserEvent::Term(pane, events) => {

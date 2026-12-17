@@ -305,6 +305,14 @@ impl OptionValues {
                 mouse.insert(key.to_owned(), value);
             }
         }
+        // Layouts are read by the loader, not serialized: their names.
+        if !config.layouts.is_empty() {
+            let names = config
+                .layouts
+                .keys()
+                .map(|name| (name.clone(), toml::Value::Table(toml::Table::new())));
+            table.insert("layouts".to_owned(), toml::Value::Table(names.collect()));
+        }
         OptionValues { table, platform }
     }
 
@@ -640,6 +648,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("window.confirm_close", Window, "Closing", "Confirm close", "Ask before closing a window, tab or pane whose shell runs another program.", Bool),
     row("window.undo_close_seconds", Window, "Closing", "Undo close", "Seconds a closed pane or tab keeps running, hidden, for undo_close; 0 ends it at once.", int(0, 3600, 1)),
     row("window.restore_session", Window, "Closing", "Restore windows", "Open the windows, tabs, splits and directories of the last session at launch.", Bool),
+    row("layouts", Window, "Layouts", "Layouts", "Named windows, tabs and splits with what each pane runs, that meltty --layout NAME and Open Layout… open and Save Layout As… writes.", OptionKind::Table),
     // Tabs
     row("tabs.visibility", Tabs, "Tab bar", "Show the tab bar", "Tabs work from the keyboard either way.", Pick(TAB_VISIBILITY)),
     row("tabs.position", Tabs, "Tab bar", "Position", "Above or below the panes.", Pick(TAB_POSITIONS)),
@@ -681,6 +690,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("terminal.bell", Notifications, "Bell", "Bell", "What the bell (BEL) does.", Pick(BELLS)),
     row("terminal.notifications", Notifications, "Notifications", "Desktop notifications", "Show the notifications programs ask for (OSC 9, 99, 777).", Bool),
     row("terminal.notify_command_after_ms", Notifications, "Notifications", "Long commands", "Notify when a command that ran this many milliseconds ends in the background; 0 is off.", int(0, 86_400_000, 1000)),
+    row("terminal.silence_seconds", Notifications, "Notifications", "Silence after", "Seconds without output after which a pane watched for silence (Watch for Silence) notifies.", int(1, 86_400, 5)),
     // Shell integration
     row("terminal.shell_integration", ShellIntegration, "Shell integration", "Shell integration", "Load meltty's integration into zsh, bash and fish: prompt marks, exit status, directory.", Bool),
     row("terminal.prompt_marks", ShellIntegration, "Shell integration", "Prompt marks", "Mark prompts in the left padding, red after a failed command.", Bool),
@@ -847,6 +857,15 @@ mod tests {
             Some(&toml::Value::Float(6.0))
         );
         assert_eq!(values.get("nope.nothing"), None);
+        assert_eq!(values.get("layouts"), None, "no layouts");
+        let loaded = parse_for(
+            "[layouts.a]\ntabs = [{}]\n[layouts.b]\ntabs = [{}]\n",
+            Platform::Linux,
+        );
+        let values = OptionValues::new(&loaded.unwrap().config, Platform::Linux);
+        let names = values.get("layouts").and_then(toml::Value::as_table);
+        let names = names.map(|t| t.keys().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(names, Some(vec!["a", "b"]));
     }
 
     #[test]

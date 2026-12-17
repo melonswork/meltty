@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::color::Rgb;
 use crate::keybindings::Keybindings;
+use crate::layouts::Layout;
 use crate::platform::Platform;
 use crate::theme::{self, Appearance, ThemeColors, ThemeSetting};
 
@@ -65,6 +66,15 @@ pub struct Config {
     /// Regular expressions run on every line of output (`[[triggers]]`).
     #[serde(deserialize_with = "triggers")]
     pub triggers: Vec<Trigger>,
+    /// Named layouts (`[layouts.NAME]`), by name. Filled in by the
+    /// loader, which leaves out the ones that are not valid.
+    #[serde(skip)]
+    pub layouts: BTreeMap<String, Layout>,
+    /// The names of the layouts in the file that are not valid, left out
+    /// of `layouts`: Save Layout As… replaces one only on a second
+    /// Enter, as it does a valid one. Filled in by the loader.
+    #[serde(skip)]
+    pub invalid_layouts: Vec<String>,
     /// The effective keybinding table: defaults (if inherited) plus the
     /// user's `[keybindings]`. Filled in by the loader.
     #[serde(skip)]
@@ -96,6 +106,8 @@ impl Config {
             macos: MacosConfig::default(),
             hotkey: String::new(),
             triggers: Vec::new(),
+            layouts: BTreeMap::new(),
+            invalid_layouts: Vec::new(),
             keybindings: Keybindings::defaults(platform),
             theme_colors: ThemeColors::default(),
         }
@@ -983,6 +995,11 @@ pub struct TerminalConfig {
     /// off.
     #[serde(deserialize_with = "command_notify_ms")]
     pub notify_command_after_ms: u64,
+    /// How long a pane watched for silence (`watch_silence`) must print
+    /// nothing after it printed before it notifies, in seconds, 1 to a
+    /// day.
+    #[serde(deserialize_with = "silence_seconds")]
+    pub silence_seconds: u32,
     /// Memory for images (kitty graphics, iTerm2 images, sixel) per pane,
     /// in MB, 0 to 65 536. Least recently used images not on screen are
     /// evicted first. 0 disables images.
@@ -1020,6 +1037,7 @@ impl Default for TerminalConfig {
             bell: Bell::Visual,
             notifications: true,
             notify_command_after_ms: 0,
+            silence_seconds: 30,
             image_memory_limit_mb: 320,
             timestamps_format: None,
         }
@@ -1563,6 +1581,7 @@ ranged! {
     scrollback_lines: usize = int_in(0, 1_000_000);
     image_memory: u32 = int_in(0, 65_536);
     command_notify_ms: u64 = int_in(0, 86_400_000);
+    silence_seconds: u32 = int_in(1, 86_400);
     undo_close_seconds: u32 = int_in(0, 3600);
 }
 
@@ -2052,5 +2071,31 @@ mod tests {
             window("decorations = \"unified\"").unwrap().decorations,
             Decorations::Unified
         );
+    }
+
+    #[test]
+    fn silence_takes_a_second_to_a_day() {
+        let terminal = |src: &str| -> Result<TerminalConfig, String> {
+            let mut value = toml::Value::try_from(TerminalConfig::default()).unwrap();
+            let patch: toml::Table = toml::from_str(src).unwrap();
+            for (k, v) in patch {
+                value.as_table_mut().unwrap().insert(k, v);
+            }
+            value
+                .try_into()
+                .map_err(|e: toml::de::Error| e.message().to_owned())
+        };
+        assert_eq!(TerminalConfig::default().silence_seconds, 30);
+        assert_eq!(terminal("silence_seconds = 1").unwrap().silence_seconds, 1);
+        assert_eq!(
+            terminal("silence_seconds = 86400").unwrap().silence_seconds,
+            86_400
+        );
+        assert_eq!(
+            terminal("silence_seconds = 0"),
+            Err("0 is out of range, expected 1 to 86400".into())
+        );
+        assert!(terminal("silence_seconds = 86401").is_err());
+        assert!(terminal("silence_seconds = 1.5").is_err());
     }
 }

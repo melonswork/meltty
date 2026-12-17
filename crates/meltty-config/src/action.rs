@@ -101,6 +101,10 @@ actions! {
         => "Close Tab",
     NewWindow = "new_window": "Open a new window"
         => "New Window",
+    OpenLayout = "open_layout": "Pick a named layout ([layouts] in the config file) from a list and open its windows"
+        => "Open Layout…" ["arrangement", "workspace", "windows", "restore", "terminator"],
+    SaveLayout = "save_layout": "Save the current window's tabs, splits, directories and programs as a named layout in the config file"
+        => "Save Layout As…" ["arrangement", "workspace", "store", "remember", "terminator"],
     CloseWindow = "close_window": "Close the current window and all its tabs"
         => "Close Window",
     Quit = "quit": "Quit meltty"
@@ -229,6 +233,10 @@ actions! {
         => "Minimize Window" ["dock", "taskbar"],
     ToggleBroadcastInput = "toggle_broadcast_input": "Send typed input to every pane in the tab, or stop"
         => "Toggle Broadcast Input" ["all panes", "group", "synchronize"],
+    WatchActivity = "watch_activity": "Watch the focused pane for activity: when it prints while you look elsewhere, mark its tab and title bar and notify once until you look at it; or stop"
+        => "Toggle Watch for Activity" ["monitor", "alert", "notify", "output", "activitywatch"],
+    WatchSilence = "watch_silence": "Watch the focused pane for silence: notify once when it printed and then printed nothing for terminal.silence_seconds; or stop"
+        => "Toggle Watch for Silence" ["monitor", "quiet", "idle", "finished", "notify", "activitywatch"],
     ToggleSecureInput = "toggle_secure_input": "Turn secure keyboard entry on or off (macOS)"
         => "Toggle Secure Keyboard Entry" ["password", "keylogger"],
     ToggleTimestamps = "toggle_timestamps": "Show or hide when each line was written, at the right of the panes"

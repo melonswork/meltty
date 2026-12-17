@@ -88,6 +88,7 @@ mod tab_bar;
 mod title_bars;
 mod title_row;
 mod undo;
+mod watch;
 
 use overlays::{OverlayKey, Overlays};
 use pointer::Pointer;
@@ -511,9 +512,11 @@ impl TermWindow {
             }
         }
         let mut failure = None;
+        let mut failures = Vec::new();
         for (pane, launch) in launches {
             if let Err(e) = this.spawn_pane(pane, &launch, shared) {
                 log::error!("{e:#}");
+                failures.push(panes::start_failure(&launch, &e));
                 failure.get_or_insert(e);
                 // The model has a pane without a program: take it out.
                 if this.close_pane(pane) {
@@ -532,6 +535,10 @@ impl TermWindow {
             }
         }
         this.relayout();
+        // The panes that started are open; the others say why not.
+        if let Some(text) = panes::start_failures(&failures) {
+            this.show_notice(text);
+        }
         Ok(this)
     }
 
@@ -654,12 +661,13 @@ impl TermWindow {
     // --- events from panes ---
 
     /// New output in `pane`.
-    pub fn on_wake(&mut self, pane: PaneId) {
+    pub fn on_wake(&mut self, pane: PaneId, shared: &mut Shared) {
         if let Some(closed) = self.closed.get(pane) {
             // Not drawn: take the wake-up so the next one is sent.
             closed.io().take_wake();
             return;
         }
+        self.watch_output(pane, shared);
         let titled = self.tab_bar.pane_titles && self.mux.active_tab().contains(pane);
         if pane == self.mux.focused_pane() || self.names_a_tab(pane) || titled {
             // Output often means another program took over the terminal.
@@ -1269,6 +1277,7 @@ impl TermWindow {
         next = earliest(next, self.progress_deadline(now));
         next = earliest(next, self.autoscroll_deadline());
         next = earliest(next, self.closed.deadline());
+        next = earliest(next, self.watch_deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
             let interval = self.blink.interval?;
             let blink = *self.blink.next.get_or_insert(now + interval);
@@ -1292,7 +1301,7 @@ impl TermWindow {
     }
 
     /// Run timers that are due.
-    pub fn on_timer(&mut self, now: Instant) {
+    pub fn on_timer(&mut self, now: Instant, shared: &mut Shared) {
         if self.title_check.due.is_some_and(|d| d <= now) {
             self.update_title();
         }
@@ -1310,6 +1319,7 @@ impl TermWindow {
             self.window.request_redraw();
         }
         self.notice_timer(now);
+        self.watch_timer(now, shared);
         if let (Some(next), Some(interval)) = (self.blink.next, self.blink.interval)
             && next <= now
         {
@@ -1395,7 +1405,9 @@ impl TermWindow {
         let bar_texts = self.title_bar_texts(&layout, params.area, bounds);
         self.tab_bar.pane_titles = !bar_texts.is_empty();
         let paused = config::term_rgb(config.colors.progress.paused);
-        let title_bars = title_bars::paints(&bar_texts, &TitleColors::new(config), paused);
+        let normal = config::term_rgb(config.colors.progress.normal);
+        let title_colors = TitleColors::new(config);
+        let title_bars = title_bars::paints(&bar_texts, &title_colors, paused, normal);
         let mut paints = Vec::with_capacity(layout.panes.len());
         for pane in self.panes.values_mut() {
             let Some(place) = layout.pane(pane.id()) else {

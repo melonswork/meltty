@@ -14,6 +14,8 @@
 //!   the PTY writer thread; other terminal events go to the main thread.
 //! - Wake-ups are coalesced with an atomic "dirty" flag: one wake-up is in
 //!   flight until the main thread has taken it ([`IoShared::take_wake`]).
+//!   A counter of the reads handled ([`IoShared::reads`]) tells output
+//!   apart even when no wake-up was taken (watching for silence).
 //! - During a synchronized update (mode 2026) wake-ups are held until the
 //!   update ends or [`SYNC_TIMEOUT`] passes; the main thread gets the
 //!   deadline so it can draw whatever is there by then.
@@ -24,7 +26,7 @@
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -61,9 +63,17 @@ pub trait Notify: Send + Sync + 'static {
 pub struct IoShared {
     /// A wake-up was sent and not yet taken.
     dirty: AtomicBool,
+    /// Reads of output handled, wrapping.
+    reads: AtomicU64,
 }
 
 impl IoShared {
+    /// How many reads of output were handled so far (wrapping): it
+    /// changes whenever the program printed, wake-up taken or not.
+    pub fn reads(&self) -> u64 {
+        self.reads.load(Ordering::Relaxed)
+    }
+
     /// Take the pending wake-up (called by the main thread before it draws).
     /// Returns whether one was pending.
     pub fn take_wake(&self) -> bool {
@@ -118,6 +128,7 @@ impl OutputHandler {
 
     /// Parse one chunk of child output.
     pub fn handle(&mut self, bytes: &[u8]) {
+        self.shared.reads.fetch_add(1, Ordering::Relaxed);
         let mut sync_since = None;
         for slice in bytes.chunks(MAX_PARSE_CHUNK) {
             let mut rest = slice;
@@ -254,6 +265,15 @@ mod tests {
         assert_eq!(*f.recorder.wakes.lock(), 2);
         let term = f.handler.term.lock();
         assert_eq!(term.grid().screen_row(0).unwrap().text(), "abc");
+    }
+
+    #[test]
+    fn every_read_counts_wake_up_taken_or_not() {
+        let mut f = fixture();
+        assert_eq!(f.shared.reads(), 0);
+        f.handler.handle(b"a");
+        f.handler.handle(b"\x1b[?2026hheld");
+        assert_eq!(f.shared.reads(), 2, "a synchronized update too");
     }
 
     #[test]

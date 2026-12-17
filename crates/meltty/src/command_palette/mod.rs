@@ -32,6 +32,7 @@
 
 use std::ops::Range;
 
+use meltty_config::layouts::MAX_LAYOUT_NAME;
 use meltty_config::{Action, Appearance, Keybindings, Platform, Rgb, ThemeSetting};
 use meltty_input::{Key, KeyCombo, KeyEvent, KeyState, Modifiers, NamedKey};
 use meltty_mux::TabId;
@@ -65,6 +66,25 @@ pub const COLOR_PLACEHOLDER: &str = "Pick a colour for the pane…";
 /// Shown instead of colours when none matches.
 pub const NO_COLORS: &str = "No matching colours";
 
+/// The query field's placeholder while picking a layout to open.
+pub const LAYOUT_PLACEHOLDER: &str = "Open a layout…";
+
+/// Shown instead of layouts when none matches.
+pub const NO_LAYOUTS: &str = "No matching layouts";
+
+/// Shown instead of layouts when the config file has none.
+pub const NO_LAYOUTS_AT_ALL: &str = "No layouts yet: [layouts.NAME] in the config file";
+
+/// The query field's placeholder while naming a layout to save.
+pub const SAVE_LAYOUT_PLACEHOLDER: &str = "Name the layout to save…";
+
+/// The status asking for a second Enter to save over a layout.
+pub const REPLACE_LAYOUT: &str = "Enter again to replace it";
+
+/// Shown instead of rows while the name is empty and there are no
+/// layouts to replace.
+pub const NO_LAYOUT_NAME: &str = "Type a name for the layout";
+
 /// How much less a match in an entry's keywords scores than one in its
 /// title, and one in its config name.
 const KEYWORD_PENALTY: i32 = 20;
@@ -87,6 +107,10 @@ pub enum Command {
     /// Give the pane the palette opened on this colour (`None`: its
     /// own colour goes).
     PaneColor(Option<Rgb>),
+    /// Open the windows of the named layout.
+    OpenLayout(String),
+    /// Save the window as the named layout.
+    SaveLayout(String),
 }
 
 /// The header a theme is listed under.
@@ -198,6 +222,35 @@ impl Entry {
             color,
             section: None,
             keywords: color.map(|c| c.to_string()).into_iter().collect(),
+            name: "",
+        }
+    }
+
+    /// Opening the layout `name`, also found by the names of its tabs
+    /// (`tabs`).
+    pub fn layout(name: &str, tabs: Vec<String>) -> Entry {
+        Entry {
+            command: Command::OpenLayout(name.to_owned()),
+            title: name.to_owned(),
+            keys: Vec::new(),
+            swatch: None,
+            color: None,
+            section: None,
+            keywords: tabs,
+            name: "",
+        }
+    }
+
+    /// Saving the window over the layout `name`.
+    pub fn saved_layout(name: &str) -> Entry {
+        Entry {
+            command: Command::SaveLayout(name.to_owned()),
+            title: name.to_owned(),
+            keys: Vec::new(),
+            swatch: None,
+            color: None,
+            section: None,
+            keywords: Vec::new(),
             name: "",
         }
     }
@@ -361,6 +414,8 @@ enum Line {
     Header(Section),
     /// The match at this index of [`CommandPalette::matches`].
     Item(usize),
+    /// Saving under the name typed ([`Mode::SaveLayout`]).
+    New,
 }
 
 /// What the palette lists.
@@ -372,6 +427,11 @@ pub enum Mode {
     Themes,
     /// Colours for a pane, in the order given.
     Colors,
+    /// Named layouts to open, in the order given.
+    Layouts,
+    /// A name to save the window as a layout under: the query, or a
+    /// layout to replace.
+    SaveLayout,
 }
 
 /// A row as drawn.
@@ -467,6 +527,12 @@ pub struct CommandPalette {
     mac: bool,
     /// The entry of the theme in effect, in a theme list.
     in_effect: Option<usize>,
+    /// The title of the [`Line::New`] row.
+    new_title: String,
+    /// The layout Enter replaces when pressed again.
+    confirm: Option<String>,
+    /// What the field's status says.
+    status: String,
 }
 
 impl CommandPalette {
@@ -496,7 +562,7 @@ impl CommandPalette {
         palette.in_effect = current.and_then(|c| palette.entries.iter().position(|e| e.title == c));
         let line = palette.lines.iter().position(|line| match *line {
             Line::Item(m) => Some(palette.matches[m].entry) == palette.in_effect,
-            Line::Header(_) => false,
+            Line::Header(_) | Line::New => false,
         });
         if let Some(line) = line {
             // In the middle of the rows, with themes around it.
@@ -515,13 +581,29 @@ impl CommandPalette {
         let chosen = Command::PaneColor(current);
         let line = palette.lines.iter().position(|line| match *line {
             Line::Item(m) => palette.entries[palette.matches[m].entry].command == chosen,
-            Line::Header(_) => false,
+            Line::Header(_) | Line::New => false,
         });
         if let Some(line) = line {
             palette.selected = line;
             palette.keep_in_view();
         }
         palette
+    }
+
+    /// A list of the named layouts to open ([`Entry::layout`]), in the
+    /// order given.
+    pub fn layouts(entries: Vec<Entry>, mac: bool) -> CommandPalette {
+        let recency = vec![usize::MAX; entries.len()];
+        CommandPalette::with(Mode::Layouts, entries, recency, mac)
+    }
+
+    /// A field to name the layout the window is saved as, listing the
+    /// layouts `existing` (in that order) to replace one. Saving over
+    /// one takes a second Enter.
+    pub fn save_layout(existing: &[String], mac: bool) -> CommandPalette {
+        let entries: Vec<Entry> = existing.iter().map(|n| Entry::saved_layout(n)).collect();
+        let recency = vec![usize::MAX; entries.len()];
+        CommandPalette::with(Mode::SaveLayout, entries, recency, mac)
     }
 
     fn with(mode: Mode, entries: Vec<Entry>, recency: Vec<usize>, mac: bool) -> CommandPalette {
@@ -545,6 +627,9 @@ impl CommandPalette {
             hovered: None,
             mac,
             in_effect: None,
+            new_title: String::new(),
+            confirm: None,
+            status: String::new(),
         };
         palette.refilter();
         palette
@@ -579,7 +664,7 @@ impl CommandPalette {
     pub fn matches(&self) -> impl Iterator<Item = &Entry> {
         self.lines.iter().filter_map(|line| match *line {
             Line::Item(m) => Some(&self.entries[self.matches[m].entry]),
-            Line::Header(_) => None,
+            Line::Header(_) | Line::New => None,
         })
     }
 
@@ -604,16 +689,45 @@ impl CommandPalette {
     fn entry_index(&self, line: usize) -> Option<usize> {
         match *self.lines.get(line)? {
             Line::Item(m) => Some(self.matches[m].entry),
-            Line::Header(_) => None,
+            Line::Header(_) | Line::New => None,
         }
     }
 
+    /// Whether line `line` can be chosen: a match, or saving under the
+    /// name typed.
+    fn is_choice(&self, line: usize) -> bool {
+        matches!(self.lines.get(line), Some(Line::Item(_) | Line::New))
+    }
+
     /// What choosing the chosen entry does: run it, or only close the
-    /// list for the theme in effect (there is nothing to write).
-    fn run_selected(&self) -> PaletteKey {
+    /// list for the theme in effect (there is nothing to write). Saving
+    /// over a layout takes a second Enter; a name that cannot name one
+    /// says why.
+    fn run_selected(&mut self) -> PaletteKey {
+        if self.lines.get(self.selected) == Some(&Line::New) {
+            let name = self.query.text().trim().to_owned();
+            return match meltty_config::layouts::check_name(&name) {
+                Ok(()) => PaletteKey::Run(Command::SaveLayout(name)),
+                Err(_) => {
+                    // Short, beside the query: the name is there to see.
+                    self.status = match name.chars().count() {
+                        n if n > MAX_LAYOUT_NAME => format!("{MAX_LAYOUT_NAME} characters at most"),
+                        _ => "One line only".to_owned(),
+                    };
+                    PaletteKey::Redraw
+                }
+            };
+        }
         match self.entry_index(self.selected) {
             Some(i) if Some(i) == self.in_effect => PaletteKey::Close,
-            Some(i) => PaletteKey::Run(self.entries[i].command.clone()),
+            Some(i) => match &self.entries[i].command {
+                Command::SaveLayout(name) if self.confirm.as_ref() != Some(name) => {
+                    self.status = REPLACE_LAYOUT.to_owned();
+                    self.confirm = Some(name.clone());
+                    PaletteKey::Redraw
+                }
+                command => PaletteKey::Run(command.clone()),
+            },
             None => PaletteKey::Swallowed,
         }
     }
@@ -661,15 +775,18 @@ impl CommandPalette {
                     .then_with(|| keys[a.entry].len().cmp(&keys[b.entry].len()))
                     .then_with(|| alphabetical(a, b))
             }),
-            // Colours stay in the order given, the best match first.
-            (Mode::Colors, empty) => self.matches.sort_by(|a, b| {
-                let by_score = if empty {
-                    std::cmp::Ordering::Equal
-                } else {
-                    b.score.cmp(&a.score)
-                };
-                by_score.then_with(|| a.entry.cmp(&b.entry))
-            }),
+            // Colours and layouts stay in the order given, the best
+            // match first.
+            (Mode::Colors | Mode::Layouts | Mode::SaveLayout, empty) => {
+                self.matches.sort_by(|a, b| {
+                    let by_score = if empty {
+                        std::cmp::Ordering::Equal
+                    } else {
+                        b.score.cmp(&a.score)
+                    };
+                    by_score.then_with(|| a.entry.cmp(&b.entry))
+                })
+            }
             // Themes stay in their sections, in the order given; a query
             // puts the best first in each (the shorter of equals: "nord"
             // finds Nord before Nordfox), and the section of the best
@@ -716,6 +833,17 @@ impl CommandPalette {
             }
             section = s;
             self.lines.push(Line::Item(i));
+        }
+        // Saving under a name typed that no layout has yet comes first.
+        self.confirm = None;
+        self.status.clear();
+        let name = self.query.text().trim();
+        if self.mode == Mode::SaveLayout
+            && !name.is_empty()
+            && !self.entries.iter().any(|e| e.title == name)
+        {
+            self.new_title = format!("Save as “{name}”");
+            self.lines.insert(0, Line::New);
         }
         self.first = 0;
         self.hovered = None;
@@ -849,7 +977,7 @@ impl CommandPalette {
     /// The first match at or after line `line` (`down`), or at or before
     /// it.
     fn item_from(&self, line: usize, down: bool) -> Option<usize> {
-        let is_item = |&i: &usize| matches!(self.lines[i], Line::Item(_));
+        let is_item = |&i: &usize| self.is_choice(i);
         if down {
             (line..self.lines.len()).find(is_item)
         } else {
@@ -879,7 +1007,13 @@ impl CommandPalette {
 
     /// Choose line `i`, scrolling it into view.
     fn select(&mut self, i: usize) {
-        self.selected = i.min(self.lines.len().saturating_sub(1));
+        let i = i.min(self.lines.len().saturating_sub(1));
+        if i != self.selected {
+            // A layout to replace asks again once it is chosen again.
+            self.confirm = None;
+            self.status.clear();
+        }
+        self.selected = i;
         self.keep_in_view();
     }
 
@@ -925,7 +1059,7 @@ impl CommandPalette {
         let hovered = row
             .filter(|&r| r < self.shown)
             .map(|r| self.first + r)
-            .filter(|&i| self.entry_at(i).is_some());
+            .filter(|&i| self.is_choice(i));
         let changed = hovered != self.hovered;
         self.hovered = hovered;
         changed
@@ -939,8 +1073,10 @@ impl CommandPalette {
             return None;
         }
         let i = self.first + row;
-        self.entry_index(i)?;
-        self.selected = i;
+        if !self.is_choice(i) {
+            return None;
+        }
+        self.select(i);
         Some(self.run_selected())
     }
 
@@ -970,6 +1106,14 @@ impl CommandPalette {
                         header: false,
                     }
                 }
+                Line::New => RowView {
+                    title: &self.new_title,
+                    marks: &[],
+                    keys: &[],
+                    swatch: None,
+                    color: None,
+                    header: false,
+                },
             })
             .collect();
         let row_of = |i: usize| {
@@ -981,6 +1125,9 @@ impl CommandPalette {
             Mode::Commands => (PLACEHOLDER, NO_MATCHES),
             Mode::Themes => (THEME_PLACEHOLDER, NO_THEMES),
             Mode::Colors => (COLOR_PLACEHOLDER, NO_COLORS),
+            Mode::Layouts if self.entries.is_empty() => (LAYOUT_PLACEHOLDER, NO_LAYOUTS_AT_ALL),
+            Mode::Layouts => (LAYOUT_PLACEHOLDER, NO_LAYOUTS),
+            Mode::SaveLayout => (SAVE_LAYOUT_PLACEHOLDER, NO_LAYOUT_NAME),
         };
         PaletteView {
             query: self.query.text(),
@@ -990,12 +1137,12 @@ impl CommandPalette {
             placeholder,
             no_matches,
             rows,
-            selected: self.selected().and(row_of(self.selected)),
+            selected: row_of(self.selected).filter(|_| self.is_choice(self.selected)),
             hovered: self.hovered.and_then(row_of),
             first: self.first,
             total: self.lines.len(),
             chips: Vec::new(),
-            status: "",
+            status: &self.status,
         }
     }
 }
@@ -1586,6 +1733,76 @@ mod tests {
         let p = themes(Some("Not Built In"));
         assert_eq!(p.selected().unwrap().title, "One Light");
         assert_eq!(p.view().selected, Some(1));
+    }
+
+    #[test]
+    fn layouts_are_found_by_name_and_tab_names() {
+        let entries = || {
+            vec![
+                Entry::layout("dev", vec!["code".into(), "server".into()]),
+                Entry::layout("logs", Vec::new()),
+                Entry::layout("ops", vec!["htop".into()]),
+            ]
+        };
+        let mut p = CommandPalette::layouts(entries(), true);
+        assert_eq!(p.mode(), Mode::Layouts);
+        assert_eq!(rows(&p), ["dev", "logs", "ops"]);
+        assert_eq!(p.view().placeholder, LAYOUT_PLACEHOLDER);
+        p.insert("serv");
+        assert_eq!(rows(&p), ["dev"]);
+        let enter = named(NamedKey::Enter);
+        let open = PaletteKey::Run(Command::OpenLayout("dev".into()));
+        assert_eq!(press(&mut p, &enter, NONE), open);
+        p.insert("zzz");
+        assert_eq!(p.view().no_matches, NO_LAYOUTS);
+        let empty = CommandPalette::layouts(Vec::new(), true);
+        assert_eq!(empty.view().no_matches, NO_LAYOUTS_AT_ALL);
+    }
+
+    #[test]
+    fn saving_a_layout_takes_a_new_name_or_a_second_enter() {
+        let existing = ["dev".to_owned(), "logs".to_owned()];
+        let enter = named(NamedKey::Enter);
+        let mut p = CommandPalette::save_layout(&existing, true);
+        assert_eq!(p.mode(), Mode::SaveLayout);
+        assert_eq!(rows(&p), ["dev", "logs"]);
+        let view = p.view();
+        assert_eq!(view.placeholder, SAVE_LAYOUT_PLACEHOLDER);
+        assert_eq!(view.selected, Some(0));
+        // A new name comes first, and Enter saves under it.
+        p.insert(" work ");
+        assert_eq!(rows(&p), ["Save as “work”"]);
+        let save = |name: &str| PaletteKey::Run(Command::SaveLayout(name.into()));
+        assert_eq!(press(&mut p, &enter, NONE), save("work"));
+        // A name that cannot be one says why and stays.
+        let mut p = CommandPalette::save_layout(&existing, true);
+        p.insert(&"x".repeat(65));
+        assert_eq!(press(&mut p, &enter, NONE), PaletteKey::Redraw);
+        assert_eq!(p.view().status, "64 characters at most");
+        // A layout of that name asks for a second Enter.
+        let mut p = CommandPalette::save_layout(&existing, true);
+        p.insert("dev");
+        assert_eq!(rows(&p), ["dev"]);
+        assert_eq!(press(&mut p, &enter, NONE), PaletteKey::Redraw);
+        assert_eq!(p.view().status, REPLACE_LAYOUT);
+        assert_eq!(press(&mut p, &enter, NONE), save("dev"));
+        // Typing more asks again.
+        let mut p = CommandPalette::save_layout(&existing, true);
+        p.insert("de");
+        assert_eq!(rows(&p), ["Save as “de”", "dev"]);
+        press(&mut p, &named(NamedKey::ArrowDown), NONE);
+        assert_eq!(press(&mut p, &enter, NONE), PaletteKey::Redraw);
+        p.insert("v");
+        assert_eq!(p.view().status, "");
+        assert_eq!(press(&mut p, &enter, NONE), PaletteKey::Redraw);
+        // A click chooses and asks, a second click saves.
+        let mut p = CommandPalette::save_layout(&existing, true);
+        assert_eq!(p.click(1), Some(PaletteKey::Redraw));
+        assert_eq!(p.click(1), Some(save("logs")));
+        // Nothing typed and nothing to replace: the field says so.
+        let p = CommandPalette::save_layout(&[], true);
+        assert_eq!(p.view().no_matches, NO_LAYOUT_NAME);
+        assert_eq!(p.view().selected, None);
     }
 
     #[test]

@@ -225,6 +225,11 @@ fn paint_row(
             marks: &[],
             color: shades.text,
         }),
+        Some(Mark::Watched) => first.push(Badge {
+            text: "activity",
+            marks: &[],
+            color: shades.accent,
+        }),
         None => {}
     }
     if row.current {

@@ -126,6 +126,7 @@ not done (with the reason).
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] zsh, bash 4.4+ and fish, loaded without editing startup files |
 | Set Mark, jump between marks (they are stops for the prompt jumps) | [x] |
 | Alert on next mark | [-] `notify_command_after_ms` notifies when a long command ends |
+| Alert on activity / silence (Terminator ActivityWatch, tmux monitor-activity / monitor-silence) | [x] `watch_activity` and `watch_silence` (palette, Pane menu, context menu): a pane watched for activity that prints out of sight marks its tab and title bar and notifies once until looked at; one watched for silence notifies once when it printed and then nothing for `terminal.silence_seconds` (default 30), its next output arming it again; a ring marks watched panes; the watch moves with the pane (not saved in the session or layouts) |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it cannot raise the window |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [x] |
@@ -155,6 +156,7 @@ not done (with the reason).
 | Open Quickly (find commands and sessions by typing) | [x] `command_palette` (cmd+p / super+p, ctrl+alt+shift+p): every action and the window's tabs, fuzzy matched with the matched letters marked, each with its keys, the ones run last first; its Select Theme… (`select_theme`) lists the themes under Light and Dark with their colours, previewed in every window as you move, written to the config file with Enter |
 | Jump to any pane of any window | [x] `jump_to_session` (cmd+e / super+e, ctrl+alt+shift+e): every pane of every window with its program and arguments, the command it runs or ran last (OSC 133), directory, tab and window; running, idle or the last command's exit status, progress, bell and activity, the remote host and the git branch; matched field by field, most recently focused first (the key then Enter goes back to the pane before), with the last lines of the chosen pane's screen |
 | Undo close (bring back a closed pane or tab) | [x] `undo_close` (cmd+z / ctrl+alt+shift+z) within `window.undo_close_seconds`: the closed panes keep running, hidden, and come back where they were |
+| Window arrangements / layouts (Terminator layouts, iTerm2 arrangements) | [x] `[layouts.NAME]` in the config file: windows, tabs (names, colours) and nested splits with sizes, each pane's directory (`~` and relative paths), program (without a shell), name and colour, and the pane with the focus; `meltty --layout NAME` opens one in new windows instead of restoring the session, and so does the palette's Open Layout… (`open_layout`); Save Layout As… (`save_layout`) writes the current window as one (with each pane's directory from OSC 7 and its foreground program when not a shell) into the config file, keeping its comments, a second Enter to replace one; invalid layouts are reported and left out alone |
 | Session restoration on relaunch | [x] windows (frame), tabs with names, splits, focus and each pane's directory are saved (on changes, every 30 s, on quit) and opened again with fresh login shells (`window.restore_session`, `--no-restore`); scrollback and commands are never saved or run again (tmux or zellij keep running programs) |
 | tmux integration, instant replay, Python API, AI, badges, annotations, status bar | [-] out of scope (minimal chrome, not needed) |
 
@@ -168,7 +170,8 @@ on Mesa's software Vulkan driver (lavapipe), driven by
 - [x] `--snapshot`: text, colours and styles, box drawing, CJK (Noto CJK),
   colour emoji from Noto Color Emoji both as bitmaps (CBDT, Debian) and
   as COLRv1 alone (Fedora 43), OSC 66 headings, kitty, sixel and iTerm2
-  images, a `--layout` of splits with the tab bar and progress bars
+  images, a `--snapshot-layout` of splits with the tab bar and progress
+  bars
 - [x] X11 (Xvfb): the login shell from `$SHELL`; shell integration in
   bash 5.2, zsh 5.9 and fish 4.0 (prompt marks, failed commands, prompt
   jumps, select last output, new panes in the shell's directory); the

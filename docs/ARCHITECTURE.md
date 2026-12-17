@@ -224,6 +224,13 @@ main thread ── winit event loop (App)
 - Keybindings map key combos (`"cmd+shift+d"`, `"ctrl+shift+o"`) to actions
   or `{ send_text = "…" }`. Defaults are per platform (see ADR 0005);
   every default is rebindable or unbindable (`"none"`).
+- Named layouts (`layouts.rs`): the loader reads each `[layouts.NAME]`
+  on its own (serde into a raw form, then checked and resolved: `cwd`
+  expanded and inherited, colours parsed, sizes made shares), so an
+  invalid layout is reported and left out alone. `Layout::to_toml` writes
+  one back, what its panes share written once; `ConfigEditor::set_layout`
+  puts it at the end of the file as `[layouts.NAME]` with
+  `[[layouts.NAME.tabs]]`.
 
 ## Multiplexing (meltty-mux)
 
@@ -339,7 +346,10 @@ icon.
   atomically) and `WindowSetup`, what a new or restored window opens
   with. `window/session.rs` captures a window (without the scrollback
   pager's panes, `session::prune`); `app.rs` saves and, at launch,
-  restores. `state_file.rs` reads and writes such state files:
+  restores. `named_layouts.rs` makes the `WindowSetup`s of a named layout
+  (`--layout NAME`): splits of several parts become chains of two-part
+  splits, and back when `window/session.rs` captures a window as a layout
+  (Save Layout As…). `state_file.rs` reads and writes such state files:
   only regular files, never waiting on one, written atomically through a
   temporary file, readable by the user only.
 - `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the
@@ -415,8 +425,8 @@ icon.
 - `layout.rs`: pure window geometry (padding, the title bar over the
   content or the unified title row, tab bar, cell-snapped tiles, the
   size of a new window) and `LayoutCommand`s (split, focus, resize,
-  zoom, tabs …) applied to the mux model; the window and `--layout`
-  snapshots share it.
+  zoom, tabs …) applied to the mux model; the window and
+  `--snapshot-layout` snapshots share it.
 - `tabs/`: pure tab logic: titles, ellipsizing and shortcut labels
   (`title.rs`), tab bar geometry and hit testing (`bar.rs`), the unified
   title row's geometry, hit testing and double clicks (`row.rs`: the
@@ -424,6 +434,13 @@ icon.
   on macOS and meltty's own on Linux), combining and animating progress
   (`progress.rs`), and what each pane contributes to its tab
   (`PaneChrome`).
+- `watch.rs`: watching a pane for activity and silence
+  (`watch_activity`, `watch_silence`), pure, with the time passed in:
+  what is watched and what was seen, kept in the pane's `PaneChrome` so
+  it moves with the pane; `window/watch.rs` feeds it the pane's output,
+  focus and timer (silence counts the reader's reads, `IoShared::reads`,
+  so output in a window that draws nothing still breaks it) and sends
+  the notification.
 - `actions.rs`: every config `Action` → a `Command`, and one `perform`
   that carries it out in a window (every action is implemented; one
   waiting for a terminal feature would map to `Command::Unavailable` and
@@ -528,10 +545,10 @@ icon.
   [--settings-page NAME] [--steps STEPS]` draws it headlessly after
   playing scripted input (writing to the `--config` file).
 - `snapshot_mode.rs`: `meltty --snapshot OUT.png [--size 100x30]
-  [--input FILE | -e CMD …] [--wait-ms N] [--scale F] [--layout ACTIONS]
-  [--timestamps]`
-  renders headlessly with the real painter; `--layout split_right,…`
-  splits the area first and paints every pane like a window, with the
+  [--input FILE | -e CMD …] [--wait-ms N] [--scale F]
+  [--snapshot-layout ACTIONS] [--timestamps]`
+  renders headlessly with the real painter; `--snapshot-layout
+  split_right,…` splits the area first and paints every pane like a window, with the
   tab bar when the actions open tabs. Progress (OSC 9;4) in the input is
   drawn too, indeterminate bars caught mid-animation.
 - Debugging the GUI: `MELTTY_DEBUG_FRAME_PNG=/path.png` writes every drawn

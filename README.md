@@ -56,13 +56,17 @@ reports an error. Made with `meltty --snapshot` by
   typing,
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long
-  command ends), marks, triggers, notifications, tab and pane colours,
+  command ends), marks, triggers, notifications, watching a pane for
+  activity or silence, tab and pane colours,
   tab and pane names,
   each tab's shortcut on it, OSC 52 clipboard with a read policy, Option
   as Meta, minimum contrast, secure keyboard entry, timestamps (when each
   line was written), a global hotkey, fullscreen, transparency and blur,
   file drops, confirm before closing a running program, undo close,
-  session restoration (windows, tabs, splits and directories), a password
+  session restoration (windows, tabs, splits and directories), named
+  layouts (windows, tabs and splits with each pane's directory and
+  program, opened with `meltty --layout NAME` or the palette's Open
+  Layout…, saved from a window with Save Layout As…), a password
   manager on the Keychain or the Secret Service.
 - **Quick select**: a key puts a short hint on every link, file, git
   hash, address and long number on the screen (kitty's hints, WezTerm's
@@ -199,14 +203,17 @@ mise run bench            # parser and renderer benchmarks
 
 ```
 meltty [-e COMMAND [ARGS...]] [-d DIR] [--config PATH] [--no-restore]
+meltty --layout NAME [-d DIR] [--config PATH]
 meltty --print-default-config
 meltty --snapshot OUT.png [--size COLSxROWS] (--input FILE | -e COMMAND ...)
 meltty --settings-snapshot OUT.png [--size WxH] [--settings-page NAME] [--steps STEPS]
 ```
 
-Started without `-e`, `-d` or `--no-restore`, meltty opens the windows,
-tabs and splits that were open when it quit, with fresh shells in the
-same directories (`window.restore_session`; nothing else is saved).
+Started without `-e`, `-d`, `--layout` or `--no-restore`, meltty opens
+the windows, tabs and splits that were open when it quit, with fresh
+shells in the same directories (`window.restore_session`; nothing else is
+saved). `--layout NAME` opens the windows of a named layout
+(`[layouts.NAME]`, see [CONFIG.md](docs/CONFIG.md#layouts)) instead.
 `--snapshot` renders headlessly into a PNG (see `meltty --help`).
 `--settings-snapshot` does the same for the settings window, after
 playing `--steps` (clicks, keys, typing and `appearance=light|dark`

@@ -7,11 +7,13 @@
 //! window; [`write_scene_png`] also serves `MELTTY_DEBUG_FRAME_PNG` in the
 //! GUI.
 //!
-//! With `--layout` the `--size` area is split first, exactly as a window
-//! of that size would be ([`crate::layout`]), and every pane gets the
-//! input (or runs the command) at its own size: dividers, dimming, the
-//! focused pane and, with several tabs, the tab bar are painted as in a
-//! window.
+//! With `--snapshot-layout` the `--size` area is split first, exactly as
+//! a window of that size would be ([`crate::layout`]), and every pane
+//! gets the input (or runs the command) at its own size: dividers,
+//! dimming, the focused pane and, with several tabs, the tab bar are
+//! painted as in a window. With `--layout NAME` the active tab of the
+//! named layout's first window is painted so, its panes running their
+//! commands, with the tab and pane names and colours it gives.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -22,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use meltty_config::{Config, Platform};
-use meltty_mux::{PaneClosed, Tab};
+use meltty_mux::{PaneClosed, Tab, TabId};
 use meltty_pty::ExitStatus;
 use meltty_render::{
     FrameStatus, OffscreenTarget, Rect, Renderer, RendererOptions, RgbaImage, Scene,
@@ -34,6 +36,7 @@ use crate::cli::{Cli, SnapshotArgs};
 use crate::config::{self, Settings};
 use crate::io::{MAX_PARSE_CHUNK, Notify};
 use crate::layout::{self, ChromeLayout, Mux, Outcome, TopChrome};
+use crate::named_layouts;
 use crate::paint::decor::DecorParams;
 use crate::paint::fonts::Fonts;
 use crate::paint::tab_bar::{ChromePaint, PaneBar, TabBarPaint, TitleBarPaint};
@@ -81,7 +84,11 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
         None => Vec::new(),
     };
     let make_term = |size: TermSize| match &cli.command {
-        Some(command) => run_command(command, cli, config, size, args.wait),
+        Some(command) => {
+            let launch =
+                PaneLaunch::from_cli(Some(command.clone()), cli.working_directory.clone(), config);
+            run_command(&launch, config, size, args.wait)
+        }
         None => {
             let mut term = Terminal::new(size, config::term_config(config));
             feed(&mut term, &input);
@@ -91,14 +98,47 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
 
     let mut renderer = Renderer::new_headless(RendererOptions::default())?;
     renderer.set_image_budget(images::gpu_budget(config));
-    if !args.layout.is_empty() {
+    if let Some(name) = &cli.layout {
+        let layout =
+            (config.layouts.get(name)).with_context(|| named_layouts::unknown(name, config))?;
+        let setup = named_layouts::window_setups(layout, &config.colors)
+            .into_iter()
+            .next()
+            .context("the layout opens no window")?;
+        let launches: HashMap<PaneId, PaneLaunch> = setup.launches.iter().cloned().collect();
+        let make_pane_term = |pane: PaneId, size: TermSize| match launches.get(&pane) {
+            Some(launch) if launch.command.is_some() => {
+                run_command(launch, config, size, args.wait)
+            }
+            _ => make_term(size),
+        };
+        let view = SnapshotTabs {
+            mux: setup.mux,
+            names: setup.names.into_iter().collect(),
+            pane_names: setup.pane_names.into_iter().collect(),
+            pane_colors: setup.pane_colors.into_iter().collect(),
+        };
         return run_layout(
             cli,
             args,
             &mut renderer,
             &mut fonts,
             config,
-            make_term,
+            view,
+            make_pane_term,
+            start,
+        );
+    }
+    if !args.layout.is_empty() {
+        let view = SnapshotTabs::from_commands(args, &fonts, config)?;
+        return run_layout(
+            cli,
+            args,
+            &mut renderer,
+            &mut fonts,
+            config,
+            view,
+            |_, size| make_term(size),
             start,
         );
     }
@@ -149,36 +189,80 @@ pub fn run(cli: &Cli, args: &SnapshotArgs, settings: &Settings) -> anyhow::Resul
     Ok(())
 }
 
-/// Snapshot of a split layout: the panes of the active tab after
-/// `args.layout`, each with its own terminal from `make_term`.
+/// The tabs a split snapshot paints, with the names and colours given to
+/// tabs and panes.
+struct SnapshotTabs {
+    mux: Mux,
+    names: HashMap<TabId, String>,
+    pane_names: HashMap<PaneId, String>,
+    pane_colors: HashMap<PaneId, Rgb>,
+}
+
+impl SnapshotTabs {
+    /// The tabs `--snapshot-layout`'s commands make of one pane.
+    fn from_commands(
+        args: &SnapshotArgs,
+        fonts: &Fonts,
+        config: &Config,
+    ) -> anyhow::Result<SnapshotTabs> {
+        let m = *fonts.metrics();
+        let scale = fonts.system().scale_factor();
+        let (width, height) = content_size(args, fonts, config);
+        let edges = ChromeLayout::new(config, (width, height), scale, TopChrome::None, 0);
+        let params = layout::layout_params(config, &m, (width, height), scale, &edges);
+        let mut mux = Mux::new(Tab::new(PaneId::next()));
+        for &command in &args.layout {
+            if let Outcome::Close(panes) = layout::apply(&mut mux, command, &params) {
+                for pane in panes {
+                    if let Ok(PaneClosed::Window) = mux.close_pane(pane) {
+                        anyhow::bail!("--snapshot-layout closed the last pane");
+                    }
+                }
+            }
+        }
+        Ok(SnapshotTabs {
+            mux,
+            names: HashMap::new(),
+            pane_names: HashMap::new(),
+            pane_colors: HashMap::new(),
+        })
+    }
+}
+
+/// The window size for `--size` without the tab bar, physical pixels.
+fn content_size(args: &SnapshotArgs, fonts: &Fonts, config: &Config) -> (u32, u32) {
+    let m = fonts.metrics();
+    let scale = fonts.system().scale_factor();
+    let width =
+        u32::from(args.cols) * m.cell_width + 2 * layout::px(config.window.padding.x, scale);
+    let height =
+        u32::from(args.rows) * m.cell_height + 2 * layout::px(config.window.padding.y, scale);
+    (width, height)
+}
+
+/// Snapshot of split panes: the panes of the active tab of `view`, each
+/// with its own terminal from `make_term`.
+#[allow(clippy::too_many_arguments)]
 fn run_layout(
     cli: &Cli,
     args: &SnapshotArgs,
     renderer: &mut Renderer,
     fonts: &mut Fonts,
     config: &Config,
-    make_term: impl Fn(TermSize) -> anyhow::Result<Arc<FairMutex<Terminal>>>,
+    view: SnapshotTabs,
+    make_term: impl Fn(PaneId, TermSize) -> anyhow::Result<Arc<FairMutex<Terminal>>>,
     start: Instant,
 ) -> anyhow::Result<()> {
     let m = *fonts.metrics();
     let scale = fonts.system().scale_factor();
-    let width =
-        u32::from(args.cols) * m.cell_width + 2 * layout::px(config.window.padding.x, scale);
-    let height =
-        u32::from(args.rows) * m.cell_height + 2 * layout::px(config.window.padding.y, scale);
-    let edges = ChromeLayout::new(config, (width, height), scale, TopChrome::None, 0);
-    let params = layout::layout_params(config, &m, (width, height), scale, &edges);
+    let (width, height) = content_size(args, fonts, config);
     let timestamps = args.timestamps.then(|| time_format(config));
-    let mut mux = Mux::new(Tab::new(PaneId::next()));
-    for &command in &args.layout {
-        if let Outcome::Close(panes) = layout::apply(&mut mux, command, &params) {
-            for pane in panes {
-                if let Ok(PaneClosed::Window) = mux.close_pane(pane) {
-                    anyhow::bail!("--layout closed the last pane");
-                }
-            }
-        }
-    }
+    let SnapshotTabs {
+        mux,
+        names,
+        pane_names,
+        pane_colors,
+    } = view;
     // The window grows by the tab bar of the tabs the commands opened.
     let bar_height = if config.tabs.visibility.is_visible(mux.len()) {
         bar::height(m.cell_height)
@@ -199,7 +283,8 @@ fn run_layout(
     let single = layout.panes.len() == 1;
     let mut terms = HashMap::new();
     for place in &layout.panes {
-        terms.insert(place.pane, make_term(layout::term_size(place, &m))?);
+        let term = make_term(place.pane, layout::term_size(place, &m))?;
+        terms.insert(place.pane, term);
     }
     if bar.is_some() {
         // The panes that name the other tabs.
@@ -209,7 +294,7 @@ fn run_layout(
                 terms.contains_key(&pane),
                 other.layout(&params).pane(pane).copied(),
             ) {
-                terms.insert(pane, make_term(layout::term_size(&place, &m))?);
+                terms.insert(pane, make_term(pane, layout::term_size(&place, &m))?);
             }
         }
     }
@@ -230,11 +315,15 @@ fn run_layout(
                     .as_ref()
                     .and_then(|t| t.working_directory())
                     .map(|wd| wd.path.as_path());
-                let color = term.as_ref().and_then(|t| t.tab_color());
-                (
-                    tab_title(title, program.as_deref(), cwd, None).into_owned(),
-                    color,
-                )
+                let color = pane_colors
+                    .get(&t.focused())
+                    .copied()
+                    .or_else(|| term.as_ref().and_then(|t| t.tab_color()));
+                let title = match names.get(&t.id()) {
+                    Some(name) => name.clone(),
+                    None => tab_title(title, program.as_deref(), cwd, None).into_owned(),
+                };
+                (title, color)
             };
             let progress = progress::aggregate(
                 t.panes()
@@ -263,6 +352,7 @@ fn run_layout(
                 .get(index)
                 .filter(|s| !s.is_empty())
                 .map(String::as_str),
+            watched: false,
         })
         .collect();
     // Without a tab bar, progress goes on the panes.
@@ -288,14 +378,17 @@ fn run_layout(
             let bar = place.title_bar?;
             let term = terms.get(&place.pane)?.lock();
             let cwd = term.working_directory().map(|wd| wd.path.as_path());
-            let title = pane_title(term.title(), program.as_deref(), cwd, None).into_owned();
+            let title = match pane_names.get(&place.pane) {
+                Some(name) => name.clone(),
+                None => pane_title(term.title(), program.as_deref(), cwd, None).into_owned(),
+            };
             let state = TitleState::of(place.pane == focused, tab.is_broadcasting());
             Some((
                 layout::tile_in(bar, params.area, bounds),
                 layout::rect(bar),
                 title,
                 state,
-                term.tab_color(),
+                pane_colors.get(&place.pane).copied().or(term.tab_color()),
             ))
         })
         .collect();
@@ -311,6 +404,7 @@ fn run_layout(
                 background,
                 foreground,
                 bell: None,
+                watched: false,
             }
         })
         .collect();
@@ -532,22 +626,16 @@ pub fn write_png(path: &Path, image: &RgbaImage) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Run `command` in a PTY until it exits (or `wait` passes) and return
+/// Run `launch` in a PTY until it exits (or `wait` passes) and return
 /// its terminal.
 fn run_command(
-    command: &[std::ffi::OsString],
-    cli: &Cli,
+    launch: &PaneLaunch,
     config: &Config,
     size: TermSize,
     wait: Duration,
 ) -> anyhow::Result<Arc<FairMutex<Terminal>>> {
     let exit = Arc::new(ExitWait::default());
-    let launch = PaneLaunch::from_cli(
-        Some(command.to_vec()),
-        cli.working_directory.clone(),
-        config,
-    );
-    let mut pane = Pane::spawn(PaneId::next(), &launch, config, size, exit.clone())
+    let mut pane = Pane::spawn(PaneId::next(), launch, config, size, exit.clone())
         .context("starting the command")?;
     match exit.wait(wait) {
         Some(status) => {

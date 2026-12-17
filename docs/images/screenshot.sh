@@ -22,7 +22,8 @@ if [[ "${1:-}" != pane ]]; then
   : >"$work/empty.toml"
   MELTTY_SHOT_DIR=$work MELTTY_SHOT_ICON=$root/packaging/linux/meltty.png \
     "$meltty" --config "$work/empty.toml" --snapshot "$work/shot.png" \
-    --size 110x25 --layout new_tab,split_right,split_down,focus_pane_left \
+    --size 110x25 \
+    --snapshot-layout new_tab,split_right,split_down,focus_pane_left \
     -e /bin/bash "$self" pane
   out=$root/docs/images/screenshot.png
   if command -v magick >/dev/null; then

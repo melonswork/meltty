@@ -130,7 +130,7 @@ fn snapshot_of_a_split_layout() {
     let Some((w, h, single)) = snapshot("single.png", &args) else {
         return;
     };
-    let split = [&args[..], &["--layout", "split_right"]].concat();
+    let split = [&args[..], &["--snapshot-layout", "split_right"]].concat();
     let Some((w2, h2, pixels)) = snapshot("split.png", &split) else {
         return;
     };
@@ -149,8 +149,66 @@ fn snapshot_of_a_split_layout() {
     });
     assert!(divider.is_some(), "no divider between the panes");
 
-    let out = meltty(&["--snapshot", "x.png", "--layout", "copy"]);
+    let out = meltty(&["--snapshot", "x.png", "--snapshot-layout", "copy"]);
     assert_eq!(out.status.code(), Some(2), "not a layout action");
+}
+
+#[test]
+fn snapshot_of_a_named_layout() {
+    let config = scratch("layouts.toml");
+    std::fs::write(
+        &config,
+        concat!(
+            "[[layouts.dev.tabs]]\nsplit = \"right\"\npanes = [\n",
+            "  { color = \"#ff0000\", command = [\"printf\", '\\033[?25l'], focus = true },\n",
+            "  { size = 25, command = [\"true\"] },\n]\n",
+            "[[layouts.dev.tabs]]\nname = \"two\"\ncommand = [\"true\"]\n",
+        ),
+    )
+    .expect("config file");
+    let config = config.display().to_string();
+    let out_path = scratch("named.png");
+    let out_str = out_path.display().to_string();
+    let args = [
+        "--config",
+        &config,
+        "--snapshot",
+        &out_str,
+        "--size",
+        "40x10",
+    ];
+    let out = meltty(&[&args[..], &["--layout", "dev"]].concat());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() && stderr.contains("adapter") {
+        eprintln!("skipping: {stderr}");
+        return;
+    }
+    assert!(out.status.success(), "meltty failed: {stderr}");
+    let (w, h, pixels) = read_png(&out_path);
+    let _ = std::fs::remove_file(&out_path);
+    let Some((w1, h1, _)) = snapshot("plain.png", &["--size", "40x10", "--input", &config]) else {
+        return;
+    };
+    assert_eq!(w, w1);
+    assert!(h > h1, "a tab bar for the two tabs");
+    let (px, _) = pixels.as_chunks::<4>();
+    // The active tab takes the focused pane's colour.
+    let red = (0..w / 2).any(|x| {
+        let [r, g, b, _] = px[(2 * w + x) as usize];
+        r > 150 && g < 90 && b < 90
+    });
+    assert!(red, "the first tab is red");
+    // The left pane gets three quarters: the divider is right of the
+    // middle.
+    let at = |x: u32, y: u32| px[(y * w + x) as usize];
+    let y = h - h1 / 2;
+    let divider = (w / 2..w).find(|&x| at(x, y) != at(1, y) && at(x + 1, y) == at(w - 2, y));
+    assert!(divider.is_some_and(|x| x > w * 2 / 3), "{divider:?} of {w}");
+
+    let out = meltty(&[&args[..], &["--layout", "nope"]].concat());
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no layout named \"nope\""));
+    let _ = std::fs::remove_file(&config);
 }
 
 #[test]

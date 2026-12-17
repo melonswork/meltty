@@ -312,7 +312,7 @@ mode draws the plain tab bar, not the row.
 
 With `restore_session` on, meltty saves its windows to a state file and
 opens them again when it starts without `-e`/`--command`,
-`-d`/`--working-directory` or `--no-restore`: the same windows (where they
+`-d`/`--working-directory`, `--layout` or `--no-restore`: the same windows (where they
 were and how big, maximized or fullscreen), tabs (with the names given
 with `rename_tab`), splits and focus, with a fresh login shell in each
 pane (with the name given with `rename_pane` and its colour), started in
@@ -393,6 +393,83 @@ the progress of all windows the same way, combined into one bar
 | `cwd` | `"inherit"`, `"home"` | `"inherit"` | Working directory of new panes, tabs and windows (`new_window`). `inherit`: the focused pane's directory (reported by the shell with OSC 7, else its foreground process's directory). `home`: `terminal.working_directory`, else the home directory. |
 | `handles` | `"corner"`, `"title_bars"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `title_bars`: a bar on top of every pane of a tab with several, as Terminator has (a lone pane or a zoomed one has none): the pane's title (the one its program set, else the program in it and its directory), a dot after the bell rang in it until it gets the focus, in the colours of `[colors.pane_title]`; a click focuses the pane, a drag moves it, a double click names it (`rename_pane`). The bars are a line of the terminal font high and the terminals get the rows they leave. `none`: only `mouse.move_pane_modifiers` drags panes. |
 
+## `[layouts]`
+
+Named layouts, as Terminator's layouts and iTerm2's arrangements: windows,
+their tabs and each tab's splits, with the directory each pane starts in
+and the program it runs. `meltty --layout NAME` (`-l NAME`) opens one
+instead of restoring the last session, `-d DIR` saying where its panes
+without a `cwd` start.
+
+The palette's and the Shell menu's Open Layout… (`open_layout`) lists the
+layouts by name (typing finds them by their tab names too); `enter` opens
+the chosen one's windows, always new ones, its panes without a `cwd`
+starting where a new window from the focused pane would (`panes.cwd`).
+
+Save Layout As… (`save_layout`) asks for a name in the palette, listing
+the layouts there are (those not valid too): `enter` on a new name saves
+the window there, `enter` twice on a layout replaces it. It writes
+`[layouts.NAME]` at the end of the config file, or where the layout it
+replaces was, with the comments above it (the rest of the file, comments
+included, stays as it is; `layouts = { … }` written inline becomes a
+`[layouts]` table in its place, the new layout right after it), and
+loads the file again. It saves the current window only (write layouts of several
+windows by hand): its tabs with their names, the splits with their
+sizes, the pane with the focus and, for each pane, its directory (as
+the shell last reported it, OSC 7), name, colour (by name when it is one
+of the theme's) and the program it runs when that is not a shell: the
+job in its foreground (`htop`, `npm run dev` as the arguments it was
+started with), or the `command` it was opened with. What panes share is
+written once, as the layout's `cwd`. What is written always loads back:
+a window a layout cannot hold (more than 32 panes in a tab, 64 tabs,
+splits nested more than 8 deep) is not saved, the window says why.
+
+Each layout is a table `[layouts.NAME]` (write them at the end of the
+file); the name is one line of at most 64 characters. A layout holds
+`tabs` (one window) or `windows = [{ tabs = [ … ] }, …]` (at most 16).
+A tab is a pane or a split:
+
+| Key | Type | On | Description |
+| --- | --- | --- | --- |
+| `cwd` | path | layout, window, tab, split, pane | Where the panes inside start. `~` is your home; a relative path is relative to the `cwd` around it (else to your home). Unset everywhere: where a new window starts. A directory that does not exist is left out (logged). |
+| `color` | colour name or `"#rrggbb"` | layout, window, tab, split, pane | The colour of the panes inside that set none, as `pane_color` gives it: `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `grey` (the theme's colours of those names) or a colour of its own. A tab takes the colour of its focused pane. |
+| `name` | string | tab, pane | The tab's name (as `rename_tab` gives it) or the pane's (`rename_pane`), one line of at most 256 characters. In a tab of one pane `name` names the tab: give that pane a name of its own as `panes = [{ name = "…" }]`. |
+| `command` | array of strings | pane (or a tab of one pane) | The program and its arguments (at most 256, 64 KiB together), run without a shell (no `~`, `$VAR`, pipes or `&&`: write `["sh", "-c", "npm run dev"]` for those). The pane closes when it ends. Unset: your shell. |
+| `focus` | bool | pane | The pane that has the focus when the layout opens; its tab is the one shown. Default: the first pane of the first tab. |
+| `split` | `"right"`, `"down"` | tab, split | The tab or split is panes side by side (`right`, the first on the left) or stacked (`down`, the first on top). Default with `panes`: `"right"`. |
+| `panes` | array of tables | tab, split | The parts of the split, left to right or top to bottom: panes, or splits again (at most 8 deep). |
+| `size` | number | a part of a split | Its share of the split in percent. Parts without one share what the others leave equally; sizes that leave nothing are weights. |
+
+```toml
+[layouts.dev]
+cwd = "~/src/app"
+
+[[layouts.dev.tabs]]
+name = "code"
+split = "right"
+panes = [
+  { command = ["nvim", "."], size = 60, focus = true },
+  { split = "down", panes = [
+      { name = "tests", command = ["cargo", "watch", "-x", "test"] },
+      { },                               # a shell
+  ] },
+]
+
+[[layouts.dev.tabs]]
+name = "server"
+color = "green"
+command = ["sh", "-c", "npm run dev"]
+```
+
+Layouts are checked like the rest of the file: a layout with an invalid
+value (an unknown `split`, a `command` that is not a list, a colour that
+is not one, sizes over 100, more than 32 panes in a tab or 128 in all) is
+reported and left out, the other layouts still load; unknown keys are
+reported and ignored. Opening a layout always opens new windows. A pane
+whose program cannot start (a `command` not found) is left out of its
+window, which says why. What a pane is watched for
+([Watching panes](#watching-panes)) is not part of a layout.
+
 ## `[colors]`
 
 All colours start from the `theme` in effect; each entry here overrides
@@ -451,7 +528,7 @@ program reports with OSC 9;4.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `normal` | `"#62a8f5"` | Normal and indeterminate progress. |
+| `normal` | `"#62a8f5"` | Normal and indeterminate progress. Also the mark of a pane watched for activity that printed out of sight (`watch_activity`). |
 | `error` | `"#ec6a72"` | Error state. |
 | `paused` | `"#e5c07b"` | Paused (warning) state. Also the outline around panes that receive broadcast input (`toggle_broadcast_input`) and the bell mark on background tabs. |
 
@@ -688,8 +765,40 @@ the values a reset returns to.
 | `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound (on Linux with `canberra-gtk-play` when it is installed), or nothing. Unless `none`, a bell in a window without focus also asks for attention (the Dock icon bounces once, or the taskbar entry flashes). |
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux, where a click focuses the pane and raises the window on X11 (Wayland does not let meltty raise it: the compositor is asked for attention instead). At most 5 per pane in 10 seconds. |
 | `notify_command_after_ms` | integer, 0–86400000 | `0` | Send a desktop notification when a command that ran at least this many milliseconds finishes in a pane without focus (a background tab, another window, or meltty in the background), with its exit status and how long it took. Needs the shell's OSC 133 marks (see `shell_integration`) and `notifications`. `0` turns it off. |
+| `silence_seconds` | integer, 1–86400 | `30` | How long a pane watched for silence (`watch_silence`, see [Watching panes](#watching-panes)) must print nothing, after it printed, before a desktop notification says so. |
 | `image_memory_limit_mb` | integer, 0–65536 | `320` | Memory for images per pane (kitty graphics protocol, iTerm2 inline images, sixel), in MB of decoded pixels and of image data still being received: images are evicted to make room before data arrives or is decoded, and an image that does not fit next to the transfers in progress is refused. Least recently used images that are not on screen are evicted first. `0` turns images off. The same amount is also the budget of image textures on the GPU, shared by all panes and windows: images drawn recently stay there, others are uploaded again when they are drawn. So images can take up to the limit once per pane plus once more on the GPU. |
 | `timestamps_format` | string | unset | How `toggle_timestamps` writes the time each line was last written to, as for `strftime` (`%H` hours, `%M` minutes, `%S` seconds, `%d` day, `%b` month name, `%Y` year …), at most 32 bytes. Unset: `%H:%M:%S`, with the date (`%b %d %H:%M:%S`) for lines written on another day. Times are local; lines nothing was written to (blank lines, cleared screens) have none. |
+
+### Watching panes
+
+Watch for Activity (`watch_activity`: the palette, the Pane menu and the
+pane's part of the context menu) watches the focused pane, as
+Terminator's ActivityWatch and tmux's `monitor-activity` do: when it
+prints while it is not the focused pane of the focused window (another
+pane, another tab, another window or another application in front), its
+tab gets a dot in the progress bars' `normal` colour, the active tab
+too, and so does its title bar (with title bars, see
+`[panes] handles`), and a desktop notification says so (with
+`notifications` on); then nothing more until you look at it (give it the
+focus in a focused window), when the marks go. A ring after its title
+in the title bar and on its tab shows that a pane is watched; choosing
+the item again stops. Output in the second after the pane itself was
+resized (its program redrawing, as shells redraw their prompt) does not
+count; a pane whose size did not change is not quiet.
+
+Watch for Silence (`watch_silence`, in the same places) watches the
+focused pane for the end of its output, as Terminator's "watch for
+silence" and tmux's `monitor-silence` do: once it has printed and then
+printed nothing for `silence_seconds` (30 by default), a desktop
+notification says so, whether you look at it or not (a build or a
+download that finished or stalled); its next output starts the wait
+again. Watching starts with the next output, and the pane gets the same
+ring; a pane can be watched for both. Its redraw after it was resized
+neither starts a wait nor ends one.
+
+What is watched belongs to the pane: it stays when the pane moves to
+another tab or window, and goes with it. It is not saved in the session
+or in layouts (`[layouts]`).
 
 ### Shell integration
 
@@ -842,8 +951,10 @@ nvim, nano, emacs and micro, `FILE:LINE` for hx, zed and subl (`-g
 FILE:LINE` for VS Code). Without either variable the item is not there.
 
 Every menu ends with Paste, Paste from History (the last ten
-entries) and [Quick Select](#quick-select), the pane (Split Pane Right, Split Pane Down, Zoom Pane and
-Broadcast Input with check marks when there are other panes, Close Pane)
+entries) and [Quick Select](#quick-select), the pane (Split Pane Right,
+Split Pane Down, Zoom Pane and Broadcast Input with check marks when
+there are other panes, Watch for Activity and Watch for Silence with
+their check marks, Close Pane)
 and Terminal State, which lists the modes a program turned on and may
 have left on after it crashed: mouse reporting (with its mode and
 encoding), focus reporting, bracketed paste, application cursor keys and
@@ -931,17 +1042,18 @@ one tree with the context menu (ADR 0008):
 | Menu | Items |
 | --- | --- |
 | meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
-| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close |
+| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close, Open Layout…, Save Layout As… |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
-| Pane | Broadcast Input, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
+| Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
 
 Items act on the window in front and its focused pane. Check marks show
-Zoom Pane, Broadcast Input, Timestamps, Full Screen, Copy Mode, Quick
-Select and Secure Keyboard Entry; items that could do nothing now (Undo Close with
-nothing closed, Copy without a selection) are disabled.
+Zoom Pane, Broadcast Input, Watch for Activity and for Silence,
+Timestamps, Full Screen, Copy Mode, Quick Select and Secure Keyboard
+Entry; items that could do nothing now (Undo Close with nothing closed,
+Copy without a selection) are disabled.
 
 On macOS this is the menu bar, and the Help menu has macOS's search
 field, which finds any item by name and points at it in its menu. The
@@ -1258,6 +1370,8 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `close_tab` | Close the current tab and all its panes |
 | `undo_close` | Bring back the pane or tab closed last, within window.undo_close_seconds: a pane where it was in its tab (next to what is left of its neighbours if the tab changed since, in a tab of its own if the tab is gone), a tab where it was in the tab bar |
 | `new_window` | Open a new window |
+| `open_layout` | Pick a named layout ([layouts] in the config file) from a list and open its windows (no default keys; the palette's and the Shell menu's Open Layout…), see [`[layouts]`](#layouts) |
+| `save_layout` | Save the current window's tabs, splits, directories and programs as a named layout in the config file (no default keys; the palette's and the Shell menu's Save Layout As…), see [`[layouts]`](#layouts) |
 | `close_window` | Close the current window and all its tabs |
 | `quit` | Quit meltty |
 | `hide` | Hide meltty's windows until it is activated again (macOS) |
@@ -1327,6 +1441,8 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `toggle_fullscreen` | Enter or leave fullscreen |
 | `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
+| `watch_activity` | Watch the focused pane for activity: when it prints while you look elsewhere, mark its tab and title bar and notify once until you look at it; or stop (no default keys), see [Watching panes](#watching-panes) |
+| `watch_silence` | Watch the focused pane for silence: notify once when it printed and then printed nothing for terminal.silence_seconds; or stop (no default keys), see [Watching panes](#watching-panes) |
 | `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the meltty menu's Secure Keyboard Entry item |
 | `toggle_timestamps` | Show or hide when each line was written, at the right of the panes (in this window, like iTerm2's Show Timestamps) |
 | `reload_config` | Re-read the config file now |

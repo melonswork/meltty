@@ -105,6 +105,9 @@ pub struct Pane {
     pub preedit: Option<Preedit>,
     /// What the pane shows in the tab bar.
     pub chrome: PaneChrome,
+    /// The program it was started with instead of the shell (`-e`, a
+    /// layout's `command`), for saving it in a layout.
+    pub launched: Option<Vec<OsString>>,
     /// When it last got the focus, a
     /// [`focus_stamp`](crate::sessions::focus_stamp) (0: never), for the
     /// jump-to-session picker's order.
@@ -180,6 +183,7 @@ impl Pane {
             render: PaneRender::default(),
             preedit: None,
             chrome: PaneChrome::default(),
+            launched: launch.command.clone(),
             focused_at: 0,
             highlights,
             temp_file: None,
@@ -300,12 +304,14 @@ impl Pane {
     }
 
     /// Resize the terminal (it reflows) and the PTY, which signals the
-    /// program. Returns whether the size changed.
+    /// program. Returns whether the size changed. The pane's watch takes
+    /// what it prints next as its redraw ([`crate::watch::REDRAW_TIME`]).
     pub fn resize(&mut self, size: TermSize, events: &mut Vec<TermEvent>) -> bool {
         if size == self.size {
             return false;
         }
         self.size = size;
+        self.chrome.watch.resized(Instant::now());
         self.update(events, |term| term.resize(size));
         if let Err(e) = self.pty.resize(pty_size(size)) {
             log::warn!("{}: cannot resize the pty: {e}", self.id);

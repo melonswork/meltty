@@ -11,6 +11,7 @@ mod docs_tests;
 pub mod edit;
 pub mod keybindings;
 mod keys;
+pub mod layouts;
 pub mod load;
 pub mod options;
 pub mod path;

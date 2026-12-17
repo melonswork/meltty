@@ -20,7 +20,7 @@ use meltty_input::KeyCombo;
 
 use crate::action::Action;
 use crate::keybindings::{Keybindings, format_combo};
-use crate::keys::KEYBINDINGS;
+use crate::keys::{KEYBINDINGS, LAYOUTS};
 use crate::load::{ConfigError, Diagnostic, INHERIT_KEY, Location, Severity, read_config_file};
 use crate::options::same_value;
 use crate::platform::Platform;
@@ -304,6 +304,201 @@ impl ConfigEditor {
         }
         self.prune(parents);
         true
+    }
+
+    /// Write the layout `name` (`layout`, as
+    /// [`Layout::to_toml`](crate::layouts::Layout::to_toml) makes it) as
+    /// a `[layouts.NAME]` table with its tabs as `[[layouts.NAME.tabs]]`,
+    /// each split's parts on lines of their own: at the end of the file,
+    /// or where a layout of that name was, which it replaces (the
+    /// comments above it kept). The rest of the file stays as it is,
+    /// comments included; a `layouts = { … }` written inline becomes a
+    /// `[layouts]` table in its place. Returns whether it was written:
+    /// not when `layouts` is something other than a table.
+    pub fn set_layout(&mut self, name: &str, layout: &toml::Table) -> bool {
+        let key = LAYOUTS;
+        let mut place = match self.doc.get(key) {
+            None | Some(Item::Table(_)) => None,
+            Some(item) if item.is_inline_table() => self.open_inline_layouts(),
+            Some(_) => return false,
+        };
+        // `[layouts]` holds layouts written inline, which one of them
+        // being replaced may leave it without.
+        let mut inline = place.is_some();
+        let mut comments = String::new();
+        // A blank line before it, unless it starts the file.
+        let mut gap = !self.doc.is_empty()
+            || self
+                .doc
+                .decor()
+                .prefix()
+                .is_some_and(|p| !raw(p).trim().is_empty());
+        if let Some(Item::Table(layouts)) = self.doc.get_mut(key) {
+            let above = layouts
+                .key(name)
+                .and_then(|k| k.leaf_decor().prefix())
+                .map(raw)
+                .unwrap_or("")
+                .to_owned();
+            match layouts.remove(name) {
+                Some(Item::Table(old)) => {
+                    if let Some(first) = first_written(&old) {
+                        comments = header_comments(first);
+                        place = first.position();
+                        let before = first.decor().prefix().map(raw).unwrap_or("");
+                        gap = before.trim_start_matches([' ', '\t']).starts_with('\n');
+                    }
+                }
+                Some(Item::ArrayOfTables(old)) => {
+                    if let Some(first) = old.get(0) {
+                        comments = header_comments(first);
+                        place = first.position();
+                    }
+                }
+                // One written inline in `[layouts]`: the new one goes
+                // right after that header, with the comments above and
+                // after the old one.
+                Some(Item::Value(old)) => {
+                    comments = comment_lines(&above);
+                    let note = old.decor().suffix().map(raw).unwrap_or("").trim();
+                    if note.starts_with('#') {
+                        comments.push_str(note);
+                        comments.push('\n');
+                    }
+                    place = place.or(layouts.position());
+                    inline = true;
+                }
+                Some(Item::None) | None => {}
+            }
+            // A `[layouts]` header left over nothing (its layouts were
+            // inline) goes; its comments go with the new layout.
+            if inline && layouts.get_values().is_empty() && !layouts.is_implicit() {
+                let before = layouts.decor().prefix().map(raw).unwrap_or("");
+                gap = before.trim_start_matches([' ', '\t']).starts_with('\n');
+                comments = format!("{}{comments}", header_comments(layouts));
+                layouts.decor_mut().clear();
+                layouts.set_implicit(true);
+            }
+        }
+        let comments = comments.trim_start_matches('\n');
+        // Tables without a position are written after the one before
+        // them, so the new layout's tabs follow it wherever it goes.
+        let position = place.unwrap_or_else(|| self.last_position() + 1);
+        let layouts = self.doc.entry(key).or_insert_with(|| {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            t.set_position(Some(position));
+            Item::Table(t)
+        });
+        let Some(layouts) = layouts.as_table_mut() else {
+            return false; // Invariant: a table, checked above.
+        };
+        let mut table = layout_table(layout);
+        table.set_position(Some(position));
+        let gap = if gap { "\n" } else { "" };
+        table.decor_mut().set_prefix(format!("{gap}{comments}"));
+        layouts.insert(name, Item::Table(table));
+        true
+    }
+
+    /// Make the `layouts = { … }` written inline a `[layouts]` table in
+    /// its place: the first table, as top-level values are written before
+    /// every table. The comments above it go with it (the file's header,
+    /// when it was the first value, stays at the top of the file) and the
+    /// one after it goes on the header's line. Returns the table's
+    /// position, where new layouts go.
+    fn open_inline_layouts(&mut self) -> Option<isize> {
+        let root = self.doc.as_table();
+        let first_value = root
+            .iter()
+            .find(|(_, item)| item.is_value())
+            .is_some_and(|(k, _)| k == LAYOUTS);
+        let prefix = root
+            .key(LAYOUTS)
+            .and_then(|k| k.leaf_decor().prefix())
+            .map(raw)
+            .unwrap_or("")
+            .to_owned();
+        let position = self.first_position() - 1;
+        let Some(Item::Value(Value::InlineTable(inline))) = self.doc.remove(LAYOUTS) else {
+            return None;
+        };
+        let note = inline
+            .decor()
+            .suffix()
+            .map(raw)
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        let (header, own) = if first_value {
+            split_header(&prefix)
+        } else {
+            ("", prefix.as_str())
+        };
+        if !header.is_empty() {
+            let top = self.doc.decor().prefix().map(raw).unwrap_or("").to_owned();
+            self.doc.decor_mut().set_prefix(format!("{top}{header}"));
+        }
+        // A blank line sets it apart from what is above it, unless the
+        // file's header ends in one.
+        let top = self.doc.decor().prefix().map(raw).unwrap_or("");
+        let before = !self.doc.as_table().get_values().is_empty()
+            || (!top.trim().is_empty() && !top.ends_with("\n\n"));
+        let mut table = inline.into_table();
+        table.set_implicit(false);
+        table.set_position(Some(position));
+        let gap = if before { "\n" } else { "" };
+        let decor = table.decor_mut();
+        let own = comment_lines(own);
+        decor.set_prefix(format!("{gap}{}", own.trim_start_matches('\n')));
+        if note.starts_with('#') {
+            decor.set_suffix(format!(" {note}"));
+        }
+        self.doc.insert(LAYOUTS, Item::Table(table));
+        Some(position)
+    }
+
+    /// A position before or at every table in the document, arrays of
+    /// tables included.
+    fn first_position(&self) -> isize {
+        fn walk(table: &Table, min: &mut Option<isize>) {
+            for (_, item) in table.iter() {
+                let tables: Vec<&Table> = match item {
+                    Item::Table(t) => vec![t],
+                    Item::ArrayOfTables(array) => array.iter().collect(),
+                    _ => Vec::new(),
+                };
+                for t in tables {
+                    if let Some(p) = t.position() {
+                        *min = Some(min.map_or(p, |m| m.min(p)));
+                    }
+                    walk(t, min);
+                }
+            }
+        }
+        let mut min = None;
+        walk(self.doc.as_table(), &mut min);
+        min.unwrap_or(1)
+    }
+
+    /// A position after every table in the document, arrays of tables
+    /// included.
+    fn last_position(&self) -> isize {
+        fn walk(table: &Table, max: &mut isize) {
+            if let Some(p) = table.position() {
+                *max = (*max).max(p);
+            }
+            for (_, item) in table.iter() {
+                match item {
+                    Item::Table(t) => walk(t, max),
+                    Item::ArrayOfTables(array) => array.iter().for_each(|t| walk(t, max)),
+                    _ => {}
+                }
+            }
+        }
+        let mut max = 0;
+        walk(self.doc.as_table(), &mut max);
+        max
     }
 
     /// Bind `combo` to `action` on `platform` (`None` unbinds it), as the
@@ -886,6 +1081,108 @@ fn to_edit_value(value: &toml::Value) -> Value {
     }
 }
 
+/// The table of `table` (itself or one inside it) written first, if any
+/// is written.
+fn first_written(table: &Table) -> Option<&Table> {
+    fn walk<'t>(table: &'t Table, first: &mut Option<(isize, &'t Table)>) {
+        if is_visible(table)
+            && let Some(p) = table.position()
+            && first.is_none_or(|(at, _)| p < at)
+        {
+            *first = Some((p, table));
+        }
+        for (_, item) in table.iter() {
+            match item {
+                Item::Table(t) => walk(t, first),
+                Item::ArrayOfTables(array) => array.iter().for_each(|t| walk(t, first)),
+                _ => {}
+            }
+        }
+    }
+    let mut first = None;
+    walk(table, &mut first);
+    first.map(|(_, t)| t)
+}
+
+/// The order a layout's keys are written in; others go last.
+const LAYOUT_KEYS: &[&str] = &[
+    "name", "cwd", "color", "size", "split", "command", "focus", "panes", "tabs", "windows",
+];
+
+/// The entries of a table of a layout, in [`LAYOUT_KEYS`] order.
+fn layout_order(entries: &toml::Table) -> Vec<(&String, &toml::Value)> {
+    let mut sorted: Vec<_> = entries.iter().collect();
+    let rank = |k: &str| {
+        LAYOUT_KEYS
+            .iter()
+            .position(|o| *o == k)
+            .unwrap_or(usize::MAX)
+    };
+    sorted.sort_by_key(|(k, _)| rank(k));
+    sorted
+}
+
+/// A value of a layout written inline: tables with their keys in
+/// [`LAYOUT_KEYS`] order.
+fn layout_value(value: &toml::Value) -> Value {
+    match value {
+        toml::Value::Table(entries) => {
+            let mut table = InlineTable::new();
+            for (k, v) in layout_order(entries) {
+                table.insert(k, layout_value(v));
+            }
+            table.fmt();
+            Value::InlineTable(table)
+        }
+        toml::Value::Array(items) => {
+            let mut array = toml_edit::Array::new();
+            for item in items {
+                array.push(layout_value(item));
+            }
+            array.fmt();
+            Value::Array(array)
+        }
+        other => to_edit_value(other),
+    }
+}
+
+/// A layout's table (see [`ConfigEditor::set_layout`]): its `tabs` and
+/// `windows` as arrays of tables, `panes` one part to a line.
+fn layout_table(entries: &toml::Table) -> Table {
+    let mut table = Table::new();
+    for (key, value) in layout_order(entries) {
+        match value {
+            toml::Value::Array(items)
+                if matches!(key.as_str(), "tabs" | "windows")
+                    && items.iter().all(toml::Value::is_table) =>
+            {
+                let mut array = toml_edit::ArrayOfTables::new();
+                for item in items.iter().filter_map(toml::Value::as_table) {
+                    let mut t = layout_table(item);
+                    t.decor_mut().set_prefix("\n");
+                    array.push(t);
+                }
+                table.insert(key, Item::ArrayOfTables(array));
+            }
+            toml::Value::Array(items) if key == "panes" => {
+                let mut array = toml_edit::Array::new();
+                for item in items {
+                    let mut value = layout_value(item);
+                    value.decor_mut().set_prefix("\n  ");
+                    array.push_formatted(value);
+                }
+                array.set_trailing_comma(true);
+                array.set_trailing("\n");
+                table.insert(key, Item::Value(Value::Array(array)));
+            }
+            other => {
+                table.insert(key, Item::Value(layout_value(other)));
+            }
+        }
+    }
+    table
+}
+
 /// Call `f` with every standard table (not inline, not array-of-tables
 /// entries) and its path, parents first.
 fn visit_tables<'t>(
@@ -1049,6 +1346,188 @@ mod tests {
 
     fn string(s: &str) -> toml::Value {
         toml::Value::String(s.to_owned())
+    }
+
+    /// The layout `name` of `text`, loaded.
+    fn layout_in(text: &str, name: &str) -> crate::layouts::Layout {
+        let loaded = parse_for(text, Platform::Linux).unwrap();
+        assert_eq!(loaded.diagnostics, [], "{text}");
+        loaded.config.layouts[name].clone()
+    }
+
+    #[test]
+    fn a_saved_layout_loads_back_and_the_file_keeps_its_comments() {
+        let home = std::path::Path::new("/home/u");
+        let src = concat!(
+            "# My config.\n\n",
+            "# Fonts.\n[font]\nsize = 14 # big\n\n",
+            "# The dev layout.\n[layouts.dev]\ntabs = [{}]\n\n",
+            "[[triggers]]\nregex = 'x' # mine\n",
+        );
+        let wanted = layout_in(
+            concat!(
+                "[layouts.new]\ncwd = \"/home/u/src\"\n",
+                "[[layouts.new.tabs]]\nname = \"code\"\nsplit = \"right\"\npanes = [\n",
+                "  { command = [\"nvim\", \".\"], size = 60 },\n",
+                "  { split = \"down\", panes = [{ color = \"green\", focus = true }, { cwd = \"/tmp\" }] },\n",
+                "]\n",
+                "[[layouts.new.tabs]]\nname = \"server\"\n",
+                "panes = [{ name = \"npm\", command = [\"sh\", \"-c\", \"npm run dev\"] }]\n",
+            ),
+            "new",
+        );
+        let table = wanted.to_toml(Some(home)).unwrap();
+        let text = edited(src, |e| assert!(e.set_layout("new", &table)));
+        assert!(
+            text.starts_with("# My config.\n\n# Fonts.\n[font]\nsize = 14 # big\n"),
+            "{text}"
+        );
+        assert!(text.contains("regex = 'x' # mine\n"), "{text}");
+        assert!(
+            text.contains("\n[layouts.new]\ncwd = \"~/src\"\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n[[layouts.new.tabs]]\nname = \"code\"\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("panes = [\n  { size = 60, command = [\"nvim\", \".\"] },\n"),
+            "one part to a line: {text}"
+        );
+        // A tab of one pane with a name of its own.
+        assert!(
+            text.contains(
+                "\n[[layouts.new.tabs]]\nname = \"server\"\npanes = [\n  { name = \"npm\","
+            ),
+            "{text}"
+        );
+        let saved = layout_in(&text.replace('~', "/home/u"), "new");
+        assert_eq!(saved, wanted, "{text}");
+        assert_eq!(layout_in(&text, "dev").windows[0].tabs.len(), 1);
+
+        // Replacing one keeps it where it was with the comments above
+        // it, and the others.
+        let text = edited(&text, |e| assert!(e.set_layout("dev", &table)));
+        assert!(
+            text.contains("size = 14 # big\n\n# The dev layout.\n[layouts.dev]\ncwd = \"~/src\"\n"),
+            "{text}"
+        );
+        let triggers = text.find("[[triggers]]").unwrap();
+        assert!(
+            text.rfind("[[layouts.dev.tabs]]").unwrap() < triggers,
+            "{text}"
+        );
+        assert_eq!(text.matches("[layouts.dev]").count(), 1, "{text}");
+        assert_eq!(layout_in(&text.replace('~', "/home/u"), "dev"), wanted);
+        assert!(text.contains("[layouts.new]"), "{text}");
+        assert!(text.contains("# Fonts.\n[font]"), "{text}");
+
+        // One written as its tabs only is replaced where they were.
+        let src = "# Mine.\n[[layouts.x.tabs]]\nname = \"a\"\n\n[font]\nsize = 13\n";
+        let text = edited(src, |e| assert!(e.set_layout("x", &table)));
+        assert!(text.starts_with("# Mine.\n[layouts.x]\n"), "{text}");
+        assert!(text.ends_with("\n\n[font]\nsize = 13\n"), "{text}");
+        assert_eq!(layout_in(&text.replace('~', "/home/u"), "x"), wanted);
+
+        // Into an empty file, and over an inline `layouts`.
+        let text = edited("", |e| assert!(e.set_layout("a", &table)));
+        assert!(text.starts_with("[layouts.a]\n"), "{text}");
+        let text = edited("layouts = { b = { tabs = [{}] } }\n", |e| {
+            assert!(e.set_layout("a", &table));
+        });
+        assert_eq!(layout_in(&text, "b").windows.len(), 1, "{text}");
+        assert_eq!(
+            layout_in(&text.replace('~', "/home/u"), "a"),
+            wanted,
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn saving_over_inline_layouts_keeps_their_comments_and_place() {
+        let table = layout_in("[layouts.n]\ntabs = [{ cwd = \"/tmp\" }]\n", "n")
+            .to_toml(None)
+            .unwrap();
+        let src = concat!(
+            "# Header comment.\n\n",
+            "# My layouts: keep this comment.\n",
+            "layouts = { dev = { tabs = [{}] } } # trailing note\n\n",
+            "[mouse]\ncopy_on_select = false\n",
+        );
+        let text = edited(src, |e| assert!(e.set_layout("new", &table)));
+        assert_eq!(
+            text,
+            concat!(
+                "# Header comment.\n\n",
+                "# My layouts: keep this comment.\n",
+                "[layouts] # trailing note\n",
+                "dev = { tabs = [{}] }\n\n",
+                "[layouts.new]\ncwd = \"/tmp\"\n\n",
+                "[[layouts.new.tabs]]\n\n",
+                "[mouse]\ncopy_on_select = false\n",
+            )
+        );
+        assert_eq!(layout_in(&text, "dev").windows.len(), 1);
+        assert_eq!(layout_in(&text, "new").windows.len(), 1);
+
+        // After other top-level values: the file's header stays on top,
+        // the comments above `layouts` go with it.
+        let src = concat!(
+            "# Header.\n\ntheme = \"Nord\"\n\n",
+            "# Mine.\nlayouts = { dev = { tabs = [{}] } }\n",
+            "font.size = 13\n",
+        );
+        let text = edited(src, |e| assert!(e.set_layout("new", &table)));
+        assert!(
+            text.starts_with(concat!(
+                "# Header.\n\ntheme = \"Nord\"\nfont.size = 13\n\n",
+                "# Mine.\n[layouts]\ndev = { tabs = [{}] }\n\n[layouts.new]\n"
+            )),
+            "{text}"
+        );
+
+        // Replacing the layout written inline: its comments go with the
+        // new one, which takes its place.
+        let src = concat!(
+            "# Header.\n\n# All mine.\n",
+            "layouts = { dev = { tabs = [{}] } } # note\n\n",
+            "[mouse]\ncopy_on_select = false\n",
+        );
+        let text = edited(src, |e| assert!(e.set_layout("dev", &table)));
+        assert_eq!(
+            text,
+            concat!(
+                "# Header.\n\n",
+                "# All mine.\n# note\n[layouts.dev]\ncwd = \"/tmp\"\n\n",
+                "[[layouts.dev.tabs]]\n\n",
+                "[mouse]\ncopy_on_select = false\n",
+            )
+        );
+        assert!(
+            layout_in(&text, "dev").windows[0].tabs[0].root.panes()[0]
+                .cwd
+                .is_some()
+        );
+
+        // In a `[layouts]` table too.
+        let src = concat!(
+            "[layouts]\n# The dev one.\ndev = { tabs = [{}] } # old\nx = { tabs = [{}] }\n\n",
+            "[mouse]\ncopy_on_select = false\n",
+        );
+        let text = edited(src, |e| assert!(e.set_layout("dev", &table)));
+        assert!(
+            text.starts_with(concat!(
+                "[layouts]\nx = { tabs = [{}] }\n\n",
+                "# The dev one.\n# old\n[layouts.dev]\n"
+            )),
+            "{text}"
+        );
+
+        // `layouts` that is not a table is left alone.
+        let mut editor = ConfigEditor::parse("layouts = 3 # mine\n").unwrap();
+        assert!(!editor.set_layout("new", &table));
+        assert_eq!(editor.text(), "layouts = 3 # mine\n");
     }
 
     #[test]

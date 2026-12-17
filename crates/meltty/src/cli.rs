@@ -30,6 +30,11 @@ Options:
   -d, --working-directory DIR      Start in DIR (default: the current
                                    directory)
       --config PATH                Read the configuration from PATH
+  -l, --layout NAME                Open the windows of the layout NAME
+                                   ([layouts.NAME] in the configuration)
+                                   instead of restoring the last session;
+                                   -d is where its panes without a cwd
+                                   start
       --no-restore                 Open a new window instead of the windows
                                    open when meltty last quit
       --print-default-config       Print the default configuration and exit
@@ -44,11 +49,15 @@ Headless rendering (no window):
       --wait-ms N                  Wait at most N ms for the command to exit
                                    (default 5000)
       --scale F                    Display scale factor (default 2)
-      --layout ACTIONS             Split the --size area first: pane and tab
-                                   actions separated by commas, e.g.
+      --snapshot-layout ACTIONS    Split the --size area first: pane and
+                                   tab actions separated by commas, e.g.
                                    split_right,split_down,focus_pane_left;
                                    every pane gets the --input bytes or
                                    runs -e
+      --layout NAME                Render the active tab of the first
+                                   window of a named layout: panes with a
+                                   command run it, the others get the
+                                   --input bytes or run -e
       --timestamps                 Show when each line was written
                                    (toggle_timestamps)
       --settings-snapshot OUT.png  Render the settings window to a PNG and
@@ -76,6 +85,8 @@ pub struct Cli {
     pub config: Option<PathBuf>,
     /// `--no-restore`: do not restore the session.
     pub no_restore: bool,
+    /// `--layout NAME`: open the windows of a named layout.
+    pub layout: Option<String>,
     /// `--print-default-config`.
     pub print_default_config: bool,
     /// `--version`.
@@ -103,7 +114,8 @@ pub struct SnapshotArgs {
     pub wait: Duration,
     /// Display scale factor (physical pixels per logical pixel).
     pub scale: f32,
-    /// `--layout`: pane and tab commands applied before rendering.
+    /// `--snapshot-layout`: pane and tab commands applied before
+    /// rendering.
     pub layout: Vec<LayoutCommand>,
     /// `--timestamps`: show when each line was written.
     pub timestamps: bool,
@@ -213,6 +225,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
                 cli.working_directory = Some(PathBuf::from(value(&name)?));
             }
             "--config" => cli.config = Some(PathBuf::from(value(&name)?)),
+            "-l" | "--layout" => {
+                let v = value(&name)?;
+                let layout = v
+                    .into_string()
+                    .map_err(|v| CliError(format!("{name}: invalid text {v:?}")))?;
+                cli.layout = Some(layout);
+            }
             "--print-default-config" => cli.print_default_config = true,
             "--no-restore" => cli.no_restore = true,
             "-V" | "--version" => cli.version = true,
@@ -233,7 +252,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
                 }
                 scale = Some(s);
             }
-            "--layout" => layout = Some(parse_layout(&value(&name)?)?),
+            "--snapshot-layout" => layout = Some(parse_layout(&value(&name)?)?),
             "--settings-snapshot" => settings_out = Some(PathBuf::from(value(&name)?)),
             "--settings-page" => {
                 let v = value(&name)?;
@@ -263,6 +282,16 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
             "--snapshot and --settings-snapshot cannot be used together".into(),
         ));
     }
+    if cli.layout.is_some() && layout.is_some() {
+        return Err(CliError(
+            "--layout and --snapshot-layout cannot be used together".into(),
+        ));
+    }
+    if cli.layout.is_some() && cli.command.is_some() && snapshot_out.is_none() {
+        return Err(CliError(
+            "--layout and -e cannot be used together (a layout says what its panes run)".into(),
+        ));
+    }
     let settings_only = [
         ("--settings-page", settings_page.is_some()),
         ("--steps", steps.is_some()),
@@ -276,7 +305,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
         let terminal_only = [
             ("--input", input.is_some()),
             ("--wait-ms", wait.is_some()),
-            ("--layout", layout.is_some()),
+            ("--snapshot-layout", layout.is_some()),
+            ("--layout", cli.layout.is_some()),
             ("--timestamps", timestamps),
             ("-e", cli.command.is_some()),
         ];
@@ -303,7 +333,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
         ("--input", input.is_some()),
         ("--wait-ms", wait.is_some()),
         ("--scale", scale.is_some()),
-        ("--layout", layout.is_some()),
+        ("--snapshot-layout", layout.is_some()),
         ("--timestamps", timestamps),
     ];
     match snapshot_out {
@@ -335,23 +365,25 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
     Ok(cli)
 }
 
-/// `--layout`: action names as in `MELTTY_DEBUG_ACTIONS`, only pane and
-/// tab actions.
+/// `--snapshot-layout`: action names as in `MELTTY_DEBUG_ACTIONS`, only
+/// pane and tab actions.
 fn parse_layout(value: &OsStr) -> Result<Vec<LayoutCommand>, CliError> {
     let text = value
         .to_str()
-        .ok_or_else(|| CliError(format!("--layout: invalid text {value:?}")))?;
-    let steps = script::parse(text).map_err(|e| CliError(format!("--layout: {e}")))?;
+        .ok_or_else(|| CliError(format!("--snapshot-layout: invalid text {value:?}")))?;
+    let steps = script::parse(text).map_err(|e| CliError(format!("--snapshot-layout: {e}")))?;
     steps
         .into_iter()
         .map(|step| match step {
             Step::Action(action) => match actions::command(&action) {
                 Command::Layout(command) => Ok(command),
                 _ => Err(CliError(format!(
-                    "--layout: {action} is not a pane or tab action"
+                    "--snapshot-layout: {action} is not a pane or tab action"
                 ))),
             },
-            other => Err(CliError(format!("--layout: {other:?} is not an action"))),
+            other => Err(CliError(format!(
+                "--snapshot-layout: {other:?} is not an action"
+            ))),
         })
         .collect()
 }
@@ -428,6 +460,33 @@ mod tests {
     }
 
     #[test]
+    fn named_layouts() {
+        let cli = args(&["--layout", "dev", "-d", "/src"]).unwrap();
+        assert_eq!(cli.layout.as_deref(), Some("dev"));
+        assert!(cli.snapshot.is_none());
+        assert_eq!(
+            args(&["-l", "my layout"]).unwrap().layout.as_deref(),
+            Some("my layout")
+        );
+        assert_eq!(args(&["--layout=x"]).unwrap().layout.as_deref(), Some("x"));
+        assert!(args(&["--layout"]).is_err());
+        assert!(args(&["--layout", "dev", "-e", "ls"]).is_err());
+        let cli = args(&["--snapshot", "o.png", "--layout", "dev", "-e", "ls"]).unwrap();
+        assert_eq!(cli.layout.as_deref(), Some("dev"));
+        assert!(cli.snapshot.is_some());
+        let both = [
+            "--snapshot",
+            "o",
+            "--layout",
+            "dev",
+            "--snapshot-layout",
+            "split_right",
+        ];
+        assert!(args(&both).is_err());
+        assert!(args(&["--settings-snapshot", "o", "--layout", "dev"]).is_err());
+    }
+
+    #[test]
     fn snapshot_options() {
         let cli = args(&[
             "--snapshot",
@@ -463,7 +522,7 @@ mod tests {
         let snap = args(&[
             "--snapshot",
             "o.png",
-            "--layout=split_right, goto_tab=2,toggle_zoom",
+            "--snapshot-layout=split_right, goto_tab=2,toggle_zoom",
         ])
         .unwrap()
         .snapshot
@@ -536,12 +595,12 @@ mod tests {
         assert!(args(&["--snapshot", "o", "--scale", "nan"]).is_err());
         assert!(args(&["--snapshot", "o", "--input", "f", "-e", "ls"]).is_err());
         assert!(
-            args(&["--layout", "split_right"]).is_err(),
+            args(&["--snapshot-layout", "split_right"]).is_err(),
             "needs --snapshot"
         );
-        assert!(args(&["--snapshot", "o", "--layout", "copy"]).is_err());
-        assert!(args(&["--snapshot", "o", "--layout", "split_sideways"]).is_err());
-        assert!(args(&["--snapshot", "o", "--layout", "sleep=5"]).is_err());
+        assert!(args(&["--snapshot", "o", "--snapshot-layout", "copy"]).is_err());
+        assert!(args(&["--snapshot", "o", "--snapshot-layout", "split_sideways"]).is_err());
+        assert!(args(&["--snapshot", "o", "--snapshot-layout", "sleep=5"]).is_err());
         assert!(args(&["--timestamps"]).is_err(), "needs --snapshot");
     }
 }

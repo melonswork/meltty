@@ -16,6 +16,10 @@ use crate::theme;
 /// (it is `#[serde(skip)]` in [`Config`]).
 pub(crate) const KEYBINDINGS: &str = "keybindings";
 
+/// Top-level key of the named layouts, which the loader reads itself
+/// (see [`crate::layouts`]).
+pub(crate) const LAYOUTS: &str = "layouts";
+
 /// Tables whose keys are free-form (palette indices, variable names), not
 /// options.
 #[cfg(test)]
@@ -62,6 +66,7 @@ fn struct_fields<T: for<'de> Deserialize<'de>>() -> &'static [&'static str] {
 /// order. `""` is the top level.
 pub(crate) fn schema_tables() -> Vec<(&'static str, Vec<&'static str>)> {
     let mut top = struct_fields::<Config>().to_vec();
+    top.push(LAYOUTS);
     top.push(KEYBINDINGS);
     vec![
         ("", top),

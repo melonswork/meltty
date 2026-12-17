@@ -97,9 +97,13 @@ pub struct TitleBarPaint<'a> {
     pub background: Rgb,
     /// The title's colour.
     pub foreground: Rgb,
-    /// The bell rang in the pane since it last had the focus: a dot of
-    /// this colour before the title.
+    /// The bell rang in the pane since it last had the focus, or it is
+    /// watched and printed since it was last looked at: a dot of this
+    /// colour before the title.
     pub bell: Option<Rgb>,
+    /// It is watched (`watch_activity`, `watch_silence`): a ring after
+    /// the title.
+    pub watched: bool,
 }
 
 /// The window chrome of a frame.
@@ -220,6 +224,9 @@ fn paint_tabs(
             .map(|label| (label, text_cells(label)))
             .filter(|&(_, cells)| room >= cells + 1 + MIN_TITLE_BESIDE_SHORTCUT);
         let title_room = shortcut.map_or(room, |(_, cells)| room - cells - 1);
+        // A watched tab keeps two cells for its ring after the title.
+        let ring = tab.watched && title_room > 2;
+        let title_room = if ring { title_room - 2 } else { title_room };
         let cells = ellipsize(tab.title, title_room, &mut scratch.title);
         let mut x = (rect.x + (rect.width - cells as f32 * cw) / 2.0).round();
         let y = (rect.y + (rect.height - ch) / 2.0).round();
@@ -237,7 +244,18 @@ fn paint_tabs(
         for g in &scratch.glyphs {
             layer.glyph(x + g.x, y + g.y, g.glyph, g.color);
         }
-        if let Some(mark) = tab.mark.filter(|_| !tab.active) {
+        if ring {
+            paint_ring(
+                layer,
+                x + cells as f32 * cw + 0.75 * cw,
+                rect,
+                ch,
+                foreground,
+            );
+        }
+        // Marks are for tabs not looked at, but a watched pane's stays
+        // until it is.
+        if let Some(mark) = tab.mark.filter(|m| !tab.active || *m == Mark::Watched) {
             // A dot in the padding before the title.
             let size = (ch * 0.25).round().max(4.0);
             let dot = Rect::new(
@@ -249,6 +267,7 @@ fn paint_tabs(
             let color = match mark {
                 Mark::Activity => foreground,
                 Mark::Bell => colors.paused,
+                Mark::Watched => colors.normal,
             };
             layer.overlay_quad(Quad::new(dot, rgb(color)).with_corner_radius(size / 2.0));
         }
@@ -407,8 +426,30 @@ fn paint_button_icon(layer: &mut Layer<'_>, button: RowButton, square: Rect, ink
     }
 }
 
+/// A small ring centred at `x` in `rect` (a tab or a title bar), in
+/// `color`: the pane is watched (`watch_activity`, `watch_silence`).
+fn paint_ring(layer: &mut Layer<'_>, x: f32, rect: Rect, ch: f32, color: Rgb) {
+    let size = (ch * 0.35).round().max(5.0);
+    let ring = Rect::new(
+        (x - size / 2.0).round(),
+        (rect.y + (rect.height - size) / 2.0).round(),
+        size,
+        size,
+    );
+    if ring.right() > rect.right() {
+        return;
+    }
+    let width = (size / 5.0).round().max(1.0);
+    let quad = Quad::new(ring, Color::TRANSPARENT);
+    layer.overlay_quad(
+        quad.with_corner_radius(size / 2.0)
+            .with_border(width, rgb(color)),
+    );
+}
+
 /// Draw pane title bars: each title centred and ellipsized on its bar,
-/// with a dot before it when the bell rang.
+/// with a dot before it when the bell rang or a watched pane printed,
+/// and a ring after it while the pane is watched.
 pub fn paint_title_bars(
     layer: &mut Layer<'_>,
     painter: &mut CellPainter<'_>,
@@ -420,12 +461,23 @@ pub fn paint_title_bars(
     for bar in bars {
         layer.background(bar.rect, rgb(bar.background));
         let room = ((bar.bar.width - 2.0 * cw) / cw).floor().max(0.0) as usize;
+        let ring = bar.watched && room > 2;
+        let room = if ring { room - 2 } else { room };
         let cells = ellipsize(bar.title, room, &mut scratch.title);
         let x = (bar.bar.x + (bar.bar.width - cells as f32 * cw) / 2.0).round();
         let y = (bar.bar.y + (bar.bar.height - ch) / 2.0).round();
         title_glyphs(painter, &scratch.title, bar.foreground, &mut scratch.glyphs)?;
         for g in &scratch.glyphs {
             layer.glyph(x + g.x, y + g.y, g.glyph, g.color);
+        }
+        if ring {
+            paint_ring(
+                layer,
+                x + cells as f32 * cw + 0.75 * cw,
+                bar.bar,
+                ch,
+                bar.foreground,
+            );
         }
         if let Some(color) = bar.bell {
             let size = (ch * 0.3).round().max(4.0);

@@ -29,6 +29,8 @@ impl TermWindow {
             situation: Some(self.situation(has_selection, shared)),
             zoomed: tab.zoomed().is_some(),
             broadcasting: tab.is_broadcasting(),
+            watch_activity: self.watching_activity(),
+            watch_silence: self.watching_silence(),
             timestamps: self.timestamps.is_some(),
             fullscreen: self.fullscreen,
             copy_mode: self.copy_has_keyboard(),

@@ -66,6 +66,8 @@ pub(super) struct TabBarState {
     colors: Vec<Option<Rgb>>,
     /// The mark of every tab, by index, as last drawn.
     marks: Vec<Option<Mark>>,
+    /// Whether a pane of every tab is watched, by index, as last drawn.
+    watched: Vec<bool>,
     /// The shortcut labels of the first tabs, by index (empty: none).
     shortcuts: Vec<String>,
     /// Output in background tabs before this is not activity: panes
@@ -114,6 +116,7 @@ impl Default for TabBarState {
             progress: Vec::new(),
             colors: Vec::new(),
             marks: Vec::new(),
+            watched: Vec::new(),
             shortcuts: Vec::new(),
             quiet_until: None,
             drag: None,
@@ -156,11 +159,17 @@ impl TabBarState {
         );
         self.marks.clear();
         self.marks.resize(mux.len(), None);
+        self.watched.clear();
+        self.watched.resize(mux.len(), false);
         for (id, pane) in panes {
-            if let (Some(mark), Some(index)) = (pane.chrome.mark(), mux.tab_of(*id))
-                && let Some(slot) = self.marks.get_mut(index)
-            {
+            let Some(index) = mux.tab_of(*id) else {
+                continue;
+            };
+            if let (Some(mark), Some(slot)) = (pane.chrome.mark(), self.marks.get_mut(index)) {
                 *slot = (*slot).max(Some(mark));
+            }
+            if let Some(slot) = self.watched.get_mut(index) {
+                *slot |= pane.chrome.watch.is_watched();
             }
         }
         if !self.names.is_empty() {
@@ -207,6 +216,7 @@ impl TabBarState {
                 progress: self.progress.get(index).copied().flatten(),
                 color: self.colors.get(index).copied().flatten(),
                 mark: self.marks.get(index).copied().flatten(),
+                watched: self.watched.get(index).copied().unwrap_or(false),
                 shortcut: self
                     .shortcuts
                     .get(index)
