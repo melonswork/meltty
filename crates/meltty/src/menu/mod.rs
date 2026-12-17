@@ -341,17 +341,27 @@ impl Keys<'_> {
     /// An entry running `action`, titled as in menus, with the keys the
     /// command palette shows for it.
     pub fn entry(&self, action: Action) -> Entry {
-        let combo = shown_shortcut(self.keybindings, &action, self.platform);
-        Entry {
+        let entry = Entry {
             title: menu_title(&action).to_owned(),
-            keys: combo
-                .map(|c| key_chips(&c, self.platform))
-                .unwrap_or_default(),
-            combo,
+            keys: Vec::new(),
+            combo: None,
             checked: None,
             enabled: true,
-            command: MenuCommand::Action(action),
-        }
+            command: MenuCommand::Action(action.clone()),
+        };
+        self.with_keys_of(entry, &action)
+    }
+
+    /// `entry` with the keys bound to `action` as its chips: an item
+    /// that does what `action` does (Find in All Panes with the
+    /// selection as its query) shows how to do it without the menu.
+    pub fn with_keys_of(&self, mut entry: Entry, action: &Action) -> Entry {
+        let combo = shown_shortcut(self.keybindings, action, self.platform);
+        entry.keys = combo
+            .map(|c| key_chips(&c, self.platform))
+            .unwrap_or_default();
+        entry.combo = combo;
+        entry
     }
 
     /// [`Keys::entry`] as an item.

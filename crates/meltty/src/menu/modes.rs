@@ -13,7 +13,7 @@ use meltty_config::Action;
 use meltty_input::{KeyboardModes, KittyKeyboardFlags, MouseEncoding, MouseModes, MouseProtocol};
 use meltty_term::TermModes;
 
-use super::{Entry, Item, Menu, MenuCommand};
+use super::{Entry, Item, Keys, Menu, MenuCommand};
 
 /// A mode Terminal State can turn off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -109,8 +109,9 @@ fn kitty_title(flags: KittyKeyboardFlags) -> Option<String> {
 
 /// Terminal State ▸ for `state`: each mode that is on, checked (choosing
 /// it turns it off), the alternate screen as a line that cannot be
-/// chosen, then Reset Terminal and Reset and Clear.
-pub fn terminal_state_menu(state: &TermState) -> Menu {
+/// chosen, then Reset Terminal and Reset and Clear with the keys `keys`
+/// binds to them.
+pub fn terminal_state_menu(state: &TermState, keys: &Keys<'_>) -> Menu {
     let toggle =
         |title: String, mode| Item::Entry(Entry::new(title, MenuCommand::Mode(mode)).checked(true));
     let mut on = Vec::new();
@@ -161,23 +162,27 @@ pub fn terminal_state_menu(state: &TermState) -> Menu {
     }
     menu.section(on);
     menu.section([
-        Item::Entry(Entry::new(
-            Action::ResetTerminal.title(),
-            MenuCommand::Action(Action::ResetTerminal),
-        )),
-        Item::Entry(Entry::new(
-            Action::ResetAndClear.title(),
-            MenuCommand::Action(Action::ResetAndClear),
-        )),
+        keys.item(Action::ResetTerminal),
+        keys.item(Action::ResetAndClear),
     ]);
     menu
 }
 
 #[cfg(test)]
 mod tests {
+    use meltty_config::{Keybindings, Platform};
     use meltty_term::{TermConfig, TermSize, Terminal};
 
     use super::*;
+
+    fn menu(state: &TermState) -> Menu {
+        let table = Keybindings::defaults(Platform::Linux);
+        let keys = Keys {
+            keybindings: &table,
+            platform: Platform::Linux,
+        };
+        terminal_state_menu(state, &keys)
+    }
 
     fn term(input: &[u8]) -> Terminal {
         let mut term = Terminal::new(TermSize::new(20, 5), TermConfig::default());
@@ -187,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_fresh_terminal_has_no_modes_on() {
-        let menu = terminal_state_menu(&TermState::of(&term(b"")));
+        let menu = menu(&TermState::of(&term(b"")));
         assert_eq!(
             menu.outline(),
             [
@@ -197,6 +202,10 @@ mod tests {
                 "Reset and Clear Terminal"
             ]
         );
+        // With their keys, as everywhere else.
+        let entries = menu.entries();
+        assert_eq!(entries[0].keys, ["Ctrl", "Shift", "R"]);
+        assert_eq!(entries[1].keys, ["Ctrl", "Shift", "G"]);
     }
 
     #[test]
@@ -204,7 +213,7 @@ mod tests {
         let t = term(
             b"\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?1h\x1b=\x1b[>4;2m\x1b[?1049h\x1b[>1u",
         );
-        let menu = terminal_state_menu(&TermState::of(&t));
+        let menu = menu(&TermState::of(&t));
         assert_eq!(
             menu.outline(),
             [
@@ -239,10 +248,10 @@ mod tests {
             ModeToggle::KittyKeyboard,
         ] {
             let mut t = term(all);
-            let before = terminal_state_menu(&TermState::of(&t)).entries().len();
+            let before = menu(&TermState::of(&t)).entries().len();
             t.advance(toggle.off_sequence());
             let state = TermState::of(&t);
-            let after = terminal_state_menu(&state);
+            let after = menu(&state);
             assert_eq!(after.entries().len(), before - 1, "{toggle:?}");
             assert!(
                 !after

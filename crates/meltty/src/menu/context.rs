@@ -501,7 +501,13 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
         }
         if let Some(query) = crate::find_all::query_of(selection) {
             items.push(env.keys.item(Action::UseSelectionForFind));
-            items.push(item("Find in All Panes", C::FindInAllPanes(query)));
+            let find = Entry::new(
+                "Find in All Panes",
+                MenuCommand::Context(C::FindInAllPanes(query)),
+            );
+            items.push(Item::Entry(
+                env.keys.with_keys_of(find, &Action::FindInAllPanes),
+            ));
         }
         menu.section(items);
     }
@@ -656,7 +662,7 @@ fn own_items(env: &Env<'_>) -> Vec<Item> {
 fn terminal_state(env: &Env<'_>) -> Item {
     Item::Submenu(Submenu {
         title: "Terminal State".into(),
-        menu: terminal_state_menu(&env.terminal),
+        menu: terminal_state_menu(&env.terminal, &env.keys),
         role: None,
     })
 }
@@ -1287,6 +1293,8 @@ mod tests {
             entries[4].command,
             MenuCommand::Context(ContextCommand::FindInAllPanes("hello world".into()))
         );
+        // Its keys are find_in_all_panes's (Linux: Super+Shift+F first).
+        assert_eq!(entries[4].keys, ["Shift", "Super", "F"]);
         let history = menu.submenu(&[7]).unwrap();
         assert_eq!(
             history.outline(),

@@ -449,7 +449,7 @@ fn build_with(nodes: &[Node], keys: &Keys<'_>, state: &BarState, standard: bool)
                 let menu = state
                     .terminal
                     .as_ref()
-                    .map(terminal_state_menu)
+                    .map(|terminal| terminal_state_menu(terminal, keys))
                     .unwrap_or_default();
                 group.push(Item::Submenu(Submenu {
                     title: "Terminal State".to_owned(),
