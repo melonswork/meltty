@@ -2858,9 +2858,10 @@ fn theme_entries(
 
 /// What a theme is listed as under its family's name: its variant
 /// (`Mocha` under Catppuccin), or its name when it has no variant of its
-/// own.
+/// own or is named as its family (`Tokyo Night`, not `Night`, under Tokyo
+/// Night).
 fn variant_label(choice: &ThemeChoice) -> &str {
-    if choice.variant.is_empty() {
+    if choice.variant.is_empty() || choice.name == choice.family {
         &choice.name
     } else {
         &choice.variant
@@ -2939,6 +2940,19 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_named_as_its_family_is_listed_by_its_name() {
+        let label = |name: &str| {
+            let choice = crate::settings::themes::choices()
+                .iter()
+                .find(|c| c.name == name)
+                .expect("a built-in theme");
+            variant_label(choice).to_owned()
+        };
+        assert_eq!(label("Tokyo Night"), "Tokyo Night");
+        assert_eq!(label("Tokyo Night Day"), "Day");
+    }
+
+    #[test]
     fn a_theme_search_ranks_exact_names_first() {
         use Appearance::{Dark, Light};
         assert_eq!(picked("nord", Dark).as_deref(), Some("Nord"));
@@ -2963,7 +2977,11 @@ mod tests {
             .into_iter()
             .map(|e| e.label)
             .collect();
-        assert_eq!(labels[..3], ["Dark", "Tokyo Night", "Night"], "{labels:?}");
+        assert_eq!(
+            labels[..3],
+            ["Dark", "Tokyo Night", "Tokyo Night"],
+            "{labels:?}"
+        );
     }
 
     #[test]
