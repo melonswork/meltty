@@ -303,7 +303,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
     let background = !script.is_empty();
     let mut builder = EventLoop::<UserEvent>::with_user_event();
     platform::event_loop(&mut builder, background);
-    let event_loop = builder.build()?;
+    let event_loop = builder.build().map_err(platform::event_loop_error)?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let path = meltty_config::config_path(cli.config.as_deref());
     let watcher = path.as_ref().and_then(|path| {

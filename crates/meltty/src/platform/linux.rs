@@ -25,6 +25,38 @@ const APP_ID: &str = "meltty";
 /// Event loop settings (nothing to set on Linux).
 pub fn event_loop<T>(_builder: &mut EventLoopBuilder<T>, _background: bool) {}
 
+/// The error to report when the event loop cannot start, mostly for want
+/// of a display (over ssh, in a console, with a stale `DISPLAY`): which
+/// display meltty tried and winit's reason, without the source file and
+/// line winit puts in front of it.
+pub fn event_loop_error(error: winit::error::EventLoopError) -> anyhow::Error {
+    let var = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
+    let wayland = var("WAYLAND_DISPLAY").or_else(|| var("WAYLAND_SOCKET"));
+    anyhow::anyhow!(display_error(
+        &error.to_string(),
+        wayland.as_deref(),
+        var("DISPLAY").as_deref()
+    ))
+}
+
+/// The message for [`event_loop_error`]: `message` is winit's, `wayland`
+/// and `x11` the displays the environment names (winit tries Wayland
+/// first).
+fn display_error(message: &str, wayland: Option<&str>, x11: Option<&str>) -> String {
+    let reason = message
+        .strip_prefix("os error at ")
+        .and_then(|rest| rest.split_once(": "))
+        .map_or(message, |(_, reason)| reason)
+        .trim_end_matches('.');
+    match (wayland, x11) {
+        (None, None) => "no display to open a window on: neither WAYLAND_DISPLAY nor DISPLAY \
+             is set (start meltty in a Wayland or X11 session)"
+            .to_owned(),
+        (Some(display), _) => format!("cannot connect to the Wayland display {display}: {reason}"),
+        (None, Some(display)) => format!("cannot connect to the X server {display}: {reason}"),
+    }
+}
+
 /// Window attributes for the configuration.
 pub fn window_attributes(attributes: WindowAttributes, _config: &Config) -> WindowAttributes {
     let attributes = WindowAttributesExtWayland::with_name(attributes, APP_ID, APP_ID);
@@ -434,3 +466,40 @@ pub fn hide_other_applications() {}
 
 /// Nothing app-wide to unhide.
 pub fn show_application() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_display_is_named_without_winits_source_location() {
+        let winit = "os error at /usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/\
+                     winit-0.30.13/src/platform_impl/linux/mod.rs:765: neither WAYLAND_DISPLAY \
+                     nor WAYLAND_SOCKET nor DISPLAY is set.";
+        let message = display_error(winit, None, None);
+        assert!(
+            message.starts_with("no display to open a window on"),
+            "{message}"
+        );
+        assert!(!message.contains("cargo"), "{message}");
+        let winit = "os error at /usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/\
+                     winit-0.30.13/src/platform_impl/linux/mod.rs:788: Failed to open \
+                     connection to X server";
+        assert_eq!(
+            display_error(winit, None, Some(":42")),
+            "cannot connect to the X server :42: Failed to open connection to X server"
+        );
+        assert_eq!(
+            display_error(
+                "os error at a.rs:1: no compositor.",
+                Some("wayland-9"),
+                Some(":0")
+            ),
+            "cannot connect to the Wayland display wayland-9: no compositor"
+        );
+        assert_eq!(
+            display_error("not supported", None, Some(":0")),
+            "cannot connect to the X server :0: not supported"
+        );
+    }
+}

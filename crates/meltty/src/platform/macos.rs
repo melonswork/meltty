@@ -36,6 +36,11 @@ pub fn event_loop<T>(builder: &mut EventLoopBuilder<T>, background: bool) {
     }
 }
 
+/// The error to report when the event loop cannot start: winit's.
+pub fn event_loop_error(error: winit::error::EventLoopError) -> anyhow::Error {
+    error.into()
+}
+
 /// Window attributes for the configuration.
 pub fn window_attributes(attributes: WindowAttributes, config: &Config) -> WindowAttributes {
     let attributes = attributes.with_option_as_alt(option_as_alt(config));
