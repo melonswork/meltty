@@ -415,7 +415,7 @@ and the program it runs. `meltty --layout NAME` (`-l NAME`) opens one
 instead of restoring the last session, `-d DIR` saying where its panes
 without a `cwd` start.
 
-The palette's and the Shell menu's Open Layout… (`open_layout`) lists the
+The palette's, the Shell menu's and the context menu's Pane ▸ Open Layout… (`open_layout`) lists the
 layouts by name (typing finds them by their tab names too); `enter` opens
 the chosen one's windows, always new ones, its panes without a `cwd`
 starting where a new window from the focused pane would (`panes.cwd`).
@@ -998,7 +998,8 @@ Pane ▸ and Close Pane; and Terminal State. So that the menu stays
 short, Pane ▸ holds the rest about the pane: Rename Pane…, Pane
 Colour ▸ with the colours of `pane_color` (its own checked), Watch for
 Activity and Watch for Silence with their check marks, Rotate Panes
-Clockwise when there are other panes and Open Scrollback in Pager. A
+Clockwise when there are other panes, Open Scrollback in Pager, and Open
+Layout… and Save Layout As…. A
 pane's title bar menu has those opened out. Terminal State lists the
 modes a program turned on and may have left on after it crashed: mouse
 reporting (with its mode and encoding), focus reporting, bracketed
