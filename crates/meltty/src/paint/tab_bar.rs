@@ -218,6 +218,7 @@ fn paint_tabs(
     // so a pixel more does not give one a cell more than its neighbour.
     let narrowest = bar.tabs.iter().map(|r| r.width).min().unwrap_or(0) as f32;
     let room = ((narrowest - 2.0 * cw) / cw).floor().max(0.0) as usize;
+    let last = bar.first + bar.tabs.len().saturating_sub(1);
     for (index, rect) in bar.shown() {
         let Some(tab) = tabs.get(index) else {
             continue;
@@ -268,6 +269,23 @@ fn paint_tabs(
                 ch,
                 foreground,
             );
+        }
+        // Tabs left out beyond either end: an arrow in the padding.
+        let arrow_y = (rect.y + (rect.height - ch) / 2.0).round();
+        for (hidden, mark, arrow_x) in [
+            (index == bar.first && bar.hidden_before() > 0, "«", rect.x),
+            (
+                index == last && bar.hidden_after() > 0,
+                "»",
+                rect.x + rect.width - cw,
+            ),
+        ] {
+            if hidden && rect.width > 4.0 * cw {
+                title_glyphs(painter, mark, foreground, &mut scratch.glyphs)?;
+                for g in &scratch.glyphs {
+                    layer.glyph(arrow_x.round() + g.x, arrow_y + g.y, g.glyph, g.color);
+                }
+            }
         }
         // Marks are for tabs not looked at, but a watched pane's stays
         // until it is.

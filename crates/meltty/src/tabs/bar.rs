@@ -35,6 +35,8 @@ pub struct BarLayout {
     pub first: usize,
     /// Rectangles of the tabs shown, from tab `first` on.
     pub tabs: Vec<Rect>,
+    /// How many tabs there are, shown or not.
+    pub count: usize,
 }
 
 impl BarLayout {
@@ -66,7 +68,22 @@ impl BarLayout {
                 )
             })
             .collect();
-        BarLayout { rect, first, tabs }
+        BarLayout {
+            rect,
+            first,
+            tabs,
+            count,
+        }
+    }
+
+    /// How many tabs before the first shown one are left out.
+    pub fn hidden_before(&self) -> usize {
+        self.first
+    }
+
+    /// How many tabs after the last shown one are left out.
+    pub fn hidden_after(&self) -> usize {
+        self.count - self.first - self.tabs.len()
     }
 
     /// The rectangle of tab `index`, if it is shown.
@@ -124,6 +141,23 @@ mod tests {
         assert_eq!(height(4), 8, "at least two pixels around the text");
         assert_eq!(progress_thickness(32), 4);
         assert_eq!(progress_thickness(10), 2);
+    }
+
+    #[test]
+    fn tabs_left_out_are_counted() {
+        let layout = bar(3, 0);
+        assert_eq!((layout.hidden_before(), layout.hidden_after()), (0, 0));
+        // 1000 px / 100 px minimum: 10 fit.
+        let layout = bar(25, 12);
+        assert_eq!(
+            layout.hidden_before() + layout.tabs.len() + layout.hidden_after(),
+            25
+        );
+        assert!(layout.hidden_before() > 0 && layout.hidden_after() > 0);
+        let layout = bar(25, 0);
+        assert_eq!((layout.hidden_before(), layout.hidden_after()), (0, 15));
+        let layout = bar(25, 24);
+        assert_eq!((layout.hidden_before(), layout.hidden_after()), (15, 0));
     }
 
     #[test]

@@ -340,7 +340,9 @@ are never saved, and nothing but the shell is started again.
 
 The tab bar spans the window's width, one line of text high (it follows
 the font size), above the panes (below a transparent title bar, clear of
-the window buttons) or below them. With `window.decorations =
+the window buttons) or below them. When the tabs do not fit (each gets at least ten cells), the ones around the
+active tab are shown and a « before the first or a » after the last shown
+tab says that more are left out on that side. With `window.decorations =
 "unified"` the tabs at the top are in the title row instead (see [The
 unified title row](#the-unified-title-row)). A tab is named after its focused pane:
 the title its program set (OSC 0/2), else the program in the foreground,
