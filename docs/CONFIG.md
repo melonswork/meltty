@@ -465,9 +465,10 @@ Layouts are checked like the rest of the file: a layout with an invalid
 value (an unknown `split`, a `command` that is not a list, a colour that
 is not one, sizes over 100, more than 32 panes in a tab or 128 in all) is
 reported and left out, the other layouts still load; unknown keys are
-reported and ignored. Opening a layout always opens new windows. What a
-pane is watched for ([Watching panes](#watching-panes)) is not part of
-a layout.
+reported and ignored. Opening a layout always opens new windows. A pane
+whose program cannot start (a `command` not found) is left out of its
+window, which says why. What a pane is watched for
+([Watching panes](#watching-panes)) is not part of a layout.
 
 ## `[colors]`
 

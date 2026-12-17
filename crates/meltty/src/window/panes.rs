@@ -79,6 +79,7 @@ impl TermWindow {
                         if self.close_pane(pane) {
                             return (Some(Request::CloseWindow), None);
                         }
+                        self.show_notice(start_failure(&launch, &e));
                         None
                     }
                 };
@@ -173,6 +174,23 @@ impl TermWindow {
 }
 
 /// What a pane runs, for messages.
+/// What the window says when the program of a pane (`launch`) did not
+/// start (`error`), as the pane closes.
+pub(super) fn start_failure(launch: &PaneLaunch, error: &anyhow::Error) -> String {
+    format!("Cannot start {}: {}", describe(launch), error.root_cause())
+}
+
+/// Several panes did not start: what the window says, the first's
+/// problem (`failures`, as [`start_failure`] says them).
+pub(super) fn start_failures(failures: &[String]) -> Option<String> {
+    let (first, rest) = failures.split_first()?;
+    Some(match rest.len() {
+        0 => first.clone(),
+        1 => format!("{first} (and 1 more pane)"),
+        n => format!("{first} (and {n} more panes)"),
+    })
+}
+
 fn describe(launch: &PaneLaunch) -> String {
     match &launch.command {
         Some(command) => command
@@ -181,5 +199,42 @@ fn describe(launch: &PaneLaunch) -> String {
             .collect::<Vec<_>>()
             .join(" "),
         None => "the shell".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    #[test]
+    fn a_pane_that_does_not_start_says_what_and_why() {
+        let launch = PaneLaunch {
+            command: Some(vec!["/no/such/program".into(), "x".into()]),
+            cwd: None,
+        };
+        let source = io::Error::new(io::ErrorKind::NotFound, "No such file or directory");
+        let error = anyhow::Error::new(meltty_pty::SpawnError::Spawn {
+            command: "/no/such/program x".into(),
+            source,
+        })
+        .context("starting /no/such/program x");
+        let text = start_failure(&launch, &error);
+        assert_eq!(
+            text,
+            "Cannot start /no/such/program x: No such file or directory"
+        );
+        assert_eq!(start_failures(&[]), None);
+        assert_eq!(
+            start_failures(std::slice::from_ref(&text)),
+            Some(text.clone())
+        );
+        assert_eq!(
+            start_failures(&[text.clone(), "b".into(), "c".into()]),
+            Some(format!("{text} (and 2 more panes)"))
+        );
+        let shell = start_failure(&PaneLaunch::default(), &anyhow::anyhow!("gone"));
+        assert_eq!(shell, "Cannot start the shell: gone");
     }
 }

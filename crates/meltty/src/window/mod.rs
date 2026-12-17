@@ -510,9 +510,11 @@ impl TermWindow {
             }
         }
         let mut failure = None;
+        let mut failures = Vec::new();
         for (pane, launch) in launches {
             if let Err(e) = this.spawn_pane(pane, &launch, shared) {
                 log::error!("{e:#}");
+                failures.push(panes::start_failure(&launch, &e));
                 failure.get_or_insert(e);
                 // The model has a pane without a program: take it out.
                 if this.close_pane(pane) {
@@ -531,6 +533,10 @@ impl TermWindow {
             }
         }
         this.relayout();
+        // The panes that started are open; the others say why not.
+        if let Some(text) = panes::start_failures(&failures) {
+            this.show_notice(text);
+        }
         Ok(this)
     }
 
