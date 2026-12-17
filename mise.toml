@@ -1,5 +1,10 @@
 [tools]
 rust = { version = "1.100.1", components = "clippy,rustfmt", targets = "x86_64-unknown-linux-gnu" }
+# Benchmarking and profiling: vtebench for terminal throughput, hyperfine
+# for timing, samply for CPU profiles.
+"cargo:vtebench" = "0.3.1"
+hyperfine = "2.0.0"
+"cargo:samply" = "0.13.1"
 
 [env]
 RUST_BACKTRACE = "1"
