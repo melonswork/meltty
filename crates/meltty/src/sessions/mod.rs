@@ -11,7 +11,9 @@
 //!
 //! The panes come most recently focused first and the focused one last,
 //! so that an empty query chooses the pane focused before it: the key,
-//! then Enter, goes back and forth between two panes. A query is matched
+//! then Enter, goes back and forth between two panes. Find in all panes
+//! lists them in the same order, the focused one first
+//! ([`by_recent_focus`]). A query is matched
 //! fuzzily (the command palette's [`Matcher`]) against each field on its
 //! own (the program and its arguments, the directory, the pane's title,
 //! the tab's, the command, the host and the branch), the letters it
@@ -199,6 +201,37 @@ pub enum SessionKey {
     /// Not a key the picker or its query uses (a combo, a function key):
     /// close it and try the keybindings.
     Bindings,
+}
+
+/// Where [`by_recent_focus`] puts the pane a list is opened from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Current {
+    /// First: find in all panes searches it first.
+    First,
+    /// Last: jump to session goes elsewhere.
+    Last,
+}
+
+/// Sort `panes` (given in window, tab and pane order, `key` saying which
+/// pane each is and when it last got the focus) as jump to session and
+/// find in all panes list them: most recently focused first, the pane
+/// the list is opened from (`current`) where `at` puts it. Panes never
+/// focused keep their order (the sort is stable).
+pub fn by_recent_focus<T>(
+    panes: &mut [T],
+    current: Option<PaneId>,
+    at: Current,
+    key: impl Fn(&T) -> (PaneId, u64),
+) {
+    panes.sort_by_key(|t| {
+        let (pane, focused_at) = key(t);
+        let is_current = Some(pane) == current;
+        let pushed = match at {
+            Current::First => !is_current,
+            Current::Last => is_current,
+        };
+        (pushed, std::cmp::Reverse(focused_at))
+    });
 }
 
 /// A stamp for a pane getting the focus now: larger than every earlier
@@ -553,9 +586,10 @@ impl SessionPicker {
         if matches!(mode, PickerMode::Choose { .. }) {
             sessions.retain(|s| Some(s.pane) != current);
         }
-        // Most recently focused first, the focused pane last; a stable
-        // sort keeps the window, tab and pane order among the others.
-        sessions.sort_by_key(|s| (Some(s.pane) == current, std::cmp::Reverse(s.focused_at)));
+        // Most recently focused first, the focused pane last.
+        by_recent_focus(&mut sessions, current, Current::Last, |s| {
+            (s.pane, s.focused_at)
+        });
         let listed = sessions
             .into_iter()
             .map(|s| Listed::new(s, windows))

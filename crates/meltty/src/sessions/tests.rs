@@ -464,3 +464,19 @@ fn shells_are_told_from_other_programs() {
         assert!(!is_shell(program), "{program}");
     }
 }
+
+#[test]
+fn jump_to_session_and_find_in_all_panes_list_panes_alike() {
+    let [a, b, c, d, e] = std::array::from_fn(|_| PaneId::next());
+    // In window, tab and pane order, with when each got the focus (0:
+    // never); `a` is the pane the lists open from.
+    let panes = [(a, 3), (b, 5), (c, 0), (d, 4), (e, 0)];
+    let order = |at: Current| {
+        let mut panes = panes;
+        by_recent_focus(&mut panes, Some(a), at, |&(pane, stamp)| (pane, stamp));
+        panes.map(|(pane, _)| pane)
+    };
+    // Most recently focused first, then the others as they are.
+    assert_eq!(order(Current::Last), [b, d, c, e, a], "jump to session");
+    assert_eq!(order(Current::First), [a, b, d, c, e], "find in all panes");
+}

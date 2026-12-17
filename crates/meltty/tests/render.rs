@@ -1994,6 +1994,7 @@ fn paint_find_all(
                 label: label.to_owned(),
             },
             in_tab,
+            focused_at: 0,
         }
     };
     let candidates = vec![

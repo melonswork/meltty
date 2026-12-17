@@ -111,6 +111,9 @@ pub struct Candidate {
     pub target: Target,
     /// Whether it is in the current tab of the window searching.
     pub in_tab: bool,
+    /// When it last got the focus, for the order of the list (see
+    /// [`crate::sessions::by_recent_focus`]).
+    pub focused_at: u64,
 }
 
 /// A match to go to.
@@ -778,6 +781,7 @@ mod tests {
                 label: label.to_owned(),
             },
             in_tab,
+            focused_at: 0,
         }
     }
 

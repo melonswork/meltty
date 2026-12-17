@@ -1536,8 +1536,10 @@ each pane (where it is, as the session picker says it:
 `Window 2 › Tab 1: meltty`, the window only when there are several;
 then, when the tab has several panes, its title as its title bar shows
 it, the name given it first), each match with a little of its line,
-newest first, the matched text in the accent colour. The count of
-matches is at the right of the query, with the toggles:
+newest first, the matched text in the accent colour. The panes come in
+the session picker's order, most recently focused first, but with the
+focused one first, searched first. The count of matches is at the right
+of the query, with the toggles:
 
 | Key | Does |
 | --- | --- |
@@ -1765,12 +1767,13 @@ Under the box are the last lines with text on the chosen pane's screen.
 The panes come most recently focused first and the focused one last, so
 with nothing typed the first row is the pane focused before: the key
 then `enter` goes back and forth between two panes, across tabs and
-windows. Typing filters the list like the palette's: the program and
-its arguments, the directory, the pane's title, the tab's, the command
-running or run last, the host and the branch each match on their own,
-the matched letters lit, and the words of a query of several may each
-be found in a different one ("vim notes"). Panes closed and kept for
-`undo_close` are not listed.
+windows ([find in all panes](#find-in-all-panes) lists them in this
+order too, the focused one first). Typing filters the list like the
+palette's: the program and its arguments, the directory, the pane's
+title, the tab's, the command running or run last, the host and the
+branch each match on their own, the matched letters lit, and the words
+of a query of several may each be found in a different one ("vim
+notes"). Panes closed and kept for `undo_close` are not listed.
 
 The arguments, the directories of shells that do not report theirs and
 the branches are looked up in the background when the picker opens

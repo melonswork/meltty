@@ -81,31 +81,21 @@ impl TermWindow {
         self.overlays.find_all.is_some()
     }
 
-    /// The panes of this window for find in all panes, labelled with
-    /// their tab (and `window`'s number, when given) as the session
-    /// picker says it and, in tabs of several panes, their title as their
-    /// title bar shows it (the name given them first). `searching`: this is the window
-    /// it opens in, whose current tab comes first, its focused pane
-    /// first, and is the scope "This tab".
+    /// The panes of this window for find in all panes, in tab and pane
+    /// order as the session picker gets them (the application sorts
+    /// them as it lists them), labelled with their tab (and `window`'s
+    /// number, when given) as it says it and, in tabs of several panes,
+    /// their title as their title bar shows it (the name given them
+    /// first). `searching`: this is the window it opens in, whose current
+    /// tab is the scope "This tab".
     pub fn find_candidates(&mut self, window: Option<usize>, searching: bool) -> Vec<Candidate> {
         self.tab_bar.update_titles(&self.mux, &self.panes);
         let views = self.tab_bar.views(self.mux.active());
         let active = self.mux.active();
-        let mut order: Vec<usize> = (0..self.mux.len()).collect();
-        if searching {
-            order.retain(|&i| i != active);
-            order.insert(0, active);
-        }
         let mut candidates = Vec::new();
-        for index in order {
-            let Some(tab) = self.mux.tab(index) else {
-                continue;
-            };
-            let mut panes = tab.panes();
-            // The focused pane first, the others in their order.
-            panes.sort_by_key(|&p| p != tab.focused());
+        for (index, tab) in self.mux.tabs().iter().enumerate() {
             let tab_name = views.get(index).map_or("", |v| v.title);
-            for pane in panes {
+            for pane in tab.panes() {
                 let Some(p) = self.panes.get(&pane) else {
                     continue;
                 };
@@ -123,6 +113,7 @@ impl TermWindow {
                         label,
                     },
                     in_tab: searching && index == active,
+                    focused_at: p.focused_at,
                 });
             }
         }

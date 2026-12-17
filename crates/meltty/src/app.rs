@@ -45,6 +45,7 @@ use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
 use crate::session::{self, Frame, Session, SessionFile, WindowSetup};
+use crate::sessions::Current;
 use crate::settings::view::Effect;
 use crate::settings::window::SettingsWindow;
 use crate::tabs::ChromeColors;
@@ -894,18 +895,25 @@ impl App {
         if searching.close_find_all() {
             return;
         }
+        let focused = searching.focused_pane().map(crate::pane::Pane::id);
         let several = self.order.len() > 1;
-        let others = self.order.iter().copied().filter(|&id| id != window);
         let mut candidates = Vec::new();
-        for id in std::iter::once(window).chain(others) {
-            let number = self.order.iter().position(|&o| o == id).map(|i| i + 1);
-            if let Some(w) = self.windows.get_mut(&id) {
-                if id != window {
-                    w.close_find_all();
-                }
-                candidates.extend(w.find_candidates(number.filter(|_| several), id == window));
+        let mut count = 0;
+        for &id in &self.order {
+            let Some(w) = self.windows.get_mut(&id) else {
+                continue;
+            };
+            // Numbered as the session picker numbers them.
+            count += 1;
+            if id != window {
+                w.close_find_all();
             }
+            candidates.extend(w.find_candidates(several.then_some(count), id == window));
         }
+        // As jump to session lists them, the focused pane first.
+        crate::sessions::by_recent_focus(&mut candidates, focused, Current::First, |c| {
+            (c.target.pane, c.focused_at)
+        });
         if let Some(searching) = self.windows.get_mut(&window) {
             searching.open_find_all(candidates, &self.shared);
         }
