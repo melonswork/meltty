@@ -114,7 +114,7 @@ actions! {
     Hide = "hide": "Hide meltty's windows until it is activated again (macOS)"
         => "Hide meltty",
     HideOthers = "hide_others": "Hide the other applications (macOS)"
-        => "Hide Other Applications",
+        => "Hide Others",
     FocusPaneLeft = "focus_pane_left": "Focus the pane to the left"
         => "Focus Pane Left" ["go to", "select", "move"],
     FocusPaneRight = "focus_pane_right": "Focus the pane to the right"
