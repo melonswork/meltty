@@ -32,6 +32,7 @@ impl TermWindow {
             timestamps: self.timestamps.is_some(),
             fullscreen: self.fullscreen,
             copy_mode: self.copy_has_keyboard(),
+            quick_select: self.quick_select_has_keyboard(),
             secure_input: shared.secure_input.is_on(),
             tabs: self.tab_bar.current_titles(&self.mux, &self.panes),
             terminal,

@@ -113,6 +113,7 @@ pub const VIEW: &[Node] = &[
     S,
     N(A::ToggleTimestamps),
     N(A::CopyMode),
+    N(A::QuickSelect),
     S,
     N(A::SelectTheme),
     S,
@@ -236,6 +237,8 @@ pub struct BarState {
     pub fullscreen: bool,
     /// Copy mode is on in the focused pane.
     pub copy_mode: bool,
+    /// Quick select is on in the focused pane.
+    pub quick_select: bool,
     /// Secure keyboard entry is on.
     pub secure_input: bool,
     /// The window's tab titles.
@@ -253,6 +256,7 @@ impl BarState {
             A::ToggleTimestamps => self.timestamps,
             A::ToggleFullscreen => self.fullscreen,
             A::CopyMode => self.copy_mode,
+            A::QuickSelect => self.quick_select,
             A::ToggleSecureInput => self.secure_input,
             _ => return None,
         })

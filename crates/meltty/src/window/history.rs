@@ -50,7 +50,7 @@ impl TermWindow {
     }
 
     /// Show the paste history over the focused pane (`paste_history`), or
-    /// close it. It replaces the search bar.
+    /// close it. It replaces the search bar and quick select.
     pub fn paste_history(&mut self, shared: &Shared) {
         if self.history_has_keyboard() {
             self.close_history();
@@ -58,6 +58,7 @@ impl TermWindow {
         }
         self.close_history();
         self.close_passwords();
+        self.exit_quick_select();
         self.close_palette();
         self.close_sessions();
         self.close_find_all();

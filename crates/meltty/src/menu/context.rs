@@ -10,8 +10,8 @@
 //!   (copy, save, open), the command block (copy its command and output,
 //!   select the output, run it again in a split), the selection (copy,
 //!   with colours, search the web);
-//! - always: paste (and the paste history), the pane (splits, zoom,
-//!   broadcast, close) and Terminal State;
+//! - always: paste (and the paste history), quick select, the pane
+//!   (splits, zoom, broadcast, close) and Terminal State;
 //! - the menus of the menu bar, where nothing else opens them (Linux
 //!   without the unified title row's menu button).
 //!
@@ -501,6 +501,7 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
             role: None,
         }));
     }
+    clipboard.push(env.keys.item(Action::QuickSelect));
     menu.section(clipboard);
     let mut pane = vec![
         env.keys.item(Action::SplitRight),
@@ -842,8 +843,9 @@ mod tests {
     }
 
     /// The items every menu ends with.
-    const ALWAYS: [&str; 7] = [
+    const ALWAYS: [&str; 8] = [
         "Paste",
+        "Quick Select",
         "---",
         "Split Pane Right",
         "Split Pane Down",
@@ -1097,6 +1099,7 @@ mod tests {
                 "---",
                 "Paste",
                 "Paste from History ▸",
+                "Quick Select",
                 "---",
                 "Split Pane Right",
                 "Split Pane Down",

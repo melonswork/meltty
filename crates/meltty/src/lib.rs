@@ -30,6 +30,7 @@ pub mod paste_history;
 pub mod paste_preview;
 pub mod platform;
 pub mod prompts;
+pub mod quick_select;
 pub mod script;
 pub mod secure_input;
 pub mod session;

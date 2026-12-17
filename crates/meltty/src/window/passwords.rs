@@ -59,8 +59,8 @@ impl TermWindow {
     }
 
     /// Show the password manager over the focused pane
-    /// (`password_manager`), or close it. It replaces the other lists
-    /// and the search bar.
+    /// (`password_manager`), or close it. It replaces the other lists,
+    /// the search bar and quick select.
     pub fn password_manager(&mut self, shared: &mut Shared) {
         if self.passwords_has_keyboard() {
             self.close_passwords();
@@ -68,6 +68,7 @@ impl TermWindow {
         }
         self.close_passwords();
         self.close_history();
+        self.exit_quick_select();
         self.close_palette();
         self.close_sessions();
         self.close_find_all();

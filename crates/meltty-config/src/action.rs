@@ -213,6 +213,8 @@ actions! {
         => "Select Last Command Output" ["copy"],
     CopyMode = "copy_mode": "Select text with the keyboard, vi style (y copies, Escape leaves)"
         => "Toggle Copy Mode" ["vi", "keyboard selection", "visual"],
+    QuickSelect = "quick_select": "Put a hint on every URL, file, hash, address and number on the screen: type one to copy it, with Shift to open or paste it"
+        => "Quick Select" ["hints", "labels", "copy", "url", "link", "path", "hash", "keyboard"],
     IncreaseFontSize = "increase_font_size": "Make the font bigger in this window"
         => "Increase Font Size" ["zoom in", "bigger", "larger"],
     DecreaseFontSize = "decrease_font_size": "Make the font smaller in this window"

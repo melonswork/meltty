@@ -918,7 +918,7 @@ impl App {
                     window.simulate_key(&script::key_event(combo), &mut self.shared)
                 }
                 Step::Type(text) => {
-                    window.simulate_text(text);
+                    window.simulate_text(text, &mut self.shared);
                     None
                 }
                 Step::Modifiers(mods) => {

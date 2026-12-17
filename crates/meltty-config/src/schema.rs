@@ -54,6 +54,8 @@ pub struct Config {
     pub find: FindConfig,
     /// The context menu.
     pub context_menu: ContextMenuConfig,
+    /// Quick select: picking text on the screen by its hint.
+    pub quick_select: QuickSelectConfig,
     /// macOS-only options.
     pub macos: MacosConfig,
     /// A global key combo that shows and hides meltty from any app
@@ -90,6 +92,7 @@ impl Config {
             mouse: MouseConfig::default_for(platform),
             find: FindConfig::default(),
             context_menu: ContextMenuConfig::default(),
+            quick_select: QuickSelectConfig::default(),
             macos: MacosConfig::default(),
             hotkey: String::new(),
             triggers: Vec::new(),
@@ -1386,6 +1389,79 @@ fn search_url<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
         )));
     }
     Ok(s)
+}
+
+// ---------------------------------------------------------- quick select
+
+/// The default `quick_select.alphabet`: the home row first.
+pub const DEFAULT_QUICK_SELECT_ALPHABET: &str = "asdfghjklqwertyuiopzxcvbnm";
+
+/// Most `quick_select.patterns`.
+pub const MAX_QUICK_SELECT_PATTERNS: usize = 32;
+
+/// `[quick_select]`: picking text on the screen by the hint drawn over
+/// it (`quick_select`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickSelectConfig {
+    /// The letters of the hints, the first ones for the matches nearest
+    /// the cursor: 2 to 26 different lowercase ASCII letters.
+    #[serde(deserialize_with = "quick_select_alphabet")]
+    pub alphabet: String,
+    /// More things to pick, as regular expressions (Rust `regex`
+    /// syntax); with a capture group, its first group is what is picked.
+    #[serde(deserialize_with = "quick_select_patterns")]
+    pub patterns: Vec<String>,
+}
+
+impl Default for QuickSelectConfig {
+    fn default() -> QuickSelectConfig {
+        QuickSelectConfig {
+            alphabet: DEFAULT_QUICK_SELECT_ALPHABET.to_owned(),
+            patterns: Vec::new(),
+        }
+    }
+}
+
+impl QuickSelectConfig {
+    /// The compiled [`patterns`](QuickSelectConfig::patterns); the loader
+    /// already turned away the ones that do not compile.
+    pub fn compile_patterns(&self) -> Vec<regex::Regex> {
+        self.patterns
+            .iter()
+            .filter_map(|p| compile_regex(p).ok())
+            .collect()
+    }
+}
+
+fn quick_select_alphabet<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    let letters = s.chars().all(|c| c.is_ascii_lowercase());
+    let unique = s
+        .bytes()
+        .enumerate()
+        .all(|(i, b)| !s.as_bytes()[..i].contains(&b));
+    if !letters || !unique || !(2..=26).contains(&s.len()) {
+        return Err(de::Error::custom(
+            "needs 2 to 26 different lowercase letters a to z",
+        ));
+    }
+    Ok(s)
+}
+
+fn quick_select_patterns<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let patterns = Vec::<String>::deserialize(d)?;
+    if patterns.len() > MAX_QUICK_SELECT_PATTERNS {
+        return Err(de::Error::custom(format_args!(
+            "{} patterns, at most {MAX_QUICK_SELECT_PATTERNS} are allowed",
+            patterns.len()
+        )));
+    }
+    for pattern in &patterns {
+        if let Err(e) = compile_regex(pattern) {
+            return Err(de::Error::custom(regex_error(pattern, &e)));
+        }
+    }
+    Ok(patterns)
 }
 
 // ---------------------------------------------------------------- macos

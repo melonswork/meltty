@@ -312,11 +312,14 @@ icon.
   command palette over the whole window (`command_palette.rs`: builds
   its entries, runs the chosen one through `perform` on the pane it
   opened on, takes the mouse over its box), the jump-to-session picker
-  over the whole window (`sessions.rs`), the password manager
-  (`passwords.rs`), the paste history picker (`history.rs`), the search
-  bar (`find.rs`) and copy mode (`copy.rs`). `events.rs` handles the
-  terminal events beyond the basics: clipboard access (`osc52.rs`, as
-  `terminal.osc52` allows) and desktop notifications
+  over the whole window (`sessions.rs`), quick select
+  (`quick_select.rs`: starts on the focused pane's view, copies, opens
+  or pastes the chosen hint's text, ends when the pane loses the focus,
+  its lines change or one of the modes after it opens), the password
+  manager (`passwords.rs`), the paste history picker (`history.rs`),
+  the search bar (`find.rs`) and copy mode (`copy.rs`). `events.rs`
+  handles the terminal events beyond the basics: clipboard access
+  (`osc52.rs`, as `terminal.osc52` allows) and desktop notifications
   (`notifications.rs`); `shell.rs` what the OSC 133
   marks drive (copying the last output, notifying about long commands);
   `bell.rs` the bell; `appearance.rs` the dark or light appearance: the
@@ -336,6 +339,16 @@ icon.
   search bar (query editing, incremental search and match counting with
   a time budget per frame), vi-style copy mode (motions on the grid) and
   the paste history; the window glue only applies what they decide.
+- `quick_select.rs`: quick select's pure state. `Screen::read` copies
+  the view's text under the terminal's lock (soft wraps joined, blanks
+  at row ends left out, each OSC 8 target once, nearest first, within a
+  byte budget); `Screen::hints` finds the matches once, without the
+  lock: links, files (looked up on disk nearest the cursor first, at
+  most 256), hashes as the context menu finds them (`smart.rs`,
+  `menu/context.rs`), UUIDs, IP addresses, numbers and
+  `quick_select.patterns`, every kind capped; then it gives the nearest
+  ones prefix-free labels, the shortest nearest the cursor.
+  `QuickSelect` follows the letters typed.
 - `command_palette/`: the command palette's pure state (`mod.rs`: the
   entries, filtering and ranking, keys, the mouse, what to draw; the
   theme list's Light and Dark headers, its theme in effect, never
@@ -480,7 +493,8 @@ icon.
   and draws them by z-index; `decor.rs` prompt marks, trigger
   highlights, the visual bell and the banner of questions and notices
   (with the start of a paste above it, `crate::paste_preview`);
-  `contrast.rs` `colors.minimum_contrast`.
+  `contrast.rs` `colors.minimum_contrast`; `hints.rs` quick select's
+  letters over its matches, the rest of the pane dimmed.
 - `settings/`: the settings window (ADR 0006), a page of controls for
   every option that edits `meltty.toml` in place. `view.rs` is an
   immediate-mode view (layout, hit testing, focus, scrolling, popups,

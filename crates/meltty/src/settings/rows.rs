@@ -512,6 +512,32 @@ mod tests {
     }
 
     #[test]
+    fn regular_expressions_with_commas_are_quoted() {
+        use toml::Value as V;
+        let patterns = option("quick_select.patterns").unwrap();
+        let list =
+            |items: &[&str]| V::Array(items.iter().map(|s| V::String((*s).into())).collect());
+        // As the option's description says to type them.
+        assert_eq!(
+            parse_input(
+                patterns,
+                r#""[A-Z]{2,5}-\d+", \bTODO\b, "C:\\\\x{1,2}""#,
+                None
+            ),
+            Ok(Some(list(&[r"[A-Z]{2,5}-\d+", r"\bTODO\b", r"C:\\x{1,2}"])))
+        );
+        // Unquoted, a comma splits it.
+        assert_eq!(
+            parse_input(patterns, r"\d{2,5}", None),
+            Ok(Some(list(&[r"\d{2", "5}"])))
+        );
+        let value = list(&[r"[A-Z]{2,5}-\d+", r"C:\\x"]);
+        let text = value_text(patterns, Some(&value), Platform::Linux);
+        assert_eq!(text, r#""[A-Z]{2,5}-\\d+", C:\\x"#);
+        assert_eq!(parse_input(patterns, &text, None), Ok(Some(value)));
+    }
+
+    #[test]
     fn steppers_snap_to_the_step_and_stay_in_range() {
         use toml::Value as V;
         let opacity = option("window.opacity").unwrap();

@@ -39,7 +39,7 @@ impl TermWindow {
 
     /// Enter copy mode on the focused pane (`copy_mode`), or leave it.
     /// The cursor starts at the terminal's cursor, or at the bottom of
-    /// the view when it is scrolled back.
+    /// the view when it is scrolled back. It ends quick select.
     pub fn copy_mode(&mut self) {
         if self.copy_has_keyboard() {
             self.exit_copy_mode(false);
@@ -47,6 +47,7 @@ impl TermWindow {
         }
         self.exit_copy_mode(false);
         self.close_passwords();
+        self.exit_quick_select();
         let pane = self.mux.focused_pane();
         let Some(p) = self.panes.get(&pane) else {
             return;

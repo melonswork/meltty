@@ -840,8 +840,8 @@ line when the text had one (`src/main.rs:12`): `+LINE FILE` for vi, vim,
 nvim, nano, emacs and micro, `FILE:LINE` for hx, zed and subl (`-g
 FILE:LINE` for VS Code). Without either variable the item is not there.
 
-Every menu ends with Paste and Paste from History (the last ten
-entries), the pane (Split Pane Right, Split Pane Down, Zoom Pane and
+Every menu ends with Paste, Paste from History (the last ten
+entries) and [Quick Select](#quick-select), the pane (Split Pane Right, Split Pane Down, Zoom Pane and
 Broadcast Input with check marks when there are other panes, Close Pane)
 and Terminal State, which lists the modes a program turned on and may
 have left on after it crashed: mouse reporting (with its mode and
@@ -903,6 +903,24 @@ An invalid action (no title, an empty `run`, an unknown `on`, `in` or
 placeholder, more than 32 actions) is reported and the whole list is
 ignored. The settings window shows the list as "Edit in meltty.toml".
 
+## `[quick_select]`
+
+Picking text on the screen by keyboard: see [Quick select](#quick-select).
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `alphabet` | string | `"asdfghjklqwertyuiopzxcvbnm"` | The letters of the hints, 2 to 26 different ones from `a` to `z`. The first ones go to the matches nearest the cursor; with more matches than letters, the last letters start two-letter hints (no hint is the start of another). `"asdfghjkl"` keeps them on the home row. |
+| `patterns` | array of strings | `[]` | More things to pick, at most 32 regular expressions ([Rust `regex` syntax](https://docs.rs/regex/latest/regex/#syntax), at most 1024 bytes each); with a capture group, what its first group matched is picked. They come before the built-in kinds where they overlap. They match the view's text: rows joined by line breaks (soft-wrapped ones without), without the blanks at their ends. An invalid one is reported and the list is left unset. In the settings window the list is one line, comma-separated: quote a pattern with a comma in it (`"\d{2,5}"`, with `\\` for a backslash inside the quotes). |
+
+```toml
+[quick_select]
+alphabet = "asdfghjkl"
+patterns = [
+  '[A-Z][A-Z0-9]+-\d+',          # issue keys: MEL-123
+  'sha256:([0-9a-f]{64})',       # the digest only
+]
+```
+
 ## Menus
 
 The menus list every action, so each can be found, and run even when no
@@ -914,14 +932,14 @@ one tree with the context menu (ADR 0008):
 | meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
 | Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
-| View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Select Theme…, Scroll ▸ |
+| View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Select Theme…, Scroll ▸ |
 | Pane | Broadcast Input, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
 
 Items act on the window in front and its focused pane. Check marks show
-Zoom Pane, Broadcast Input, Timestamps, Full Screen, Copy Mode and
-Secure Keyboard Entry; items that could do nothing now (Undo Close with
+Zoom Pane, Broadcast Input, Timestamps, Full Screen, Copy Mode, Quick
+Select and Secure Keyboard Entry; items that could do nothing now (Undo Close with
 nothing closed, Copy without a selection) are disabled.
 
 On macOS this is the menu bar, and the Help menu has macOS's search
@@ -1112,6 +1130,7 @@ has them.
 | `alt+shift+a` | `select_last_command_output` | Selects and copies it |
 | `alt+shift+m` | `set_mark` | |
 | `ctrl+shift+space` | `copy_mode` | |
+| `ctrl+shift+j` | `quick_select` | See [Quick select](#quick-select) |
 | `ctrl+shift+h` | `paste_history` | |
 | `ctrl+shift+d` | `toggle_timestamps` | |
 | `ctrl+alt+shift+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom`; `ctrl+alt+z` reaches programs (`ESC ^Z`) |
@@ -1207,6 +1226,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `cmd+shift+a` | `select_last_command_output` | Selects and copies it (iTerm2) |
 | `cmd+shift+m` | `set_mark` | A stop for the prompt jumps (iTerm2) |
 | `cmd+shift+c` | `copy_mode` | |
+| `cmd+shift+j` | `quick_select` | See [Quick select](#quick-select) |
 | `cmd+shift+h` | `paste_history` | |
 | `cmd+shift+e` | `toggle_timestamps` | iTerm2's Show Timestamps |
 | `cmd+z` | `undo_close` | iTerm2's Undo Close |
@@ -1296,6 +1316,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `set_mark` | Mark the cursor's line; the prompt jumps stop there (iTerm2's Set Mark) |
 | `select_last_command_output` | Select the output of the last command and copy it to the clipboard (OSC 133 marks) |
 | `copy_mode` | Select text with the keyboard, vi style (y copies, Escape leaves) |
+| `quick_select` | Put a hint on every URL, file, hash, address and number on the screen: type one to copy it, with Shift to open or paste it, see [Quick select](#quick-select) |
 | `increase_font_size` | Make the font bigger in this window |
 | `decrease_font_size` | Make the font smaller in this window |
 | `reset_font_size` | Restore the configured font size in this window |
@@ -1402,6 +1423,46 @@ shows at the bottom right of the pane. The view follows the cursor.
 
 Other key combos work as usual (text they would send to the program is
 dropped); pasting leaves copy mode.
+
+### Quick select
+
+`quick_select` (`cmd+shift+j` on macOS, `ctrl+shift+j` on Linux) puts a
+hint of one or two letters on everything worth picking in the focused
+pane's view, like kitty's hints, WezTerm's Quick Select and
+tmux-fingers, and dims the rest:
+
+- links: OSC 8 hyperlinks (their target, whatever the text says) and
+  URLs in the text, found as a click finds them;
+- files and directories that exist: absolute, relative to the pane's
+  directory (OSC 7) or under `~/`, with a `:line` or `:line:column` after
+  them (the 256 names nearest the cursor are looked up; a name without
+  a `/` or a letter, such as `0.5`, is a number);
+- git commit hashes (7 to 40 hex digits with a digit and a letter, not
+  a colour such as `#ff00ff00`), UUIDs, IPv4 and IPv6 addresses (with a
+  digit: `a::b` is code) and numbers of 4 digits or more;
+- what `quick_select.patterns` matches.
+
+Text that wraps onto the next row is one match. Where matches overlap,
+links win, then your patterns, URLs, files, UUIDs, IPv6 and IPv4
+addresses, hashes and numbers. The same text shown in several places
+gets one hint. The nearest matches to the cursor (to the bottom of the
+view when it is scrolled back) get the shortest hints, from the start of
+`quick_select.alphabet`; at most the alphabet's length squared (676)
+get one, the nearest first.
+
+| Key | Does |
+| --- | --- |
+| a hint's letters | copy what it marks to the clipboard (and the paste history, and the primary selection on Linux) and leave |
+| a hint's letters with `shift` (`A`, or `aS`) | open it, as a click with `mouse.url_modifier` does, if it is a link or a file; anything else is pasted into the pane (as `paste` does, asking first when `terminal.confirm_paste` says so) |
+| `backspace` | take back the last letter typed |
+| `escape`, `ctrl+c`, `ctrl+g`, the key again | leave |
+
+Other letters and keys are swallowed; key combos with `cmd`, `ctrl` or
+`alt` run their keybindings. Quick select ends when the pane loses the
+focus, switches screens (a full-screen program starting or ending) or
+is reset or resized, and when the password manager, the paste history,
+the search bar or copy mode opens. With nothing to pick it says so in a notice
+instead of starting. The screen is read once, when it starts.
 
 ### Command palette
 

@@ -52,6 +52,7 @@ the search bar.
 | alt+shift+a | select and copy the output of the last command |
 | alt+shift+m | set a mark (a stop for the prompt jumps) |
 | ctrl+shift+space | copy mode (vi-style keyboard selection) |
+| ctrl+shift+j | quick select: hints on what is on the screen, typed to copy, open or paste it (macOS's cmd+shift+j) |
 | ctrl+shift+h | paste history |
 | ctrl+shift+d | show or hide timestamps (iTerm2's cmd+shift+e is split right here) |
 | ctrl+alt+shift+z | undo close (ctrl+shift+z is toggle zoom) |
@@ -132,6 +133,7 @@ palette has it.
 | cmd+shift+a | select and copy the output of the last command (iTerm2) |
 | cmd+shift+m | set a mark, a stop for the prompt jumps (iTerm2) |
 | cmd+shift+c | copy mode (vi-style keyboard selection, iTerm2) |
+| cmd+shift+j | quick select: hints on what is on the screen, typed to copy, open or paste it ("jump"; free on both platforms) |
 | cmd+shift+h | paste history (iTerm2) |
 | cmd+shift+e | show or hide timestamps (iTerm2) |
 | cmd+z | undo close of a pane or tab (iTerm2) |

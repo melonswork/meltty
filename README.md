@@ -64,6 +64,9 @@ reports an error. Made with `meltty --snapshot` by
   file drops, confirm before closing a running program, undo close,
   session restoration (windows, tabs, splits and directories), a password
   manager on the Keychain or the Secret Service.
+- **Quick select**: a key puts a short hint on every link, file, git
+  hash, address and long number on the screen (kitty's hints, WezTerm's
+  Quick Select); typing one copies it, with Shift opens or pastes it.
 - **Menus**: every action is in the menu bar on macOS, with its keys,
   so even unbound ones can be found (Help's search finds any item); on
   Linux the title row's menu button opens the same menus (with the
@@ -340,6 +343,7 @@ removed in `[keybindings]`.
 | Find, next, previous | `cmd+f`, `cmd+g`, `cmd+shift+g` | `ctrl+shift+f`, then Enter / Shift+Enter |
 | Find in all panes (this tab or every tab) | `cmd+shift+f` | `ctrl+alt+shift+g` |
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
+| Quick select: hints to copy, open or paste what is on screen | `cmd+shift+j` | `ctrl+shift+j` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |
 | Password manager | `cmd+alt+f` | `ctrl+alt+shift+f` |
 | Command palette (every command, found by typing) | `cmd+p` | `super+p`, `ctrl+alt+shift+p` |
@@ -455,9 +459,9 @@ several busy panes shows the most urgent state.
   shells, not the programs or their output.
 - Text sizing does not draw parts of a character (the protocol's `x`,
   `y`, `c` and `r` keys).
-- Keys inside copy mode, the search bar, find in all panes, the paste
-  history list and the password manager (its list, form and delete
-  question) are fixed.
+- Keys inside copy mode, quick select, the search bar, find in all
+  panes, the paste history list and the password manager (its list,
+  form and delete question) are fixed.
 - macOS and Linux only.
 
 ## Documentation

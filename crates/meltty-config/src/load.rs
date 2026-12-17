@@ -1231,6 +1231,37 @@ mod tests {
     }
 
     #[test]
+    fn quick_select_alphabet_and_patterns() {
+        let loaded = ok(concat!(
+            "[quick_select]\nalphabet = \"asdfjkl\"\n",
+            "patterns = ['[A-Z]+-\\d+', 'sha256:([0-9a-f]{64})']\n",
+        ));
+        assert_eq!(loaded.diagnostics, []);
+        let qs = &loaded.config.quick_select;
+        assert_eq!(qs.alphabet, "asdfjkl");
+        let compiled = qs.compile_patterns();
+        assert_eq!(compiled.len(), 2);
+        assert!(compiled[0].is_match("MEL-12"));
+        let defaults = crate::schema::QuickSelectConfig::default();
+        for alphabet in ["a", "aa", "asdA", "as df", "äsdf", ""] {
+            let loaded = ok(&format!("[quick_select]\nalphabet = \"{alphabet}\"\n"));
+            assert!(loaded.has_errors(), "{alphabet}");
+            assert_eq!(loaded.config.quick_select.alphabet, defaults.alphabet);
+        }
+        let loaded = ok("[quick_select]\npatterns = ['(open', 'fine']\n");
+        assert!(loaded.config.quick_select.patterns.is_empty());
+        let text = messages(&loaded).join("\n");
+        assert!(text.contains("invalid regex \"(open\""), "{text}");
+        let many = format!(
+            "[quick_select]\npatterns = [{}]\n",
+            vec!["'x'"; crate::schema::MAX_QUICK_SELECT_PATTERNS + 1].join(", ")
+        );
+        assert!(ok(&many).has_errors());
+        let long = format!("[quick_select]\npatterns = ['{}']\n", "a".repeat(2000));
+        assert!(ok(&long).has_errors());
+    }
+
+    #[test]
     fn placeholders_are_lowercase_words_in_braces() {
         use crate::schema::placeholders;
         let found: Vec<_> = placeholders("+{line}:{column} {} { x } {Path} {a").collect();

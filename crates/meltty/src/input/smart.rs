@@ -242,13 +242,32 @@ impl LineText {
     /// buffers): wide spacers skipped, a line break after every row that
     /// does not wrap and after the last.
     pub fn fill(&mut self, grid: &Grid, first: u64, last: u64) {
+        self.fill_rows(grid, first, last, false);
+    }
+
+    /// [`fill`](Self::fill), without the blanks at the end of the rows
+    /// that do not wrap (as a selection copies them).
+    pub fn fill_trimmed(&mut self, grid: &Grid, first: u64, last: u64) {
+        self.fill_rows(grid, first, last, true);
+    }
+
+    fn fill_rows(&mut self, grid: &Grid, first: u64, last: u64, trim: bool) {
         self.text.clear();
         self.cells.clear();
         for l in first..=last {
             let Some(row) = grid.line(l) else {
                 continue;
             };
-            for (col, cell) in row.cells().iter().enumerate() {
+            let cells = row.cells();
+            let len = if trim && !row.is_wrapped() {
+                cells
+                    .iter()
+                    .rposition(|c| c.c != ' ' || !c.grapheme_tail().is_empty())
+                    .map_or(0, |i| i + 1)
+            } else {
+                cells.len()
+            };
+            for (col, cell) in cells[..len].iter().enumerate() {
                 if cell
                     .flags
                     .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)
@@ -272,15 +291,32 @@ impl LineText {
         self.cells.get(i.checked_sub(1)?).map(|&(o, _)| o)
     }
 
-    /// The first and last cell of the byte range `range`, the last one
-    /// widened to cover a wide character.
-    pub fn points(&self, grid: &Grid, range: Range<usize>) -> Option<(Point, Point)> {
+    /// The first and last cell of the byte range `range` (the last one
+    /// the wide character's own cell, not its spacer).
+    pub fn cells_of(&self, range: Range<usize>) -> Option<(Point, Point)> {
         let cell = |offset: usize| {
             let i = self.cells.partition_point(|&(o, _)| o <= offset);
             self.cells.get(i.checked_sub(1)?).map(|&(_, p)| p)
         };
-        let start = cell(range.start)?;
-        let mut end = cell(range.end.checked_sub(1)?)?;
+        Some((cell(range.start)?, cell(range.end.checked_sub(1)?)?))
+    }
+
+    /// The bytes of the text of the cells from `start` to `end`; `None`
+    /// when they have none (blanks trimmed off).
+    pub fn byte_range(&self, start: Point, end: Point) -> Option<Range<usize>> {
+        let first = self.cells.partition_point(|&(_, q)| q < start);
+        let from = self.cells.get(first)?.0;
+        let after = self.cells.partition_point(|&(_, q)| q <= end);
+        let to = self.cells.get(after).map_or(self.text.len(), |&(o, _)| o);
+        // Not the line breaks after the row (and the blank rows after it).
+        let to = self.text[..to].trim_end_matches('\n').len();
+        (from < to).then_some(from..to)
+    }
+
+    /// The first and last cell of the byte range `range`, the last one
+    /// widened to cover a wide character.
+    pub fn points(&self, grid: &Grid, range: Range<usize>) -> Option<(Point, Point)> {
+        let (start, mut end) = self.cells_of(range)?;
         let wide = grid
             .line(end.line)
             .and_then(|row| row.cells().get(end.col))
@@ -448,6 +484,42 @@ mod tests {
         let unit = unit_at(&t, Point::new(top + 1, 2)).expect("a path");
         assert_eq!(unit, (Point::new(top, 4), Point::new(top + 2, 4)));
         assert_eq!(t.text_between(unit.0, unit.1), "/usr/share/dict/words");
+    }
+
+    #[test]
+    fn trimmed_text_leaves_out_the_blanks_at_the_ends_of_rows() {
+        // Row 0 wraps onto row 1, row 2 is blank.
+        let t = term(10, "abcdefghij kl  \r\n\r\nmn ");
+        let grid = t.grid();
+        let top = grid.screen_top_line();
+        let mut line = LineText::default();
+        line.fill(grid, top, top + 3);
+        assert_eq!(line.text, "abcdefghij kl       \n          \nmn        \n");
+        line.fill_trimmed(grid, top, top + 3);
+        assert_eq!(line.text, "abcdefghij kl\n\nmn\n");
+        let p = |row: u64, col| Point::new(top + row, col);
+        let text = |range: Option<Range<usize>>| range.map(|r| line.text[r].to_owned());
+        assert_eq!(
+            text(line.byte_range(p(0, 8), p(1, 1))).as_deref(),
+            Some("ij k")
+        );
+        assert_eq!(
+            text(line.byte_range(p(1, 1), p(1, 9))).as_deref(),
+            Some("kl"),
+            "not the blanks nor the line break"
+        );
+        assert_eq!(line.byte_range(p(1, 5), p(1, 9)), None, "only blanks");
+        assert_eq!(line.byte_range(p(2, 0), p(2, 9)), None, "a blank row");
+        assert_eq!(
+            text(line.byte_range(p(1, 1), p(2, 9))).as_deref(),
+            Some("kl"),
+            "not the blank row after it"
+        );
+        assert_eq!(
+            text(line.byte_range(p(1, 5), p(3, 1))).as_deref(),
+            Some("mn")
+        );
+        assert_eq!(line.cells_of(15..17), Some((p(3, 0), p(3, 1))));
     }
 
     #[test]
