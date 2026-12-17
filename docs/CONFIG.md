@@ -1128,7 +1128,7 @@ A table from key combo to binding:
 ```toml
 [keybindings]
 "cmd+d" = "split_down"                          # rebind
-"cmd+k" = "none"                                # unbind: cmd+k goes to the program
+"ctrl+shift+f" = "none"                          # unbind: the key goes to the program
 "ctrl+shift+h" = { send_text = "\u001b[1;5D" }  # type text
 "ctrl+1" = { goto_tab = 1 }                     # an action with an argument
 
@@ -1144,7 +1144,7 @@ A table from key combo to binding:
 | Value | Meaning |
 | --- | --- |
 | `"action_name"` | Run that [action](#actions). |
-| `"none"` | Remove the binding of this combo (a default one, or one from `[keybindings]` in a platform table). The key goes to the program as normal input. |
+| `"none"` | Remove the binding of this combo (a default one, or one from `[keybindings]` in a platform table). The key goes to the program as normal input. A combo with `cmd` (`super`) then reaches only programs that turned on the kitty keyboard protocol: the traditional key encoding has no Command or Super, so to other programs the key sends nothing. |
 | `{ send_text = "…" }` | Write the text to the focused pane as if typed. TOML escapes work: `"\u001b"` is Esc, `"\r"` is Enter, `"\u007f"` is Backspace. |
 | `{ goto_tab = N }` | Go to tab `N`, counting from 1 (1 to 65535). A number past the last tab does nothing. |
 
