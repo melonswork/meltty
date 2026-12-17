@@ -42,7 +42,10 @@ The `meltty` binary is also the image viewer.
   memory, else base64 in the escape codes. Inside tmux the escape codes
   are wrapped for passthrough and the image placed with Unicode
   placeholders. A terminal that answers neither but says it is iTerm2
-  (XTVERSION, `LC_TERMINAL`) gets iTerm2 inline images.
+  (XTVERSION, `LC_TERMINAL`) gets iTerm2 inline images, and one that
+  only has sixel (device attribute 4: xterm, foot, Windows Terminal)
+  gets sixel, quantized to 256 colours by median cut, without
+  dithering.
 - **Its own crate.** `meltty-icat` depends on no other meltty crate and no
   GUI library, so it can become a small static binary to copy to remote
   machines (where `meltty` itself is not installed) without the

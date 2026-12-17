@@ -129,7 +129,8 @@ same machine and in the escape codes otherwise, so it works in kitty,
 Ghostty, WezTerm and Konsole too. In tmux it uses Unicode placeholders,
 which needs `set -g allow-passthrough on` in `~/.tmux.conf`. A terminal
 without the kitty protocol that says it is iTerm2 gets iTerm2 inline
-images.
+images, and one with only sixel (xterm, foot, Windows Terminal) gets
+sixel in 256 colours.
 
 ## Install
 

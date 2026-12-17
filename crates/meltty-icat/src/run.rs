@@ -13,7 +13,7 @@ use crate::kitty::{self, Format, Loops, Medium, Out, Placement, Transmission, Wr
 use crate::query::{self, Support};
 use crate::transfer;
 use crate::tty::{self, Tty, WinSize};
-use crate::{Error, iterm};
+use crate::{Error, iterm, sixel};
 
 /// Cell size assumed when the terminal does not say.
 const DEFAULT_CELL: (u32, u32) = (10, 20);
@@ -96,6 +96,8 @@ pub enum Protocol {
     Kitty,
     /// iTerm2's inline images.
     Iterm,
+    /// Sixel graphics.
+    Sixel,
     /// None the terminal is known to show.
     None,
 }
@@ -223,6 +225,8 @@ impl Terminal {
             Protocol::Kitty
         } else if iterm::supported(support.version.as_deref(), &env) {
             Protocol::Iterm
+        } else if support.sixel {
+            Protocol::Sixel
         } else {
             Protocol::None
         };
@@ -333,7 +337,7 @@ fn show_all<W: Write>(
     }
     if terminal.protocol == Protocol::None {
         eprintln!(
-            "{name}: this terminal shows no images with the kitty graphics protocol or iTerm2's"
+            "{name}: this terminal shows no images with the kitty graphics protocol, iTerm2's or sixel"
         );
         return Ok(1);
     }
@@ -468,6 +472,14 @@ fn show<W: Write>(
             layout.after_iterm(out)?;
         }
         Protocol::Kitty => show_kitty(options, terminal, out, source, &header, size, &layout)?,
+        Protocol::Sixel => {
+            // The first frame, at the size it is shown at.
+            let mut still = image::decode(&source.data, size)?;
+            image::adjust(&mut still, options.background, options.mirror);
+            layout.before(out, false)?;
+            out.text(&sixel::encode(&still))?;
+            layout.after_sixel(out)?;
+        }
         Protocol::None => {}
     }
     Ok(())
@@ -524,6 +536,18 @@ impl Layout {
             // Index (ESC D) moves down a line, scrolling at the bottom,
             // without changing the column.
             out.text(&b"\x1bD".repeat(self.rows.saturating_sub(1) as usize))?;
+            out.text(format!("\x1b[{}C", self.cols).as_bytes())
+        }
+    }
+
+    /// After a sixel image, which leaves the cursor on its last row at
+    /// its left edge (xterm).
+    fn after_sixel<W: Write>(&self, out: &mut Out<W>) -> io::Result<()> {
+        if self.place.is_some() {
+            out.text(b"\x1b8")
+        } else if self.trailing_newline {
+            out.text(b"\r\n")
+        } else {
             out.text(format!("\x1b[{}C", self.cols).as_bytes())
         }
     }
@@ -913,6 +937,33 @@ mod tests {
         let mut t = term(&out);
         let d = draws(&mut t);
         assert_eq!((d[0].dst.x, d[0].dst.width), (0.0, 400.0));
+    }
+
+    #[test]
+    fn sixel_when_the_terminal_has_only_that() {
+        let file = scratch("sixel.png", &png(100, 40));
+        let xterm = Support {
+            answered: true,
+            sixel: true,
+            version: Some("XTerm(390)".into()),
+            ..Support::default()
+        };
+        let (out, status) = run_with(Flavor::Icat, &["--align=left", &file], xterm);
+        assert_eq!(status, 0);
+        assert!(
+            out.starts_with(b"\x1bP0;1;0q\"1;1;100;40#"),
+            "{}",
+            text(&out[..40])
+        );
+        assert_eq!(drawn(&out), (0.0, 0.0, 100.0, 40.0));
+        let t = term(&out);
+        assert_eq!((t.cursor().row, t.cursor().col), (2, 0), "below the image");
+        let px = shown_pixels(&out);
+        for (i, want) in [(0, [0, 0, 128]), (99 * 4 + 39 * 400, [99, 39, 128])] {
+            for (a, b) in px[i..i + 3].iter().zip(want) {
+                assert!(a.abs_diff(b) <= 16, "{:?} for {want:?}", &px[i..i + 3]);
+            }
+        }
     }
 
     #[test]

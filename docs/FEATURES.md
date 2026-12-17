@@ -42,7 +42,8 @@ not done (with the reason).
      shared memory or direct transfer, animated GIF/PNG/WebP, tmux
      passthrough with Unicode placeholders, iTerm2 inline images as the
      fallback
-   - [ ] sixel output in the viewer (for terminals with neither protocol)
+   - [x] sixel output in the viewer (for terminals with neither protocol),
+     quantized to 256 colours
 5. **kitty text sizing protocol** (OSC 66, as used by presenterm)
    - [x] scaled text (s=1–7), width (w=), fractional scale (n/d), alignment (v/h):
      every key the spec defines
