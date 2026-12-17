@@ -1,11 +1,14 @@
 //! Pixel tests of the menus meltty draws: a context menu with a submenu
 //! open, the menus of the menu button (Linux) under the button with
-//! View open, and a submenu of a submenu that flips over the root, in a
-//! dark and a light theme, at 1× and 2×.
+//! View open, and a submenu of a submenu that flips over the root; the
+//! context menu as built for a pane with Move Pane ▸ and Pane Colour ▸
+//! open, the menu button's Pane menu and a tab's menu; in a dark and a
+//! light theme, at 1× and 2×.
 //!
 //! With `MELTTY_TEST_PNG_DIR` set, each picture is written there as
-//! `menu-<theme>-<scale>x.png`, `bar-menu-<theme>-<scale>x.png` and
-//! `deep-menu-<theme>-<scale>x.png` to look at.
+//! `<scene>-<theme>-<scale>x.png` (`menu`, `bar-menu`, `deep-menu`,
+//! `pane-menu-move`, `pane-menu-colour`, `bar-menu-pane`, `tab-menu`) to
+//! look at.
 
 mod common;
 
@@ -105,7 +108,7 @@ struct Scene {
     name: &'static str,
     menu: Menu,
     anchor: fn((f32, f32), f32) -> Anchor,
-    keys: &'static [MenuKey],
+    keys: Vec<MenuKey>,
 }
 
 /// The context menu at the top left, down to Terminal State, open, its
@@ -115,7 +118,7 @@ fn context_scene() -> Scene {
         name: "menu",
         menu: sample(Platform::Linux),
         anchor: |_, scale| Anchor::Point(20.0 * scale, 16.0 * scale),
-        keys: &[MenuKey::End, MenuKey::Right, MenuKey::Down],
+        keys: vec![MenuKey::End, MenuKey::Right, MenuKey::Down],
     }
 }
 
@@ -129,7 +132,7 @@ fn bar_scene() -> Scene {
             let side = 32.0 * scale;
             Anchor::Below(Rect::new(width - side, 0.0, side, side))
         },
-        keys: &[MenuKey::Down, MenuKey::Down, MenuKey::Down, MenuKey::Right],
+        keys: vec![MenuKey::Down, MenuKey::Down, MenuKey::Down, MenuKey::Right],
     }
 }
 
@@ -160,7 +163,7 @@ fn render_scene_of(scene: Scene, theme: &str, scale: f32, (w, h): (f32, f32)) ->
     };
     let anchor = (scene.anchor)((width as f32, height as f32), scale);
     let mut menu = DrawnMenu::open(scene.menu, anchor, geometry).expect("the menu fits");
-    for &key in scene.keys {
+    for &key in &scene.keys {
         menu.key(key);
     }
     let colors = PaletteColors::new(&config);
@@ -323,7 +326,7 @@ fn deep_scene(name: &'static str, title: fn(usize) -> String) -> Scene {
         name,
         menu: deep_sample(title),
         anchor: |_, scale| Anchor::Point(250.0 * scale, 200.0 * scale),
-        keys: &[
+        keys: vec![
             MenuKey::End,
             MenuKey::Right,
             MenuKey::Down,
@@ -377,6 +380,221 @@ fn a_submenu_over_its_grandparent_hides_it() {
                 }
             }
             assert_eq!(differ, 0, "{theme} {scale}: pixels showing through");
+        }
+    }
+}
+
+/// The context menu as a window builds it for an empty spot of a pane
+/// with a neighbour, in a window with two tabs and another window: the
+/// pane's colour red, watched for activity, with a paste history.
+fn pane_context_menu() -> Menu {
+    use meltty_app::menu::context::{Env, Target, context_menu};
+    use meltty_app::menu::modes::TermState;
+
+    let table = Keybindings::defaults(Platform::Linux);
+    let colors = builtin_theme(DEFAULT_DARK_THEME).expect("theme");
+    let choices = meltty_app::pane_title::color_choices(&colors).to_vec();
+    let env = Env {
+        keys: Keys {
+            keybindings: &table,
+            platform: Platform::Linux,
+        },
+        panes: 2,
+        tabs: 2,
+        windows: 2,
+        zoomed: false,
+        broadcasting: false,
+        watch_activity: true,
+        watch_silence: false,
+        color: choices[1].1,
+        colors: choices,
+        history: vec!["cargo test".into()],
+        terminal: TermState::default(),
+        search_url: "https://www.google.com/search?q={query}",
+        editor: None,
+        actions: &[],
+        menus: None,
+    };
+    context_menu(&Target::default(), &env)
+}
+
+/// The presses that highlight the item titled `title` (from none) and
+/// open it.
+fn open_item(menu: &Menu, title: &str) -> Vec<MenuKey> {
+    let choosable: Vec<_> = menu
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::Entry(_) | Item::Submenu(_)))
+        .collect();
+    let at = choosable
+        .iter()
+        .position(|item| item.title() == Some(title))
+        .unwrap_or_else(|| panic!("no {title}"));
+    let mut keys = vec![MenuKey::Down; at + 1];
+    keys.push(MenuKey::Right);
+    keys
+}
+
+fn pane_scene(name: &'static str, open: &str) -> Scene {
+    let menu = pane_context_menu();
+    let keys = open_item(&menu, open);
+    Scene {
+        name,
+        menu,
+        anchor: |_, scale| Anchor::Point(20.0 * scale, 16.0 * scale),
+        keys,
+    }
+}
+
+/// The submenu open in `p` lists `want`, beside the root, its first row
+/// highlighted and the root's row that opened it too.
+fn check_open_submenu(p: &Picture, theme: &str, scale: f32, want: &[&str]) {
+    let levels = p.menu.levels();
+    assert_eq!(levels.len(), 2, "{theme} {scale}: a submenu is open");
+    let (root, sub) = (&levels[0], &levels[1]);
+    assert!(sub.rect.x >= root.rect.right() - 2.0 * scale, "beside it");
+    let open = p.menu.menu().submenu(&sub.path).expect("open");
+    assert_eq!(open.outline(), want);
+    let g = p.menu.geometry();
+    let fill = p.colors.background.mix(p.colors.foreground, 0.06);
+    let highlight = fill.mix(p.colors.foreground, 0.15);
+    for level in [root, sub] {
+        let i = level.highlighted.expect("highlighted");
+        let row = level.row(g, i).expect("shown");
+        let band = px(&p.image, row.x + row.width * 0.6, row.y + g.px(2.0));
+        assert!(
+            distance(band, highlight) <= 4,
+            "{theme} {scale}: band {band:?}, not {highlight:?}"
+        );
+    }
+}
+
+#[test]
+fn the_context_menu_s_pane_part_opens_move_pane_and_pane_colour() {
+    for theme in [DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME] {
+        for scale in [1.0, 2.0] {
+            let size = (960.0, 560.0);
+            let Some(p) = render_scene_of(
+                pane_scene("pane-menu-move", "Move Pane"),
+                theme,
+                scale,
+                size,
+            ) else {
+                return;
+            };
+            check_open_submenu(
+                &p,
+                theme,
+                scale,
+                &[
+                    "Move Pane to New Tab",
+                    "Move Pane to New Window",
+                    "Swap Pane With…",
+                    "Move Pane To…",
+                ],
+            );
+            let p = render_scene_of(
+                pane_scene("pane-menu-colour", "Pane Colour"),
+                theme,
+                scale,
+                size,
+            )
+            .expect("a GPU");
+            check_open_submenu(
+                &p,
+                theme,
+                scale,
+                &[
+                    "None", "✓ Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink", "Grey",
+                ],
+            );
+        }
+    }
+}
+
+#[test]
+fn the_menu_button_s_pane_menu_has_the_new_pane_actions() {
+    for theme in [DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME] {
+        for scale in [1.0, 2.0] {
+            let menu = bar_sample();
+            let keys = open_item(&menu, "Pane");
+            let scene = Scene {
+                name: "bar-menu-pane",
+                menu,
+                anchor: |(width, _), scale| {
+                    let side = 32.0 * scale;
+                    Anchor::Below(Rect::new(width - side, 0.0, side, side))
+                },
+                keys,
+            };
+            let Some(p) = render_scene_of(scene, theme, scale, (900.0, 700.0)) else {
+                return;
+            };
+            let levels = p.menu.levels();
+            assert_eq!(levels.len(), 2, "{theme} {scale}: Pane is open");
+            let pane = p
+                .menu
+                .menu()
+                .submenu(&levels[1].path)
+                .expect("open")
+                .outline();
+            for title in [
+                "Watch for Activity" as &str,
+                "Watch for Silence",
+                "Rename Pane…",
+                "Set Pane Colour…",
+                "Swap ▸",
+                "Rotate Panes Clockwise",
+                "Move Pane to New Tab",
+                "Move Pane to New Window",
+                "Move Pane To…",
+                "Terminal State ▸",
+            ] {
+                assert!(
+                    pane.iter().any(|t| t == title),
+                    "{theme} {scale}: no {title} in {pane:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tab_s_menu_draws_in_light_and_dark_themes() {
+    use meltty_app::menu::tab::{TabEnv, tab_menu};
+
+    for theme in [DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME] {
+        for scale in [1.0, 2.0] {
+            let table = Keybindings::defaults(Platform::Linux);
+            let menu = tab_menu(&TabEnv {
+                keys: Keys {
+                    keybindings: &table,
+                    platform: Platform::Linux,
+                },
+                title: "htop",
+                index: 1,
+                tabs: 3,
+                menus: None,
+            });
+            let scene = Scene {
+                name: "tab-menu",
+                menu,
+                anchor: |_, scale| Anchor::Point(200.0 * scale, 20.0 * scale),
+                keys: vec![MenuKey::End],
+            };
+            let Some(p) = render_scene_of(scene, theme, scale, (700.0, 420.0)) else {
+                return;
+            };
+            let root = &p.menu.levels()[0];
+            let g = p.menu.geometry();
+            assert!(root.rect.bottom() <= g.size.1, "{theme} {scale}: it fits");
+            // Close Other Tabs, last, highlighted.
+            let i = root.highlighted.expect("highlighted");
+            assert_eq!(
+                p.menu.menu().items[i].title(),
+                Some("Close Other Tabs"),
+                "{theme} {scale}"
+            );
         }
     }
 }
