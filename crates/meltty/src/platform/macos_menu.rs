@@ -941,7 +941,8 @@ mod tests {
             "\u{F70D}"
         );
         assert_eq!(display_key_equivalent(combo("cmd+enter")).unwrap().0, "\r");
-        assert_eq!(display_key_equivalent(combo("hyper+a")), None);
+        let hyper = KeyCombo::new(Key::Char('a'), Modifiers::HYPER);
+        assert_eq!(display_key_equivalent(hyper), None);
         assert_eq!(display_key_equivalent(combo("menu")), None);
     }
 

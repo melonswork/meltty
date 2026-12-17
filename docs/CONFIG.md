@@ -1167,9 +1167,10 @@ not matter.
 | `ctrl` | `control` |
 | `alt` | `opt`, `option` |
 | `shift` | |
-| `cmd` | `command`, `super`, `win`, `logo` (Command on macOS, the logo key on Linux) |
-| `hyper` | |
-| `meta` | |
+| `cmd` | `command`, `super`, `meta`, `win`, `logo` (Command on macOS, the logo key on Linux, which KDE calls Meta) |
+
+`hyper` is refused with an error: no keyboard reports it to meltty, so
+a binding with it could never fire.
 
 Keys:
 

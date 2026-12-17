@@ -316,6 +316,9 @@ mod tests {
     fn keys_without_a_fixed_position_are_refused() {
         assert_eq!(hotkey("ctrl+~"), None);
         assert_eq!(hotkey("ctrl+ä"), None);
-        assert_eq!(hotkey("hyper+a"), None);
+        assert_eq!(
+            hotkey_of(KeyCombo::new(Key::Char('a'), Modifiers::HYPER)),
+            None
+        );
     }
 }

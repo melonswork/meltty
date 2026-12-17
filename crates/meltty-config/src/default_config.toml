@@ -449,7 +449,7 @@
 #
 # A combo is modifiers joined by "+" and then one key: "cmd+shift+d",
 # "ctrl+alt+left", "f11". Modifiers: ctrl, alt (or opt), shift, cmd (or
-# super; the logo key on Linux), hyper, meta. Keys: a character ("a", "1",
+# super or meta; the logo key on Linux). Keys: a character ("a", "1",
 # ",", "["), or plus, minus, space, enter, tab, backspace, delete, escape,
 # left, right, up, down, home, end, pageup, pagedown, insert, f1 to f35.
 #

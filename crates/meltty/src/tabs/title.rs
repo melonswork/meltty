@@ -259,7 +259,8 @@ mod tests {
         assert_eq!(linux("super+pageup"), "Super+PgUp");
         assert_eq!(linux("ctrl+home"), "Ctrl+Home");
         assert_eq!(linux("ctrl+space"), "Ctrl+Space");
-        assert_eq!(mac("hyper+cmd+k"), "⌘Hyper-K");
+        let hyper = KeyCombo::new(Key::Char('k'), Modifiers::HYPER | Modifiers::SUPER);
+        assert_eq!(shortcut_label(&hyper, Platform::MacOs), "⌘Hyper-K");
         assert_eq!(text_cells("⌘1"), 2);
     }
 
