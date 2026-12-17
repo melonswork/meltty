@@ -485,6 +485,16 @@ impl TermWindow {
         }
     }
 
+    /// Take the question in `pane`'s banner down, unanswered, if one
+    /// shows there.
+    pub(super) fn drop_question_in(&mut self, pane: PaneId) {
+        if self.question.as_ref().is_some_and(|q| q.pane == pane)
+            && let Some(question) = self.clear_question()
+        {
+            self.dismiss(question);
+        }
+    }
+
     /// A question taken down without an answer: a program waiting for the
     /// clipboard gets nothing (and may ask again).
     fn dismiss(&mut self, question: Question) {

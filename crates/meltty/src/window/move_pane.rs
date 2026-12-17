@@ -52,7 +52,7 @@ impl TermWindow {
             Ok(PaneClosed::Pane { .. } | PaneClosed::Tab { .. }) => {}
             Ok(PaneClosed::Window) | Err(_) => return None,
         }
-        let taken = self.panes.remove(&pane);
+        let taken = self.let_go(pane);
         self.relayout();
         self.update_title();
         taken
@@ -103,7 +103,7 @@ impl TermWindow {
         if !self.panes.contains_key(&pane) || self.mux.replace_pane(pane, other).is_err() {
             return None;
         }
-        self.panes.remove(&pane)
+        self.let_go(pane)
     }
 
     /// Put `pane`, from another window, in the place of `place`: a pane
@@ -119,7 +119,7 @@ impl TermWindow {
         if self.mux.replace_pane(place, pane.id()).is_err() {
             return Err(Box::new(pane));
         }
-        let given = self.panes.remove(&place);
+        let given = self.let_go(place);
         self.adopt_pane(pane, shared);
         Ok(given)
     }
@@ -179,7 +179,18 @@ impl TermWindow {
         if !only {
             return None;
         }
-        self.panes.remove(&pane).map(|p| (p, true))
+        self.let_go(pane).map(|p| (p, true))
+    }
+
+    /// Take `pane` (out of the layout already) out of this window for
+    /// another one. A question or notice in its banner, and the search
+    /// bar or another overlay open on it, are this window's: they are
+    /// taken down, not carried along over the pane.
+    fn let_go(&mut self, pane: PaneId) -> Option<Pane> {
+        self.drop_question_in(pane);
+        self.hide_notice_in(pane);
+        self.close_overlays_on(pane);
+        self.panes.remove(&pane)
     }
 }
 

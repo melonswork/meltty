@@ -28,7 +28,8 @@ const MAX_SELECTION_QUERY: usize = 256;
 /// A search bar open on a pane.
 #[derive(Debug)]
 pub(super) struct Find {
-    pane: PaneId,
+    /// The pane it is open on.
+    pub(super) pane: PaneId,
     bar: FindBar,
 }
 

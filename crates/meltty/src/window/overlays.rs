@@ -19,6 +19,7 @@ use super::quick_select::QuickSelectMode;
 use super::sessions::Sessions;
 use crate::app::Shared;
 use crate::input::keyboard::Keystroke;
+use crate::pane::PaneId;
 
 /// The overlay state of a window.
 #[derive(Debug, Default)]
@@ -172,6 +173,42 @@ impl TermWindow {
             self.exit_copy_mode(false);
         }
         false
+    }
+
+    /// Close what is open on `pane` (the search bar, copy mode, quick
+    /// select, the paste history, the password manager) and take down
+    /// what overlays drew on it (find in all panes' matches too), before
+    /// it leaves this window: they stay here, and what they drew would
+    /// go along over it, frozen, keys going past it to the program.
+    pub(super) fn close_overlays_on(&mut self, pane: PaneId) {
+        let o = &self.overlays;
+        let find = o.find.as_ref().is_some_and(|f| f.pane == pane);
+        let copy = o.copy.as_ref().is_some_and(|c| c.pane == pane);
+        let quick_select = o.quick_select.as_ref().is_some_and(|q| q.pane == pane);
+        let history = o.history.as_ref().is_some_and(|h| h.pane == pane);
+        let passwords = o.passwords.as_ref().is_some_and(|p| p.pane == pane);
+        if find {
+            self.close_find(false);
+        }
+        if copy {
+            self.exit_copy_mode(true);
+        }
+        if quick_select {
+            self.exit_quick_select();
+        }
+        if history {
+            self.close_history();
+        }
+        if passwords {
+            self.close_passwords();
+        }
+        if let Some(p) = self.panes.get_mut(&pane) {
+            let render = &mut p.render;
+            render.highlights.search = None;
+            render.overlay = None;
+            render.copy_cursor = None;
+            render.quick_select = None;
+        }
     }
 
     /// Bring the overlays up to date before a frame: run searches and
