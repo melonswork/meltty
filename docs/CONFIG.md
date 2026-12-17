@@ -781,7 +781,7 @@ the values a reset returns to.
 ### Watching panes
 
 Watch for Activity (`watch_activity`: the palette, the Pane menu and the
-pane's part of the context menu) watches the focused pane, as
+context menu's Pane ▸) watches the focused pane, as
 Terminator's ActivityWatch and tmux's `monitor-activity` do: when it
 prints while it is not the focused pane of the focused window (another
 pane, another tab, another window or another application in front), its
@@ -973,20 +973,22 @@ header and the pane's part below, the pane itself first.
 
 Every menu ends with Paste, Paste from History (the last ten
 entries, then Clear History) and [Quick Select](#quick-select); the
-pane's place (Split Pane Right, Split Pane Down; Zoom Pane and
-Broadcast Input with check marks and Rotate Panes Clockwise when there
-are other panes; Move Pane ▸ with Move Pane to New Tab and to New
-Window, Swap Pane With… and Move Pane To…, those that can move it
-somewhere, see [Moving panes](#moving-panes); Close Pane); the pane
-itself (Rename Pane…, Pane Colour ▸ with the colours of `pane_color`,
-its own checked, Watch for Activity and Watch for Silence with their
-check marks); and its terminal: Open Scrollback in Pager and Terminal
-State, which lists the modes a program turned on and may
-have left on after it crashed: mouse reporting (with its mode and
-encoding), focus reporting, bracketed paste, application cursor keys and
-keypad, modifyOtherKeys, the kitty keyboard protocol (with its flags)
-and the alternate screen. Unchecking one turns it off as the program
-would have; Reset Terminal and Reset and Clear Terminal follow. On
+pane: Split Pane Right, Split Pane Down, Zoom Pane and Broadcast Input
+with check marks when there are other panes, Move Pane ▸ with Move
+Pane to New Tab and to New Window, Swap Pane With… and Move Pane To…
+(those that can move it somewhere, see [Moving panes](#moving-panes)),
+Pane ▸ and Close Pane; and Terminal State. So that the menu stays
+short, Pane ▸ holds the rest about the pane: Rename Pane…, Pane
+Colour ▸ with the colours of `pane_color` (its own checked), Watch for
+Activity and Watch for Silence with their check marks, Rotate Panes
+Clockwise when there are other panes and Open Scrollback in Pager. A
+pane's title bar menu has those opened out. Terminal State lists the
+modes a program turned on and may have left on after it crashed: mouse
+reporting (with its mode and encoding), focus reporting, bracketed
+paste, application cursor keys and keypad, modifyOtherKeys, the kitty
+keyboard protocol (with its flags) and the alternate screen. Unchecking
+one turns it off as the program would have; Reset Terminal and Reset
+and Clear Terminal follow. On
 Linux without the unified title row's menu button (the window manager's
 title bar, the default) Menus ▸ comes last, with the menus the button
 would open ([Menus](#menus)). Items show the keys bound to their action.

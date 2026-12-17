@@ -11,14 +11,14 @@
 //!   select the output, run it again in a split), the selection (copy,
 //!   with colours, search the web, find it);
 //! - always: paste (and the paste history), quick select; the pane's
-//!   place (splits, zoom, broadcast, rotate, Move Pane ▸, close), the
-//!   pane itself (rename, colour, watches) and its terminal (the
-//!   scrollback in a pager, Terminal State);
+//!   place (splits, zoom, broadcast, Move Pane ▸, close) with Pane ▸
+//!   holding the pane itself (rename, colour, watches), rotating and the
+//!   scrollback in a pager, so the menu stays short; Terminal State;
 //! - the menus of the menu bar, where nothing else opens them (Linux
 //!   without the unified title row's menu button).
 //!
 //! [`pane_menu`] is the menu of a pane's title bar: the pane's part of
-//! it, the pane itself first.
+//! it with Pane ▸ opened out, the pane itself first.
 //!
 //! Detection only looks: a path counts when the file exists, a hash
 //! when the pane's directory is in a git work tree (a `.git` above it,
@@ -516,21 +516,35 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
     }
     clipboard.push(env.keys.item(Action::QuickSelect));
     menu.section(clipboard);
-    menu.section(place_items(env));
-    menu.section(own_items(env));
-    end_sections(&mut menu, env);
+    // Short: what is used most, the rest of the pane in Pane ▸.
+    let mut pane = place_items(env);
+    pane.extend(move_item(env));
+    pane.push(Item::Submenu(Submenu {
+        title: "Pane".into(),
+        menu: more_menu(env),
+        role: None,
+    }));
+    pane.push(env.keys.item(Action::ClosePane));
+    menu.section(pane);
+    menu.section([terminal_state(env)]);
+    menus_section(&mut menu, env);
     menu
 }
 
 /// The menu of a pane's title bar (`panes.handles = "title_bars"`): what
-/// the context menu has about the pane, the pane itself first, under a
-/// header with its `title`.
+/// the context menu has about the pane, Pane ▸ opened out, the pane
+/// itself first, under a header with its `title`.
 pub fn pane_menu(title: &str, env: &Env<'_>) -> Menu {
     let mut menu = Menu::new();
     menu.section([Item::Header(shorten(title, MAX_HEADER))]);
     menu.section(own_items(env));
-    menu.section(place_items(env));
-    end_sections(&mut menu, env);
+    let mut place = place_items(env);
+    place.extend(rotate_item(env));
+    place.extend(move_item(env));
+    place.push(env.keys.item(Action::ClosePane));
+    menu.section(place);
+    menu.section([env.keys.item(Action::OpenScrollback), terminal_state(env)]);
+    menus_section(&mut menu, env);
     menu
 }
 
@@ -549,8 +563,7 @@ fn history_menu(env: &Env<'_>) -> Menu {
     history
 }
 
-/// The pane's place: splits, zoom, broadcast and rotating when it has
-/// neighbours, Move Pane ▸ when there is somewhere to move it, close.
+/// The pane's place: splits, zoom and broadcast when it has neighbours.
 fn place_items(env: &Env<'_>) -> Vec<Item> {
     let mut items = vec![
         env.keys.item(Action::SplitRight),
@@ -566,8 +579,13 @@ fn place_items(env: &Env<'_>) -> Vec<Item> {
                 .entry(Action::ToggleBroadcastInput)
                 .checked(env.broadcasting),
         ));
-        items.push(env.keys.item(Action::RotatePanes));
     }
+    items
+}
+
+/// Move Pane ▸ with the moves that can take the pane somewhere, if any.
+fn move_item(env: &Env<'_>) -> Option<Item> {
+    let neighbours = env.panes > 1;
     let others = neighbours || env.tabs > 1 || env.windows > 1;
     let mut moves = Menu::new();
     for (action, useful) in [
@@ -580,15 +598,29 @@ fn place_items(env: &Env<'_>) -> Vec<Item> {
             moves.push(env.keys.item(action));
         }
     }
-    if !moves.is_empty() {
-        items.push(Item::Submenu(Submenu {
+    (!moves.is_empty()).then(|| {
+        Item::Submenu(Submenu {
             title: "Move Pane".into(),
             menu: moves,
             role: None,
-        }));
-    }
-    items.push(env.keys.item(Action::ClosePane));
-    items
+        })
+    })
+}
+
+/// Rotate Panes Clockwise, when the pane has neighbours.
+fn rotate_item(env: &Env<'_>) -> Option<Item> {
+    (env.panes > 1).then(|| env.keys.item(Action::RotatePanes))
+}
+
+/// Pane ▸ of the context menu: the pane itself (its name, colour and
+/// watches), then rotating the tab's panes and its scrollback in a pager.
+fn more_menu(env: &Env<'_>) -> Menu {
+    let mut menu = Menu::new();
+    menu.section(own_items(env));
+    let mut more: Vec<Item> = rotate_item(env).into_iter().collect();
+    more.push(env.keys.item(Action::OpenScrollback));
+    menu.section(more);
+    menu
 }
 
 /// The pane itself: its name, its colour, its watches.
@@ -620,17 +652,17 @@ fn own_items(env: &Env<'_>) -> Vec<Item> {
     ]
 }
 
-/// The pane's terminal (its scrollback in a pager, Terminal State ▸),
-/// then Menus ▸ where nothing else opens them.
-fn end_sections(menu: &mut Menu, env: &Env<'_>) {
-    menu.section([
-        env.keys.item(Action::OpenScrollback),
-        Item::Submenu(Submenu {
-            title: "Terminal State".into(),
-            menu: terminal_state_menu(&env.terminal),
-            role: None,
-        }),
-    ]);
+/// Terminal State ▸: the modes the pane's program turned on.
+fn terminal_state(env: &Env<'_>) -> Item {
+    Item::Submenu(Submenu {
+        title: "Terminal State".into(),
+        menu: terminal_state_menu(&env.terminal),
+        role: None,
+    })
+}
+
+/// Menus ▸, last, where nothing else opens the menu bar's menus.
+fn menus_section(menu: &mut Menu, env: &Env<'_>) {
     if let Some(menus) = &env.menus {
         menu.section([Item::Submenu(Submenu {
             title: "Menus".into(),
@@ -955,20 +987,15 @@ mod tests {
     }
 
     /// The items every menu ends with.
-    const ALWAYS: [&str; 14] = [
+    const ALWAYS: [&str; 9] = [
         "Paste",
         "Quick Select",
         "---",
         "Split Pane Right",
         "Split Pane Down",
+        "Pane ▸",
         "Close Pane",
         "---",
-        "Rename Pane…",
-        "Pane Colour ▸",
-        "Watch for Activity",
-        "Watch for Silence",
-        "---",
-        "Open Scrollback in Pager",
         "Terminal State ▸",
     ];
 
@@ -1225,17 +1252,23 @@ mod tests {
                 "Split Pane Down",
                 "✓ Zoom Pane",
                 "Broadcast Input",
-                "Rotate Panes Clockwise",
                 "Move Pane ▸",
+                "Pane ▸",
                 "Close Pane",
                 "---",
+                "Terminal State ▸",
+            ]
+        );
+        assert_eq!(
+            submenu(&menu, "Pane").outline(),
+            [
                 "Rename Pane…",
                 "Pane Colour ▸",
                 "✓ Watch for Activity",
                 "Watch for Silence",
                 "---",
+                "Rotate Panes Clockwise",
                 "Open Scrollback in Pager",
-                "Terminal State ▸",
             ]
         );
         let entries = menu.entries();
@@ -1334,20 +1367,61 @@ mod tests {
         let table = Keybindings::defaults(Platform::Linux);
         let mut env = env(&table);
         let red = Some(Rgb::new(204, 0, 0));
-        let menu = context_menu(&Target::default(), &env);
-        assert_eq!(submenu(&menu, "Pane Colour").outline(), ["✓ None", "Red"]);
+        let colors = |env: &Env<'_>| {
+            let menu = context_menu(&Target::default(), env);
+            submenu(submenu(&menu, "Pane"), "Pane Colour").clone()
+        };
+        assert_eq!(colors(&env).outline(), ["✓ None", "Red"]);
         env.color = red;
-        let menu = context_menu(&Target::default(), &env);
-        let colors = submenu(&menu, "Pane Colour");
-        assert_eq!(colors.outline(), ["None", "✓ Red"]);
+        assert_eq!(colors(&env).outline(), ["None", "✓ Red"]);
         assert_eq!(
-            colors.entries()[1].command,
+            colors(&env).entries()[1].command,
             MenuCommand::Context(ContextCommand::PaneColor(red))
         );
         // A colour of the program's own (OSC 6) is none of them.
         env.color = Some(Rgb::new(1, 2, 3));
+        assert_eq!(colors(&env).outline(), ["None", "Red"]);
+        // The title bar's menu has the same, at the top.
+        env.color = red;
+        let menu = pane_menu("x", &env);
+        assert_eq!(submenu(&menu, "Pane Colour").outline(), ["None", "✓ Red"]);
+    }
+
+    #[test]
+    fn the_menu_on_an_empty_spot_stays_short() {
+        let table = Keybindings::defaults(Platform::Linux);
+        let mut env = env(&table);
+        let items = |env: &Env<'_>| {
+            let menu = context_menu(&Target::default(), env);
+            menu.outline().iter().filter(|i| *i != "---").count()
+        };
+        // As short as before Move Pane ▸ and Pane ▸ (8 items alone, 10
+        // with neighbours): the rest of the pane is one item.
+        assert_eq!(items(&env), 7);
+        env.panes = 2;
+        env.tabs = 2;
+        env.windows = 2;
+        assert_eq!(items(&env), 10);
+        // Everything about the pane is still there, a level down.
         let menu = context_menu(&Target::default(), &env);
-        assert_eq!(submenu(&menu, "Pane Colour").outline(), ["None", "Red"]);
+        let mut titles: Vec<String> = menu.outline();
+        for sub in ["Pane", "Move Pane"] {
+            titles.extend(submenu(&menu, sub).outline());
+        }
+        for title in [
+            "Rename Pane…",
+            "Pane Colour ▸",
+            "Watch for Activity",
+            "Watch for Silence",
+            "Rotate Panes Clockwise",
+            "Open Scrollback in Pager",
+            "Swap Pane With…",
+            "Move Pane To…",
+            "Move Pane to New Tab",
+            "Move Pane to New Window",
+        ] {
+            assert!(titles.iter().any(|t| t == title), "no {title}");
+        }
     }
 
     #[test]
@@ -1395,13 +1469,7 @@ mod tests {
         let outline = menu.outline();
         assert_eq!(
             outline[outline.len() - 5..],
-            [
-                "---",
-                "Open Scrollback in Pager",
-                "Terminal State ▸",
-                "---",
-                "Menus ▸"
-            ]
+            ["Close Pane", "---", "Terminal State ▸", "---", "Menus ▸"]
         );
         let menus = menu.submenu(&[menu.items.len() - 1]).unwrap();
         assert_eq!(menus.outline(), bar.outline());

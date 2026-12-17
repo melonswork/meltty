@@ -1,14 +1,14 @@
 //! Pixel tests of the menus meltty draws: a context menu with a submenu
 //! open, the menus of the menu button (Linux) under the button with
 //! View open, and a submenu of a submenu that flips over the root; the
-//! context menu as built for a pane with Move Pane ▸ and Pane Colour ▸
-//! open, the menu button's Pane menu and a tab's menu; in a dark and a
-//! light theme, at 1× and 2×.
+//! context menu as built for a pane with Move Pane ▸ and Pane ▸ open, a
+//! pane's title bar menu with Pane Colour ▸ open, the menu button's Pane
+//! menu and a tab's menu; in a dark and a light theme, at 1× and 2×.
 //!
 //! With `MELTTY_TEST_PNG_DIR` set, each picture is written there as
 //! `<scene>-<theme>-<scale>x.png` (`menu`, `bar-menu`, `deep-menu`,
-//! `pane-menu-move`, `pane-menu-colour`, `bar-menu-pane`, `tab-menu`) to
-//! look at.
+//! `pane-menu-move`, `pane-menu-more`, `pane-menu-colour`,
+//! `bar-menu-pane`, `tab-menu`) to look at.
 
 mod common;
 
@@ -384,11 +384,11 @@ fn a_submenu_over_its_grandparent_hides_it() {
     }
 }
 
-/// The context menu as a window builds it for an empty spot of a pane
-/// with a neighbour, in a window with two tabs and another window: the
-/// pane's colour red, watched for activity, with a paste history.
-fn pane_context_menu() -> Menu {
-    use meltty_app::menu::context::{Env, Target, context_menu};
+/// A menu `build` makes as a window would for a pane with a neighbour,
+/// in a window with two tabs and another window: the pane's colour red,
+/// watched for activity, with a paste history.
+fn pane_menu_of(build: fn(&meltty_app::menu::context::Env<'_>) -> Menu) -> Menu {
+    use meltty_app::menu::context::Env;
     use meltty_app::menu::modes::TermState;
 
     let table = Keybindings::defaults(Platform::Linux);
@@ -415,7 +415,18 @@ fn pane_context_menu() -> Menu {
         actions: &[],
         menus: None,
     };
-    context_menu(&Target::default(), &env)
+    build(&env)
+}
+
+/// The context menu of an empty spot of that pane.
+fn pane_context_menu(env: &meltty_app::menu::context::Env<'_>) -> Menu {
+    use meltty_app::menu::context::{Target, context_menu};
+    context_menu(&Target::default(), env)
+}
+
+/// That pane's title bar menu.
+fn pane_title_bar_menu(env: &meltty_app::menu::context::Env<'_>) -> Menu {
+    meltty_app::menu::context::pane_menu("vim notes.md", env)
 }
 
 /// The presses that highlight the item titled `title` (from none) and
@@ -435,8 +446,12 @@ fn open_item(menu: &Menu, title: &str) -> Vec<MenuKey> {
     keys
 }
 
-fn pane_scene(name: &'static str, open: &str) -> Scene {
-    let menu = pane_context_menu();
+fn pane_scene(
+    name: &'static str,
+    build: fn(&meltty_app::menu::context::Env<'_>) -> Menu,
+    open: &str,
+) -> Scene {
+    let menu = pane_menu_of(build);
     let keys = open_item(&menu, open);
     Scene {
         name,
@@ -461,7 +476,9 @@ fn check_open_submenu(p: &Picture, theme: &str, scale: f32, want: &[&str]) {
     for level in [root, sub] {
         let i = level.highlighted.expect("highlighted");
         let row = level.row(g, i).expect("shown");
-        let band = px(&p.image, row.x + row.width * 0.6, row.y + g.px(2.0));
+        // At its left end (inset 5 pt), before a check mark: titles and
+        // key chips cover the middle.
+        let band = px(&p.image, row.x + g.px(7.0), row.y + row.height / 2.0);
         assert!(
             distance(band, highlight) <= 4,
             "{theme} {scale}: band {band:?}, not {highlight:?}"
@@ -470,12 +487,12 @@ fn check_open_submenu(p: &Picture, theme: &str, scale: f32, want: &[&str]) {
 }
 
 #[test]
-fn the_context_menu_s_pane_part_opens_move_pane_and_pane_colour() {
+fn a_pane_s_menus_open_move_pane_pane_and_pane_colour() {
     for theme in [DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME] {
         for scale in [1.0, 2.0] {
             let size = (960.0, 560.0);
             let Some(p) = render_scene_of(
-                pane_scene("pane-menu-move", "Move Pane"),
+                pane_scene("pane-menu-move", pane_context_menu, "Move Pane"),
                 theme,
                 scale,
                 size,
@@ -494,7 +511,28 @@ fn the_context_menu_s_pane_part_opens_move_pane_and_pane_colour() {
                 ],
             );
             let p = render_scene_of(
-                pane_scene("pane-menu-colour", "Pane Colour"),
+                pane_scene("pane-menu-more", pane_context_menu, "Pane"),
+                theme,
+                scale,
+                size,
+            )
+            .expect("a GPU");
+            check_open_submenu(
+                &p,
+                theme,
+                scale,
+                &[
+                    "Rename Pane…",
+                    "Pane Colour ▸",
+                    "✓ Watch for Activity",
+                    "Watch for Silence",
+                    "---",
+                    "Rotate Panes Clockwise",
+                    "Open Scrollback in Pager",
+                ],
+            );
+            let p = render_scene_of(
+                pane_scene("pane-menu-colour", pane_title_bar_menu, "Pane Colour"),
                 theme,
                 scale,
                 size,
