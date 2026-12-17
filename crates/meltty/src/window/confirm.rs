@@ -22,7 +22,7 @@ use crate::actions::{Command, Request};
 use crate::app::Shared;
 use crate::layout::LayoutCommand;
 use crate::pane::PaneId;
-use crate::paste_preview::PastePreview;
+use crate::paste_preview::{self, PastePreview};
 
 /// A question waiting for an answer.
 #[derive(Debug)]
@@ -197,12 +197,14 @@ fn paste_question(text: &str, danger: PasteDanger, to: Receivers) -> String {
             format!("Paste text with control characters{into}? They may act as keys.")
         }
         PasteDanger::Newline => {
-            let lines = text.lines().filter(|l| !l.trim().is_empty()).count();
+            // Counted as the preview under the question counts them.
+            let lines = paste_preview::count_lines(text);
+            let n = paste_preview::grouped(lines);
             match (lines, to.bracketed) {
                 (0 | 1, false) => format!("Paste a line ending in a line break{into}? It may run."),
-                (n, false) => format!("Paste {n} lines{into}? They may run as commands."),
+                (_, false) => format!("Paste {n} lines{into}? They may run as commands."),
                 (0 | 1, true) => format!("Paste a line ending in a line break{into}?"),
-                (n, true) => format!("Paste {n} lines{into}?"),
+                (_, true) => format!("Paste {n} lines{into}?"),
             }
         }
     };
@@ -627,6 +629,15 @@ mod tests {
         assert!(
             paste_question("make\nmake install\n\n", PasteDanger::Newline, shell)
                 .starts_with("Paste 2 lines? They may run as commands.")
+        );
+        // Lines as the preview counts them: CR breaks too, blank ones not.
+        assert!(
+            paste_question("make\r\rmake install\r", PasteDanger::Newline, shell)
+                .starts_with("Paste 2 lines?")
+        );
+        assert!(
+            paste_question(&"ls\n".repeat(1500), PasteDanger::Newline, shell)
+                .starts_with("Paste 1,500 lines?")
         );
         assert!(
             paste_question("a\x1b[31m", PasteDanger::ControlCharacter, shell)

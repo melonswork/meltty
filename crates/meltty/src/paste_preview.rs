@@ -2,14 +2,18 @@
 //! (`terminal.confirm_paste`): its first lines, control characters made
 //! visible, and how much more there is.
 //!
+//! Lines are counted as the question counts them ([`count_lines`]): the
+//! ones with something in them, broken by LF, CR LF or CR. Blank lines
+//! between them show as one empty row, however many there are.
+//!
 //! Only the start of the text is looked at for the lines shown (at most
-//! [`MAX_LINES`] lines of at most [`MAX_LINE_CHARS`] characters), so a
+//! [`MAX_LINES`] rows of at most [`MAX_LINE_CHARS`] characters), so a
 //! preview of a huge paste costs a scan for its line breaks and nothing
 //! more; the painter cuts each line to the pane's width.
 
 use std::fmt::Write as _;
 
-/// Most lines shown.
+/// Most rows shown (lines, and the empty rows between them).
 pub const MAX_LINES: usize = 5;
 
 /// Most characters kept of a line (the painter cuts them to the pane's
@@ -19,10 +23,11 @@ pub const MAX_LINE_CHARS: usize = 512;
 /// The start of a paste as the confirmation shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PastePreview {
-    /// The first lines, at most [`MAX_LINES`].
+    /// The first lines, at most [`MAX_LINES`] rows: blank lines before
+    /// the first are left out, and a run of them between two is one
+    /// empty row (never the last).
     pub lines: Vec<PreviewLine>,
-    /// Lines in the whole text (a line break at the very end ends the
-    /// last line; it starts none).
+    /// Lines in the whole text, as [`count_lines`] counts them.
     pub total_lines: usize,
     /// Size of the text in bytes.
     pub bytes: usize,
@@ -34,7 +39,8 @@ pub struct PreviewLine {
     /// The line with its control characters made visible: Esc as `␛`, a
     /// tab as `→`, others as `^C` (`^?` for Delete), C1 controls as Esc
     /// and their 7-bit letter (`␛[` for CSI); cut with `…` after
-    /// [`MAX_LINE_CHARS`] characters.
+    /// [`MAX_LINE_CHARS`] characters. Empty for the row that stands for
+    /// blank lines.
     pub text: String,
     /// Byte ranges of `text` that stand for control characters, in
     /// order, for the painter to set apart.
@@ -46,27 +52,92 @@ impl PastePreview {
     pub fn new(text: &str) -> PastePreview {
         let mut lines = Vec::new();
         let mut rest = text;
+        // Blank lines since the last line shown.
+        let mut gap = false;
         while lines.len() < MAX_LINES && !rest.is_empty() {
             let (line, next) = split_line(rest);
-            lines.push(visible(line));
             rest = next;
+            if is_blank(line) {
+                gap = !lines.is_empty();
+                continue;
+            }
+            if gap {
+                // The empty row only with the line after it.
+                if lines.len() + 2 > MAX_LINES {
+                    break;
+                }
+                lines.push(PreviewLine::default());
+                gap = false;
+            }
+            lines.push(visible(line));
         }
-        let total_lines = lines.len() + count_lines(rest);
         PastePreview {
             lines,
-            total_lines,
+            total_lines: count_lines(text),
             bytes: text.len(),
         }
     }
 
-    /// The line under the first `shown` lines: how many more lines there
-    /// are and how big the text is ("+12 more lines · 3.4 KB"); `None`
-    /// when `shown` are all.
-    pub fn more(&self, shown: usize) -> Option<String> {
-        let more = self.total_lines.checked_sub(shown).filter(|&n| n > 0)?;
-        let noun = if more == 1 { "line" } else { "lines" };
-        Some(format!("+{more} more {noun} · {}", size(self.bytes)))
+    /// How many lines are not among the first `shown` rows.
+    pub fn more_lines(&self, shown: usize) -> usize {
+        let lines = self.lines.iter().take(shown);
+        let shown = lines.filter(|l| !l.text.is_empty()).count();
+        self.total_lines.saturating_sub(shown)
     }
+
+    /// The line under the first `shown` rows: how many more lines there
+    /// are and how big the text is ("+12 more lines · 3.4 KB"); `None`
+    /// when `shown` have them all.
+    pub fn more(&self, shown: usize) -> Option<String> {
+        let more = self.more_lines(shown);
+        if more == 0 {
+            return None;
+        }
+        let noun = if more == 1 { "line" } else { "lines" };
+        Some(format!(
+            "+{} more {noun} · {}",
+            grouped(more),
+            size(self.bytes)
+        ))
+    }
+}
+
+/// Lines in `text` with something in them (not only spaces and tabs),
+/// broken by LF, CR LF or CR: what a paste into a shell runs, one by one.
+/// The paste question counts them so too.
+pub fn count_lines(text: &str) -> usize {
+    let mut lines = 0;
+    let mut filled = false;
+    for &b in text.as_bytes() {
+        match b {
+            b'\n' | b'\r' => {
+                lines += usize::from(filled);
+                filled = false;
+            }
+            b' ' | b'\t' | 0x0b | 0x0c => {}
+            _ => filled = true,
+        }
+    }
+    lines + usize::from(filled)
+}
+
+/// Whether `line` has nothing in it, as [`count_lines`] sees it.
+fn is_blank(line: &str) -> bool {
+    line.bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | 0x0b | 0x0c))
+}
+
+/// `n` with its thousands set apart: "99,995".
+pub fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The first line of `text` and what follows its line break (LF, CR LF
@@ -83,31 +154,6 @@ fn split_line(text: &str) -> (&str, &str) {
         }
         None => (text, ""),
     }
-}
-
-/// Lines in `text`, as [`PastePreview::total_lines`] counts them.
-fn count_lines(text: &str) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    let bytes = text.as_bytes();
-    let mut breaks = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\n' => breaks += 1,
-            b'\r' => {
-                breaks += 1;
-                if bytes.get(i + 1) == Some(&b'\n') {
-                    i += 1;
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    let ends_in_break = matches!(bytes.last(), Some(b'\n' | b'\r'));
-    breaks + usize::from(!ends_in_break)
 }
 
 /// `line` with its control characters made visible, cut at
@@ -215,15 +261,32 @@ mod tests {
         assert_eq!(p.lines[4].text, "echo 5");
         assert_eq!(p.total_lines, 40);
         assert_eq!(p.more(5).as_deref(), Some("+35 more lines · 311 bytes"));
-        assert_eq!(p.more(39).as_deref(), Some("+1 more line · 311 bytes"));
-        assert_eq!(p.more(40), None);
+        assert_eq!(p.more(4).as_deref(), Some("+36 more lines · 311 bytes"));
+        let p = PastePreview::new("1\n2\n3\n4\n5\n6");
+        assert_eq!(p.more(5).as_deref(), Some("+1 more line · 11 bytes"));
         // A big one: only its start is copied.
         let big = "x".repeat(10_000) + "\n" + &"y\n".repeat(2_000_000);
         let p = PastePreview::new(&big);
         assert_eq!(p.total_lines, 2_000_001);
         assert_eq!(p.lines[0].text.chars().count(), MAX_LINE_CHARS + 1);
         assert!(p.lines[0].text.ends_with('…'));
-        assert_eq!(p.more(5).as_deref(), Some("+1999996 more lines · 3.8 MB"));
+        assert_eq!(p.more(5).as_deref(), Some("+1,999,996 more lines · 3.8 MB"));
+    }
+
+    #[test]
+    fn blank_lines_are_one_empty_row_and_not_counted() {
+        let p = PastePreview::new("make\n\nmake install\n\n\nmake test\n");
+        assert_eq!(texts(&p), ["make", "", "make install", "", "make test"]);
+        assert_eq!(p.total_lines, 3);
+        assert_eq!(p.more(5), None);
+        // Blank lines before the first and after the last are left out.
+        let p = PastePreview::new("\n \n\tls\r\n\r\n");
+        assert_eq!(texts(&p), ["→ls"]);
+        assert_eq!(p.total_lines, 1);
+        // An empty row never ends the preview.
+        let p = PastePreview::new("a\nb\nc\nd\n\ne\nf\n");
+        assert_eq!(texts(&p), ["a", "b", "c", "d"]);
+        assert_eq!(p.more(4).as_deref(), Some("+2 more lines · 13 bytes"));
     }
 
     #[test]
@@ -240,7 +303,17 @@ mod tests {
         assert_eq!(count_lines(""), 0);
         assert_eq!(count_lines("a"), 1);
         assert_eq!(count_lines("a\r\nb\r\n"), 2);
-        assert_eq!(count_lines("a\r\rb"), 3);
-        assert_eq!(count_lines("\n"), 1);
+        assert_eq!(count_lines("a\r\rb"), 2, "blank lines are not counted");
+        assert_eq!(count_lines("\n \t\n"), 0);
+        assert_eq!(count_lines("make\n\nmake install\n\n\nmake test\n"), 3);
+    }
+
+    #[test]
+    fn big_numbers_are_grouped() {
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1000), "1,000");
+        assert_eq!(grouped(99_995), "99,995");
+        assert_eq!(grouped(1_999_996), "1,999,996");
     }
 }
