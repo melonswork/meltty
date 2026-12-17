@@ -133,7 +133,12 @@ The theme is set as in Zed: a mode (follow the system, always light,
 always dark) and a light and a dark theme. Each theme list has a search
 field, which finds themes by name, family, variant and the other names
 they are known by, spelled as in the file (`rose` finds the Rosé Pine
-themes, `night owl light` finds Light Owl). The list starts with the
+themes, `night owl light` finds Light Owl), fuzzily and ranked as the
+command palette's theme list ranks them: an exact name first, then
+names that start with the search, then the rest, so `nord` and Enter
+take Nord, not Nordfox (the family with the best match comes first, the
+best match first in it, and a section only goes before the list's own
+appearance's with a better match). The list starts with the
 theme files of the `themes` directory (see [Theme files](#theme-files)),
 then has a section of its own appearance's built-in themes and one of
 the others, a family's themes grouped under its name and each theme's
@@ -1669,8 +1674,10 @@ action that takes no argument, by its title, and "Go to Tab" for each
 tab of the window, in a box at the top of the window. Typing filters
 the list: the letters of the query must appear in the title in that
 order ("spr" finds Split Pane Right, "nt" New Tab), and the best
-matches come first, word starts and letters next to each other
-counting most; an action's config name (`split_right`) and a few search
+matches come first: a title (or config name) typed out whole before
+the rest ("copy" finds Copy before Toggle Copy Mode), then word starts
+and letters next to each other counting most; spaces at the ends of
+the query do not count; an action's config name (`split_right`) and a few search
 words (Split Pane Right is also "vertical") match too, each on its own
 (a match never takes letters from two of them), and the words of a
 query of several may each be found in a different one ("split
@@ -1725,8 +1732,11 @@ yellow, blue, magenta and cyan), the theme in effect chosen, however
 the config file names it (`"ember"` or a path for `themes/Ember`); a
 theme file from elsewhere is listed first under its appearance, by the
 path the file gives. Typing
-filters it as it filters commands, a theme's family and "light" or
-"dark" matching too; the header of the best match comes first. Every window shows the chosen theme while you move
+filters it as it filters commands, a theme's family, variant, other
+names (`night owl light`), its name spelled without accents (`rose`) and
+"light" or "dark" matching too, an exact name before the names it
+starts (`nord` chooses Nord, then Nordfox), as the settings window's
+theme lists rank them; the header of the best match comes first. Every window shows the chosen theme while you move
 through the list, with the rest of the config file (`[colors]`
 overrides included) as it is. `enter` or a click writes it to the
 config file (on the theme in effect they only close the list),

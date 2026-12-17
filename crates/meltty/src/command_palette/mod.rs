@@ -183,10 +183,17 @@ impl Entry {
         }
     }
 
-    /// The theme `name` of `family` (empty for theme files), under
-    /// `section`, in `colors` (see [`Entry::swatch`]).
-    pub fn theme(name: &str, family: &str, section: Section, colors: [Rgb; 8]) -> Entry {
-        let keywords = [family, section.title()]
+    /// The theme `name`, also found by the search words `keywords` (its
+    /// family, appearance and other spellings:
+    /// [`ThemeChoice::keywords`](crate::settings::themes::ThemeChoice::keywords)),
+    /// under `section`, in `colors` (see [`Entry::swatch`]).
+    pub fn theme<'k>(
+        name: &str,
+        keywords: impl IntoIterator<Item = &'k str>,
+        section: Section,
+        colors: [Rgb; 8],
+    ) -> Entry {
+        let keywords = keywords
             .into_iter()
             .filter(|word| !word.is_empty())
             .map(str::to_owned)
@@ -1614,7 +1621,9 @@ mod tests {
     /// Themes in the order of the real list: light ones, then dark ones.
     fn themes(current: Option<&str>) -> CommandPalette {
         let strip = [Rgb::new(1, 2, 3); 8];
-        let theme = |name, family, section| Entry::theme(name, family, section, strip);
+        let theme = |name, family: &'static str, section: Section| {
+            Entry::theme(name, [family, section.title()], section, strip)
+        };
         let entries = vec![
             theme("One Light", "One", Section::Light),
             theme("Solarized Light", "Solarized", Section::Light),
@@ -1779,7 +1788,12 @@ mod tests {
         let mut entries = Vec::new();
         for i in 0..40 {
             let name: &'static str = Box::leak(format!("Theme {i:02}").into_boxed_str());
-            entries.push(Entry::theme(name, "T", Section::Dark, [Rgb::default(); 8]));
+            entries.push(Entry::theme(
+                name,
+                ["T"],
+                Section::Dark,
+                [Rgb::default(); 8],
+            ));
         }
         let p = CommandPalette::themes(entries, Some("Theme 20"), true);
         let view = p.view();
@@ -1846,8 +1860,8 @@ mod tests {
         // The first of equal titles is the one in effect.
         let strip = [Rgb::default(); 8];
         let twice = vec![
-            Entry::theme("Ember", "", Section::Dark, strip),
-            Entry::theme("Ember", "", Section::Dark, strip),
+            Entry::theme("Ember", [], Section::Dark, strip),
+            Entry::theme("Ember", [], Section::Dark, strip),
         ];
         let mut p = CommandPalette::themes(twice, Some("Ember"), true);
         assert_eq!(p.chosen_theme(), None);
@@ -1898,7 +1912,7 @@ mod tests {
                 } else {
                     Section::Light
                 };
-                Entry::theme(&c.name, &c.family, section, c.strip)
+                Entry::theme(&c.name, c.keywords(), section, c.strip)
             })
             .collect();
         let mut p = CommandPalette::themes(entries, None, true);

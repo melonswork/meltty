@@ -1,12 +1,16 @@
 //! The themes the settings window's theme picker offers, with what it
 //! shows of each: its family and variant (for grouping), whether it is
-//! light or dark (its section) and the colours of its swatch strip.
+//! light or dark (its section) and the colours of its swatch strip. The
+//! command palette's theme list (`select_theme`) offers the same, and
+//! both search them alike ([`ThemeChoice::score`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use meltty_config::theme::file::THEMES_DIR;
 use meltty_config::{Appearance, Colors, Rgb, fold_theme_name};
+
+use crate::command_palette::query::Query;
 
 /// A theme in the picker.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,10 +25,10 @@ pub struct ThemeChoice {
     pub dark: bool,
     /// The colours of its swatch strip (see [`strip`]).
     pub strip: [Rgb; 8],
-    /// What a search looks in: its name, family, variant (also after
-    /// the family) and aliases, each folded as theme names are matched,
-    /// one per line.
-    search: String,
+    /// What a search looks in besides the name: its family, variant,
+    /// aliases, appearance ("Dark") and its name spelled as the config
+    /// may spell it (`rose pine` for Rosé Pine).
+    keywords: Vec<String>,
     /// The theme file, `None` for a built-in theme.
     pub path: Option<PathBuf>,
 }
@@ -38,17 +42,21 @@ impl ThemeChoice {
         dark: bool,
         colors: &Colors,
     ) -> ThemeChoice {
-        let mut search = String::new();
-        let family_variant = format!("{family} {variant}");
-        for text in [name, family, variant, &family_variant]
+        let folded = fold_theme_name(name);
+        let appearance = if dark { "Dark" } else { "Light" };
+        let mut keywords: Vec<String> = [family, variant]
             .into_iter()
             .chain(aliases.iter().copied())
-        {
-            search.push_str(&fold_theme_name(text));
-            search.push('\n');
+            .chain([appearance])
+            .filter(|word| !word.is_empty() && *word != name)
+            .map(str::to_owned)
+            .collect();
+        if folded != name.to_lowercase() {
+            keywords.push(folded);
         }
+        keywords.dedup();
         ThemeChoice {
-            search,
+            keywords,
             name: name.to_owned(),
             family: family.to_owned(),
             variant: variant.to_owned(),
@@ -58,23 +66,58 @@ impl ThemeChoice {
         }
     }
 
-    /// Whether the search `query` (see [`query`]) finds the theme.
-    pub fn matches(&self, query: &str) -> bool {
-        finds(&self.search, query)
+    /// The words a search finds the theme by besides its name.
+    pub fn keywords(&self) -> impl Iterator<Item = &str> + Clone {
+        self.keywords.iter().map(String::as_str)
+    }
+
+    /// How well `query` finds the theme, as the command palette ranks
+    /// its entries (the name scores most; a better match scores more);
+    /// `None` when it does not. `marks` is scratch space.
+    pub fn score(&self, query: &mut Query, marks: &mut Vec<usize>) -> Option<i32> {
+        marks.clear();
+        query.score(&self.name, self.keywords(), "", marks)
     }
 }
 
-/// A search typed in a theme list, as [`ThemeChoice::matches`] takes it:
-/// spelled as theme names are matched (`catppuccin-frappé` finds
-/// Catppuccin Frappé).
-pub fn query(text: &str) -> String {
-    fold_theme_name(text)
+/// How well a search found a theme: ranks compare best first, as the
+/// command palette ranks its entries: the better score (an exact name
+/// scores more than a prefix, a prefix more than a match inside a name),
+/// then the shorter name, then the order the themes were offered in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Rank {
+    score: std::cmp::Reverse<i32>,
+    len: usize,
+    index: usize,
 }
 
-/// Whether every word of `query` (see [`query`]) is in `text` (folded
-/// the same way): `rose moon` finds Rosé Pine Moon.
-pub fn finds(text: &str, query: &str) -> bool {
-    query.split(' ').all(|word| text.contains(word))
+impl Rank {
+    /// The search's score (more is better).
+    pub fn score(self) -> i32 {
+        self.score.0
+    }
+}
+
+/// The themes of `choices` that `query` finds, in the order given, each
+/// with its [`Rank`]. An empty query finds them all.
+pub fn search<'a>(
+    choices: impl IntoIterator<Item = &'a ThemeChoice>,
+    query: &mut Query,
+) -> Vec<(&'a ThemeChoice, Rank)> {
+    let mut marks = Vec::new();
+    choices
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, choice)| {
+            let score = choice.score(query, &mut marks)?;
+            let rank = Rank {
+                score: std::cmp::Reverse(score),
+                len: choice.name.len(),
+                index,
+            };
+            Some((choice, rank))
+        })
+        .collect()
 }
 
 /// The colours of a theme's swatch strip: background, foreground, then
@@ -207,14 +250,13 @@ mod tests {
         assert!(choices().iter().all(|c| c.path.is_none()), "built in");
     }
 
-    /// The names of the built-in themes `text` finds.
+    /// The names of the built-in themes `text` finds, best first.
     fn found(text: &str) -> Vec<&'static str> {
-        let query = query(text);
-        choices()
-            .iter()
-            .filter(|c| c.matches(&query))
-            .map(|c| c.name.as_str())
-            .collect()
+        let mut query = Query::new();
+        query.set(text);
+        let mut found = search(choices(), &mut query);
+        found.sort_by_key(|&(_, rank)| rank);
+        found.into_iter().map(|(c, _)| c.name.as_str()).collect()
     }
 
     #[test]
@@ -225,25 +267,40 @@ mod tests {
         // Families and names, in any case.
         assert!(found("GRUV").contains(&"Gruvbox Dark Hard"));
         assert_eq!(
-            found("catppuccin mocha"),
-            ["Catppuccin Mocha"],
+            found("catppuccin mocha")[0],
+            "Catppuccin Mocha",
             "a family and a variant"
         );
         // Spelled as the config may spell them: without the accent, in
         // kebab-case.
         assert_eq!(
-            found("rose"),
-            ["Rosé Pine Dawn", "Rosé Pine", "Rosé Pine Moon"]
+            found("rose")[..3],
+            ["Rosé Pine", "Rosé Pine Dawn", "Rosé Pine Moon"]
         );
-        assert_eq!(found("rosé"), found("rose"));
-        assert_eq!(found("frappe"), ["Catppuccin Frappé"]);
-        assert_eq!(found("catppuccin-mocha"), ["Catppuccin Mocha"]);
+        assert_eq!(found("rosé")[..3], found("rose")[..3]);
+        assert_eq!(found("frappe")[0], "Catppuccin Frappé");
+        assert_eq!(found("catppuccin-mocha")[0], "Catppuccin Mocha");
         // A variant the name leaves out, and words in any order.
-        assert_eq!(found("main"), ["Rosé Pine"]);
-        assert_eq!(found("moon pine"), ["Rosé Pine Moon"]);
+        assert_eq!(found("main")[0], "Rosé Pine");
+        assert_eq!(found("moon pine")[0], "Rosé Pine Moon");
         // Aliases.
-        assert_eq!(found("night owl light"), ["Light Owl"]);
-        assert_eq!(found("dracula alucard"), ["Alucard"]);
+        assert_eq!(found("night owl light")[0], "Light Owl");
+        assert_eq!(found("dracula alucard")[0], "Alucard");
         assert!(found("material").contains(&"Material Oceanic"));
+    }
+
+    #[test]
+    fn the_search_ranks_exact_names_then_prefixes_then_the_rest() {
+        assert_eq!(found("nord")[..2], ["Nord", "Nordfox"]);
+        assert_eq!(found("Nord")[0], "Nord");
+        assert_eq!(found("dracula")[..2], ["Dracula", "Dracula Soft"]);
+        assert_eq!(found("one dark")[0], "One Dark");
+        assert_eq!(found("tokyo night")[0], "Tokyo Night");
+        assert_eq!(found("night owl")[0], "Night Owl");
+        assert_eq!(
+            found("solarized")[..2],
+            ["Solarized Dark", "Solarized Light"]
+        );
+        assert_eq!(found("gruvbox dark")[0], "Gruvbox Dark Hard");
     }
 }

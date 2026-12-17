@@ -594,17 +594,7 @@ fn the_theme_search_finds_aliases_variants_and_other_spellings() {
     let labels =
         |h: &Harness| -> Vec<String> { h.view.popup_rows().into_iter().map(|(l, _)| l).collect() };
     for (typed, rows) in [
-        (
-            "rose",
-            &[
-                "Dark",
-                "Rosé Pine",
-                "Main",
-                "Moon",
-                "Light",
-                "Rosé Pine Dawn",
-            ][..],
-        ),
+        ("rose", &["Dark", "Rosé Pine", "Main", "Moon"][..]),
         ("frappe", &["Dark", "Catppuccin Frappé"]),
         ("main", &["Dark", "Rosé Pine"]),
         ("catppuccin-mocha", &["Dark", "Catppuccin Mocha"]),
@@ -613,7 +603,9 @@ fn the_theme_search_finds_aliases_variants_and_other_spellings() {
         h.key(&format!("{}+a", primary()));
         h.key("backspace");
         h.type_text(typed);
-        assert_eq!(labels(&h), rows, "{typed}");
+        // The best matches first; looser ones may follow.
+        let found = labels(&h);
+        assert_eq!(found[..rows.len().min(found.len())], *rows, "{typed}");
     }
     // Enter takes the first theme found.
     h.key("enter");
@@ -621,6 +613,20 @@ fn the_theme_search_finds_aliases_variants_and_other_spellings() {
         h.file(),
         format!("{HEADER}theme = {{ dark = \"Light Owl\" }}\n")
     );
+}
+
+#[test]
+fn a_theme_search_takes_the_exact_name_first() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    // Nightfox's family comes before Nord's, Nordfox in it.
+    h.click(Target::Control(row("theme.dark")));
+    h.type_text("nord");
+    let found: Vec<String> = h.view.popup_rows().into_iter().map(|(l, _)| l).collect();
+    assert_eq!(found[..3], ["Dark", "Nord", "Nordfox"], "{found:?}");
+    h.key("enter");
+    assert_eq!(h.file(), format!("{HEADER}theme = {{ dark = \"Nord\" }}\n"));
 }
 
 #[test]

@@ -1,11 +1,15 @@
-//! A query matched as the command palette matches it.
+//! A query matched as the command palette matches it, for every list
+//! that ranks like the palette: the palette's own lists and the settings
+//! window's theme picker.
 //!
 //! The query is matched fuzzily ([`super::fuzzy`]) against an entry's
 //! title, each of its search words and its config name, one at a time
 //! (the letters of a match never run from one into the next); a match
 //! outside the title scores less. A query of several words also matches
 //! word by word, each word in the field that suits it best ("split
-//! vertical": the title, then a search word).
+//! vertical": the title, then a search word). A title or config name
+//! the query spells out exactly scores the most: exact matches come
+//! first, then the ones the title starts with, then the rest.
 
 use super::fuzzy::Matcher;
 
@@ -13,6 +17,11 @@ use super::fuzzy::Matcher;
 /// its title, and one in its config name.
 const KEYWORD_PENALTY: i32 = 20;
 const NAME_PENALTY: i32 = 8;
+
+/// A query that is the whole title or config name (in any case, `_` and
+/// `-` as spaces): more than any other match of the same text, so "nord"
+/// finds Nord before Nordfox and "copy" Copy before Toggle Copy Mode.
+const BONUS_EXACT: i32 = 32;
 
 /// Most words of a query matched one by one; a query of more words only
 /// matches as a whole.
@@ -23,6 +32,8 @@ const MAX_WORDS: usize = 8;
 pub struct Query {
     /// The whole query.
     whole: Matcher,
+    /// The query as [`spelled`] spells text, for exact matches.
+    spelled: String,
     /// Each word of a query of several (up to [`MAX_WORDS`]), else none.
     words: Vec<Matcher>,
     scratch: Vec<usize>,
@@ -36,9 +47,12 @@ impl Query {
         Query::default()
     }
 
-    /// Match `query` from now on.
+    /// Match `query` from now on; spaces at its ends do not count.
     pub fn set(&mut self, query: &str) {
+        let query = query.trim();
         self.whole.set_query(query);
+        self.spelled.clear();
+        self.spelled.extend(spelled(query));
         let words = query.split_whitespace().count();
         let several = (2..=MAX_WORDS).contains(&words);
         self.words
@@ -86,8 +100,13 @@ impl Query {
                 best = best.max(Some(s - penalty));
             }
         }
+        let exact = !self.spelled.is_empty()
+            && [title, name]
+                .iter()
+                .any(|field| spelled(field).eq(self.spelled.chars()));
+        let bonus = if exact { BONUS_EXACT } else { 0 };
         if self.words.is_empty() {
-            return best;
+            return best.map(|s| s + bonus);
         }
         self.word_marks.clear();
         let mut total = Some(0);
@@ -111,8 +130,22 @@ impl Query {
             self.word_marks.dedup();
             marks.extend_from_slice(&self.word_marks);
         }
-        best.max(total)
+        best.max(total).map(|s| s + bonus)
     }
+}
+
+/// `text` lower case, `_` and `-` as spaces, runs of spaces as one,
+/// without spaces at the ends: as a query spells it out exactly.
+fn spelled(text: &str) -> impl Iterator<Item = char> + '_ {
+    let mut words = text
+        .split(|c: char| c.is_whitespace() || c == '_' || c == '-')
+        .filter(|w| !w.is_empty());
+    let first = words.next();
+    first
+        .into_iter()
+        .flat_map(str::chars)
+        .chain(words.flat_map(|w| std::iter::once(' ').chain(w.chars())))
+        .flat_map(char::to_lowercase)
 }
 
 #[cfg(test)]
@@ -133,6 +166,20 @@ mod tests {
         assert!(title > name && name > keyword, "{title} {name} {keyword}");
         assert_eq!(score("zoom", "Other", &["in"], "out"), None);
         assert_eq!(score("", "Other", &[], ""), Some(0));
+    }
+
+    #[test]
+    fn exact_titles_and_names_come_before_prefixes() {
+        let exact = score("nord", "Nord", &[], "").unwrap();
+        let prefix = score("nord", "Nordfox", &[], "").unwrap();
+        assert!(exact > prefix, "{exact} {prefix}");
+        let exact = score("one dark", "One Dark", &[], "").unwrap();
+        let prefix = score("one dark", "One Dark Darker", &[], "").unwrap();
+        assert!(exact > prefix, "{exact} {prefix}");
+        let exact = score("split-right", "Split Pane Right", &[], "split_right").unwrap();
+        let other = score("split-right", "Split Pane Right", &[], "split_right_x").unwrap();
+        assert!(exact > other, "the name, spelled any way: {exact} {other}");
+        assert_eq!(spelled(" One_Dark  -x ").collect::<String>(), "one dark x");
     }
 
     #[test]

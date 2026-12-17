@@ -25,6 +25,7 @@ use super::rows::{self, Item};
 use super::text_field::{ClipboardAccess, FieldKey, TextField};
 use super::themes::{self, ThemeChoice};
 use super::widgets::{CONTROL_H, FieldLayout, Painter, RADIUS, State, wrap};
+use crate::command_palette::query::Query;
 use crate::config;
 use crate::tabs::title::shortcut_label;
 
@@ -1384,15 +1385,12 @@ impl SettingsView {
                     )
                 })
                 .collect(),
-            (PopupKind::Theme, OptionKind::Theme(appearance)) => {
-                let query = themes::query(popup.search.text());
-                theme_entries(
-                    &query,
-                    current.and_then(toml::Value::as_str),
-                    appearance,
-                    &self.theme_files,
-                )
-            }
+            (PopupKind::Theme, OptionKind::Theme(appearance)) => theme_entries(
+                popup.search.text(),
+                current.and_then(toml::Value::as_str),
+                appearance,
+                &self.theme_files,
+            ),
             (PopupKind::Font, OptionKind::FontFamily { optional }) => {
                 let query = popup.search.text().trim().to_lowercase();
                 let mut out = Vec::new();
@@ -2713,12 +2711,17 @@ impl SettingsView {
 }
 
 /// The theme picker's entries for the theme of `appearance`: a section
-/// of that appearance's themes `query` ([`themes::query`]) finds, then
-/// one of the others, a family's themes under its name (a family of one
-/// is listed by the theme's name), `current` ticked. A theme set in the
-/// file but not built in (a theme file) heads the list.
+/// of the theme files the search `text` finds, one of that appearance's
+/// themes, then one of the others, a family's themes under its name (a
+/// family of one is listed by the theme's name), `current` ticked. A
+/// theme set in the file but not offered (a theme file elsewhere) heads
+/// the list. A search ranks as the command palette does
+/// ([`themes::Rank`]): the best match first in each family, the family
+/// with the best match first in each section, and a section whose best
+/// match scores more than the others' first, so Enter takes the theme
+/// the palette would.
 fn theme_entries(
-    query: &str,
+    text: &str,
     current: Option<&str>,
     appearance: Appearance,
     files: &[ThemeChoice],
@@ -2731,11 +2734,16 @@ fn theme_entries(
         style,
         strip: Some(choice.strip.map(color)),
     };
+    let mut query = Query::new();
+    query.set(text);
+    let searching = !query.is_empty();
     let choices = themes::choices();
     let mut out = Vec::new();
     if let Some(name) = current
         && !choices.iter().chain(files).any(|c| c.name == name)
-        && themes::finds(&themes::query(name), query)
+        && query
+            .score(name, std::iter::empty(), "", &mut Vec::new())
+            .is_some()
     {
         out.push(Entry {
             label: name.to_owned(),
@@ -2746,47 +2754,72 @@ fn theme_entries(
             strip: None,
         });
     }
-    let files: Vec<&ThemeChoice> = files.iter().filter(|c| c.matches(query)).collect();
-    if !files.is_empty() {
-        out.push(Entry::header("Theme files", EntryStyle::Section));
-        for file in files {
-            out.push(item(&file.name, file, EntryStyle::Item));
-        }
+    // Each section with the score of its best theme.
+    let mut sections: Vec<(i32, Vec<Entry>)> = Vec::new();
+    let mut found = themes::search(files, &mut query);
+    if searching {
+        found.sort_by_key(|&(_, rank)| rank);
     }
-    let sections = match appearance {
+    if let Some(&(_, best)) = found.first() {
+        let mut section = vec![Entry::header("Theme files", EntryStyle::Section)];
+        for (file, _) in found {
+            section.push(item(&file.name, file, EntryStyle::Item));
+        }
+        sections.push((best.score(), section));
+    }
+    let order = match appearance {
         Appearance::Light => [(false, "Light"), (true, "Dark")],
         Appearance::Dark => [(true, "Dark"), (false, "Light")],
     };
-    for (dark, title) in sections {
-        let section: Vec<&ThemeChoice> = choices
-            .iter()
-            .filter(|c| c.dark == dark && c.matches(query))
-            .collect();
-        if section.is_empty() {
-            continue;
+    let found = themes::search(choices, &mut query);
+    for (dark, title) in order {
+        // The section's families, each in the order offered.
+        let mut families: Vec<Vec<(&ThemeChoice, themes::Rank)>> = Vec::new();
+        for &(choice, rank) in found.iter().filter(|(c, _)| c.dark == dark) {
+            match families.last_mut() {
+                Some(family) if family[0].0.family == choice.family => family.push((choice, rank)),
+                _ => families.push(vec![(choice, rank)]),
+            }
         }
-        out.push(Entry::header(title, EntryStyle::Section));
-        let mut rest = section.as_slice();
-        while let Some(first) = rest.first() {
-            let len = rest.iter().take_while(|c| c.family == first.family).count();
-            let (family, tail) = rest.split_at(len);
-            rest = tail;
-            if let [only] = family {
-                out.push(item(&only.name, only, EntryStyle::Item));
+        if searching {
+            for family in &mut families {
+                family.sort_by_key(|&(_, rank)| rank);
+            }
+            families.sort_by_key(|family| family[0].1);
+        }
+        let Some(best) = families.first().map(|family| family[0].1) else {
+            continue;
+        };
+        let mut section = vec![Entry::header(title, EntryStyle::Section)];
+        for family in families {
+            if let [(only, _)] = family.as_slice() {
+                section.push(item(&only.name, only, EntryStyle::Item));
                 continue;
             }
-            out.push(Entry::header(&first.family, EntryStyle::Group));
-            for choice in family {
-                let label = if choice.variant.is_empty() {
-                    &choice.name
-                } else {
-                    &choice.variant
-                };
-                out.push(item(label, choice, EntryStyle::Variant));
+            section.push(Entry::header(&family[0].0.family, EntryStyle::Group));
+            for (choice, _) in family {
+                section.push(item(variant_label(choice), choice, EntryStyle::Variant));
             }
         }
+        sections.push((best.score(), section));
     }
+    if searching {
+        // Stable: equals keep files, this appearance, the other.
+        sections.sort_by_key(|&(best, _)| std::cmp::Reverse(best));
+    }
+    out.extend(sections.into_iter().flat_map(|(_, entries)| entries));
     out
+}
+
+/// What a theme is listed as under its family's name: its variant
+/// (`Mocha` under Catppuccin), or its name when it has no variant of its
+/// own.
+fn variant_label(choice: &ThemeChoice) -> &str {
+    if choice.variant.is_empty() {
+        &choice.name
+    } else {
+        &choice.variant
+    }
 }
 
 /// Draw a theme's swatch strip at the right of `row`: its background
@@ -2850,6 +2883,86 @@ fn fit_path(path: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command_palette::{CommandPalette, Entry as PaletteEntry, Section};
+
+    /// The theme Enter takes in the theme picker for `appearance` after
+    /// typing `text`.
+    fn picked(text: &str, appearance: Appearance) -> Option<String> {
+        let entries = theme_entries(text, None, appearance, &[]);
+        let first = entries.into_iter().find(Entry::selectable)?;
+        Some(first.value?.as_str()?.to_owned())
+    }
+
+    #[test]
+    fn a_theme_search_ranks_exact_names_first() {
+        use Appearance::{Dark, Light};
+        assert_eq!(picked("nord", Dark).as_deref(), Some("Nord"));
+        assert_eq!(picked("nord", Light).as_deref(), Some("Nord"));
+        assert_eq!(picked("dracula", Dark).as_deref(), Some("Dracula"));
+        assert_eq!(picked("tokyo night", Dark).as_deref(), Some("Tokyo Night"));
+        // Equals in the two sections: the list's own appearance first.
+        assert_eq!(picked("solar", Dark).as_deref(), Some("Solarized Dark"));
+        assert_eq!(picked("solar", Light).as_deref(), Some("Solarized Light"));
+        // A better match in the other section comes first.
+        assert_eq!(
+            picked("night owl light", Dark).as_deref(),
+            Some("Light Owl")
+        );
+        // The family with the best match first, its best match first.
+        let labels: Vec<String> = theme_entries("nord", None, Appearance::Dark, &[])
+            .into_iter()
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(labels[..3], ["Dark", "Nord", "Nordfox"], "{labels:?}");
+        let labels: Vec<String> = theme_entries("tokyo", None, Appearance::Dark, &[])
+            .into_iter()
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(labels[..3], ["Dark", "Tokyo Night", "Night"], "{labels:?}");
+    }
+
+    #[test]
+    fn the_theme_picker_and_the_palette_pick_the_same_theme() {
+        let entries = || {
+            themes::choices()
+                .iter()
+                .map(|c| {
+                    let section = if c.dark {
+                        Section::Dark
+                    } else {
+                        Section::Light
+                    };
+                    PaletteEntry::theme(&c.name, c.keywords(), section, c.strip)
+                })
+                .collect::<Vec<_>>()
+        };
+        for text in [
+            "nord",
+            "dracula",
+            "solar",
+            "rose",
+            "rose moon",
+            "night",
+            "one dark",
+            "tokyo",
+            "gruvbox",
+            "mocha",
+            "github dark",
+            "frappe",
+            "light",
+            "dark",
+            "everforest soft",
+            "kanagawa",
+            "material",
+            "zen",
+        ] {
+            let mut palette = CommandPalette::themes(entries(), None, true);
+            palette.insert(text);
+            let chosen = palette.selected().map(|e| e.title.clone());
+            // The palette lists light themes first, as the light list does.
+            assert_eq!(picked(text, Appearance::Light), chosen, "{text}");
+        }
+    }
 
     #[test]
     fn paths_are_shortened_a_directory_at_a_time() {

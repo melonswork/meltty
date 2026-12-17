@@ -543,10 +543,7 @@ impl TermWindow {
 /// shows and writes nothing new, as for any theme in effect.
 fn theme_entries(config: Option<&Path>, active: &str, colors: &Colors) -> (Vec<Entry>, String) {
     let files = config.map(themes::file_choices).unwrap_or_default();
-    let entry = |name: &str, family: &str, dark: bool, strip| {
-        let section = if dark { Section::Dark } else { Section::Light };
-        Entry::theme(name, family, section, strip)
-    };
+    let section = |dark: bool| if dark { Section::Dark } else { Section::Light };
     let in_effect = match meltty_config::builtin_theme_info(active) {
         Some(info) => Some(info.name.to_owned()),
         None => {
@@ -564,14 +561,20 @@ fn theme_entries(config: Option<&Path>, active: &str, colors: &Colors) -> (Vec<E
     let mut entries = Vec::with_capacity(files.len() + themes::choices().len() + 1);
     let current = in_effect.unwrap_or_else(|| {
         let dark = Appearance::of_background(colors.background) == Appearance::Dark;
-        entries.push(entry(active, "", dark, themes::strip(colors)));
+        let section = section(dark);
+        entries.push(Entry::theme(
+            active,
+            [section.title()],
+            section,
+            themes::strip(colors),
+        ));
         active.to_owned()
     });
     entries.extend(
         files
             .iter()
             .chain(themes::choices())
-            .map(|c| entry(&c.name, &c.family, c.dark, c.strip)),
+            .map(|c| Entry::theme(&c.name, c.keywords(), section(c.dark), c.strip)),
     );
     (entries, current)
 }

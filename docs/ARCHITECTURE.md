@@ -377,7 +377,8 @@ icon.
   fuzzy matcher (`fuzzy.rs`: subsequence scoring by dynamic programming
   in reused buffers, word starts and runs preferred), the query matched
   against an entry's fields (`query.rs`: the title, search words and
-  config name one at a time, and word by word), its geometry
+  config name one at a time, word by word, exact titles first; the
+  settings window's theme lists rank with it too), its geometry
   (`layout.rs`) and the commands run last (`recent.rs`: kept in
   `command-history.json` in the state directory through `state_file.rs`,
   `MELTTY_COMMAND_HISTORY_FILE`, read back as untrusted input).
@@ -546,7 +547,8 @@ icon.
   light and dark themes, a single theme turned into that table);
   `rows.rs` turns options into
   rows, values into text and typed text into values; `themes.rs` lists
-  the themes of the theme picker (family, light or dark, colours);
+  the themes of the theme picker and the palette's theme list (family,
+  light or dark, colours, search words) and ranks a search in them;
   `text_field.rs` and `keymap.rs` are the text field (the command
   palette's query too) and the keybinding editor's model;
   `window.rs` is the OS window (surface, input method, pointer shape,
