@@ -123,7 +123,7 @@ palette has it.
 
 | Keys | Action |
 | --- | --- |
-| cmd+left / cmd+right | send `^A` / `^E` (line start / end) |
+| cmd+left / cmd+right | line start / end (`line_start`, `line_end`): `^A` / `^E` at a shell, Home / End in full-screen programs |
 | alt+left / alt+right | send `ESC b` / `ESC f` (word back / forward) |
 | alt+backspace | send `ESC DEL` (delete word back) |
 | cmd+backspace | send `^U` (delete to line start) |
@@ -175,6 +175,23 @@ once. The exceptions are Settings…, Hide, Hide Others and Quit: without
 inherited defaults a combo the table does not mention at all (cmd+,,
 cmd+h, cmd+alt+h, cmd+q) stays the menu's, which answers it itself; one
 the table binds differently or unbinds is the table's.
+
+The user asked for "cmd+left/right = home/end". At a shell prompt the
+line editor (readline, zle, fish) takes `^A` and `^E` for that, as
+iTerm2's Natural Text Editing sends them. On the alternate screen
+(vim, less, htop, tmux) those bytes mean other things: vim's insert
+mode inserts the text typed last on `^A`, less scrolls on `^E`, and
+`^A` is a common tmux prefix. So cmd+left and cmd+right are actions
+of their own, `line_start` and `line_end`, that send `^A` / `^E` on
+the primary screen and the Home / End key on the alternate screen, as
+the program's keyboard mode encodes it (`ESC O H` with application
+cursor keys, the kitty protocol's press and release); while input is
+broadcast each pane gets its own. `{ send_text = "\u0001" }` still
+sends `^A` everywhere for whoever wants that. The other text editing
+keys send the same on both screens: no word key is common to
+full-screen programs (Emacs takes `ESC b` for it, vim's insert mode
+leaves on the `ESC`), and cmd+backspace's
+`^U` is delete to the start of the line in vim's insert mode as well.
 
 `macos.option_as_alt` defaults to `"none"` so Option keeps producing
 characters (important for layouts such as Polish Pro that type letters with

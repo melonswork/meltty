@@ -175,6 +175,10 @@ actions! {
         => "Rename Pane" ["name", "title", "label"],
     PaneColor = "pane_color": "Pick a colour for the focused pane from a list: its title bar or handle has it, and its tab while it has the focus"
         => "Set Pane Colour…" ["colour", "color", "tint", "red", "terminator"],
+    LineStart = "line_start": "Go to the start of the line being typed: Ctrl-A at a shell (the primary screen), the Home key in full-screen programs (the alternate screen)"
+        => "Move to Start of Line" ["home", "beginning", "cursor", "readline"],
+    LineEnd = "line_end": "Go to the end of the line being typed: Ctrl-E at a shell (the primary screen), the End key in full-screen programs (the alternate screen)"
+        => "Move to End of Line" ["end", "cursor", "readline"],
     Copy = "copy": "Copy the selection to the clipboard"
         => "Copy" ["clipboard"],
     CopyWithColors = "copy_with_colors": "Copy the selection with its colours and styles (HTML and RTF on macOS, HTML on Linux)"
@@ -286,11 +290,14 @@ impl Action {
     }
 
     /// Whether the action writes to the focused pane as if typed
-    /// (`send_text`). Overlays that have the keyboard (the search bar,
-    /// copy mode, the lists) swallow the keys bound to such actions, so
-    /// nothing typed there reaches a program.
+    /// (`send_text`, `line_start`, `line_end`). Overlays that have the
+    /// keyboard (the search bar, copy mode, the lists) swallow the keys
+    /// bound to such actions, so nothing typed there reaches a program.
     pub fn writes_to_pane(&self) -> bool {
-        matches!(self, Action::SendText(_))
+        matches!(
+            self,
+            Action::SendText(_) | Action::LineStart | Action::LineEnd
+        )
     }
 
     /// Every config name, including `goto_tab` and `send_text`.
@@ -567,6 +574,20 @@ mod tests {
         assert!(Action::SplitRight.keywords().contains(&"vertical"));
         assert!(Action::NewTab.keywords().is_empty());
         assert!(Action::SendText("x".into()).keywords().is_empty());
+    }
+
+    #[test]
+    fn typing_actions_write_to_the_pane() {
+        for action in [
+            Action::SendText("x".into()),
+            Action::LineStart,
+            Action::LineEnd,
+        ] {
+            assert!(action.writes_to_pane(), "{action}");
+        }
+        for action in [Action::Paste, Action::Copy, Action::GotoTab(1)] {
+            assert!(!action.writes_to_pane(), "{action}");
+        }
     }
 
     #[test]

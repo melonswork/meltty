@@ -16,6 +16,7 @@ use meltty_term::{Direction as SearchDirection, Match, RegexSearch, Scroll};
 
 use crate::app::Shared;
 use crate::clipboard::Selection;
+use crate::input::typed::LineEdge;
 use crate::layout::LayoutCommand;
 use crate::pane::PaneId;
 use crate::prompts::Jump;
@@ -122,6 +123,9 @@ pub enum Command {
     Layout(LayoutCommand),
     /// Write text to the focused pane (every pane while broadcasting).
     SendText(String),
+    /// Go to the start or end of the line being typed in the focused
+    /// pane (every pane while broadcasting), each pane's way.
+    Line(LineEdge),
     /// Paste from the clipboard or the primary selection.
     Paste(Selection),
     /// Copy the selection to the clipboard.
@@ -280,6 +284,8 @@ pub fn command(action: &Action) -> Command {
         Action::SaveLayout => C::SaveLayout,
         Action::ContextMenu => C::ContextMenu,
         Action::SendText(text) => C::SendText(text.clone()),
+        Action::LineStart => C::Line(LineEdge::Start),
+        Action::LineEnd => C::Line(LineEdge::End),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
         Action::JumpToNextPrompt => C::JumpToPrompt(Jump::Next),
         Action::SetMark => C::SetMark,
@@ -311,6 +317,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
     match command {
         Command::Layout(command) => return window.run_layout(command, shared),
         Command::SendText(text) => window.write_input(text.as_bytes()),
+        Command::Line(edge) => window.write_line_edge(edge),
         Command::Paste(selection) => window.paste(shared, selection),
         Command::Copy => {
             window.copy_selection(shared);
@@ -498,6 +505,8 @@ mod tests {
                 Action::SendText("\x01".into()),
                 Command::SendText("\x01".into()),
             ),
+            (Action::LineStart, Command::Line(LineEdge::Start)),
+            (Action::LineEnd, Command::Line(LineEdge::End)),
         ];
         for (action, expected) in cases {
             assert_eq!(command(&action), expected, "{action}");

@@ -18,6 +18,10 @@ not done (with the reason).
    - [x] cmd+left/right → line start/end, alt+left/right → word back/forward,
      also with `macos.option_as_alt = "none"` (Option still types characters
      elsewhere, e.g. on Polish Pro)
+   - [x] cmd+left/right are `^A`/`^E` at a shell and Home/End in
+     full-screen programs on the alternate screen (`line_start`,
+     `line_end`), so vim's insert mode does not insert the last text
+     on `^A`
    - [x] alt+backspace, cmd+backspace, alt+delete word/line deletion (zsh's
      Ctrl-U is rebound to delete to the line start by the shell integration)
 4. **Graphics protocol** — ADR 0003

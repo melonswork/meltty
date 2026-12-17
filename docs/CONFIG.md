@@ -1301,17 +1301,28 @@ has them.
 
 Natural text editing and iTerm2 conventions. Alt+arrows belong to text
 navigation, so pane focus is on Cmd+Alt+arrows. The text editing bindings
-send what shells and readline-style line editors understand. The menu
-bar's items show the keys bound to their actions ([Menus](#menus)), so
-Hide, Hide Others and Quit can be rebound and unbound like the rest.
+send what shells and readline-style line editors understand. Cmd+Left
+and Cmd+Right (`line_start`, `line_end`) send Ctrl-A and Ctrl-E at a
+shell (the primary screen) and Home and End in full-screen programs
+(the alternate screen: vim, less, htop, tmux), where Ctrl-A and Ctrl-E
+mean other things: vim's Ctrl-A inserts the text typed last, less's
+Ctrl-E scrolls, and many tmux users have Ctrl-A as the prefix. The
+other text editing keys send the same on both screens, as in iTerm2:
+full-screen programs agree on no key for a word (Emacs takes Esc b and
+Esc f, vim leaves insert mode on the Esc), and Cmd+Backspace's Ctrl-U
+deletes to the start of the line in vim's insert mode too. Bind a key
+to `"none"` to give programs the key itself (`alt+left` is
+`CSI 1;3D`). The menu bar's items show the keys bound to their actions
+([Menus](#menus)), so Hide, Hide Others and Quit can be rebound and
+unbound like the rest.
 Without inherited defaults (`keybindings_inherit_defaults = false`)
 Settings…, Hide, Hide Others and Quit keep `cmd+,`, `cmd+h`, `cmd+alt+h`
 and `cmd+q` unless `[keybindings]` binds or unbinds them.
 
 | Keys | Action | |
 | --- | --- | --- |
-| `cmd+left` | `{ send_text = "\u0001" }` | Ctrl-A: start of line |
-| `cmd+right` | `{ send_text = "\u0005" }` | Ctrl-E: end of line |
+| `cmd+left` | `line_start` | Ctrl-A: start of line; Home in full-screen programs |
+| `cmd+right` | `line_end` | Ctrl-E: end of line; End in full-screen programs |
 | `alt+left` | `{ send_text = "\u001bb" }` | Esc b: word back |
 | `alt+right` | `{ send_text = "\u001bf" }` | Esc f: word forward |
 | `alt+backspace` | `{ send_text = "\u001b\u007f" }` | Esc Backspace: delete word back |
@@ -1436,6 +1447,8 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `rename_tab` | Name the current tab (an empty name goes back to the automatic title) |
 | `rename_pane` | Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title) |
 | `pane_color` | Pick a colour for the focused pane from a list: its title bar or handle has it, and its tab while it has the focus |
+| `line_start` | Go to the start of the line being typed: Ctrl-A at a shell (the primary screen), the Home key in full-screen programs (the alternate screen), as the program's keyboard mode encodes it (`ESC O H` with application cursor keys); each pane its own way while input is broadcast |
+| `line_end` | Go to the end of the line being typed: Ctrl-E at a shell (the primary screen), the End key in full-screen programs (the alternate screen), like `line_start` |
 | `copy` | Copy the selection to the clipboard |
 | `copy_with_colors` | Copy the selection with its colours and styles (HTML and RTF on macOS, HTML on Linux); no default keys, in the Edit menu and the context menu |
 | `paste` | Paste from the clipboard |
@@ -1483,7 +1496,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `open_settings` | Open the settings window, or bring it to the front (see [The settings window](#the-settings-window)) |
 | `open_config_file` | Open the config file in the default editor (created if missing) |
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |
-| `send_text` | `{ send_text = "…" }`: write text to the focused pane as if typed |
+| `send_text` | `{ send_text = "…" }`: write text to the focused pane as if typed, on either screen (`{ send_text = "\u0001" }` on `cmd+left` sends Ctrl-A to vim too) |
 
 ### The search bar
 

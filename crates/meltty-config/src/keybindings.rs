@@ -315,8 +315,10 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
     use Action::*;
     let text = |s: &str| SendText(s.to_owned());
     table(vec![
-        ("cmd+left", text("\u{1}")),
-        ("cmd+right", text("\u{5}")),
+        // Ctrl-A and Ctrl-E at a shell, Home and End in full-screen
+        // programs (vim's Ctrl-A inserts the last text typed).
+        ("cmd+left", LineStart),
+        ("cmd+right", LineEnd),
         ("alt+left", text("\u{1b}b")),
         ("alt+right", text("\u{1b}f")),
         ("alt+backspace", text("\u{1b}\u{7f}")),
@@ -602,7 +604,8 @@ mod tests {
             .filter(|a| {
                 !matches!(
                     a,
-                    // Text editing keys, line scrolling (the
+                    // Text editing keys (PC keyboards have Home and End
+                    // for line_start and line_end), line scrolling (the
                     // ctrl+shift+up/down of other terminals resize panes
                     // in Terminator), the search bar's own Enter and
                     // Shift+Enter, and macOS app conventions. Swapping
@@ -610,6 +613,8 @@ mod tests {
                     // between workspaces with ctrl+alt+shift+arrows and
                     // super+shift+arrows, Terminator has none.
                     Action::SendText(_)
+                        | Action::LineStart
+                        | Action::LineEnd
                         | Action::SwapPaneLeft
                         | Action::SwapPaneRight
                         | Action::SwapPaneUp
@@ -635,8 +640,8 @@ mod tests {
         let get = |s: &str| t.get(&combo(s)).map(|b| b.action.clone());
         use Action::*;
         let text = |s: &str| Some(SendText(s.into()));
-        assert_eq!(get("cmd+left"), text("\u{1}"));
-        assert_eq!(get("cmd+right"), text("\u{5}"));
+        assert_eq!(get("cmd+left"), Some(LineStart));
+        assert_eq!(get("cmd+right"), Some(LineEnd));
         assert_eq!(get("alt+left"), text("\u{1b}b"));
         assert_eq!(get("alt+right"), text("\u{1b}f"));
         assert_eq!(get("alt+backspace"), text("\u{1b}\u{7f}"));

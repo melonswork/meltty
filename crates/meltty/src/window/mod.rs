@@ -32,7 +32,7 @@ use crate::clipboard::Selection;
 use crate::config;
 use crate::input::drop::shell_quoted;
 use crate::input::keyboard::{self, Keystroke, RawKey, SwallowedKeys};
-use crate::input::typed::Typed;
+use crate::input::typed::{LineEdge, Typed};
 use crate::layout::{self, ChromeLayout, Mux, TitleBar};
 use crate::paint::command_palette::PaletteColors;
 use crate::paint::cursor::Preedit;
@@ -1108,6 +1108,13 @@ impl TermWindow {
     /// broadcasting), scrolled to the bottom.
     pub fn write_input(&mut self, bytes: &[u8]) {
         self.write_typed(Typed::Bytes(bytes));
+    }
+
+    /// Go to the start or end of the line being typed in the focused
+    /// pane (every pane of the tab while broadcasting): the shell's
+    /// Ctrl-A or Ctrl-E, Home or End in a full-screen program.
+    pub fn write_line_edge(&mut self, edge: LineEdge) {
+        self.write_typed(Typed::Line(edge));
     }
 
     /// Send typed input to the focused pane (every pane of the tab while

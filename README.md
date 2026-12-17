@@ -381,7 +381,7 @@ readline-style line editors understand:
 
 | macOS keys | Sends | Does |
 | --- | --- | --- |
-| `cmd+left` / `cmd+right` | `^A` / `^E` | start / end of the line |
+| `cmd+left` / `cmd+right` | `^A` / `^E`, Home / End in full-screen programs (vim, less, tmux) | start / end of the line |
 | `alt+left` / `alt+right` | `Esc b` / `Esc f` | word back / forward |
 | `alt+backspace` | `Esc Backspace` | delete the word before the cursor |
 | `alt+delete` | `Esc d` | delete the word after the cursor |
