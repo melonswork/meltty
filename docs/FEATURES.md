@@ -170,6 +170,14 @@ not done (with the reason).
 | Window arrangements / layouts (Terminator layouts, iTerm2 arrangements) | [x] `[layouts.NAME]` in the config file: windows, tabs (names, colours) and nested splits with sizes, each pane's directory (`~` and relative paths), program (without a shell), name and colour, and the pane with the focus; `meltty --layout NAME` opens one in new windows instead of restoring the session, and so does the palette's Open Layout… (`open_layout`); Save Layout As… (`save_layout`) writes the current window as one (with each pane's directory from OSC 7 and its foreground program when not a shell) into the config file, keeping its comments, a second Enter to replace one; invalid layouts are reported and left out alone |
 | Session restoration on relaunch | [x] windows (frame), tabs with names, splits, focus and each pane's directory are saved (on changes, every 30 s, on quit) and opened again with fresh login shells (`window.restore_session`, `--no-restore`); scrollback and commands are never saved or run again (tmux or zellij keep running programs) |
 | tmux integration, instant replay, Python API, AI, badges, annotations, status bar | [-] out of scope (minimal chrome, not needed) |
+| Session logging to a file (Session ▸ Log, automatic logging) | [-] a terminal that logs everything it shows stores passwords and secrets without being asked; `script` or `tee` in the shell does it where wanted, and `open_scrollback` saves what is on the screen and in the scrollback |
+| Autocomplete from the screen (cmd+;) | [-] the shell's own completion does the job; quick select (`quick_select`) picks any word on the screen |
+| Command history and recent directories pickers (cmd+shift+;, cmd+opt+/) | [-] the shell's history (and tools such as fzf or atuin) knows more than a terminal that only saw this session; `jump_to_session` finds the panes and their commands |
+| Advanced Paste / Paste Special (base64, escaping, paste slowly) | [-] the paste history (`paste_history`) and `terminal.confirm_paste` cover pasting; transforming text belongs to a pipe in the shell |
+| Find Cursor (cmd+/), cursor guide | [-] the cursor is always shown (`cursor.unfocused`, blink); a guide line adds drawing to every frame for little |
+| Composer (a text box for composing commands) | [-] the shell's line editor (and `$EDITOR` through the shell) does it, with its own keys |
+| Background image | [-] window opacity and blur (`window.opacity`, `window.blur`) are there; an image behind the text costs readability and a texture in every frame |
+| Snippets, coprocesses, Touch Bar | [-] not needed: `[[context_menu.actions]]` and shell aliases run programs, there is no Touch Bar on current Macs |
 
 ## Linux
 
