@@ -9,6 +9,9 @@
 //! | `w` `b` `e` | next word, back a word, end of word |
 //! | `0` `^` `$` | line start, first non-blank, line end |
 //! | `gg` `G` | first line, last line with text |
+//! | `alt+left` `alt+right` | back a word, end of the word (macOS text) |
+//! | `cmd+left` `cmd+right` | line start, line end (macOS text) |
+//! | `cmd+up` `cmd+down` | first line, last line with text (macOS text) |
 //! | `ctrl+u` `ctrl+d` | half a screen up, down |
 //! | `H` `M` `L` | top, middle, bottom of the view |
 //!
@@ -149,6 +152,9 @@ impl CopyMode {
                 Key::Char('c') | Key::Char('[') => CopyKey::Exit,
                 _ => CopyKey::NotMine,
             };
+        }
+        if let Some(motion) = text_key(key.key, raw) {
+            return self.motion(grid, motion);
         }
         if raw.intersects(Modifiers::SUPER | Modifiers::CTRL) {
             return CopyKey::NotMine;
@@ -293,6 +299,26 @@ impl CopyMode {
             self.want_col.min(grid.cols() - 1)
         }
     }
+}
+
+/// The move of a key as in macOS text: Option+arrows by words (to the
+/// start of the word, to its end), Command+arrows to the ends of the
+/// line and of the text. With Shift too they are left to the
+/// keybindings (`cmd+shift+up` jumps to a prompt).
+fn text_key(key: Key, raw: Modifiers) -> Option<Motion> {
+    let Key::Named(named) = key else {
+        return None;
+    };
+    let held = raw.bindable();
+    Some(match (held, named) {
+        (Modifiers::ALT, NamedKey::ArrowLeft) => Motion::WordBack,
+        (Modifiers::ALT, NamedKey::ArrowRight) => Motion::WordEnd,
+        (Modifiers::SUPER, NamedKey::ArrowLeft) => Motion::LineStart,
+        (Modifiers::SUPER, NamedKey::ArrowRight) => Motion::LineEnd,
+        (Modifiers::SUPER, NamedKey::ArrowUp) => Motion::Top,
+        (Modifiers::SUPER, NamedKey::ArrowDown) => Motion::Bottom,
+        _ => return None,
+    })
 }
 
 /// Cursor moves.
@@ -697,6 +723,52 @@ mod tests {
         // The same key again stops selecting.
         ctrl(&mut m, g, 'v');
         assert_eq!(m.selection(), None);
+    }
+
+    #[test]
+    fn macos_text_keys_move_by_words_and_to_the_ends() {
+        let t = term(30, 4, "one two three four\r\nlast line");
+        let g = t.grid();
+        let top = g.screen_top_line();
+        let arrow = |k: NamedKey| KeyEvent {
+            key: Key::Named(k),
+            ..KeyEvent::default()
+        };
+        let (left, right) = (arrow(NamedKey::ArrowLeft), arrow(NamedKey::ArrowRight));
+        let (up, down) = (arrow(NamedKey::ArrowUp), arrow(NamedKey::ArrowDown));
+        // After "four": Option+Left goes back a word at a time.
+        let mut m = start(&t, 0, 18);
+        let mut stops = Vec::new();
+        for _ in 0..3 {
+            assert_eq!(m.key(&left, Modifiers::ALT, g), CopyKey::Moved);
+            stops.push(at(&t, &m));
+        }
+        assert_eq!(stops, [(0, 14), (0, 8), (0, 4)]);
+        // Option+Right to the end of the word, as in macOS text.
+        m.key(&right, Modifiers::ALT, g);
+        assert_eq!(at(&t, &m), (0, 6));
+        m.key(&right, Modifiers::ALT, g);
+        assert_eq!(at(&t, &m), (0, 12));
+        // Command+Left and Right: the ends of the line.
+        assert_eq!(m.key(&left, Modifiers::SUPER, g), CopyKey::Moved);
+        assert_eq!(at(&t, &m), (0, 0));
+        m.key(&right, Modifiers::SUPER, g);
+        assert_eq!(at(&t, &m), (0, 17));
+        // Command+Up and Down: the ends of the text.
+        m.key(&down, Modifiers::SUPER, g);
+        assert_eq!(at(&t, &m), (1, 0));
+        m.key(&up, Modifiers::SUPER, g);
+        assert_eq!(m.cursor(), Point::new(g.first_line(), 0));
+        // Lock states do not matter; plain arrows still move a cell.
+        m.key(&right, Modifiers::SUPER | Modifiers::CAPS_LOCK, g);
+        assert_eq!(m.cursor(), Point::new(top, 17));
+        m.key(&left, Modifiers::empty(), g);
+        assert_eq!(m.cursor(), Point::new(top, 16));
+        // Other combos with arrows are the keybindings'.
+        let ctrl_cmd = Modifiers::SUPER | Modifiers::CTRL;
+        assert_eq!(m.key(&left, ctrl_cmd, g), CopyKey::NotMine);
+        let cmd_shift = Modifiers::SUPER | Modifiers::SHIFT;
+        assert_eq!(m.key(&up, cmd_shift, g), CopyKey::NotMine);
     }
 
     #[test]

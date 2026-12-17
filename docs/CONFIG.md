@@ -256,7 +256,7 @@ them). An invalid regular expression is reported and the whole
 | `padding` | number, or `{ x, y }`, 0–1000 | `{ x = 6, y = 4 }` | Space between the window edge and the terminal grid: `x` left and right, `y` top and bottom. One number sets both (`padding = 8`). |
 | `opacity` | float, 0–1 | `1.0` | Background opacity; text stays opaque. |
 | `blur` | bool | `false` | Blur what is behind a translucent window. macOS only. |
-| `decorations` | `"full"`, `"transparent"`, `"unified"`, `"none"` | `"unified"` (macOS), `"full"` (Linux) | `full`: the system title bar and border. `unified`: one row at the top is the title bar and the tab bar, like iTerm2's compact themes (see [The unified title row](#the-unified-title-row)); on Linux meltty draws it in place of the window manager's decorations. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's height, 28 pt or 32 pt from macOS 26 on, plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges (on Linux, where the window manager drops its frame with the edges, meltty itself resizes the window when its edges or corners are dragged); moving it takes the window manager's own gesture, such as Super+drag on Linux. A live reload switches between `none` and the others, and on macOS between `transparent` and `unified`; a change to or from `transparent` or `unified` otherwise applies to new windows (on Linux every change applies at once). |
+| `decorations` | `"full"`, `"transparent"`, `"unified"`, `"none"` | `"unified"` (macOS), `"full"` (Linux) | `full`: the system title bar and border. `unified`: one row at the top is the title bar and the tab bar, like iTerm2's compact themes (see [The unified title row](#the-unified-title-row)); on Linux meltty draws it in place of the window manager's decorations. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's height, 28 pt or 32 pt from macOS 26 on, plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges (on Linux, where the window manager drops its frame with the edges, meltty itself resizes the window when its edges or corners are dragged); moving it takes the window manager's own gesture, such as Super+drag on Linux. macOS has none unless you turn on Ctrl+Cmd+drag for every window with `defaults write -g NSWindowShouldDragOnGesture -bool true` (it applies to apps started after it); without it the window cannot be moved with the mouse. A live reload switches between `none` and the others, and on macOS between `transparent` and `unified`; a change to or from `transparent` or `unified` otherwise applies to new windows (on Linux every change applies at once). |
 | `menu_button` | bool | `true` | Linux: a button with three lines next to `+` in the unified title row that opens the menus ([Menus](#menus)), Linux having no menu bar. Without the unified title row (`decorations = "full"`, the default on Linux) the context menu ends with Menus ▸ instead; `false` leaves out both. No effect on macOS, which has the menu bar. |
 | `columns` | integer, 10–1000 | `100` | Width of a new window in cells. |
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
@@ -1111,6 +1111,12 @@ Escape, Left and Right (submenus) and first letters move through them.
 
 Options that only have an effect on macOS.
 
+A held key repeats, as in kitty and iTerm2: meltty turns off macOS's
+press and hold (the accent menu) for itself only, without touching your
+settings. Option and dead keys still type accented letters. To have
+the accent menu back, `defaults write dev.meltty.meltty
+ApplePressAndHoldEnabled -bool true`.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt (programs get Esc-prefixed keys, as with Alt on Linux) instead of typing special characters. Keep `"none"` for keyboard layouts that type letters with Option, such as Polish Pro. Keybindings see Option either way: the default `alt+left`/`alt+right`/`alt+backspace`/`alt+delete` text navigation and `cmd+alt+…` bindings work with any setting, and an `alt+…` binding of your own takes the key before Option types its character. Option types nothing with named keys (arrows, Backspace, Delete, Enter, function keys …) or with Ctrl or Cmd held, so there programs get it as Alt too. |
@@ -1122,7 +1128,7 @@ A table from key combo to binding:
 ```toml
 [keybindings]
 "cmd+d" = "split_down"                          # rebind
-"cmd+k" = "none"                                # unbind: cmd+k goes to the program
+"ctrl+shift+f" = "none"                          # unbind: the key goes to the program
 "ctrl+shift+h" = { send_text = "\u001b[1;5D" }  # type text
 "ctrl+1" = { goto_tab = 1 }                     # an action with an argument
 
@@ -1138,7 +1144,7 @@ A table from key combo to binding:
 | Value | Meaning |
 | --- | --- |
 | `"action_name"` | Run that [action](#actions). |
-| `"none"` | Remove the binding of this combo (a default one, or one from `[keybindings]` in a platform table). The key goes to the program as normal input. |
+| `"none"` | Remove the binding of this combo (a default one, or one from `[keybindings]` in a platform table). The key goes to the program as normal input. A combo with `cmd` (`super`) then reaches only programs that turned on the kitty keyboard protocol: the traditional key encoding has no Command or Super, so to other programs the key sends nothing. |
 | `{ send_text = "…" }` | Write the text to the focused pane as if typed. TOML escapes work: `"\u001b"` is Esc, `"\r"` is Enter, `"\u007f"` is Backspace. |
 | `{ goto_tab = N }` | Go to tab `N`, counting from 1 (1 to 65535). A number past the last tab does nothing. |
 
@@ -1161,9 +1167,10 @@ not matter.
 | `ctrl` | `control` |
 | `alt` | `opt`, `option` |
 | `shift` | |
-| `cmd` | `command`, `super`, `win`, `logo` (Command on macOS, the logo key on Linux) |
-| `hyper` | |
-| `meta` | |
+| `cmd` | `command`, `super`, `meta`, `win`, `logo` (Command on macOS, the logo key on Linux, which KDE calls Meta) |
+
+`hyper` is refused with an error: no keyboard reports it to meltty, so
+a binding with it could never fire.
 
 Keys:
 
@@ -1198,7 +1205,7 @@ Lock are ignored. Key releases never trigger bindings. Write shifted
 letters as `ctrl+shift+c`, not `ctrl+C`.
 
 Font size keys: `cmd+plus` is Cmd+Shift+= on a US keyboard; `cmd+=`
-(`ctrl+=`) is bound too, so zooming in works with or without Shift.
+(`ctrl+=` on Linux) is bound too, so zooming in works with or without Shift.
 
 ### Default keybindings
 
@@ -1225,16 +1232,10 @@ Terminator's shortcuts.
 | `ctrl+shift+down` | `resize_pane_down` | |
 | `ctrl+shift+n` | `next_pane` | |
 | `ctrl+shift+p` | `previous_pane` | |
-| `ctrl+tab` | `next_pane` | |
-| `ctrl+shift+tab` | `previous_pane` | |
 | `ctrl+pagedown` | `next_tab` | |
 | `ctrl+pageup` | `previous_tab` | |
 | `ctrl+shift+pagedown` | `move_tab_right` | |
 | `ctrl+shift+pageup` | `move_tab_left` | |
-| `ctrl+plus` | `increase_font_size` | |
-| `ctrl+=` | `increase_font_size` | |
-| `ctrl+minus` | `decrease_font_size` | |
-| `ctrl+0` | `reset_font_size` | |
 | `shift+pageup` | `scroll_page_up` | |
 | `shift+pagedown` | `scroll_page_down` | |
 | `ctrl+shift+r` | `reset_terminal` | |
@@ -1258,6 +1259,12 @@ has them.
 | `alt+right` | `focus_pane_right` | |
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
+| `ctrl+tab` | `next_pane` | Terminator's; on macOS these go through tabs |
+| `ctrl+shift+tab` | `previous_pane` | |
+| `ctrl+plus` | `increase_font_size` | Terminator's; macOS has these on Cmd and leaves them to programs (`ctrl+-` is undo in readline and Emacs) |
+| `ctrl+=` | `increase_font_size` | |
+| `ctrl+minus` | `decrease_font_size` | |
+| `ctrl+0` | `reset_font_size` | |
 | `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
 | `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
 | `ctrl+alt+shift+x` | `rename_pane` | Terminator's "edit terminal title" (`ctrl+alt+x`) with shift: `ctrl+alt+x` reaches programs (`ESC ^X`) |
@@ -1301,17 +1308,33 @@ has them.
 
 Natural text editing and iTerm2 conventions. Alt+arrows belong to text
 navigation, so pane focus is on Cmd+Alt+arrows. The text editing bindings
-send what shells and readline-style line editors understand. The menu
-bar's items show the keys bound to their actions ([Menus](#menus)), so
-Hide, Hide Others and Quit can be rebound and unbound like the rest.
+send what shells and readline-style line editors understand. Cmd+Left
+and Cmd+Right (`line_start`, `line_end`) send Ctrl-A and Ctrl-E at a
+shell (the primary screen) and Home and End in full-screen programs
+(the alternate screen: vim, less, htop, tmux), where Ctrl-A and Ctrl-E
+mean other things: vim's Ctrl-A inserts the text typed last, less's
+Ctrl-E scrolls, and many tmux users have Ctrl-A as the prefix. The
+other text editing keys send the same on both screens, as in iTerm2:
+full-screen programs agree on no key for a word (Emacs takes Esc b and
+Esc f, vim leaves insert mode on the Esc), and Cmd+Backspace's Ctrl-U
+deletes to the start of the line in vim's insert mode too. Bind a key
+to `"none"` to give programs the key itself (`alt+left` is
+`CSI 1;3D`). The menu bar's items show the keys bound to their actions
+([Menus](#menus)), so Hide, Hide Others and Quit can be rebound and
+unbound like the rest.
+`close_tab` has no key: `cmd+w` closes the pane, as iTerm2's Close does
+(the tab with it when it is the last), `cmd+shift+w` is Close Window in
+every macOS app, and `cmd+alt+w` means something else in each
+(Safari's Close Other Tabs, Finder's Close All Windows). Bind one in
+`[keybindings.macos]` if you want it.
 Without inherited defaults (`keybindings_inherit_defaults = false`)
 Settings…, Hide, Hide Others and Quit keep `cmd+,`, `cmd+h`, `cmd+alt+h`
 and `cmd+q` unless `[keybindings]` binds or unbinds them.
 
 | Keys | Action | |
 | --- | --- | --- |
-| `cmd+left` | `{ send_text = "\u0001" }` | Ctrl-A: start of line |
-| `cmd+right` | `{ send_text = "\u0005" }` | Ctrl-E: end of line |
+| `cmd+left` | `line_start` | Ctrl-A: start of line; Home in full-screen programs |
+| `cmd+right` | `line_end` | Ctrl-E: end of line; End in full-screen programs |
 | `alt+left` | `{ send_text = "\u001bb" }` | Esc b: word back |
 | `alt+right` | `{ send_text = "\u001bf" }` | Esc f: word forward |
 | `alt+backspace` | `{ send_text = "\u001b\u007f" }` | Esc Backspace: delete word back |
@@ -1333,6 +1356,10 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `cmd+]` | `next_pane` | |
 | `cmd+shift+[` | `previous_tab` | |
 | `cmd+shift+]` | `next_tab` | |
+| `ctrl+tab` | `next_tab` | Like every macOS app with tabs |
+| `ctrl+shift+tab` | `previous_tab` | |
+| `cmd+shift+left` | `move_tab_left` | iTerm2's (a MacBook has PageUp only with fn) |
+| `cmd+shift+right` | `move_tab_right` | |
 | `cmd+1` | `{ goto_tab = 1 }` | |
 | `cmd+2` | `{ goto_tab = 2 }` | |
 | `cmd+3` | `{ goto_tab = 3 }` | |
@@ -1436,6 +1463,8 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `rename_tab` | Name the current tab (an empty name goes back to the automatic title) |
 | `rename_pane` | Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title) |
 | `pane_color` | Pick a colour for the focused pane from a list: its title bar or handle has it, and its tab while it has the focus |
+| `line_start` | Go to the start of the line being typed: Ctrl-A at a shell (the primary screen), the Home key in full-screen programs (the alternate screen), as the program's keyboard mode encodes it (`ESC O H` with application cursor keys); each pane its own way while input is broadcast |
+| `line_end` | Go to the end of the line being typed: Ctrl-E at a shell (the primary screen), the End key in full-screen programs (the alternate screen), like `line_start` |
 | `copy` | Copy the selection to the clipboard |
 | `copy_with_colors` | Copy the selection with its colours and styles (HTML and RTF on macOS, HTML on Linux); no default keys, in the Edit menu and the context menu |
 | `paste` | Paste from the clipboard |
@@ -1483,7 +1512,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `open_settings` | Open the settings window, or bring it to the front (see [The settings window](#the-settings-window)) |
 | `open_config_file` | Open the config file in the default editor (created if missing) |
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |
-| `send_text` | `{ send_text = "…" }`: write text to the focused pane as if typed |
+| `send_text` | `{ send_text = "…" }`: write text to the focused pane as if typed, on either screen (`{ send_text = "\u0001" }` on `cmd+left` sends Ctrl-A to vim too) |
 
 ### The search bar
 
@@ -1577,6 +1606,8 @@ shows at the bottom right of the pane. The view follows the cursor.
 | `w` `b` `e` | next word, back a word, end of the word |
 | `0` `^` `$`, `home` `end` | start of the line, first non-blank, end of the line |
 | `gg` `G` | top of the scrollback, last line with text |
+| `alt+left` `alt+right` | back a word, end of the word (as `b` and `e`, the way Option moves in macOS text) |
+| `cmd+left` `cmd+right`, `cmd+up` `cmd+down` | start, end of the line; top of the scrollback, last line with text (macOS text) |
 | `ctrl+u` `ctrl+d`, `page_up` `page_down` | half a screen up, down |
 | `H` `M` `L` | top, middle, bottom of the view |
 | a count (`3w`, `10j`) | repeat a move |

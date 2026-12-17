@@ -23,9 +23,11 @@ bitflags! {
         const CTRL = 4;
         /// Super: Command on macOS, the logo key on Linux.
         const SUPER = 8;
-        /// Hyper (rare, X11/Wayland only).
+        /// Hyper, the kitty keyboard protocol's bit. No keyboard reports
+        /// it to meltty, so a key combo cannot name it.
         const HYPER = 16;
-        /// Meta (rare, X11/Wayland only; not Command, not Alt).
+        /// Meta, the kitty keyboard protocol's bit. No keyboard reports
+        /// it to meltty; a key combo's `meta` is [`Modifiers::SUPER`].
         const META = 32;
         /// Caps Lock is on.
         const CAPS_LOCK = 64;
@@ -296,6 +298,10 @@ pub enum KeyComboError {
     /// A modifier appears twice or a key appears before a modifier.
     #[error("invalid key combo `{0}`")]
     Invalid(String),
+    /// A modifier no keyboard reports to meltty (`hyper`): a binding
+    /// with it could never fire.
+    #[error("unsupported modifier `{0}`")]
+    UnsupportedModifier(String),
 }
 
 const MODIFIER_NAMES: &[(&str, Modifiers)] = &[
@@ -310,9 +316,13 @@ const MODIFIER_NAMES: &[(&str, Modifiers)] = &[
     ("super", Modifiers::SUPER),
     ("win", Modifiers::SUPER),
     ("logo", Modifiers::SUPER),
-    ("hyper", Modifiers::HYPER),
-    ("meta", Modifiers::META),
+    // KDE calls the logo key Meta.
+    ("meta", Modifiers::SUPER),
 ];
+
+/// Modifiers that are spelled right but never reach meltty: winit
+/// reports Shift, Ctrl, Alt and Super only.
+const UNSUPPORTED_MODIFIERS: &[&str] = &["hyper"];
 
 const NAMED_KEYS: &[(&str, NamedKey)] = &[
     ("escape", NamedKey::Escape),
@@ -423,6 +433,9 @@ impl FromStr for KeyCombo {
         for seg in segments {
             let lower = seg.to_ascii_lowercase();
             let Some(&(_, m)) = MODIFIER_NAMES.iter().find(|(n, _)| *n == lower) else {
+                if UNSUPPORTED_MODIFIERS.contains(&lower.as_str()) {
+                    return Err(KeyComboError::UnsupportedModifier(lower));
+                }
                 return Err(KeyComboError::Invalid(s.to_owned()));
             };
             if mods.contains(m) {
@@ -526,6 +539,21 @@ mod tests {
             "ctrl+nope".parse::<KeyCombo>(),
             Err(KeyComboError::UnknownKey(_))
         ));
+    }
+
+    #[test]
+    fn meta_is_super() {
+        assert_eq!(combo("meta+p"), combo("super+p"));
+        assert_eq!(combo("META+shift+p"), combo("cmd+shift+p"));
+        assert!("meta+cmd+p".parse::<KeyCombo>().is_err());
+    }
+
+    #[test]
+    fn hyper_is_refused() {
+        assert_eq!(
+            "hyper+a".parse::<KeyCombo>(),
+            Err(KeyComboError::UnsupportedModifier("hyper".into()))
+        );
     }
 
     #[test]

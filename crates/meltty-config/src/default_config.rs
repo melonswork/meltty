@@ -176,8 +176,6 @@ fn wrap_words(first: &str, rest: &str, pieces: &[String]) -> String {
 /// What the default `send_text` bindings type, for a trailing comment.
 fn text_description(text: &str) -> Option<&'static str> {
     Some(match text {
-        "\u{1}" => "Ctrl-A: start of line",
-        "\u{5}" => "Ctrl-E: end of line",
         "\u{1b}b" => "Esc b: word back",
         "\u{1b}f" => "Esc f: word forward",
         "\u{1b}\u{7f}" => "Esc Backspace: delete word back",
@@ -214,12 +212,15 @@ fn keybinding_lines(platform: Platform) -> String {
         .unwrap_or(0);
     let line = |b: &Binding| {
         let text = entry(b);
-        match &b.action {
-            Action::SendText(s) => match text_description(s) {
-                Some(desc) => format!("# {text:<width$}  # {desc}"),
-                None => format!("# {text}"),
-            },
-            _ => format!("# {text}"),
+        let desc = match &b.action {
+            Action::SendText(s) => text_description(s),
+            Action::LineStart => Some("Ctrl-A; Home in full-screen programs"),
+            Action::LineEnd => Some("Ctrl-E; End in full-screen programs"),
+            _ => None,
+        };
+        match desc {
+            Some(desc) => format!("# {text:<width$}  # {desc}"),
+            None => format!("# {text}"),
         }
     };
     let mut lines: Vec<String> = common_defaults().iter().map(line).collect();

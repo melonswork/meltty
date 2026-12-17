@@ -20,10 +20,9 @@ rebound or removed (`"none"`). Defaults:
 | ctrl+shift+c / ctrl+shift+v | copy / paste |
 | ctrl+shift+f | find |
 | ctrl+shift+arrows | resize pane |
-| ctrl+shift+n / ctrl+shift+p, ctrl+tab / ctrl+shift+tab | next / previous pane |
+| ctrl+shift+n / ctrl+shift+p | next / previous pane |
 | ctrl+pagedown / ctrl+pageup | next / previous tab |
 | ctrl+shift+pagedown / ctrl+shift+pageup | move tab right / left |
-| ctrl+plus or ctrl+= / ctrl+minus / ctrl+0 | font size up / down / reset |
 | shift+pageup / shift+pagedown | scroll a page |
 | ctrl+shift+r | reset |
 | ctrl+shift+g | reset and clear |
@@ -41,6 +40,8 @@ the search bar.
 | Keys | Action |
 | --- | --- |
 | alt+arrows | focus pane in that direction (Terminator) |
+| ctrl+tab / ctrl+shift+tab | next / previous pane (Terminator; on macOS they go through tabs) |
+| ctrl+plus or ctrl+= / ctrl+minus / ctrl+0 | font size up / down / reset (Terminator; macOS has them on cmd and leaves these to programs: ctrl+- is undo in readline and Emacs, as in iTerm2 and Terminal.app) |
 | super+t | toggle broadcast input to all panes in tab (Terminator's group all in tab) |
 | ctrl+alt+a | name the tab (Terminator's edit tab title) |
 | ctrl+alt+shift+x | name the pane (Terminator's edit terminal title, ctrl+alt+x, with shift) |
@@ -83,7 +84,11 @@ Making the selection the search's query (`use_selection_for_find`,
 iTerm2's cmd+e) has no key on either platform: cmd+e jumps to a
 session, as the user chose; the Edit menu, the context menu and the
 palette have it. Close Other Tabs (`close_other_tabs`) has none
-either, as `close_tab` has none on macOS: it is in the Shell menu;
+either, as `close_tab` has none on macOS: cmd+w closes the pane
+(iTerm2's Close, which takes the tab with its last pane), cmd+shift+w
+is Close Window in every macOS app and cmd+alt+w is something else in
+each (Safari's Close Other Tabs, Finder's Close All Windows), so no key
+is unambiguous; it is in the Shell menu;
 nor has Move Tab to New Window (`move_tab_to_new_window`), in the
 Window menu; a tab's own menu (a right click on it) has both.
 Programs get ctrl+alt+letter as ESC
@@ -123,7 +128,7 @@ palette has it.
 
 | Keys | Action |
 | --- | --- |
-| cmd+left / cmd+right | send `^A` / `^E` (line start / end) |
+| cmd+left / cmd+right | line start / end (`line_start`, `line_end`): `^A` / `^E` at a shell, Home / End in full-screen programs |
 | alt+left / alt+right | send `ESC b` / `ESC f` (word back / forward) |
 | alt+backspace | send `ESC DEL` (delete word back) |
 | cmd+backspace | send `^U` (delete to line start) |
@@ -135,6 +140,8 @@ palette has it.
 | cmd+alt+arrows | focus pane in that direction |
 | cmd+[ / cmd+] | previous / next pane |
 | cmd+shift+[ / cmd+shift+] | previous / next tab |
+| ctrl+tab / ctrl+shift+tab | next / previous tab (Terminal, iTerm2, Safari: every macOS app with tabs) |
+| cmd+shift+left / cmd+shift+right | move tab left / right (iTerm2; ctrl+shift+pageup/pagedown need fn on a MacBook) |
 | cmd+1 … cmd+9 | go to tab n |
 | cmd+shift+enter | toggle zoom |
 | cmd+ctrl+arrows | resize pane |
@@ -175,6 +182,23 @@ once. The exceptions are Settings…, Hide, Hide Others and Quit: without
 inherited defaults a combo the table does not mention at all (cmd+,,
 cmd+h, cmd+alt+h, cmd+q) stays the menu's, which answers it itself; one
 the table binds differently or unbinds is the table's.
+
+The user asked for "cmd+left/right = home/end". At a shell prompt the
+line editor (readline, zle, fish) takes `^A` and `^E` for that, as
+iTerm2's Natural Text Editing sends them. On the alternate screen
+(vim, less, htop, tmux) those bytes mean other things: vim's insert
+mode inserts the text typed last on `^A`, less scrolls on `^E`, and
+`^A` is a common tmux prefix. So cmd+left and cmd+right are actions
+of their own, `line_start` and `line_end`, that send `^A` / `^E` on
+the primary screen and the Home / End key on the alternate screen, as
+the program's keyboard mode encodes it (`ESC O H` with application
+cursor keys, the kitty protocol's press and release); while input is
+broadcast each pane gets its own. `{ send_text = "\u0001" }` still
+sends `^A` everywhere for whoever wants that. The other text editing
+keys send the same on both screens: no word key is common to
+full-screen programs (Emacs takes `ESC b` for it, vim's insert mode
+leaves on the `ESC`), and cmd+backspace's
+`^U` is delete to the start of the line in vim's insert mode as well.
 
 `macos.option_as_alt` defaults to `"none"` so Option keeps producing
 characters (important for layouts such as Polish Pro that type letters with

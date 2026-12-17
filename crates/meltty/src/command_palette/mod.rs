@@ -1510,7 +1510,8 @@ mod tests {
         let chips = |k: &Keybindings, a: Action, p| shortcut_chips(k, &a, p);
         let mac_chips = |a| chips(&mac, a, Platform::MacOs);
         let linux_chips = |a| chips(&linux, a, Platform::Linux);
-        // Command first on macOS (ctrl+minus is bound there too).
+        // Command first on macOS (ctrl+pagedown has fewer modifiers).
+        assert_eq!(mac_chips(Action::NextTab), ["⇧", "⌘", "]"]);
         assert_eq!(mac_chips(Action::DecreaseFontSize), ["⌘", "-"]);
         assert_eq!(mac_chips(Action::ToggleFullscreen), ["⌃", "⌘", "F"]);
         assert_eq!(mac_chips(Action::SplitRight), ["⌘", "D"]);

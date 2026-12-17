@@ -228,16 +228,10 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
         ("ctrl+shift+down", ResizePaneDown),
         ("ctrl+shift+n", NextPane),
         ("ctrl+shift+p", PreviousPane),
-        ("ctrl+tab", NextPane),
-        ("ctrl+shift+tab", PreviousPane),
         ("ctrl+pagedown", NextTab),
         ("ctrl+pageup", PreviousTab),
         ("ctrl+shift+pagedown", MoveTabRight),
         ("ctrl+shift+pageup", MoveTabLeft),
-        ("ctrl+plus", IncreaseFontSize),
-        ("ctrl+equal", IncreaseFontSize),
-        ("ctrl+minus", DecreaseFontSize),
-        ("ctrl+0", ResetFontSize),
         ("shift+pageup", ScrollPageUp),
         ("shift+pagedown", ScrollPageDown),
         ("ctrl+shift+r", ResetTerminal),
@@ -256,6 +250,16 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+right", FocusPaneRight),
         ("alt+up", FocusPaneUp),
         ("alt+down", FocusPaneDown),
+        // Terminator's other pane keys: macOS apps go through tabs on
+        // these.
+        ("ctrl+tab", NextPane),
+        ("ctrl+shift+tab", PreviousPane),
+        // Terminator's font size. macOS has it on Command and leaves
+        // these to programs (ctrl+- is undo in readline and Emacs).
+        ("ctrl+plus", IncreaseFontSize),
+        ("ctrl+equal", IncreaseFontSize),
+        ("ctrl+minus", DecreaseFontSize),
+        ("ctrl+0", ResetFontSize),
         // Not Terminator's super+r and shift+super+r for rotate_panes:
         // KDE Plasma's Spectacle records the screen on Meta+R, and GNOME
         // opens its screencast UI on their ctrl+alt+shift+r twin.
@@ -315,8 +319,10 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
     use Action::*;
     let text = |s: &str| SendText(s.to_owned());
     table(vec![
-        ("cmd+left", text("\u{1}")),
-        ("cmd+right", text("\u{5}")),
+        // Ctrl-A and Ctrl-E at a shell, Home and End in full-screen
+        // programs (vim's Ctrl-A inserts the last text typed).
+        ("cmd+left", LineStart),
+        ("cmd+right", LineEnd),
         ("alt+left", text("\u{1b}b")),
         ("alt+right", text("\u{1b}f")),
         ("alt+backspace", text("\u{1b}\u{7f}")),
@@ -338,6 +344,12 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+]", NextPane),
         ("cmd+shift+[", PreviousTab),
         ("cmd+shift+]", NextTab),
+        // Like every macOS app with tabs (Terminal, iTerm2, Safari).
+        ("ctrl+tab", NextTab),
+        ("ctrl+shift+tab", PreviousTab),
+        // iTerm2's; a MacBook has PageUp and PageDown only with fn.
+        ("cmd+shift+left", MoveTabLeft),
+        ("cmd+shift+right", MoveTabRight),
         ("cmd+1", GotoTab(1)),
         ("cmd+2", GotoTab(2)),
         ("cmd+3", GotoTab(3)),
@@ -602,7 +614,8 @@ mod tests {
             .filter(|a| {
                 !matches!(
                     a,
-                    // Text editing keys, line scrolling (the
+                    // Text editing keys (PC keyboards have Home and End
+                    // for line_start and line_end), line scrolling (the
                     // ctrl+shift+up/down of other terminals resize panes
                     // in Terminator), the search bar's own Enter and
                     // Shift+Enter, and macOS app conventions. Swapping
@@ -610,6 +623,8 @@ mod tests {
                     // between workspaces with ctrl+alt+shift+arrows and
                     // super+shift+arrows, Terminator has none.
                     Action::SendText(_)
+                        | Action::LineStart
+                        | Action::LineEnd
                         | Action::SwapPaneLeft
                         | Action::SwapPaneRight
                         | Action::SwapPaneUp
@@ -635,13 +650,17 @@ mod tests {
         let get = |s: &str| t.get(&combo(s)).map(|b| b.action.clone());
         use Action::*;
         let text = |s: &str| Some(SendText(s.into()));
-        assert_eq!(get("cmd+left"), text("\u{1}"));
-        assert_eq!(get("cmd+right"), text("\u{5}"));
+        assert_eq!(get("cmd+left"), Some(LineStart));
+        assert_eq!(get("cmd+right"), Some(LineEnd));
         assert_eq!(get("alt+left"), text("\u{1b}b"));
         assert_eq!(get("alt+right"), text("\u{1b}f"));
         assert_eq!(get("alt+backspace"), text("\u{1b}\u{7f}"));
         assert_eq!(get("cmd+backspace"), text("\u{15}"));
         assert_eq!(get("alt+delete"), text("\u{1b}d"));
+        // Programs get the font size keys of Linux (ctrl+- is undo).
+        for keys in ["ctrl+plus", "ctrl+equal", "ctrl+minus", "ctrl+0"] {
+            assert_eq!(get(keys), None, "{keys}");
+        }
         for (keys, want) in [
             ("cmd+c", Copy),
             ("cmd+v", Paste),
@@ -659,6 +678,10 @@ mod tests {
             ("cmd+]", NextPane),
             ("cmd+shift+[", PreviousTab),
             ("cmd+shift+]", NextTab),
+            ("ctrl+tab", NextTab),
+            ("ctrl+shift+tab", PreviousTab),
+            ("cmd+shift+left", MoveTabLeft),
+            ("cmd+shift+right", MoveTabRight),
             ("cmd+shift+enter", ToggleZoom),
             ("cmd+ctrl+left", ResizePaneLeft),
             ("cmd+ctrl+right", ResizePaneRight),
@@ -715,7 +738,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 77);
+        assert_eq!(t.len(), 26 + 81);
     }
 
     #[test]

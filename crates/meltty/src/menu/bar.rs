@@ -79,7 +79,8 @@ pub const SHELL: &[Node] = &[
     N(A::SaveLayout),
 ];
 
-/// Edit: the clipboard, the selection, search and clearing.
+/// Edit: the clipboard, the selection, the typed line, search and
+/// clearing.
 pub const EDIT: &[Node] = &[
     N(A::Copy),
     N(A::CopyWithColors),
@@ -90,6 +91,9 @@ pub const EDIT: &[Node] = &[
     S,
     N(A::SelectAll),
     N(A::SelectLastCommandOutput),
+    S,
+    N(A::LineStart),
+    N(A::LineEnd),
     S,
     N(A::Find),
     N(A::FindNext),

@@ -301,7 +301,8 @@ impl TermWindow {
                 let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
                 match binding.map(|b| &b.action) {
                     // Nothing typed in the palette reaches a program.
-                    None | Some(Action::SendText(_)) => {}
+                    None => {}
+                    Some(action) if action.writes_to_pane() => {}
                     // Into the query; its own keys close it or switch
                     // to the other list.
                     Some(

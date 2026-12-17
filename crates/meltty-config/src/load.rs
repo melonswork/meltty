@@ -1081,8 +1081,12 @@ fn combo_error(name: &str, e: &KeyComboError) -> String {
         KeyComboError::Empty => format!("invalid key combo `{name}`: empty part"),
         KeyComboError::UnknownKey(k) => format!("invalid key combo `{name}`: unknown key `{k}`"),
         KeyComboError::Invalid(_) => format!(
-            "invalid key combo `{name}`: expected modifiers (ctrl, alt, shift, cmd or super, \
-             hyper, meta) joined by `+`, each at most once, then one key"
+            "invalid key combo `{name}`: expected modifiers (ctrl, alt, shift, cmd or super) \
+             joined by `+`, each at most once, then one key"
+        ),
+        KeyComboError::UnsupportedModifier(m) => format!(
+            "invalid key combo `{name}`: no keyboard reports `{m}` to meltty, so the binding \
+             could never fire (the modifiers are ctrl, alt, shift and cmd or super)"
         ),
     }
 }
@@ -1790,13 +1794,13 @@ mod tests {
         let loaded = mac(concat!(
             "[keybindings]\n",
             "\"cmd+d\" = \"split_down\"\n",
-            "\"cmd+shift+left\" = { send_text = \"\\u001b[1;2D\" }\n",
+            "\"cmd+shift+u\" = { send_text = \"\\u001b[1;2D\" }\n",
             "\"ctrl+1\" = { goto_tab = 1 }\n",
         ));
         assert!(loaded.diagnostics.is_empty(), "{:?}", messages(&loaded));
         assert_eq!(bound(&loaded, "cmd+d"), Some(Action::SplitDown));
         assert_eq!(
-            bound(&loaded, "cmd+shift+left"),
+            bound(&loaded, "cmd+shift+u"),
             Some(Action::SendText("\u{1b}[1;2D".into()))
         );
         assert_eq!(bound(&loaded, "ctrl+1"), Some(Action::GotoTab(1)));
@@ -1909,6 +1913,16 @@ mod tests {
                 .iter()
                 .all(|d| d.severity == Severity::Error)
         );
+    }
+
+    #[test]
+    fn hyper_bindings_are_refused_and_meta_is_cmd() {
+        let loaded =
+            mac("[keybindings]\n\"hyper+p\" = \"new_tab\"\n\"meta+p\" = \"command_palette\"\n");
+        assert_eq!(bound(&loaded, "cmd+p"), Some(Action::CommandPalette));
+        let m = messages(&loaded);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(m[0].contains("no keyboard reports `hyper`"), "{}", m[0]);
     }
 
     #[test]

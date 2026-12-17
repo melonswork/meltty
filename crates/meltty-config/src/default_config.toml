@@ -449,12 +449,13 @@
 #
 # A combo is modifiers joined by "+" and then one key: "cmd+shift+d",
 # "ctrl+alt+left", "f11". Modifiers: ctrl, alt (or opt), shift, cmd (or
-# super; the logo key on Linux), hyper, meta. Keys: a character ("a", "1",
+# super or meta; the logo key on Linux). Keys: a character ("a", "1",
 # ",", "["), or plus, minus, space, enter, tab, backspace, delete, escape,
 # left, right, up, down, home, end, pageup, pagedown, insert, f1 to f35.
 #
 # An action is a name, "none" (removes a default binding so the key goes
-# to the program), { send_text = "..." } (types the text; "\u001b" is
+# to the program; with cmd or super only to programs that use the kitty
+# keyboard protocol), { send_text = "..." } (types the text; "\u001b" is
 # Esc) or { goto_tab = N }. Action names:
 @ACTIONS@
 #
