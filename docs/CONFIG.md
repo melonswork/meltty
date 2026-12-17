@@ -856,7 +856,7 @@ To use the integration elsewhere (over ssh, or with `-e`), source
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `hide_while_typing` | bool | `true` | Hide the mouse pointer while typing; it comes back when moved. |
-| `copy_on_select` | bool | `true` (macOS), `false` (Linux) | Copy selected text to the clipboard as soon as it is selected. On Linux the primary selection is always set (paste it with a middle click or `paste_selection`). |
+| `copy_on_select` | bool | `true` (macOS), `false` (Linux) | Copy selected text to the clipboard as soon as it is selected, with the mouse or `select_all`. On Linux the primary selection is always set (paste it with a middle click or `paste_selection`). |
 | `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks, detected URLs and names of files that exist) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
 | `move_pane_modifiers` | modifiers | `"cmd+alt+shift"` (macOS), `"ctrl+alt+shift"` (Linux) | Modifiers to hold while dragging anywhere in a pane to move it (see [Moving panes](#moving-panes)): names joined by `+`, or `"none"` to turn that off. |
 | `word_separators` | string | ``",│`\|:\"'()[]{}<>"`` | Characters that end a word for double-click selection, besides whitespace. |
@@ -1447,7 +1447,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `jump_to_session` | Go to a pane of any window, chosen from a list of them all, the one focused before first, see [Jump to session](#jump-to-session) |
 | `context_menu` | Open the context menu at the cursor, or at the selection, see [Context menu](#context_menu) |
 | `select_theme` | Pick the colour theme from a list that shows each theme in the windows as it is chosen (no default keys; the palette's Select Theme…), see [Picking a theme](#picking-a-theme) |
-| `select_all` | Select the whole scrollback and screen |
+| `select_all` | Select the whole scrollback and screen (into the primary selection on Linux, and the clipboard with `mouse.copy_on_select`) |
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
 | `find_previous` | Go to the previous search match |
