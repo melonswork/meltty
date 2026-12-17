@@ -36,6 +36,18 @@ pub(crate) fn char_width(c: char, clustering: bool) -> Option<usize> {
     c.width().map(|w| w.min(2))
 }
 
+/// Width of `c` if it takes one or two cells of its own whatever comes
+/// after it: a non-ASCII code point that is printed, not zero-width, and
+/// that with clustering never joins a grapheme cluster with another such
+/// code point before it. `None` for all other code points.
+#[inline]
+pub(crate) fn own_cell_width(c: char, clustering: bool) -> Option<usize> {
+    if c.is_ascii() || (clustering && !breaks::always_breaks(c)) {
+        return None;
+    }
+    char_width(c, clustering).filter(|&width| width > 0)
+}
+
 /// `true` for regional indicators (flag halves), which pair up into
 /// clusters.
 #[inline]
