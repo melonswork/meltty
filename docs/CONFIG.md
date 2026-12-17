@@ -1536,8 +1536,11 @@ every pane of the current tab, or of every tab of every window, and
 lists the matches in a box at the top of the window: under a header for
 each pane (where it is, as the session picker says it:
 `Window 2 › Tab 1: meltty`, the window only when there are several;
-then, when the tab has several panes, its title as its title bar shows
-it, the name given it first), each match with a little of its line,
+then, when the tab has several panes, its name: the one given it, else
+its title, else its program's, as `Pane 2: zsh` when another pane of
+the tab has the same name and directory; then its directory, as the
+session picker shows it: `Tab 1: build › Pane 2: zsh · ~/src/meltty`),
+each match with a little of its line,
 newest first, the matched text in the accent colour. The panes come in
 the session picker's order, most recently focused first, but with the
 focused one first, searched first. The count of matches is at the right
@@ -1753,7 +1756,9 @@ two lines a pane:
   each when it says something else (`zsh · cargo test`);
 - its directory (the home directory as `~`), then its tab, after its
   window when there is more than one, as find in all panes says it
-  (`~/src/meltty · Window 2 › Tab 1: meltty`);
+  (`~/src/meltty · Window 2 › Tab 1: meltty`), then `Pane 2` (its place
+  in the tab, counting from the top left) when another pane of the tab
+  has the same name and directory, so that no two rows read the same;
 - before them, a stripe in the pane's colour when it has one
   (`pane_color` or its program's OSC 6);
 - at the right: its progress (OSC 9;4), the bell or new output while
@@ -1777,12 +1782,12 @@ branch each match on their own, the matched letters lit, and the words
 of a query of several may each be found in a different one ("vim
 notes"). Panes closed and kept for `undo_close` are not listed.
 
-The arguments, the directories of shells that do not report theirs and
-the branches are looked up in the background when the picker opens
-(each read is bounded), and appear as they arrive: the programs and
-directories first, then the branches one directory at a time, so a slow
-file system holds up no more than its own. Until then a pane shows the
-program's name.
+The directory of a shell that does not report its own is the one the
+kernel says it is in. The arguments and the branches are looked up in
+the background when the picker opens (each read is bounded), and appear
+as they arrive: the programs first, then the branches one directory at
+a time, so a slow file system holds up no more than its own. Until then
+a pane shows the program's name.
 
 | Key | Does |
 | --- | --- |

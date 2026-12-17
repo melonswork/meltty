@@ -24,6 +24,7 @@ use meltty_term::{Match, RegexSearch, Scroll, SelectionType, Terminal};
 
 use super::TermWindow;
 use super::overlays::OverlayKey;
+use super::sessions::PanePlace;
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::command_palette::layout::PaletteLayout;
@@ -33,7 +34,7 @@ use crate::input::keyboard::Keystroke;
 use crate::paint::command_palette::{PaletteColors, PalettePaint};
 use crate::paint::highlight::SearchMarks;
 use crate::pane::PaneId;
-use crate::sessions::tab_label;
+use crate::sessions::{pane_label, tab_label};
 use crate::settings::window::SystemClipboard;
 
 /// Time spent searching per frame.
@@ -83,29 +84,28 @@ impl TermWindow {
 
     /// The panes of this window for find in all panes, in tab and pane
     /// order as the session picker gets them (the application sorts
-    /// them as it lists them), labelled with their tab (and `window`'s
-    /// number, when given) as it says it and, in tabs of several panes,
-    /// their title as their title bar shows it (the name given them
-    /// first). `searching`: this is the window it opens in, whose current
-    /// tab is the scope "This tab".
+    /// them as it lists them), labelled as it tells them apart: with
+    /// their tab (and `window`'s number, when given), in tabs of several
+    /// panes their name (the one given them first, else their title, else
+    /// their program's) and their number when another pane of the tab
+    /// has the same name and directory, then their directory
+    /// ([`pane_places`](Self::pane_places)). `searching`: this is the
+    /// window it opens in, whose current tab is the scope "This tab".
     pub fn find_candidates(&mut self, window: Option<usize>, searching: bool) -> Vec<Candidate> {
         self.tab_bar.update_titles(&self.mux, &self.panes);
         let views = self.tab_bar.views(self.mux.active());
         let active = self.mux.active();
+        // As jump to session shows directories.
+        let home = meltty_config::path::home_dir();
         let mut candidates = Vec::new();
         for (index, tab) in self.mux.tabs().iter().enumerate() {
             let tab_name = views.get(index).map_or("", |v| v.title);
-            for pane in tab.panes() {
+            for place in self.pane_places(tab, home.as_deref()) {
+                let pane = place.pane;
                 let Some(p) = self.panes.get(&pane) else {
                     continue;
                 };
-                // As the session picker says where a pane is.
-                let mut label = tab_label(window, index, tab_name);
-                if tab.len() > 1 {
-                    // As its title bar shows it: its name first.
-                    label.push_str(" › ");
-                    label.push_str(&self.pane_bar_title(p));
-                }
+                let label = pane_header(tab_label(window, index, tab_name), tab.len(), &place);
                 candidates.push(Candidate {
                     target: Target {
                         pane,
@@ -540,6 +540,30 @@ impl TermWindow {
     }
 }
 
+/// The header of a pane's matches: `place` in its tab (`tab`, as
+/// [`tab_label`] says it, with `panes` panes): "Tab 1: zsh", then in a
+/// tab of several panes " › " and its name, numbered when another pane
+/// of the tab reads the same ("Pane 2: zsh"), then " · " and its
+/// directory.
+fn pane_header(tab: String, panes: usize, place: &PanePlace) -> String {
+    let mut label = tab;
+    if panes > 1 {
+        let name = match place.number {
+            Some(number) => Some(pane_label(number, place.name.as_deref())),
+            None => place.name.clone(),
+        };
+        if let Some(name) = name {
+            label.push_str(" › ");
+            label.push_str(&name);
+        }
+    }
+    if let Some(cwd) = &place.cwd {
+        label.push_str(" · ");
+        label.push_str(cwd);
+    }
+    label
+}
+
 /// Where the view of a pane `rows` high, whose `hidden` top rows are
 /// under the box, should start to show `lines` (a match's first and
 /// last, wrapped) below the box: `None` if they already do, else with
@@ -679,6 +703,49 @@ mod tests {
         let top = t.grid().viewport_top_line();
         assert_eq!(top, range.start.line - 5);
         assert!(range.end.line < top + 10);
+    }
+
+    fn place(name: Option<&str>, cwd: Option<&str>, number: Option<usize>) -> PanePlace {
+        PanePlace {
+            pane: PaneId::next(),
+            name: name.map(str::to_owned),
+            cwd: cwd.map(str::to_owned),
+            number,
+        }
+    }
+
+    #[test]
+    fn pane_headers_tell_panes_of_one_tab_apart() {
+        let tab = || tab_label(None, 0, "bash");
+        // Two shells in /tmp, one in /usr/share: the same name, so the
+        // directory and the number say which.
+        let headers = [
+            pane_header(tab(), 3, &place(Some("bash"), Some("/usr/share"), None)),
+            pane_header(tab(), 3, &place(Some("bash"), Some("/tmp"), Some(2))),
+            pane_header(tab(), 3, &place(Some("bash"), Some("/tmp"), Some(3))),
+        ];
+        assert_eq!(
+            headers,
+            [
+                "Tab 1: bash › bash · /usr/share",
+                "Tab 1: bash › Pane 2: bash · /tmp",
+                "Tab 1: bash › Pane 3: bash · /tmp",
+            ]
+        );
+        // A pane alone in its tab: the tab says which.
+        assert_eq!(
+            pane_header(tab(), 1, &place(Some("bash"), Some("~"), None)),
+            "Tab 1: bash · ~"
+        );
+        // Nothing known yet.
+        assert_eq!(
+            pane_header(tab(), 2, &place(None, None, None)),
+            "Tab 1: bash"
+        );
+        assert_eq!(
+            pane_header(tab(), 2, &place(None, None, Some(1))),
+            "Tab 1: bash › Pane 1"
+        );
     }
 
     #[test]

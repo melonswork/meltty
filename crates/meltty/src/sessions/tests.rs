@@ -230,6 +230,27 @@ fn the_window_shows_when_there_are_several() {
 }
 
 #[test]
+fn panes_of_a_tab_that_read_the_same_are_numbered() {
+    // Two shells in one directory, one in another, an editor there.
+    let keys = [
+        ("bash", "~/src"),
+        ("bash", "/tmp"),
+        ("bash", "~/src"),
+        ("nvim", "~/src"),
+    ];
+    assert_eq!(pane_numbers(&keys), [Some(1), None, Some(3), None]);
+    assert_eq!(pane_numbers(&[("bash", "~")]), [None]);
+    assert_eq!(pane_numbers::<u8>(&[]), Vec::<Option<usize>>::new());
+    assert_eq!(pane_label(3, Some("bash")), "Pane 3: bash");
+    assert_eq!(pane_label(3, None), "Pane 3");
+    // Jump to session says which pane it is after its tab.
+    let mut s = session("bash", "~/src", "build", 1);
+    s.number = Some(3);
+    let p = SessionPicker::new(vec![s], None, 1, PickerMode::Jump, true);
+    assert_eq!(p.view().rows[0].line2, "~/src · Tab 1: build › Pane 3");
+}
+
+#[test]
 fn a_pane_s_colour_marks_its_row() {
     let mut s = session("zsh", "~", "notes", 1);
     let p = SessionPicker::new(vec![s.clone()], None, 1, PickerMode::Jump, true);
