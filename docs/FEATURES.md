@@ -206,7 +206,8 @@ on Mesa's software Vulkan driver (lavapipe), driven by
 
 On Wayland the clipboard needs the compositor's data-control protocol
 (wlroots compositors, KDE) or XWayland, which meltty falls back to; under
-weston without XWayland meltty has no clipboard. Not checked yet: GPU
+weston without XWayland meltty keeps copies in memory, so copy and paste
+work within meltty only, and the window says so once. Not checked yet: GPU
 drivers other than lavapipe, x86_64 (only linted by `mise run check`),
 and full desktops (GNOME, KDE).
 

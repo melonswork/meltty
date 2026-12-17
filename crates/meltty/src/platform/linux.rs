@@ -483,6 +483,23 @@ pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
         .ok()
 }
 
+/// What to tell the user when the clipboard cannot be opened (the log
+/// has the error): on Wayland that is a compositor without the
+/// data-control protocol and without XWayland, which arboard falls back
+/// to. Short enough for one line of a narrow window.
+pub fn no_clipboard_notice() -> String {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty());
+    clipboard_notice(wayland).to_owned()
+}
+
+fn clipboard_notice(wayland: bool) -> &'static str {
+    if wayland {
+        "Copy and paste stay within meltty: no data-control protocol, no XWayland"
+    } else {
+        "Copy and paste stay within meltty: no system clipboard"
+    }
+}
+
 /// The macOS Dock tile's progress bar: Linux has no portable equivalent.
 #[derive(Debug, Default)]
 pub struct Dock;
@@ -572,6 +589,14 @@ mod tests {
             display_error("not supported", None, Some(":0")),
             "cannot connect to the X server :0: not supported"
         );
+    }
+
+    #[test]
+    fn the_clipboard_notice_names_what_wayland_lacks() {
+        let wayland = clipboard_notice(true);
+        assert!(wayland.contains("data-control"), "{wayland}");
+        assert!(wayland.len() <= 80, "fits a narrow window: {wayland}");
+        assert!(clipboard_notice(false).contains("no system clipboard"));
     }
 
     #[test]

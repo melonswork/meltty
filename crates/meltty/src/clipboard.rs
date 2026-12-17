@@ -2,8 +2,10 @@
 //! paste history of what went through it.
 //!
 //! The clipboard is opened lazily on first use and reopened after an
-//! error, so a missing clipboard service (a bare X server, a headless
-//! session) only disables copy and paste.
+//! error. Where it cannot be opened at all (a bare X server, a Wayland
+//! compositor without the data-control protocol and without XWayland),
+//! meltty keeps the text in memory instead, so copy and paste still work
+//! within meltty, and says so once ([`Clipboard::take_notice`]).
 //!
 //! Tests and scripted runs can keep it in memory instead
 //! ([`TEST_CLIPBOARD_ENV`]), so they never read or replace what the user
@@ -18,10 +20,24 @@ use crate::platform;
 pub const TEST_CLIPBOARD_ENV: &str = "MELTTY_TEST_CLIPBOARD";
 
 /// The system clipboard.
-#[derive(Default)]
 pub struct Clipboard {
     inner: Backend,
     history: PasteHistory,
+    /// Opens the system clipboard (a stand-in in tests).
+    opener: fn() -> Result<arboard::Clipboard, arboard::Error>,
+    /// What to tell the user about the clipboard, once.
+    notice: Option<String>,
+}
+
+impl Default for Clipboard {
+    fn default() -> Clipboard {
+        Clipboard {
+            inner: Backend::default(),
+            history: PasteHistory::default(),
+            opener: arboard::Clipboard::new,
+            notice: None,
+        }
+    }
 }
 
 /// Where the text goes.
@@ -38,6 +54,16 @@ enum Backend {
 impl Default for Backend {
     fn default() -> Backend {
         Backend::System(None)
+    }
+}
+
+impl Backend {
+    /// An empty clipboard in memory.
+    fn memory() -> Backend {
+        Backend::Memory {
+            clipboard: None,
+            primary: None,
+        }
     }
 }
 
@@ -74,11 +100,8 @@ impl Clipboard {
     /// A clipboard in memory, which never touches the system's.
     pub fn in_memory() -> Clipboard {
         Clipboard {
-            inner: Backend::Memory {
-                clipboard: None,
-                primary: None,
-            },
-            history: PasteHistory::default(),
+            inner: Backend::memory(),
+            ..Clipboard::default()
         }
     }
 
@@ -92,36 +115,51 @@ impl Clipboard {
         }
     }
 
+    /// The system clipboard, opened if it is not open yet. When it cannot
+    /// be opened, the text stays in memory from now on, and the notice
+    /// for the user says so.
     fn open(&mut self) -> Option<&mut arboard::Clipboard> {
-        let Backend::System(inner) = &mut self.inner else {
-            return None;
-        };
-        if inner.is_none() {
-            match arboard::Clipboard::new() {
-                Ok(clipboard) => *inner = Some(clipboard),
-                Err(e) => log::warn!("cannot open the clipboard: {e}"),
+        if matches!(self.inner, Backend::System(None)) {
+            match (self.opener)() {
+                Ok(clipboard) => self.inner = Backend::System(Some(clipboard)),
+                Err(e) => {
+                    log::warn!("cannot open the clipboard: {e}; copies stay within meltty");
+                    self.inner = Backend::memory();
+                    self.notice = Some(platform::no_clipboard_notice());
+                }
             }
         }
-        inner.as_mut()
+        match &mut self.inner {
+            Backend::System(inner) => inner.as_mut(),
+            Backend::Memory { .. } => None,
+        }
+    }
+
+    /// What to tell the user about the clipboard (that there is no
+    /// system clipboard), once.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
     }
 
     /// The text in `selection`, if any.
     pub fn text(&mut self, selection: Selection) -> Option<String> {
-        if let Backend::Memory { clipboard, primary } = &self.inner {
-            let text = match selection {
-                Selection::Clipboard => clipboard,
-                Selection::Primary => primary,
-            };
-            return text.clone().filter(|t| !t.is_empty());
-        }
-        let clipboard = self.open()?;
-        let text = match selection {
-            Selection::Clipboard => clipboard.get_text().map_err(|e| {
-                log::debug!("clipboard: {e}");
-            }),
-            Selection::Primary => platform::primary_selection(clipboard).ok_or(()),
+        let text = match self.open() {
+            Some(clipboard) => match selection {
+                Selection::Clipboard => clipboard
+                    .get_text()
+                    .map_err(|e| log::debug!("clipboard: {e}"))
+                    .ok(),
+                Selection::Primary => platform::primary_selection(clipboard),
+            },
+            None => match &self.inner {
+                Backend::Memory { clipboard, primary } => match selection {
+                    Selection::Clipboard => clipboard.clone(),
+                    Selection::Primary => primary.clone(),
+                },
+                Backend::System(_) => None,
+            },
         };
-        text.ok().filter(|t| !t.is_empty())
+        text.filter(|t| !t.is_empty())
     }
 
     /// Put `text` in `selection`. Copies to the clipboard (not to the
@@ -131,14 +169,13 @@ impl Clipboard {
         if selection == Selection::Clipboard {
             self.history.record(text);
         }
-        if let Backend::Memory { clipboard, primary } = &mut self.inner {
-            match selection {
-                Selection::Clipboard => *clipboard = Some(text.to_owned()),
-                Selection::Primary => *primary = Some(text.to_owned()),
-            }
-            return;
-        }
         let Some(clipboard) = self.open() else {
+            if let Backend::Memory { clipboard, primary } = &mut self.inner {
+                match selection {
+                    Selection::Clipboard => *clipboard = Some(text.to_owned()),
+                    Selection::Primary => *primary = Some(text.to_owned()),
+                }
+            }
             return;
         };
         match selection {
@@ -157,7 +194,7 @@ impl Clipboard {
     /// read them, `text` for the others and the paste history. The
     /// memory clipboard keeps the plain text only.
     pub fn set_styled(&mut self, text: &str, html: &str, rtf: &str) {
-        if matches!(self.inner, Backend::Memory { .. }) {
+        if self.open().is_none() {
             self.set_text(Selection::Clipboard, text);
             return;
         }
@@ -241,6 +278,25 @@ mod tests {
         c.set_styled("red", "<b>red</b>", "{\\rtf1 red}");
         assert_eq!(c.text(Selection::Clipboard).as_deref(), Some("red"));
         assert_eq!(c.history().len(), 1);
+    }
+
+    #[test]
+    fn without_a_system_clipboard_copies_stay_in_memory_and_the_user_is_told_once() {
+        let mut c = Clipboard {
+            opener: || Err(arboard::Error::ClipboardNotSupported),
+            ..Clipboard::default()
+        };
+        assert_eq!(c.text(Selection::Clipboard), None);
+        let notice = c.take_notice().expect("told that there is no clipboard");
+        assert!(notice.contains("within meltty"), "{notice}");
+        c.set_text(Selection::Clipboard, "copied");
+        c.set_text(Selection::Primary, "selected");
+        assert_eq!(c.text(Selection::Clipboard).as_deref(), Some("copied"));
+        assert_eq!(c.text(Selection::Primary).as_deref(), Some("selected"));
+        c.set_styled("styled", "<b>styled</b>", "");
+        assert_eq!(c.text(Selection::Clipboard).as_deref(), Some("styled"));
+        assert_eq!(c.take_notice(), None, "told once");
+        assert_eq!(c.history().len(), 2);
     }
 
     #[test]

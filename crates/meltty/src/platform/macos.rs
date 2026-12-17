@@ -440,6 +440,12 @@ pub fn set_styled_clipboard(
         & board.setString_forType(&NSString::from_str(text), text_type)
 }
 
+/// What to tell the user when the clipboard cannot be opened (the log
+/// has the error).
+pub fn no_clipboard_notice() -> String {
+    "Copy and paste stay within meltty: no system clipboard".to_owned()
+}
+
 /// Text of the primary selection: the clipboard on macOS.
 pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
     clipboard.get_text().ok()
