@@ -155,9 +155,13 @@ impl TermWindow {
                 shared.forget_paste(&text);
                 self.history_forgot(shared);
             }
+            // Asked first, with the picker closed: nothing brings the
+            // history back.
             PickKey::Clear => {
-                shared.clear_paste_history();
-                self.history_forgot(shared);
+                self.close_history();
+                if !self.ask_before_clearing_history(shared) {
+                    self.clear_paste_history(shared);
+                }
             }
         }
     }

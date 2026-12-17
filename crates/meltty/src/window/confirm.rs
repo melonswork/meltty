@@ -63,6 +63,10 @@ enum OnYes {
     NameTab(TabId),
     /// Give the pane the typed name.
     NamePane(PaneId),
+    /// Forget the whole paste history.
+    ClearPasteHistory,
+    /// Reset the focused pane's terminal and clear its scrollback.
+    ResetAndClear,
 }
 
 impl OnYes {
@@ -211,6 +215,20 @@ fn paste_question(text: &str, danger: PasteDanger, to: Receivers) -> String {
     format!("{what}  Enter: yes  Esc: no")
 }
 
+/// The question to ask before resetting a terminal and clearing its
+/// scrollback (`reset_and_clear`).
+const RESET_AND_CLEAR_QUESTION: &str =
+    "Reset the terminal and clear its scrollback? It cannot be undone.  Enter: yes  Esc: no";
+
+/// The question to ask before forgetting the `texts` of the paste history.
+fn clear_history_question(texts: usize) -> String {
+    let what = match texts {
+        1 => "the text".to_owned(),
+        n => format!("all {n} texts"),
+    };
+    format!("Forget {what} of the paste history? It cannot be undone.  Enter: yes  Esc: no")
+}
+
 /// The question to ask before closing what runs `busy`: `what` is
 /// "Close this pane", "Quit meltty" …
 fn close_question(what: &str, busy: &[String]) -> String {
@@ -239,7 +257,18 @@ impl TermWindow {
     /// Before `command` closes a pane or tab with a program running in it
     /// (and `window.confirm_close` is on), ask first. Returns whether it
     /// asked: the command must not run now.
+    ///
+    /// What cannot be undone asks first too: clearing the paste history
+    /// (kept in memory only) and resetting a terminal with its scrollback.
     pub fn ask_before(&mut self, command: &Command, shared: &Shared) -> bool {
+        match command {
+            Command::ClearPasteHistory => return self.ask_before_clearing_history(shared),
+            Command::ResetAndClear => {
+                self.ask(RESET_AND_CLEAR_QUESTION.into(), OnYes::ResetAndClear);
+                return true;
+            }
+            _ => {}
+        }
         if !shared.settings.config.window.confirm_close {
             return false;
         }
@@ -264,6 +293,17 @@ impl TermWindow {
             return false; // Invariant: matched above.
         };
         self.ask(close_question(what, &busy), OnYes::Layout(*layout));
+        true
+    }
+
+    /// Before the paste history is forgotten, ask, unless it is empty.
+    /// Returns whether it asked: it must not be cleared now.
+    pub(super) fn ask_before_clearing_history(&mut self, shared: &Shared) -> bool {
+        let texts = shared.clipboard.history().len();
+        if texts == 0 {
+            return false;
+        }
+        self.ask(clear_history_question(texts), OnYes::ClearPasteHistory);
         true
     }
 
@@ -505,6 +545,14 @@ impl TermWindow {
                 self.confirmed = Some(request.clone());
                 Some(request)
             }
+            OnYes::ClearPasteHistory => {
+                self.clear_paste_history(shared);
+                None
+            }
+            OnYes::ResetAndClear => {
+                self.reset_and_clear(shared);
+                None
+            }
         }
     }
 
@@ -617,6 +665,18 @@ mod tests {
             "Tab name: build_  Enter: set  Esc: cancel"
         );
         assert_eq!(OnYes::NamePane(PaneId::next()).named(), "Pane");
+    }
+
+    #[test]
+    fn what_cannot_be_undone_says_so() {
+        assert_eq!(
+            clear_history_question(1),
+            "Forget the text of the paste history? It cannot be undone.  Enter: yes  Esc: no"
+        );
+        assert!(
+            clear_history_question(20).starts_with("Forget all 20 texts of the paste history?")
+        );
+        assert!(RESET_AND_CLEAR_QUESTION.contains("cannot be undone"));
     }
 
     #[test]

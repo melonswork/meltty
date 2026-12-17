@@ -342,14 +342,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::ClearScrollback => window.update_focused(shared, |term| term.clear_above_cursor()),
         // DECSTR: modes, colours and charsets, but not the text.
         Command::ResetTerminal => window.update_focused(shared, |term| term.advance(b"\x1b[!p")),
-        Command::ResetAndClear => {
-            window.update_focused(shared, |term| {
-                term.reset();
-                term.clear_scrollback();
-            });
-            // Form feed: shells and full-screen programs redraw.
-            window.write_input(b"\x0c");
-        }
+        Command::ResetAndClear => window.reset_and_clear(shared),
         Command::FontSize(FontStep::Increase) => window.zoom(1.0),
         Command::FontSize(FontStep::Decrease) => window.zoom(-1.0),
         Command::FontSize(FontStep::Reset) => {

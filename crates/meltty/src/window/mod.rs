@@ -1184,6 +1184,17 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
+    /// Reset the focused pane's terminal and clear its screen and
+    /// scrollback (`reset_and_clear`, asked first).
+    pub fn reset_and_clear(&mut self, shared: &mut Shared) {
+        self.update_focused(shared, |term| {
+            term.reset();
+            term.clear_scrollback();
+        });
+        // Form feed: shells and full-screen programs redraw.
+        self.write_input(b"\x0c");
+    }
+
     /// Paste text from `selection` into the focused pane (bracketed when
     /// the program asked for it). A text its owner marked secret (a
     /// password manager's copy) stays out of the paste history.

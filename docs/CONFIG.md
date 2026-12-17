@@ -1441,7 +1441,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
 | `paste_history` | Choose a recently copied or pasted text to paste |
-| `clear_paste_history` | Forget every recently copied or pasted text |
+| `clear_paste_history` | Forget every recently copied or pasted text (asks first: it cannot be undone) |
 | `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
 | `command_palette` | Find a command by typing part of its name, and run it, see [Command palette](#command-palette) |
 | `jump_to_session` | Go to a pane of any window, chosen from a list of them all, the one focused before first, see [Jump to session](#jump-to-session) |
@@ -1456,7 +1456,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `clear_scrollback` | Clear the scrollback and the screen above the cursor line |
 | `open_scrollback` | Open the scrollback and screen of the pane in terminal.scrollback_pager (less) in a new tab, at the end, see [Scrollback in a pager](#scrollback-in-a-pager) |
 | `reset_terminal` | Reset terminal state (modes, colours, charsets), keep the text |
-| `reset_and_clear` | Reset terminal state and clear the screen and scrollback |
+| `reset_and_clear` | Reset terminal state and clear the screen and scrollback (asks first: it cannot be undone) |
 | `scroll_line_up` | Scroll the view up one line |
 | `scroll_line_down` | Scroll the view down one line |
 | `scroll_page_up` | Scroll the view up one page |
@@ -1813,8 +1813,9 @@ pane: `up` and `down` (or `ctrl+p`, `ctrl+n`), `page_up`, `page_down`,
 program asked for it) and `escape` closes. `delete`, `shift+delete`,
 `ctrl+delete`, `cmd+backspace` or `ctrl+d` forgets the chosen text.
 Under the texts, **Clear History** (`enter` on it, or a click) forgets
-them all, as the `clear_paste_history` action does. The history is
-meltty's, not a window's: a text forgotten in one window is gone from
+them all, as the `clear_paste_history` action does, after asking in
+the pane (the history is kept in memory only, so nothing brings it
+back). The history is meltty's, not a window's: a text forgotten in one window is gone from
 the list open in another too. Other key combos close the list and work
 as usual.
 
