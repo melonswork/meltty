@@ -62,6 +62,8 @@ pub struct Window<P> {
     tabs: Vec<Tab<P>>,
     /// Ids of all tabs, most recently active first: `history[0]` is active.
     history: Vec<TabId>,
+    /// Keyboard input is broadcast to every pane of every tab.
+    broadcast_all: bool,
 }
 
 impl<P: Copy + Eq> Window<P> {
@@ -70,6 +72,7 @@ impl<P: Copy + Eq> Window<P> {
         Self {
             history: vec![tab.id()],
             tabs: vec![tab],
+            broadcast_all: false,
         }
     }
 
@@ -130,6 +133,35 @@ impl<P: Copy + Eq> Window<P> {
     /// All panes of all tabs, tab by tab in tree order.
     pub fn panes(&self) -> Vec<P> {
         self.tabs.iter().flat_map(Tab::panes).collect()
+    }
+
+    /// Whether keyboard input is broadcast to every pane of every tab.
+    pub fn is_broadcasting_all(&self) -> bool {
+        self.broadcast_all
+    }
+
+    /// Starts or stops broadcasting keyboard input to every pane of every
+    /// tab. Returns whether it is broadcast now.
+    pub fn toggle_broadcast_all(&mut self) -> bool {
+        self.broadcast_all = !self.broadcast_all;
+        self.broadcast_all
+    }
+
+    /// Whether `tab`'s panes get broadcast input: its own broadcast, or
+    /// that of the window.
+    pub fn is_receiving(&self, tab: &Tab<P>) -> bool {
+        self.broadcast_all || tab.is_broadcasting()
+    }
+
+    /// The panes keyboard input goes to: those of every tab while
+    /// broadcasting to all of them, else the active tab's
+    /// ([`Tab::input_panes`]).
+    pub fn input_panes(&self) -> Vec<P> {
+        if self.broadcast_all {
+            self.panes()
+        } else {
+            self.active_tab().input_panes()
+        }
     }
 
     /// Whether `pane` is in one of the tabs.
@@ -364,6 +396,23 @@ mod tests {
 
     fn order(window: &Window<u32>) -> Vec<u32> {
         window.tabs().iter().map(Tab::focused).collect()
+    }
+
+    #[test]
+    fn broadcast_to_all_tabs_reaches_every_pane() {
+        let mut window = window();
+        window.split(10, Direction::Right, 11).unwrap();
+        assert_eq!(window.input_panes(), [30]);
+        assert!(window.toggle_broadcast_all());
+        assert_eq!(window.input_panes(), [10, 11, 20, 30]);
+        assert!(window.is_receiving(window.tab(0).unwrap()));
+        assert!(!window.toggle_broadcast_all());
+        assert_eq!(window.input_panes(), [30]);
+        assert!(!window.is_receiving(window.tab(0).unwrap()));
+        // The tab's own broadcast stays with its tab.
+        window.active_tab_mut().toggle_broadcast();
+        assert!(window.is_receiving(window.active_tab()));
+        assert!(!window.is_receiving(window.tab(1).unwrap()));
     }
 
     #[test]

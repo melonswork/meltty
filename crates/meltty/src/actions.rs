@@ -241,6 +241,7 @@ pub fn command(action: &Action) -> Command {
         Action::MovePaneToNewWindow => C::MovePaneToNewWindow,
         Action::MovePaneTo => C::App(Request::MovePaneTo),
         Action::ToggleBroadcastInput => C::Layout(L::ToggleBroadcast),
+        Action::ToggleBroadcastInputAllTabs => C::Layout(L::ToggleBroadcastAll),
         Action::NextTab => C::Layout(L::NextTab),
         Action::PreviousTab => C::Layout(L::PreviousTab),
         Action::GotoTab(n) => C::Layout(L::GotoTab(*n)),
@@ -416,6 +417,10 @@ mod tests {
             ),
             (Action::ToggleZoom, LayoutCommand::ToggleZoom),
             (Action::ToggleBroadcastInput, LayoutCommand::ToggleBroadcast),
+            (
+                Action::ToggleBroadcastInputAllTabs,
+                LayoutCommand::ToggleBroadcastAll,
+            ),
             (Action::SwapPaneUp, LayoutCommand::Swap(Direction::Up)),
             (
                 Action::RotatePanesBack,

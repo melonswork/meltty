@@ -113,6 +113,7 @@ not done (with the reason).
 | Dim inactive panes, focus follows mouse | [x] |
 | Maximize pane (zoom), resize with keys and mouse | [x] |
 | Broadcast input to all panes in a tab | [x] |
+| Broadcast input to all panes of all tabs | [x] `toggle_broadcast_input_all_tabs` (Pane menu, palette), the window's tabs only |
 | Find with regex, highlights, next/previous | [x] |
 | Use Selection for Find | [x] `use_selection_for_find` (Edit menu, context menu, palette; no key, as cmd+e jumps to a session): the search bar's query, and find in all panes' |
 | Find Globally (every pane of the tab, or of every tab) | [x] `find_in_all_panes` (cmd+shift+f / super+shift+f, ctrl+alt+shift+g): matches listed by pane (in jump to session's order and words, the focused pane first) with their line, case and regex toggles, Enter goes to the match |

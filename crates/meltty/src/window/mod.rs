@@ -1132,7 +1132,7 @@ impl TermWindow {
         let mut input = std::mem::take(&mut self.input);
         let mut wrote = false;
         let mut scrolled = false;
-        for id in self.mux.active_tab().input_panes() {
+        for id in self.mux.input_panes() {
             let Some(pane) = self.panes.get(&id) else {
                 continue;
             };
@@ -1499,7 +1499,7 @@ impl TermWindow {
             dividers: &dividers,
             divider_color: config::term_rgb(config.colors.divider),
             ligatures: config.font.ligatures,
-            broadcast: (tab.is_broadcasting() && !single)
+            broadcast: (self.mux.is_receiving(tab) && !single)
                 .then(|| config::term_rgb(config.colors.progress.paused)),
             chrome: Some(&chrome),
             decor: DecorParams::new(config),

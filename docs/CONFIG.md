@@ -1491,6 +1491,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `toggle_fullscreen` | Enter or leave fullscreen |
 | `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
+| `toggle_broadcast_input_all_tabs` | Send typed input to every pane of every tab in the window, or stop (no default key) |
 | `watch_activity` | Watch the focused pane for activity: when it prints while you look elsewhere, mark its tab and title bar and notify once until you look at it; or stop (no default keys), see [Watching panes](#watching-panes) |
 | `watch_silence` | Watch the focused pane for silence: notify once when it printed and then printed nothing for terminal.silence_seconds; or stop (no default keys), see [Watching panes](#watching-panes) |
 | `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the meltty menu's Secure Keyboard Entry item |

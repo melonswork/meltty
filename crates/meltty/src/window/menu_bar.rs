@@ -25,6 +25,7 @@ impl TermWindow {
             situation: Some(self.situation(shared)),
             zoomed: tab.zoomed().is_some(),
             broadcasting: tab.is_broadcasting(),
+            broadcasting_all: self.mux.is_broadcasting_all(),
             watch_activity: self.watching_activity(),
             watch_silence: self.watching_silence(),
             timestamps: self.timestamps.is_some(),

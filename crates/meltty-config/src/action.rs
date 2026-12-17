@@ -243,6 +243,8 @@ actions! {
         => "Minimize Window" ["dock", "taskbar"],
     ToggleBroadcastInput = "toggle_broadcast_input": "Send typed input to every pane in the tab, or stop"
         => "Toggle Broadcast Input" ["all panes", "group", "synchronize"],
+    ToggleBroadcastInputAllTabs = "toggle_broadcast_input_all_tabs": "Send typed input to every pane of every tab in the window, or stop"
+        => "Toggle Broadcast Input to All Tabs" ["all panes", "all tabs", "synchronize"],
     WatchActivity = "watch_activity": "Watch the focused pane for activity: when it prints while you look elsewhere, mark its tab and title bar and notify once until you look at it; or stop"
         => "Toggle Watch for Activity" ["monitor", "alert", "notify", "output", "activitywatch"],
     WatchSilence = "watch_silence": "Watch the focused pane for silence: notify once when it printed and then printed nothing for terminal.silence_seconds; or stop"

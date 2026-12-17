@@ -353,6 +353,8 @@ pub enum LayoutCommand {
     MovePaneToNewTab,
     /// Send input to every pane of the tab, or only the focused one.
     ToggleBroadcast,
+    /// Start or stop broadcasting to every pane of every tab.
+    ToggleBroadcastAll,
     /// Activate the next tab (wrapping).
     NextTab,
     /// Activate the previous tab (wrapping).
@@ -486,6 +488,14 @@ pub fn apply(mux: &mut Mux, command: LayoutCommand, params: &LayoutParams) -> Ou
         LayoutCommand::ToggleBroadcast => {
             let on = mux.active_tab_mut().toggle_broadcast();
             log::info!("broadcast input {}", if on { "on" } else { "off" });
+            Outcome::Changed
+        }
+        LayoutCommand::ToggleBroadcastAll => {
+            let on = mux.toggle_broadcast_all();
+            log::info!(
+                "broadcast input to all tabs {}",
+                if on { "on" } else { "off" }
+            );
             Outcome::Changed
         }
         LayoutCommand::NextTab => {
@@ -841,6 +851,19 @@ mod tests {
         assert_eq!(layout.panes[0].rect, p.area);
         apply(&mut mux, LayoutCommand::ToggleZoom, &p);
         assert_eq!(mux.active_tab().layout(&p).panes.len(), 2);
+    }
+
+    #[test]
+    fn broadcast_to_all_tabs_sends_to_every_pane_of_the_window() {
+        let p = params();
+        let first = PaneId::next();
+        let mut mux = Mux::new(Tab::new(first));
+        let second = spawned(apply(&mut mux, LayoutCommand::NewTab, &p));
+        assert_eq!(mux.input_panes(), [second]);
+        apply(&mut mux, LayoutCommand::ToggleBroadcastAll, &p);
+        assert_eq!(mux.input_panes(), [first, second]);
+        apply(&mut mux, LayoutCommand::ToggleBroadcastAll, &p);
+        assert_eq!(mux.input_panes(), [second]);
     }
 
     #[test]

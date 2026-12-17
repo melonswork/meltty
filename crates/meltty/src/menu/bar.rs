@@ -141,6 +141,7 @@ pub const SCROLL: &[Node] = &[
 /// Pane: the focused pane.
 pub const PANE: &[Node] = &[
     N(A::ToggleBroadcastInput),
+    N(A::ToggleBroadcastInputAllTabs),
     N(A::WatchActivity),
     N(A::WatchSilence),
     S,
@@ -243,6 +244,8 @@ pub struct BarState {
     pub zoomed: bool,
     /// Typed input goes to every pane of the tab.
     pub broadcasting: bool,
+    /// Typed input goes to every pane of every tab.
+    pub broadcasting_all: bool,
     /// The focused pane is watched for activity.
     pub watch_activity: bool,
     /// The focused pane is watched for silence.
@@ -273,6 +276,7 @@ impl BarState {
         Some(match action {
             A::ToggleZoom => self.zoomed,
             A::ToggleBroadcastInput => self.broadcasting,
+            A::ToggleBroadcastInputAllTabs => self.broadcasting_all,
             A::WatchActivity => self.watch_activity,
             A::WatchSilence => self.watch_silence,
             A::ToggleTimestamps => self.timestamps,
