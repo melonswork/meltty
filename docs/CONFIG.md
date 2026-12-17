@@ -962,10 +962,10 @@ nvim, nano, emacs and micro, `FILE:LINE` for hx, zed and subl (`-g
 FILE:LINE` for VS Code). Without either variable the item is not there.
 
 Every menu ends with Paste, Paste from History (the last ten
-entries) and [Quick Select](#quick-select), the pane (Split Pane Right,
-Split Pane Down, Zoom Pane and Broadcast Input with check marks when
-there are other panes, Watch for Activity and Watch for Silence with
-their check marks, Close Pane)
+entries, then Clear History) and [Quick Select](#quick-select), the
+pane (Split Pane Right, Split Pane Down, Zoom Pane and Broadcast Input
+with check marks when there are other panes, Watch for Activity and
+Watch for Silence with their check marks, Close Pane)
 and Terminal State, which lists the modes a program turned on and may
 have left on after it crashed: mouse reporting (with its mode and
 encoding), focus reporting, bracketed paste, application cursor keys and

@@ -493,16 +493,9 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
     menu.section(custom_items(target, env.actions));
     let mut clipboard = vec![env.keys.item(Action::Paste)];
     if !env.history.is_empty() {
-        let mut history = Menu::new();
-        for text in env.history.iter().take(PASTE_HISTORY_ITEMS) {
-            history.push(item(
-                crate::paste_history::preview(text),
-                C::Paste(Arc::clone(text)),
-            ));
-        }
         clipboard.push(Item::Submenu(Submenu {
             title: "Paste from History".into(),
-            menu: history,
+            menu: history_menu(env),
             role: None,
         }));
     }
@@ -547,6 +540,21 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
         })]);
     }
     menu
+}
+
+/// Paste from History ▸: the newest entries, then Clear History.
+fn history_menu(env: &Env<'_>) -> Menu {
+    let mut history = Menu::new();
+    for text in env.history.iter().take(PASTE_HISTORY_ITEMS) {
+        history.push(item(
+            crate::paste_history::preview(text),
+            ContextCommand::Paste(Arc::clone(text)),
+        ));
+    }
+    let mut clear = env.keys.entry(Action::ClearPasteHistory);
+    clear.title = "Clear History".into();
+    history.section([Item::Entry(clear)]);
+    history
 }
 
 /// The header naming what was hit, the most specific first.
@@ -1150,10 +1158,17 @@ mod tests {
             MenuCommand::Context(ContextCommand::FindInAllPanes("hello world".into()))
         );
         let history = menu.submenu(&[7]).unwrap();
-        assert_eq!(history.outline(), ["one", "two↵lines"]);
+        assert_eq!(
+            history.outline(),
+            ["one", "two↵lines", "---", "Clear History"]
+        );
         assert_eq!(
             history.entries()[1].command,
             MenuCommand::Context(ContextCommand::Paste("two\nlines".into()))
+        );
+        assert_eq!(
+            history.entries()[2].command,
+            MenuCommand::Action(Action::ClearPasteHistory)
         );
     }
 
