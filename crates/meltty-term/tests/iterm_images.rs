@@ -301,6 +301,30 @@ fn image_cells_are_blanked() {
 }
 
 #[test]
+fn erasing_the_cells_removes_the_image() {
+    // ECH over every row of an image, as TUIs erase previews.
+    let mut input = b"\x1b[H".to_vec();
+    input.extend(wezterm_imgcat(&png(30, 40), ";doNotMoveCursor=1"));
+    input.extend(b"\x1b[3X\x1b[2;1H\x1b[3X");
+    let (mut t, _) = feed(10, 5, &input);
+    assert!(draws(&mut t).is_empty());
+    assert_eq!(t.image_stats().images, 0);
+}
+
+#[test]
+fn text_written_over_an_image_cuts_it() {
+    let mut input = b"\x1b[H".to_vec();
+    input.extend(wezterm_imgcat(&png(30, 40), ";doNotMoveCursor=1"));
+    input.extend(b"ab");
+    let (mut t, _) = feed(10, 5, &input);
+    let d = draws(&mut t);
+    assert_eq!(d.len(), 2);
+    assert_eq!(d[0].dst, rect(2.0 * CW, 0.0, CW, CH));
+    assert_eq!(d[1].dst.y, CH);
+    assert_eq!(row_text(&t, 0), "ab");
+}
+
+#[test]
 fn image_at_the_bottom_scrolls() {
     let mut input = b"top\x1b[5;1H".to_vec();
     // 3 rows high on the last row: scrolls by 2.

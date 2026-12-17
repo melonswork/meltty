@@ -8,6 +8,11 @@
 //! takes over the cells it covers, and the cursor ends right of its last
 //! row).
 //!
+//! Like in iTerm2, xterm, foot and WezTerm, an image takes over the text
+//! of the cells it covers (any iTerm2 image; an opaque sixel, of the
+//! cells it covers whole), and text erased or written later cuts the
+//! image out of its cells.
+//!
 //! Sixel modes:
 //!
 //! - DECSDM (mode 80, sixel display mode): images go to the top-left
@@ -19,6 +24,8 @@
 //!
 //! XTSMGRAPHICS (`CSI ? Pi ; Pa ; Pv S`) reads and sets the number of
 //! colour registers and reads the sixel geometry.
+
+use std::ops::Range;
 
 use meltty_vt::Params;
 
@@ -121,6 +128,43 @@ impl Terminal {
         self.reply(reply);
     }
 
+    /// Text is erased or written in the cells `cols` of screen row `y`:
+    /// cut inline images out of them. Cheap when there are none.
+    #[inline]
+    pub(crate) fn cut_images(&mut self, y: usize, cols: Range<usize>) {
+        if self.graphics.may_cut() {
+            self.cut_images_in(y..y + 1, cols);
+        }
+    }
+
+    /// Likewise for the cells `cols` of screen rows `rows`. (Kept out of
+    /// line: printing calls [`Terminal::cut_images`] for every write.)
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn cut_images_in(&mut self, rows: Range<usize>, cols: Range<usize>) {
+        let screen = self.graphics_screen();
+        if !self.graphics.may_cut() || rows.is_empty() || cols.is_empty() {
+            return;
+        }
+        let top = self.grid().screen_top_line() as i64;
+        let lines = top + rows.start as i64..top + rows.end as i64;
+        let cols = cols.start as i64..cols.end as i64;
+        let (screen_cols, cell) = (self.cols() as u32, self.cell_size());
+        self.graphics
+            .cut_inline(screen, lines, cols, screen_cols, cell);
+    }
+
+    /// Blank the text of the cells `cols` of screen rows `rows` (clipped
+    /// to the screen), which an image placed there takes over.
+    fn blank_under_image(&mut self, rows: Range<usize>, cols: Range<usize>) {
+        let blank = self.cursor.pen.blank();
+        let cols = cols.start..cols.end.min(self.cols());
+        for y in rows.start..rows.end.min(self.rows()) {
+            self.multicell_before_erase(y, cols.clone());
+            grid_mut!(self).row_mut(y).erase(cols.clone(), &blank);
+        }
+    }
+
     fn place_sixel(&mut self, mut image: sixel::Image) {
         let cell = self.cell_size();
         let settings = self.graphics.sixel_settings();
@@ -132,13 +176,25 @@ impl Terminal {
             let width = (self.cols() as u32).saturating_mul(cell.w);
             let height = (self.rows() as u32).saturating_mul(cell.h);
             crop(&mut image, width, height);
-            self.add_sixel(image, top, 0);
+            let (rows, cols) = (image.height / cell.h, image.width / cell.w);
+            if self.add_sixel(image, top, 0) {
+                self.blank_under_image(0..rows as usize, 0..cols as usize);
+            }
             return;
         }
         let rows = image.height.div_ceil(cell.h) as usize;
         let cols = image.width.div_ceil(cell.w) as usize;
+        // The cells it covers whole: the others still show some text
+        // and background.
+        let (full_rows, full_cols) = (
+            (image.height / cell.h) as usize,
+            (image.width / cell.w) as usize,
+        );
         let (x0, y0) = (self.cursor.x, self.cursor.y);
-        self.add_sixel(image, top + y0 as i64, x0 as i64);
+        if self.add_sixel(image, top + y0 as i64, x0 as i64) {
+            let (y1, x1) = (y0.saturating_add(full_rows), x0.saturating_add(full_cols));
+            self.blank_under_image(y0..y1, x0..x1);
+        }
 
         // Like xterm: the cursor ends on the image's last row, at its left
         // edge (or right of it with mode 8452), scrolling if the image
@@ -231,13 +287,10 @@ impl Terminal {
         {
             return;
         }
-        let blank = self.cursor.pen.blank();
         let (cols, rows) = (layout.cols as usize, layout.rows as usize);
-        let x_end = x0.saturating_add(cols).min(self.cols());
+        let x_end = x0.saturating_add(cols);
         if !args.move_cursor {
-            for y in y0..y0.saturating_add(rows).min(self.rows()) {
-                grid_mut!(self).row_mut(y).erase(x0..x_end, &blank);
-            }
+            self.blank_under_image(y0..y0.saturating_add(rows), x0..x_end);
             return;
         }
         for row in 0..rows {
@@ -245,7 +298,7 @@ impl Terminal {
                 self.index();
             }
             let y = self.cursor.y;
-            grid_mut!(self).row_mut(y).erase(x0..x_end, &blank);
+            self.blank_under_image(y..y + 1, x0..x_end);
         }
         let x = x0.saturating_add(cols);
         if x >= self.cols() {
@@ -258,15 +311,18 @@ impl Terminal {
     }
 
     /// Store a sixel image at `line`, `col` (at its own pixel size).
-    fn add_sixel(&mut self, image: sixel::Image, line: i64, col: i64) {
+    /// Returns whether it is opaque and was stored: it then takes over
+    /// the text under it.
+    fn add_sixel(&mut self, image: sixel::Image, line: i64, col: i64) -> bool {
         let cell = self.cell_size();
         let screen = self.graphics_screen();
+        let opaque = image.opaque;
         let inline = InlineImage {
             width: image.width,
             height: image.height,
             frames: vec![Frame::new(image.rgba)],
             loops: 0,
-            opaque: image.opaque,
+            opaque,
         };
         let place = InlinePlace {
             line,
@@ -276,7 +332,8 @@ impl Terminal {
             extent: None,
             owns_cells: false,
         };
-        self.graphics.add_inline(screen, inline, place, cell);
+        let stored = self.graphics.add_inline(screen, inline, place, cell);
+        opaque && stored.is_some()
     }
 }
 

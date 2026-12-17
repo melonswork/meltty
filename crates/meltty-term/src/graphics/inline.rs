@@ -2,17 +2,73 @@
 //! iTerm2's OSC 1337 files, kept in the same store as kitty's images.
 //!
 //! They scroll with the text like kitty placements and are drawn under
-//! the text (so text later written over them stays readable) but above
-//! the cell backgrounds. A new inline image replaces the older ones it
-//! hides completely, so programs that redraw an image in place (video
-//! players printing sixel frames) do not pile up images.
+//! the text but above the cell backgrounds. Like in iTerm2, xterm, foot
+//! and WezTerm, they are cut out of the cells where text is erased or
+//! written, and a new image takes over the cells it covers from older
+//! ones (unless it is transparent), so programs that redraw an image in
+//! place (video players printing sixel frames) do not pile up images,
+//! and those that erase one with spaces or `EL` see it go.
 
-use super::placement::{CellSize, Placement, PxRect, SrcRect};
+use std::ops::Range;
+
+use super::placement::{CellSize, Holes, Placement, SrcRect};
 use super::store::{Animation, AnimationState, Frame, Image, ImageData, MAX_PLACEMENTS, next_key};
 use super::{Graphics, Screen};
 
 /// Z-index of inline images: under the text, over the backgrounds.
 pub(crate) const INLINE_Z: i32 = -1;
+
+/// The absolute lines the inline images of a screen may cover, so text
+/// written elsewhere (below images that scrolled up, the common case)
+/// does not look at every placement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InlineLines {
+    /// No inline image.
+    None,
+    /// Not known: look at the placements.
+    Unknown,
+    /// Within `top..bottom` at the cell size `cell`.
+    Within {
+        top: i64,
+        bottom: i64,
+        cell: CellSize,
+    },
+}
+
+impl InlineLines {
+    /// Take in a placement of `rows` rows at `line`, at the cell size
+    /// `cell`.
+    pub fn add(&mut self, line: i64, rows: i64, cell: CellSize) {
+        let (top, bottom) = (line, line.saturating_add(rows.max(1)));
+        *self = match *self {
+            InlineLines::None => InlineLines::Within { top, bottom, cell },
+            InlineLines::Within {
+                top: t,
+                bottom: b,
+                cell: c,
+            } if c == cell => InlineLines::Within {
+                top: t.min(top),
+                bottom: b.max(bottom),
+                cell,
+            },
+            _ => InlineLines::Unknown,
+        };
+    }
+
+    /// Whether text on `lines` at the cell size `cell` cannot touch an
+    /// inline image.
+    fn misses(&self, lines: &Range<i64>, cell: CellSize) -> bool {
+        match *self {
+            InlineLines::None => true,
+            InlineLines::Unknown => false,
+            InlineLines::Within {
+                top,
+                bottom,
+                cell: c,
+            } => c == cell && (lines.end <= top || lines.start >= bottom),
+        }
+    }
+}
 
 /// An inline image to store.
 #[derive(Debug, Clone)]
@@ -73,8 +129,14 @@ impl Graphics {
             is_virtual: false,
             parent: None,
             extent: place.extent,
+            holes: None,
         };
-        self.remove_covered(screen, &placement, image.opaque, place.owns_cells, cell);
+        if image.opaque || place.owns_cells {
+            let (cols, rows) = placement.size_in_cells(cell);
+            let lines = place.line..place.line.saturating_add(i64::from(rows));
+            let cols = place.col..place.col.saturating_add(i64::from(cols));
+            self.cut_inline(screen, lines, cols, u32::MAX, cell);
+        }
         let total: usize = self
             .set(screen)
             .images
@@ -96,6 +158,8 @@ impl Graphics {
                 ..Animation::default()
             };
         }
+        let rows = placement.height_in_rows(cell);
+        self.inline[screen as usize].add(place.line, rows, cell);
         img.placements.push(placement);
         let key = img.key;
         self.set_mut(screen).add(img);
@@ -103,29 +167,38 @@ impl Graphics {
         self.has_image(key).then_some(key)
     }
 
-    /// Remove the inline placements `new` hides: those whose pixels it
-    /// covers if it is `opaque`, those whose cells it covers if it
-    /// `owns_cells`.
-    fn remove_covered(
+    /// Whether text erased or written may cut inline images
+    /// ([`Graphics::cut_inline`]): cheap, for hot paths.
+    #[inline]
+    pub(crate) fn may_cut(&self) -> bool {
+        self.inline != [InlineLines::None; 2]
+    }
+
+    /// Cut the cells `cols` of absolute lines `lines` out of the inline
+    /// placements on `screen`: text was erased or written there, or a new
+    /// image covers them. A placement left with no cell to draw in (in
+    /// the first `screen_cols` columns) goes, and so does an image left
+    /// without placements.
+    pub(crate) fn cut_inline(
         &mut self,
         screen: Screen,
-        new: &Placement,
-        opaque: bool,
-        owns_cells: bool,
+        lines: Range<i64>,
+        cols: Range<i64>,
+        screen_cols: u32,
         cell: CellSize,
     ) {
-        if !opaque && !owns_cells {
+        if self.inline[screen as usize].misses(&lines, cell) {
             return;
         }
-        let rect = absolute_rect(new, cell);
-        let boxed = cell_box(new, cell);
         let set = self.set_mut(screen);
-        let mut emptied = false;
+        let (mut left, mut emptied) = (InlineLines::None, false);
         for img in set.images.iter_mut().filter(|img| img.inline) {
-            img.placements.retain(|p| {
-                let hidden = (opaque && contains(rect, absolute_rect(p, cell)))
-                    || (owns_cells && contains(boxed, cell_box(p, cell)));
-                !hidden
+            img.placements.retain_mut(|p| {
+                let gone = cut(p, &lines, &cols, screen_cols, cell);
+                if !gone {
+                    left.add(p.line, p.height_in_rows(cell), cell);
+                }
+                !gone
             });
             emptied |= img.placements.is_empty();
         }
@@ -134,33 +207,46 @@ impl Graphics {
                 .retain(|img| !img.inline || !img.placements.is_empty());
             self.remove_orphans(screen);
         }
+        self.inline[screen as usize] = left;
     }
 }
 
-/// The pixels a placement covers, with absolute lines as rows.
-fn absolute_rect(p: &Placement, cell: CellSize) -> PxRect {
-    p.dest(p.line as f64, p.col as f64, cell)
-}
-
-/// The cells of a placement's box, in pixels like [`absolute_rect`].
-fn cell_box(p: &Placement, cell: CellSize) -> PxRect {
-    let (cols, rows) = p.size_in_cells(cell);
-    let (cw, ch) = (f64::from(cell.w), f64::from(cell.h));
-    PxRect {
-        left: p.col as f64 * cw,
-        top: p.line as f64 * ch,
-        right: (p.col as f64 + f64::from(cols)) * cw,
-        bottom: (p.line as f64 + f64::from(rows)) * ch,
+/// Cut the cells `cols` of lines `lines` out of `p`. Returns whether
+/// nothing is left of it in the first `screen_cols` columns.
+fn cut(
+    p: &mut Placement,
+    lines: &Range<i64>,
+    cols: &Range<i64>,
+    screen_cols: u32,
+    cell: CellSize,
+) -> bool {
+    let (w, h) = p.size_in_cells(cell);
+    let (top, bottom) = (
+        lines.start.max(p.line),
+        lines.end.min(p.line.saturating_add(i64::from(h))),
+    );
+    let (left, right) = (
+        cols.start.max(p.col),
+        cols.end.min(p.col.saturating_add(i64::from(w))),
+    );
+    if top >= bottom || left >= right {
+        return false;
     }
-}
-
-/// Whether `outer` contains `inner` (up to rounding).
-fn contains(outer: PxRect, inner: PxRect) -> bool {
-    const EPS: f64 = 0.01;
-    inner.left >= outer.left - EPS
-        && inner.top >= outer.top - EPS
-        && inner.right <= outer.right + EPS
-        && inner.bottom <= outer.bottom + EPS
+    let holes = match &mut p.holes {
+        Some(holes) => holes,
+        None => match Holes::new(w, h) {
+            Some(holes) => p.holes.insert(Box::new(holes)),
+            // Too big to cut into: it goes whole.
+            None => return true,
+        },
+    };
+    // Within the box: the differences fit in u32.
+    holes.cut(
+        (left - p.col) as u32..(right - p.col) as u32,
+        (top - p.line) as u32..(bottom - p.line) as u32,
+    );
+    let visible = (i64::from(screen_cols) - p.col).clamp(0, i64::from(w));
+    holes.covers(visible as u32)
 }
 
 #[cfg(test)]

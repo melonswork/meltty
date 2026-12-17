@@ -97,9 +97,10 @@ impl Terminal {
             return;
         }
         let y = self.cursor.y;
+        let end = x + chunk.len();
+        self.cut_images(y, x..end);
         let pen = &self.cursor.pen;
         let row = grid_mut!(self).row_written(y);
-        let end = x + chunk.len();
         row.split_wide_at(x);
         row.split_wide_at(end);
         let cells = row.cells_mut_range(x..end);
@@ -204,6 +205,7 @@ impl Terminal {
             }
             // Leave the last column empty and wrap first.
             let (x, y) = (self.cursor.x, self.cursor.y);
+            self.cut_images(y, x..x + 1);
             let mut spacer = self.cursor.pen.blank();
             if limit == self.cols() {
                 spacer.flags = CellFlags::LEADING_WIDE_SPACER;
@@ -226,6 +228,7 @@ impl Terminal {
             let cut = limit.saturating_sub(width);
             self.multicell_before_shift(y, x..limit, &[x, cut, limit]);
         }
+        self.cut_images(y, x..x + width);
         let pen = &self.cursor.pen;
         let row = grid_mut!(self).row_written(y);
         if insert {
@@ -456,6 +459,7 @@ impl Terminal {
                 }
                 continue;
             }
+            self.cut_images(y, x..end);
             let pen = &self.cursor.pen;
             let row = grid_mut!(self).row_written(y);
             if insert {

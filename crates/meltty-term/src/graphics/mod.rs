@@ -53,8 +53,10 @@ pub use deferred::{DecodedImage, ImageDecode, ImageRoom};
 pub use placeholder::PLACEHOLDER;
 
 pub(crate) use decode::IndexedPalette;
+use inline::InlineLines;
 pub(crate) use inline::{InlineImage, InlinePlace};
 pub(crate) use kitty::Context;
+use placement::Holes;
 pub(crate) use placement::{CellSize, ScrollEvent};
 pub(crate) use store::Frame;
 
@@ -82,7 +84,8 @@ pub struct ImageRect {
     pub height: f32,
 }
 
-/// One image placement to draw.
+/// One image placement, or part of one, to draw: an inline image that text
+/// was erased or written over is drawn around those cells, in parts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImageDraw {
     /// The image ([`Terminal::image_pixels`](crate::Terminal::image_pixels)).
@@ -202,6 +205,8 @@ pub(crate) struct Graphics {
     /// Work the sixel data so far has paid for and images have not
     /// spent ([`sixel::Decoder::credit`]).
     sixel_credit: u64,
+    /// Where the inline images of each screen may be.
+    inline: [InlineLines; 2],
     /// The iTerm2 multipart file being received.
     upload: Option<Box<iterm::Upload>>,
 }
@@ -225,6 +230,7 @@ impl Graphics {
             sixel: None,
             sixel_settings: sixel::Settings::default(),
             sixel_credit: sixel::MAX_CREDIT,
+            inline: [InlineLines::None; 2],
             upload: None,
         }
     }
@@ -254,6 +260,7 @@ impl Graphics {
         self.sixel = None;
         self.sixel_settings = sixel::Settings::default();
         self.upload = None;
+        self.inline = [InlineLines::None; 2];
         for set in &mut self.screens {
             for img in &mut set.images {
                 img.placements.retain(|p| p.is_virtual);
@@ -378,17 +385,23 @@ impl Graphics {
 
     /// Move placements with a scroll of the screen's text.
     pub fn scroll(&mut self, screen: Screen, ev: &ScrollEvent, cell: CellSize) {
-        let set = self.set_mut(screen);
+        let set = &mut self.screens[screen as usize];
         let mut removed = Vec::new();
+        // Inline images move: where they are now.
+        let mut inline = InlineLines::None;
         for img in &mut set.images {
+            let is_inline = img.inline;
             img.placements.retain_mut(|p| {
                 let keep = p.scroll(ev, cell);
                 if !keep {
                     removed.push(p.serial);
+                } else if is_inline {
+                    inline.add(p.line, p.height_in_rows(cell), cell);
                 }
                 keep
             });
         }
+        self.inline[screen as usize] = inline;
         // Anonymous images can no longer be referred to once their last
         // placement is gone.
         set.images
@@ -414,6 +427,10 @@ impl Graphics {
     /// Move the screen's placements to `lines`, in the order of
     /// [`anchors`](Graphics::anchors).
     pub fn set_anchors(&mut self, screen: Screen, lines: &[u64]) {
+        let inline = &mut self.inline[screen as usize];
+        if *inline != InlineLines::None {
+            *inline = InlineLines::Unknown;
+        }
         let placements = self
             .set_mut(screen)
             .images
@@ -620,7 +637,15 @@ impl Graphics {
                     },
                     z: p.z,
                 };
-                order.push((p.z, img.key, p.serial, draw));
+                match &p.holes {
+                    None => order.push((p.z, img.key, p.serial, draw)),
+                    Some(holes) => {
+                        let origin = (col as f64 * f64::from(cell.w), row * f64::from(cell.h));
+                        for_each_uncut(&draw, holes, origin, cell, |d| {
+                            order.push((p.z, img.key, p.serial, d));
+                        });
+                    }
+                }
             }
         }
         order.sort_by_key(|&(z, key, serial, _)| (z, key, serial));
@@ -671,6 +696,85 @@ impl Graphics {
 /// (image id, placement id) → (image index, placement index), the first
 /// image with an id and its first placement with an id winning, and
 /// placement id 0 standing for the image's first virtual placement.
+/// Call `f` with the parts of `draw` outside the cells cut out of its
+/// placement, whose top-left cell is at pixel `origin`: one per run of
+/// uncut cells, rows alike merged.
+fn for_each_uncut(
+    draw: &ImageDraw,
+    holes: &Holes,
+    origin: (f64, f64),
+    cell: CellSize,
+    mut f: impl FnMut(ImageDraw),
+) {
+    let (cw, ch) = (f64::from(cell.w), f64::from(cell.h));
+    let (cols, rows) = holes.size();
+    let mut y = 0;
+    while y < rows {
+        let bits = holes.row(y);
+        let mut end = y + 1;
+        while end < rows && holes.row(end) == bits {
+            end += 1;
+        }
+        // Past the last row nothing is cut: the image goes on below.
+        let top = origin.1 + f64::from(y) * ch;
+        let bottom = if end == rows {
+            f64::INFINITY
+        } else {
+            origin.1 + f64::from(end) * ch
+        };
+        let mut x = 0;
+        while x < cols {
+            if holes.has(x, y) {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < cols && !holes.has(x, y) {
+                x += 1;
+            }
+            let left = origin.0 + f64::from(start) * cw;
+            let right = if x == cols {
+                f64::INFINITY
+            } else {
+                origin.0 + f64::from(x) * cw
+            };
+            if let Some(part) = clip_draw(draw, left, top, right, bottom) {
+                f(part);
+            }
+        }
+        y = end;
+    }
+}
+
+/// The part of `draw` inside the pixel rectangle `left..right` ×
+/// `top..bottom`, with its source cut to match.
+fn clip_draw(draw: &ImageDraw, left: f64, top: f64, right: f64, bottom: f64) -> Option<ImageDraw> {
+    let d = draw.dst;
+    let (x0, y0) = (f64::from(d.x), f64::from(d.y));
+    let (x1, y1) = (x0 + f64::from(d.width), y0 + f64::from(d.height));
+    let (l, t, r, b) = (x0.max(left), y0.max(top), x1.min(right), y1.min(bottom));
+    if r <= l || b <= t {
+        return None;
+    }
+    let sx = f64::from(draw.src.width) / f64::from(d.width);
+    let sy = f64::from(draw.src.height) / f64::from(d.height);
+    Some(ImageDraw {
+        src: ImageRect {
+            x: (f64::from(draw.src.x) + (l - x0) * sx) as f32,
+            y: (f64::from(draw.src.y) + (t - y0) * sy) as f32,
+            width: ((r - l) * sx) as f32,
+            height: ((b - t) * sy) as f32,
+        },
+        dst: ImageRect {
+            x: l as f32,
+            y: t as f32,
+            width: (r - l) as f32,
+            height: (b - t) as f32,
+        },
+        ..*draw
+    })
+}
+
 fn index_virtuals(set: &ImageSet, out: &mut HashMap<(u32, u32), (usize, usize)>) {
     let mut first_image: HashMap<u32, usize> = HashMap::new();
     for (i, img) in set.images.iter().enumerate() {

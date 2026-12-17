@@ -75,6 +75,94 @@ pub(crate) struct Placement {
     /// images that do not fill their cells (iTerm2's), so they keep their
     /// proportions in the box when the cell size changes.
     pub extent: Option<(f32, f32)>,
+    /// Cells of the box the image is no longer drawn in (inline images
+    /// where text was erased or written).
+    pub holes: Option<Box<Holes>>,
+}
+
+/// Most cells [`Holes`] keeps track of: a box with more is removed
+/// whole when text cuts into it.
+const MAX_HOLE_CELLS: u64 = 1 << 20;
+
+/// Cells cut out of a placement's box, one bit each, by row and column
+/// from its top-left cell. Cells past its size are not cut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Holes {
+    cols: u32,
+    rows: u32,
+    /// `rows` rows of `cols.div_ceil(64)` words.
+    bits: Vec<u64>,
+}
+
+impl Holes {
+    /// No holes in a `cols × rows` box, or `None` if it is too big to
+    /// keep track of.
+    pub fn new(cols: u32, rows: u32) -> Option<Holes> {
+        if u64::from(cols) * u64::from(rows) > MAX_HOLE_CELLS {
+            return None;
+        }
+        let words = cols.div_ceil(64) as usize;
+        Some(Holes {
+            cols,
+            rows,
+            bits: vec![0; words * rows as usize],
+        })
+    }
+
+    fn words(&self) -> usize {
+        self.cols.div_ceil(64) as usize
+    }
+
+    /// Size in cells.
+    pub fn size(&self) -> (u32, u32) {
+        (self.cols, self.rows)
+    }
+
+    /// The bits of row `y` (all clear past the last row).
+    pub fn row(&self, y: u32) -> Option<&[u64]> {
+        let words = self.words();
+        let start = y as usize * words;
+        self.bits.get(start..start + words)
+    }
+
+    /// Whether cell `x` of row `y` is cut out.
+    pub fn has(&self, x: u32, y: u32) -> bool {
+        x < self.cols
+            && self
+                .row(y)
+                .is_some_and(|row| row[x as usize / 64] & (1 << (x % 64)) != 0)
+    }
+
+    /// Cut out the cells `cols` of rows `rows` (clipped to the box).
+    pub fn cut(&mut self, cols: std::ops::Range<u32>, rows: std::ops::Range<u32>) {
+        let words = self.words();
+        let (x0, x1) = (cols.start.min(self.cols), cols.end.min(self.cols));
+        for y in rows.start..rows.end.min(self.rows) {
+            let row = &mut self.bits[y as usize * words..(y as usize + 1) * words];
+            for x in x0..x1 {
+                row[x as usize / 64] |= 1 << (x % 64);
+            }
+        }
+    }
+
+    /// Whether every cell of the first `cols` columns is cut out.
+    pub fn covers(&self, cols: u32) -> bool {
+        let cols = cols.min(self.cols);
+        let words = self.words();
+        let (full, rest) = ((cols / 64) as usize, cols % 64);
+        self.rows > 0
+            && self.bits.chunks_exact(words.max(1)).all(|row| {
+                row[..full].iter().all(|&w| w == u64::MAX)
+                    && (rest == 0 || row[full] & ((1 << rest) - 1) == (1 << rest) - 1)
+            })
+    }
+
+    /// Drop the first `n` rows (the placement lost them at the top).
+    pub fn drop_rows(&mut self, n: u32) {
+        let n = n.min(self.rows);
+        self.bits.drain(..n as usize * self.words());
+        self.rows -= n;
+    }
 }
 
 /// A rectangle in pixels: left, top, right, bottom.
@@ -215,6 +303,9 @@ impl Placement {
             }
             self.y_off = 0;
             *start += clipped;
+            if let Some(holes) = &mut self.holes {
+                holes.drop_rows(clipped as u32);
+            }
         }
         if *start + eff_rows - 1 > bottom {
             let clipped = *start + eff_rows - 1 - bottom;
@@ -325,7 +416,23 @@ mod tests {
             is_virtual: false,
             parent: None,
             extent: None,
+            holes: None,
         }
+    }
+
+    #[test]
+    fn holes_are_cut_by_cell() {
+        let mut h = Holes::new(70, 2).unwrap();
+        h.cut(0..65, 0..1);
+        assert!(h.has(64, 0) && !h.has(65, 0) && !h.has(0, 1));
+        assert!(!h.covers(70));
+        h.cut(65..100, 0..5);
+        h.cut(0..65, 1..2);
+        assert!(h.covers(70) && h.covers(65));
+        h.drop_rows(1);
+        assert_eq!(h.size(), (70, 1));
+        assert!(h.has(69, 0));
+        assert!(Holes::new(1 << 11, 1 << 11).is_none(), "too big");
     }
 
     #[test]
