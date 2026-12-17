@@ -1,8 +1,8 @@
 //! Window-level drawing on the unclipped UI layer: split dividers,
 //! dimming of inactive panes, outlines, the grab handle in a pane's
-//! corner and a pane being dragged. The tab bar and progress bars
-//! are in `tab_bar.rs`; the search bar is drawn over its pane (see
-//! [`overlay`](super::overlay)).
+//! corner, the ring in the corner of a watched pane and a pane being
+//! dragged. The tab bar and progress bars are in `tab_bar.rs`; the
+//! search bar is drawn over its pane (see [`overlay`](super::overlay)).
 
 use meltty_render::{Color, Layer, Quad, Rect};
 use meltty_term::Rgb;
@@ -103,4 +103,55 @@ pub fn paint_corner_handle(layer: &mut Layer<'_>, handle: &CornerHandlePaint, li
             layer.overlay_quad(Quad::new(at, ink).with_corner_radius(dot / 2.0));
         }
     }
+}
+
+/// The mark of a watched pane that has no title bar to show it
+/// (`watch_activity`, `watch_silence`): a ring on a disc in the pane's
+/// top-right corner, filled in once the pane printed, or fell silent,
+/// out of sight.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WatchBadgePaint {
+    /// The square it is centred in, a line high.
+    pub rect: Rect,
+    /// The disc behind the ring, so it shows over any text.
+    pub background: Rgb,
+    /// The ring.
+    pub ring: Rgb,
+    /// What was seen there and not looked at yet: the ring in this
+    /// colour, filled.
+    pub alert: Option<Rgb>,
+}
+
+/// How opaque the disc behind a watched pane's ring is.
+const BADGE_DISC: f32 = 0.85;
+
+/// Draw the mark of a watched pane.
+pub fn paint_watch_badge(layer: &mut Layer<'_>, badge: &WatchBadgePaint) {
+    let rect = badge.rect;
+    let side = (rect.width.min(rect.height) * 0.75).round().max(6.0);
+    let centred = |size: f32| {
+        Rect::new(
+            (rect.x + (rect.width - size) / 2.0).round(),
+            (rect.y + (rect.height - size) / 2.0).round(),
+            size,
+            size,
+        )
+    };
+    let disc = Quad::new(
+        centred(side),
+        rgb(badge.background).with_opacity(BADGE_DISC),
+    );
+    layer.overlay_quad(disc.with_corner_radius(side / 2.0));
+    let ring = (side * 0.6).round().max(4.0);
+    let width = (ring / 5.0).round().max(1.0);
+    let color = rgb(badge.alert.unwrap_or(badge.ring));
+    let fill = if badge.alert.is_some() {
+        color
+    } else {
+        Color::TRANSPARENT
+    };
+    let quad = Quad::new(centred(ring), fill)
+        .with_corner_radius(ring / 2.0)
+        .with_border(width, color);
+    layer.overlay_quad(quad);
 }

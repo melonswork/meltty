@@ -1,12 +1,15 @@
 //! Progress that programs report with OSC 9;4: keeping each pane's up to
-//! date, removing it when the job that reported it is gone, and animating
+//! date, removing it when what reported it is over, and animating
 //! indeterminate progress.
 //!
 //! The terminal removes progress itself when a new prompt starts (OSC 133
 //! `A`). Shells without prompt marks are covered by watching the
 //! foreground job: progress reported while a job was in the foreground
-//! goes when that job leaves it (it exited or was stopped). A pane's
-//! progress also goes with the pane when its program exits.
+//! goes when that job leaves it (it exited or was stopped); progress
+//! that came while the shell was in the foreground (a program that
+//! exited before the window looked, or a builtin) goes once the shell
+//! printed after it, its prompt. A pane's progress also goes with the
+//! pane when its program exits.
 
 use std::time::Instant;
 
@@ -16,8 +19,23 @@ use meltty_term::{Progress, TermEvent, Terminal};
 
 use super::TermWindow;
 use crate::paint::tab_bar::PaneBar;
-use crate::pane::PaneId;
-use crate::tabs::{bar, progress};
+use crate::pane::{Pane, PaneId};
+use crate::tabs::{ProgressOwner, bar, progress};
+
+/// Who reported the progress that just appeared in `pane`: the job in
+/// the foreground; else, in a shell (not a program run without one) that
+/// marks no prompts, the shell, whose prompt ends it; else nobody.
+fn progress_owner(pane: &Pane) -> Option<ProgressOwner> {
+    if let Some(job) = pane.foreground_job() {
+        return Some(ProgressOwner::Job(job));
+    }
+    if pane.launched.is_some() {
+        return None;
+    }
+    let term = pane.term().lock();
+    let marks = term.current_command().is_some() || term.last_command().is_some();
+    (!marks).then_some(ProgressOwner::Shell)
+}
 
 impl TermWindow {
     /// `pane`'s program reported `progress` (`None`: removed).
@@ -26,28 +44,41 @@ impl TermWindow {
             return;
         };
         if progress.is_none() {
-            pane.chrome.progress_job = None;
+            pane.chrome.progress_owner = None;
         } else if pane.chrome.progress.is_none() {
-            pane.chrome.progress_job = pane.foreground_job();
+            pane.chrome.progress_owner = progress_owner(pane);
         }
         if pane.chrome.progress != progress {
             pane.chrome.progress = progress;
             self.window.request_redraw();
         }
+        if pane.chrome.progress_owner == Some(ProgressOwner::Shell) {
+            // The prompt may have come with it, and with no wake-up of
+            // its own: a wake-up still pending took it.
+            self.check_progress_owner(id);
+        }
     }
 
-    /// `pane` printed something: when the job that reported its progress
-    /// has left the foreground, remove the progress.
+    /// `pane` printed something: when what reported its progress is over
+    /// (see [`PaneChrome::progress_owner_gone`]), remove the progress.
+    ///
+    /// [`PaneChrome::progress_owner_gone`]: crate::tabs::PaneChrome::progress_owner_gone
     pub(super) fn check_progress_owner(&mut self, id: PaneId) {
         let Some(pane) = self.panes.get(&id) else {
             return;
         };
-        if pane.chrome.progress_job.is_none()
-            || !pane.chrome.progress_owner_gone(pane.foreground_job())
+        if pane.chrome.progress_owner.is_none() {
+            return;
+        }
+        let printed = matches!(pane.chrome.progress_owner, Some(ProgressOwner::Shell))
+            && pane.term().lock().printed_since_progress();
+        if !pane
+            .chrome
+            .progress_owner_gone(pane.foreground_job(), printed)
         {
             return;
         }
-        log::debug!("{id}: the job that reported progress is gone");
+        log::debug!("{id}: what reported progress is over");
         let mut events = Vec::new();
         pane.update(&mut events, Terminal::clear_progress);
         // Clearing only reports the progress change, handled here.

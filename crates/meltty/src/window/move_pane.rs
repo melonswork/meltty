@@ -38,7 +38,31 @@ impl TermWindow {
             log::info!("{pane} is the window's only pane: it stays");
             return None;
         }
-        Some(Request::MovePaneToNewWindow { pane, at: None })
+        Some(Request::MovePaneToNewWindow {
+            pane,
+            at: None,
+            pointer: None,
+        })
+    }
+
+    /// The pane a pane dropped at `screen` (on the desktop, physical
+    /// pixels) lands beside: the one of the shown tab under it, else the
+    /// focused one (the title row, the tab bar, a divider or the padding
+    /// are this window too). `None` when `screen` is outside the window.
+    pub fn pane_at_screen(&self, screen: (i32, i32), shared: &Shared) -> Option<PaneId> {
+        let origin = self.window.inner_position().ok()?;
+        let size = self.window.inner_size();
+        let (x, y) = (
+            i64::from(screen.0) - i64::from(origin.x),
+            i64::from(screen.1) - i64::from(origin.y),
+        );
+        if x < 0 || y < 0 || x >= i64::from(size.width) || y >= i64::from(size.height) {
+            return None;
+        }
+        let point = meltty_mux::Point::new(x as i32, y as i32);
+        let params = self.layout_params(&shared.settings.config);
+        let under = self.mux.active_tab().layout(&params).pane_at(point);
+        Some(under.unwrap_or_else(|| self.mux.focused_pane()))
     }
 
     /// Take `pane` out of this window, for another one: its tab closes

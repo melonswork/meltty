@@ -419,6 +419,7 @@ fn run_layout(
             above: None,
         }),
         pane_bars: &pane_bars,
+        badges: &[],
         colors: ChromeColors::new(config),
         phase: SNAPSHOT_PHASE,
     };
@@ -549,6 +550,7 @@ pub fn render_terminal_with(
         row: None,
         tab_bar: None,
         pane_bars: &pane_bars,
+        badges: &[],
         colors: ChromeColors::new(config),
         phase: SNAPSHOT_PHASE,
     };

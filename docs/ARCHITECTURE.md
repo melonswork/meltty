@@ -447,8 +447,10 @@ icon.
   what is watched and what was seen, kept in the pane's `PaneChrome` so
   it moves with the pane; `window/watch.rs` feeds it the pane's output,
   focus and timer (silence counts the reader's reads, `IoShared::reads`,
-  so output in a window that draws nothing still breaks it) and sends
-  the notification.
+  so output in a window that draws nothing still breaks it), sends
+  the notification and picks the panes whose watch shows as a ring in
+  their corner (those without a title bar; `pane_title::watch_badge`
+  places it).
 - `actions.rs`: every config `Action` → a `Command`, and one `perform`
   that carries it out in a window (every action is implemented; one
   waiting for a terminal feature would map to `Command::Unavailable` and
@@ -526,7 +528,8 @@ icon.
   preview box), in a layer over everything else; `timestamps.rs` the strip of
   row times (`toggle_timestamps`, formatted by `crate::timestamps` with
   the C library's `localtime_r`/`strftime`); `ui.rs` window-level drawing
-  (dividers, dimming, broadcast outlines); `tab_bar.rs` the tab bar, the
+  (dividers, dimming, broadcast outlines, the corner handle and the
+  rings of watched panes); `tab_bar.rs` the tab bar, the
   unified title row and progress bars; `fonts.rs` salts each window's
   glyph keys so windows share one atlas; `text_size.rs` draws kitty text
   sizing characters one row of their block at a time (scaled glyphs

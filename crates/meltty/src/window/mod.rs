@@ -1133,13 +1133,15 @@ impl TermWindow {
 
     /// Send typed input to the focused pane (every pane of the tab while
     /// broadcasting), each encoded with its own terminal's modes, and
-    /// scroll them to the bottom.
+    /// scroll them to the bottom. What they print right after is its
+    /// echo for their watches ([`crate::watch::ECHO_TIME`]).
     fn write_typed(&mut self, typed: Typed<'_>) {
         let mut input = std::mem::take(&mut self.input);
         let mut wrote = false;
         let mut scrolled = false;
+        let now = Instant::now();
         for id in self.mux.active_tab().input_panes() {
-            let Some(pane) = self.panes.get(&id) else {
+            let Some(pane) = self.panes.get_mut(&id) else {
                 continue;
             };
             input.clear();
@@ -1152,6 +1154,7 @@ impl TermWindow {
             }
             drop(term);
             pane.write(input.as_slice());
+            pane.chrome.watch.typed(now);
             wrote = true;
         }
         // A big paste does not keep its buffer.
@@ -1462,6 +1465,14 @@ impl TermWindow {
         let phase = self.progress_phase(Instant::now());
         let pane_drag = self.pane_drag_paint(&layout, params.area, bounds, config);
         let corner_handle = self.corner_handle_paint(&layout, params.area, bounds, config);
+        let badges = self.watch_badges(
+            &layout,
+            (params.area, bounds),
+            bar.is_some() || row.is_some(),
+            corner_handle.and(self.pointer.corner),
+            config,
+        );
+        let (tab_watched, tab_alert) = self.active_tab_watch();
         let bar_texts = self.title_bar_texts(&layout, params.area, bounds);
         self.tab_bar.pane_titles = !bar_texts.is_empty();
         let paused = config::term_rgb(config.colors.progress.paused);
@@ -1525,6 +1536,8 @@ impl TermWindow {
                 hover: self.title_row.hover,
                 pressed: row_pressed,
                 dim: !self.focused,
+                watched: tab_watched,
+                alert: tab_alert,
             }),
             tab_bar: bar.as_ref().map(|layout| TabBarPaint {
                 layout,
@@ -1532,6 +1545,7 @@ impl TermWindow {
                 above: chrome_layout.above.map(layout::rect),
             }),
             pane_bars: &pane_bars,
+            badges: &badges,
             colors: ChromeColors::new(config),
             phase,
         };

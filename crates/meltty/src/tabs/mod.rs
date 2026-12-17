@@ -39,10 +39,10 @@ pub struct PaneChrome {
     pub cwd: Option<PathBuf>,
     /// The progress its program reports (OSC 9;4).
     pub progress: Option<Progress>,
-    /// The foreground job (process group) when the progress appeared, if
-    /// it was not the shell: when that job leaves the foreground the
-    /// progress goes (see [`PaneChrome::progress_owner_gone`]).
-    pub progress_job: Option<u32>,
+    /// Who reported the progress, as far as the window could tell when
+    /// it appeared: when that is over the progress goes (see
+    /// [`PaneChrome::progress_owner_gone`]).
+    pub progress_owner: Option<ProgressOwner>,
     /// The name given with `rename_pane`: shown instead of its program's
     /// title (in its title bar, and the tab's and window's while it has
     /// the focus).
@@ -64,6 +64,21 @@ pub struct PaneChrome {
     pub watch: Watch,
 }
 
+/// Who reported a pane's progress (OSC 9;4), which says when it is over
+/// for shells that do not mark their prompts (OSC 133 `A` removes it in
+/// those that do) if the program never removes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgressOwner {
+    /// The job (process group) in the foreground: the progress goes when
+    /// that job leaves the foreground.
+    Job(u32),
+    /// The shell was in the foreground, and it marks no prompts: a
+    /// program that exited before the window looked, or a builtin. The
+    /// progress goes once the shell, still in the foreground, printed
+    /// after it (its next prompt).
+    Shell,
+}
+
 /// A mark on a tab: something happened there since it was last active.
 /// Later ones are stronger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -72,8 +87,8 @@ pub enum Mark {
     Activity,
     /// The bell rang.
     Bell,
-    /// A pane watched for activity printed and has not been looked at
-    /// since; shown on the active tab too.
+    /// A watched pane printed (or fell silent) and has not been looked
+    /// at since; shown on the active tab too.
     Watched,
 }
 
@@ -117,12 +132,22 @@ impl PaneChrome {
         self.bell = false;
     }
 
-    /// Whether the job that reported the progress is no longer in the
-    /// foreground (`foreground` is the foreground job now, `None` for the
-    /// shell): it exited or was stopped without removing its progress.
-    /// Progress the shell itself reported is never taken for gone.
-    pub fn progress_owner_gone(&self, foreground: Option<u32>) -> bool {
-        self.progress.is_some() && self.progress_job.is_some() && foreground != self.progress_job
+    /// Whether what reported the progress is over (`foreground` is the
+    /// foreground job now, `None` for the shell; `printed`: the pane
+    /// printed after the progress was reported): its job left the
+    /// foreground (exited or stopped) without removing its progress, or
+    /// the shell that had it printed on (its prompt). Progress without
+    /// an owner (a shell's that marks prompts, a program run without a
+    /// shell) is never taken for gone.
+    pub fn progress_owner_gone(&self, foreground: Option<u32>, printed: bool) -> bool {
+        if self.progress.is_none() {
+            return false;
+        }
+        match self.progress_owner {
+            Some(ProgressOwner::Job(job)) => foreground != Some(job),
+            Some(ProgressOwner::Shell) => foreground.is_none() && printed,
+            None => false,
+        }
     }
 }
 
@@ -271,25 +296,46 @@ mod tests {
         });
         let chrome = PaneChrome {
             progress,
-            progress_job: Some(42),
+            progress_owner: Some(ProgressOwner::Job(42)),
             ..PaneChrome::default()
         };
-        assert!(!chrome.progress_owner_gone(Some(42)), "still running");
-        assert!(chrome.progress_owner_gone(None), "back at the shell");
-        assert!(chrome.progress_owner_gone(Some(43)), "another job");
-        let shell = PaneChrome {
+        assert!(!chrome.progress_owner_gone(Some(42), true), "still running");
+        assert!(chrome.progress_owner_gone(None, false), "back at the shell");
+        assert!(chrome.progress_owner_gone(Some(43), false), "another job");
+        let unowned = PaneChrome {
             progress,
             ..PaneChrome::default()
         };
         assert!(
-            !shell.progress_owner_gone(Some(7)),
-            "the shell's own progress"
+            !unowned.progress_owner_gone(None, true),
+            "a shell with prompt marks, or a program without a shell"
         );
         let none = PaneChrome {
-            progress_job: Some(42),
+            progress_owner: Some(ProgressOwner::Job(42)),
             ..PaneChrome::default()
         };
-        assert!(!none.progress_owner_gone(None), "nothing to clear");
+        assert!(!none.progress_owner_gone(None, true), "nothing to clear");
+    }
+
+    #[test]
+    fn progress_the_shell_had_goes_when_it_prints_its_prompt() {
+        // `/usr/bin/printf '\e]9;4;1;55\a'` exited before the window
+        // looked, or a builtin printed it, in a shell without prompt
+        // marks.
+        let chrome = PaneChrome {
+            progress: Some(Progress {
+                state: ProgressState::Normal,
+                percent: Some(55),
+            }),
+            progress_owner: Some(ProgressOwner::Shell),
+            ..PaneChrome::default()
+        };
+        assert!(!chrome.progress_owner_gone(None, false), "nothing after it");
+        assert!(chrome.progress_owner_gone(None, true), "the prompt");
+        assert!(
+            !chrome.progress_owner_gone(Some(42), true),
+            "a job in the foreground prints"
+        );
     }
 
     #[test]

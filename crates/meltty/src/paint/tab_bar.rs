@@ -19,7 +19,8 @@
 //!
 //! A unified title row is painted like the bar, with its tabs or, without
 //! them, the window title centred (on the active tab's colour, with its
-//! progress under it); then "+", the menu button and the window buttons
+//! progress under it, and the active tab's watch marks: a dot before it,
+//! a ring after it); then "+", the menu button and the window buttons
 //! meltty draws (on Linux) as thin strokes, on a round highlight while
 //! the pointer is on them. The titles of an inactive window's row fade.
 
@@ -28,6 +29,7 @@ use meltty_term::{Progress, Rgb};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::cells::{CellPainter, GlyphInst, rgb};
+use super::ui::{WatchBadgePaint, paint_watch_badge};
 use crate::layout;
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::progress;
@@ -72,6 +74,12 @@ pub struct RowPaint<'a> {
     pub pressed: Option<RowButton>,
     /// The window is not the active one: the titles fade.
     pub dim: bool,
+    /// With the title: a pane of the active tab is watched
+    /// (`watch_activity`, `watch_silence`), a ring after it.
+    pub watched: bool,
+    /// With the title: a watched pane of the active tab printed or fell
+    /// silent and has not been looked at, a dot before it.
+    pub alert: bool,
 }
 
 /// A progress bar on a pane, drawn when the tab bar is hidden.
@@ -115,6 +123,8 @@ pub struct ChromePaint<'a> {
     pub tab_bar: Option<TabBarPaint<'a>>,
     /// Progress bars on panes.
     pub pane_bars: &'a [PaneBar],
+    /// The marks in the corners of watched panes without title bars.
+    pub badges: &'a [WatchBadgePaint],
     /// Its colours.
     pub colors: ChromeColors,
     /// Where indeterminate progress is in its animation, 0 to 1 (see
@@ -157,6 +167,9 @@ pub fn paint_chrome(
     }
     for pane in chrome.pane_bars {
         paint_progress(layer, pane.rect, pane.progress, chrome, None);
+    }
+    for badge in chrome.badges {
+        paint_watch_badge(layer, badge);
     }
     Ok(())
 }
@@ -201,6 +214,11 @@ fn paint_tabs(
     let line = m.box_thickness.max(1) as f32;
     let thickness = bar::progress_thickness(m.cell_height) as f32;
     let separator = colors.foreground.mix(colors.background, 0.7);
+    // The tabs share their room by cells: the narrowest sets it for all,
+    // so a pixel more does not give one a cell more than its neighbour.
+    let narrowest = bar.tabs.iter().map(|r| r.width).min().unwrap_or(0) as f32;
+    let room = ((narrowest - 2.0 * cw) / cw).floor().max(0.0) as usize;
+    let last = bar.first + bar.tabs.len().saturating_sub(1);
     for (index, rect) in bar.shown() {
         let Some(tab) = tabs.get(index) else {
             continue;
@@ -217,7 +235,6 @@ fn paint_tabs(
             let y = rect.y + ((rect.height - height) / 2.0).round();
             layer.background(Rect::new(rect.x, y, line, height), rgb(separator));
         }
-        let room = ((rect.width - 2.0 * cw) / cw).floor().max(0.0) as usize;
         // The shortcut, where it leaves room for some of the title.
         let shortcut = tab
             .shortcut
@@ -253,23 +270,39 @@ fn paint_tabs(
                 foreground,
             );
         }
+        // Tabs left out beyond either end: an arrow in the padding.
+        let arrow_y = (rect.y + (rect.height - ch) / 2.0).round();
+        for (hidden, mark, arrow_x) in [
+            (index == bar.first && bar.hidden_before() > 0, "«", rect.x),
+            (
+                index == last && bar.hidden_after() > 0,
+                "»",
+                rect.x + rect.width - cw,
+            ),
+        ] {
+            if hidden && rect.width > 4.0 * cw {
+                title_glyphs(painter, mark, foreground, &mut scratch.glyphs)?;
+                for g in &scratch.glyphs {
+                    layer.glyph(arrow_x.round() + g.x, arrow_y + g.y, g.glyph, g.color);
+                }
+            }
+        }
         // Marks are for tabs not looked at, but a watched pane's stays
         // until it is.
         if let Some(mark) = tab.mark.filter(|m| !tab.active || *m == Mark::Watched) {
             // A dot in the padding before the title.
-            let size = (ch * 0.25).round().max(4.0);
-            let dot = Rect::new(
-                (x - 0.75 * cw - size / 2.0).round().max(rect.x + 1.0),
-                (rect.y + (rect.height - size) / 2.0).round(),
-                size,
-                size,
-            );
             let color = match mark {
                 Mark::Activity => foreground,
                 Mark::Bell => colors.paused,
                 Mark::Watched => colors.normal,
             };
-            layer.overlay_quad(Quad::new(dot, rgb(color)).with_corner_radius(size / 2.0));
+            paint_dot(
+                layer,
+                x - 0.75 * cw,
+                rect,
+                (ch * 0.25).round().max(4.0),
+                color,
+            );
         }
         if let Some(progress) = tab.progress {
             // Under the title, as wide as the room for it.
@@ -314,16 +347,39 @@ fn paint_row(
         paint_tabs(layer, painter, tabs, row.tabs, &colors, chrome, scratch)?;
     } else {
         let room = layout::rect(row.layout.title);
+        let cells = ((room.width - 2.0 * cw) / cw).floor().max(0.0) as usize;
+        // A watched tab keeps two cells for its ring after the title.
+        let ring = row.watched && cells > 2;
         let cells = ellipsize(
             row.title,
-            ((room.width - 2.0 * cw) / cw).floor().max(0.0) as usize,
+            if ring { cells - 2 } else { cells },
             &mut scratch.title,
         );
-        let x = row.layout.title_x(cells as u32, m.cell_width) as f32;
+        // Centred with its ring.
+        let marked = if ring { cells + 2 } else { cells };
+        let x = row.layout.title_x(marked as u32, m.cell_width) as f32;
         let y = (rect.y + (rect.height - ch) / 2.0).round();
         title_glyphs(painter, &scratch.title, foreground, &mut scratch.glyphs)?;
         for g in &scratch.glyphs {
             layer.glyph(x + g.x, y + g.y, g.glyph, g.color);
+        }
+        if ring {
+            paint_ring(
+                layer,
+                x + cells as f32 * cw + 0.75 * cw,
+                rect,
+                ch,
+                foreground,
+            );
+        }
+        if row.alert {
+            paint_dot(
+                layer,
+                x - 0.75 * cw,
+                rect,
+                (ch * 0.25).round().max(4.0),
+                colors.normal,
+            );
         }
         if let Some(progress) = row.progress {
             // Under the title, a little wider than it.
@@ -426,6 +482,18 @@ fn paint_button_icon(layer: &mut Layer<'_>, button: RowButton, square: Rect, ink
     }
 }
 
+/// A dot `size` across centred at `x` in `rect` (a tab, a title bar or
+/// the title row), kept inside it: a mark before a title.
+fn paint_dot(layer: &mut Layer<'_>, x: f32, rect: Rect, size: f32, color: Rgb) {
+    let dot = Rect::new(
+        (x - size / 2.0).round().max(rect.x + 1.0),
+        (rect.y + (rect.height - size) / 2.0).round(),
+        size,
+        size,
+    );
+    layer.overlay_quad(Quad::new(dot, rgb(color)).with_corner_radius(size / 2.0));
+}
+
 /// A small ring centred at `x` in `rect` (a tab or a title bar), in
 /// `color`: the pane is watched (`watch_activity`, `watch_silence`).
 fn paint_ring(layer: &mut Layer<'_>, x: f32, rect: Rect, ch: f32, color: Rgb) {
@@ -480,14 +548,13 @@ pub fn paint_title_bars(
             );
         }
         if let Some(color) = bar.bell {
-            let size = (ch * 0.3).round().max(4.0);
-            let dot = Rect::new(
-                (x - 0.75 * cw - size / 2.0).round().max(bar.bar.x + 1.0),
-                (bar.bar.y + (bar.bar.height - size) / 2.0).round(),
-                size,
-                size,
+            paint_dot(
+                layer,
+                x - 0.75 * cw,
+                bar.bar,
+                (ch * 0.3).round().max(4.0),
+                color,
             );
-            layer.overlay_quad(Quad::new(dot, rgb(color)).with_corner_radius(size / 2.0));
         }
     }
     Ok(())

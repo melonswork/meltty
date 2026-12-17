@@ -65,8 +65,8 @@ not done (with the reason).
      the session
    - [x] a right click on a pane's title bar opens its menu: rename,
      colour, watches, its place (splits, Move Pane ▸), its scrollback
-   - [x] colour a pane (`pane_color`: a list of the theme's colours, or
-     the program's OSC 6): its title bar or handle and its tab take it,
+   - [x] colour a pane (`pane_color`: a list of the theme's colours or
+     any `#rrggbb` typed in it, or the program's OSC 6): its title bar or handle and its tab take it,
      kept in the session
    - [x] drag a pane by the handle in its corner (shown on hover) or its
      title bar, or with cmd+alt+shift (macOS) / ctrl+alt+shift (Linux)
@@ -141,7 +141,7 @@ not done (with the reason).
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] zsh, bash 4.4+ and fish, loaded without editing startup files |
 | Set Mark, jump between marks (they are stops for the prompt jumps) | [x] |
 | Alert on next mark | [-] `notify_command_after_ms` notifies when a long command ends |
-| Alert on activity / silence (Terminator ActivityWatch, tmux monitor-activity / monitor-silence) | [x] `watch_activity` and `watch_silence` (palette, Pane menu, context menu): a pane watched for activity that prints out of sight marks its tab and title bar and notifies once until looked at; one watched for silence notifies once when it printed and then nothing for `terminal.silence_seconds` (default 30), its next output arming it again; a ring marks watched panes; the watch moves with the pane (not saved in the session or layouts) |
+| Alert on activity / silence (Terminator ActivityWatch, tmux monitor-activity / monitor-silence) | [x] `watch_activity` and `watch_silence` (palette, Pane menu, context menu): a pane watched for activity that prints out of sight marks its tab, its title bar or the ring in its corner (and the title row while that shows the window title) and notifies once until looked at; one watched for silence notifies once when its program printed (the echo of what you type does not count) and then nothing for `terminal.silence_seconds` (default 30), its next output arming it again, and is marked the same way when that happened out of sight; a ring marks watched panes (after the tab's or window's title, in the title bar, else in the pane's top-right corner, so the default single-tab window with splits shows which pane is watched); the watch moves with the pane (not saved in the session or layouts) |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it asks the compositor for attention instead of raising the window (meltty does not take the notification server's activation token yet) |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [x] |

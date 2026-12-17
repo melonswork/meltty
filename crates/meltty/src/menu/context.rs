@@ -620,6 +620,12 @@ fn more_menu(env: &Env<'_>) -> Menu {
     let mut more: Vec<Item> = rotate_item(env).into_iter().collect();
     more.push(env.keys.item(Action::OpenScrollback));
     menu.section(more);
+    // Not on the macOS menu bar's Shell ▸ only: a window without one
+    // (Linux, decorations that hide the ☰) reaches them here.
+    menu.section(vec![
+        env.keys.item(Action::OpenLayout),
+        env.keys.item(Action::SaveLayout),
+    ]);
     menu
 }
 
@@ -1269,6 +1275,9 @@ mod tests {
                 "---",
                 "Rotate Panes Clockwise",
                 "Open Scrollback in Pager",
+                "---",
+                "Open Layout…",
+                "Save Layout As…",
             ]
         );
         let entries = menu.entries();

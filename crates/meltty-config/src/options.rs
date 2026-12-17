@@ -626,7 +626,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("colors.search.match_background", Colors, SEARCH, "Match", "The background of search matches.", COLOR),
     row("colors.search.current_foreground", Colors, SEARCH, "Current match text", "The text of the current match.", COLOR),
     row("colors.search.current_background", Colors, SEARCH, "Current match", "The background of the current match.", COLOR),
-    row("colors.progress.normal", Colors, PROGRESS, "Progress", "Normal and indeterminate progress bars.", COLOR),
+    row("colors.progress.normal", Colors, PROGRESS, "Progress", "Normal and indeterminate progress bars, and the mark of a watched pane that printed or fell silent out of sight.", COLOR),
     row("colors.progress.error", Colors, PROGRESS, "Error", "Progress in the error state.", COLOR),
     row("colors.progress.paused", Colors, PROGRESS, "Paused", "Paused progress, the outline of broadcast panes and the bell mark on tabs.", COLOR),
     row("colors.pane_title.active_foreground", Colors, PANE_TITLE, "Focused text", "The focused pane's title (Terminator's transmit).", COLOR),

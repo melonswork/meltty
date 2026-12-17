@@ -84,12 +84,16 @@ pub enum Request {
     MovePaneBeside(PaneId),
     /// Move `pane` out of the window the request came from into a new
     /// window of its own, with its top-left corner at `at` (physical
-    /// pixels on the desktop; `None`: where new windows go).
+    /// pixels on the desktop; `None`: where new windows go). Dropped
+    /// where another window of meltty is (`pointer`, on the desktop),
+    /// it goes into that one instead, beside the pane it was dropped on.
     MovePaneToNewWindow {
         /// The pane to move.
         pane: PaneId,
         /// Where the new window goes.
         at: Option<(i32, i32)>,
+        /// Where the pointer was when the pane was dropped, if known.
+        pointer: Option<(i32, i32)>,
     },
     /// Open find in all panes in the window, or close it: it searches
     /// the panes of every window.

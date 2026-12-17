@@ -340,7 +340,9 @@ are never saved, and nothing but the shell is started again.
 
 The tab bar spans the window's width, one line of text high (it follows
 the font size), above the panes (below a transparent title bar, clear of
-the window buttons) or below them. With `window.decorations =
+the window buttons) or below them. When the tabs do not fit (each gets at least ten cells), the ones around the
+active tab are shown and a « before the first or a » after the last shown
+tab says that more are left out on that side. With `window.decorations =
 "unified"` the tabs at the top are in the title row instead (see [The
 unified title row](#the-unified-title-row)). A tab is named after its focused pane:
 the title its program set (OSC 0/2), else the program in the foreground,
@@ -376,7 +378,8 @@ colour belongs to the pane that sent it: the tab has it while that pane
 has the focus, and the pane's title bar or handle has it (see
 [`[colors.pane_title]`](#colorspane_title)). `pane_color` picks one
 from a list instead (none, or the theme's red, orange, yellow, green,
-blue, purple, pink or grey); whichever came last stays, and it is kept
+blue, purple, pink or grey, or any other colour typed in the list's
+field as `#rrggbb` or `#rgb`, offered as "Custom #ff8800"); whichever came last stays, and it is kept
 in the session. The active tab is filled with the colour, other tabs
 with a faded version; the title is drawn in whichever of
 `active_foreground` and the bar's `background` reads better on it.
@@ -387,8 +390,10 @@ or pause without one, a sliding segment while indeterminate. A tab with
 several reporting panes shows the most urgent state (error, paused,
 normal, indeterminate) with their average percentage. Progress goes
 when the program removes it, when the shell shows its next prompt (OSC
-133 `A`, or, without prompt marks, when the job that reported it leaves
-the foreground) and when the pane closes. On macOS the Dock icon shows
+133 `A`; without prompt marks, when the job that reported it leaves the
+foreground, or, for progress from a program that had already exited
+when meltty looked or from the shell itself, when the shell prints
+after it) and when the pane closes. On macOS the Dock icon shows
 the progress of all windows the same way, combined into one bar
 (indeterminate progress is a still segment there). On Linux launchers
 that show progress (KDE Plasma's task manager, Ubuntu Dock, Dash to
@@ -414,7 +419,7 @@ and the program it runs. `meltty --layout NAME` (`-l NAME`) opens one
 instead of restoring the last session, `-d DIR` saying where its panes
 without a `cwd` start.
 
-The palette's and the Shell menu's Open Layout… (`open_layout`) lists the
+The palette's, the Shell menu's and the context menu's Pane ▸ Open Layout… (`open_layout`) lists the
 layouts by name (typing finds them by their tab names too); `enter` opens
 the chosen one's windows, always new ones, its panes without a `cwd`
 starting where a new window from the focused pane would (`panes.cwd`).
@@ -429,7 +434,8 @@ included, stays as it is; `layouts = { … }` written inline becomes a
 loads the file again. It saves the current window only (write layouts of several
 windows by hand): its tabs with their names, the splits with their
 sizes, the pane with the focus and, for each pane, its directory (as
-the shell last reported it, OSC 7), name, colour (by name when it is one
+the shell last reported it, OSC 7, else the working directory of its
+foreground program or shell), name, colour (by name when it is one
 of the theme's) and the program it runs when that is not a shell: the
 job in its foreground (`htop`, `npm run dev` as the arguments it was
 started with), or the `command` it was opened with. What panes share is
@@ -541,7 +547,7 @@ program reports with OSC 9;4.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `normal` | `"#62a8f5"` | Normal and indeterminate progress. Also the mark of a pane watched for activity that printed out of sight (`watch_activity`). |
+| `normal` | `"#62a8f5"` | Normal and indeterminate progress. Also the mark of a watched pane that printed or fell silent out of sight (`watch_activity`, `watch_silence`). |
 | `error` | `"#ec6a72"` | Error state. |
 | `paused` | `"#e5c07b"` | Paused (warning) state. Also the outline around panes that receive broadcast input (`toggle_broadcast_input`) and the bell mark on background tabs. |
 
@@ -790,24 +796,35 @@ Terminator's ActivityWatch and tmux's `monitor-activity` do: when it
 prints while it is not the focused pane of the focused window (another
 pane, another tab, another window or another application in front), its
 tab gets a dot in the progress bars' `normal` colour, the active tab
-too, and so does its title bar (with title bars, see
-`[panes] handles`), and a desktop notification says so (with
-`notifications` on); then nothing more until you look at it (give it the
-focus in a focused window), when the marks go. A ring after its title
-in the title bar and on its tab shows that a pane is watched; choosing
-the item again stops. Output in the second after the pane itself was
-resized (its program redrawing, as shells redraw their prompt) does not
-count; a pane whose size did not change is not quiet.
+too (before the window title while the unified title row shows that
+instead of tabs), and so does the pane, and a desktop notification says
+so (with `notifications` on); then nothing more until you look at it
+(give it the focus in a focused window), when the marks go. A ring
+shows that a pane is watched: after its tab's title (or the window
+title), after its title in its title bar (`[panes] handles =
+"title_bars"`) and, on a pane without a title bar (any other `handles`,
+a zoomed or lone pane), in its top-right corner, left of the corner
+handle while that shows; that ring is filled with the dot's colour while
+the pane is marked. A pane alone in its tab leaves its ring to the tab
+bar or title row when there is one. Choosing the item again stops.
+Output in the second after the pane itself was resized (its program
+redrawing, as shells redraw their prompt) does not count, nor does
+output in the second after keys were typed or pasted into it (their
+echo, or what they ran answering at once, as `ls` does; broadcast input
+too); a pane whose size did not change is not quiet.
 
 Watch for Silence (`watch_silence`, in the same places) watches the
 focused pane for the end of its output, as Terminator's "watch for
 silence" and tmux's `monitor-silence` do: once it has printed and then
 printed nothing for `silence_seconds` (30 by default), a desktop
 notification says so, whether you look at it or not (a build or a
-download that finished or stalled); its next output starts the wait
-again. Watching starts with the next output, and the pane gets the same
-ring; a pane can be watched for both. Its redraw after it was resized
-neither starts a wait nor ends one.
+download that finished or stalled), and when you did not, the pane and
+its tab are marked as for activity until you look at it; its next
+output starts the wait again. Watching starts with the next output, and
+the pane gets the same ring; a pane can be watched for both. Silence
+is about the program's own output: its redraw after it was resized and
+the echo of what you type into it neither start a wait nor end one, so
+typing a command and pausing does not notify.
 
 What is watched belongs to the pane: it stays when the pane moves to
 another tab or window, and goes with it. It is not saved in the session
@@ -907,7 +924,8 @@ shows where it lands:
 | Another tab in the tab bar or title row | into that tab, right of its focused pane |
 | Its own tab | into a tab of its own, right of it |
 | "+", or the tab bar or title row where it has no tab (all of the title row while it shows the window title) | into a tab of its own, at the end |
-| Outside the window | into a window of its own, where it was dropped |
+| Another meltty window | into that window, beside the pane under the pointer (on its long side; the focused pane where the pointer is on the title row, tab bar or padding), and that window gets the focus |
+| Outside every window | into a window of its own, where it was dropped (on Wayland, where a program cannot tell the desktop position, and so cannot tell another window from the desktop, the compositor places it) |
 
 The window padding counts as the edge of the pane next to it; a divider
 or the pane itself takes nothing. Dragging a zoomed pane ends the zoom,
@@ -985,7 +1003,8 @@ Pane ▸ and Close Pane; and Terminal State. So that the menu stays
 short, Pane ▸ holds the rest about the pane: Rename Pane…, Pane
 Colour ▸ with the colours of `pane_color` (its own checked), Watch for
 Activity and Watch for Silence with their check marks, Rotate Panes
-Clockwise when there are other panes and Open Scrollback in Pager. A
+Clockwise when there are other panes, Open Scrollback in Pager, and Open
+Layout… and Save Layout As…. A
 pane's title bar menu has those opened out. Terminal State lists the
 modes a program turned on and may have left on after it crashed: mouse
 reporting (with its mode and encoding), focus reporting, bracketed

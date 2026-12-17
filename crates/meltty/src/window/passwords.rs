@@ -176,7 +176,7 @@ impl TermWindow {
     /// the bottom. Every copy is wiped: the one here when dropped, the one
     /// queued for the program by the PTY's writer once written.
     fn type_password(&mut self, pane: PaneId, password: &str, enter: bool) {
-        let Some(p) = self.panes.get(&pane) else {
+        let Some(p) = self.panes.get_mut(&pane) else {
             return;
         };
         // Room for the longest encoding (kitty's keyboard protocol can
@@ -193,6 +193,7 @@ impl TermWindow {
         };
         if !input.is_empty() {
             p.write(input.to_vec());
+            p.chrome.watch.typed(Instant::now());
             self.blink.reset(Instant::now());
         }
         if scrolled {

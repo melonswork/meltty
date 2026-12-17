@@ -879,8 +879,12 @@ impl App {
             Request::SwapPanes(pane) => self.swap_panes(window, pane),
             Request::MovePaneTo => self.pick_pane_to_move_to(window),
             Request::MovePaneBeside(pane) => self.move_pane_beside(event_loop, window, pane),
-            Request::MovePaneToNewWindow { pane, at } => {
-                self.move_pane_to_new_window(event_loop, window, pane, at);
+            Request::MovePaneToNewWindow { pane, at, pointer } => {
+                let beside = pointer.and_then(|p| self.pane_at_other_window(window, p));
+                match beside {
+                    Some(target) => self.move_pane_beside_of(event_loop, window, pane, target),
+                    None => self.move_pane_to_new_window(event_loop, window, pane, at),
+                }
             }
             Request::MoveTabToNewWindow => self.move_tab_to_new_window(event_loop, window),
             Request::FindInAllPanes => self.find_in_all_panes(window),
@@ -1311,9 +1315,12 @@ impl ApplicationHandler<UserEvent> for App {
             event_loop.exit();
             return;
         }
-        // A problem with the config file may be why the layout is not
-        // there: that one first.
-        let notice = self.config_notice.take().or(layout_notice);
+        // The layout's problem first, then the config file's, which may
+        // be why it is not there.
+        let notice = match (layout_notice, self.config_notice.take()) {
+            (Some(layout), Some(config)) => Some(format!("{layout}; {config}")),
+            (layout, config) => layout.or(config),
+        };
         if notice.is_some() {
             self.show_config_notice(notice);
         }

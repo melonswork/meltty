@@ -288,6 +288,8 @@ pub struct Terminal {
     hyperlinks: HyperlinkTable,
     /// Progress reported with OSC 9;4.
     progress: Option<Progress>,
+    /// Where the cursor was when progress was last reported.
+    progress_at: Option<Point>,
     /// Colour of the tab showing the terminal (OSC 6, OSC 1337).
     tab_color: Option<Rgb>,
     /// OSC 99 notifications still arriving in chunks.
@@ -361,6 +363,7 @@ impl Terminal {
             cwd: None,
             hyperlinks: HyperlinkTable::default(),
             progress: None,
+            progress_at: None,
             tab_color: None,
             pending_notifications: Vec::new(),
             pointer_primary: Vec::new(),
@@ -854,6 +857,14 @@ impl Terminal {
     /// and a new shell prompt (OSC 133 `A`) remove it.
     pub fn progress(&self) -> Option<Progress> {
         self.progress
+    }
+
+    /// Whether anything moved the cursor since a program last reported
+    /// progress: something was printed after it, such as the shell's
+    /// next prompt after a program that reported progress and exited.
+    /// `false` without progress.
+    pub fn printed_since_progress(&self) -> bool {
+        self.progress.is_some() && self.progress_at != Some(self.cursor_point())
     }
 
     /// Remove the progress indicator, as `OSC 9 ; 4 ; 0` would: for the

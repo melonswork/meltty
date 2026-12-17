@@ -529,6 +529,9 @@ fn a_pane_s_menus_open_move_pane_pane_and_pane_colour() {
                     "---",
                     "Rotate Panes Clockwise",
                     "Open Scrollback in Pager",
+                    "---",
+                    "Open Layout…",
+                    "Save Layout As…",
                 ],
             );
             let p = render_scene_of(
