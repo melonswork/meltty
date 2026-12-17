@@ -299,12 +299,14 @@ impl Pane {
     }
 
     /// Resize the terminal (it reflows) and the PTY, which signals the
-    /// program. Returns whether the size changed.
+    /// program. Returns whether the size changed. The pane's watch takes
+    /// what it prints next as its redraw ([`crate::watch::REDRAW_TIME`]).
     pub fn resize(&mut self, size: TermSize, events: &mut Vec<TermEvent>) -> bool {
         if size == self.size {
             return false;
         }
         self.size = size;
+        self.chrome.watch.resized(Instant::now());
         self.update(events, |term| term.resize(size));
         if let Err(e) = self.pty.resize(pty_size(size)) {
             log::warn!("{}: cannot resize the pty: {e}", self.id);

@@ -396,6 +396,8 @@ pub struct Env<'a> {
     pub zoomed: bool,
     /// Input goes to every pane.
     pub broadcasting: bool,
+    /// The pane is watched for activity.
+    pub watch_activity: bool,
     /// The paste history, newest first.
     pub history: Vec<Arc<str>>,
     /// The pane's modes.
@@ -506,6 +508,11 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
                 .checked(env.broadcasting),
         ));
     }
+    pane.push(Item::Entry(
+        env.keys
+            .entry(Action::WatchActivity)
+            .checked(env.watch_activity),
+    ));
     pane.push(env.keys.item(Action::ClosePane));
     menu.section(pane);
     menu.section([Item::Submenu(Submenu {
@@ -817,6 +824,7 @@ mod tests {
             panes: 1,
             zoomed: false,
             broadcasting: false,
+            watch_activity: false,
             history: Vec::new(),
             terminal: TermState::default(),
             search_url: "https://www.google.com/search?q={query}",
@@ -832,11 +840,12 @@ mod tests {
     }
 
     /// The items every menu ends with.
-    const ALWAYS: [&str; 7] = [
+    const ALWAYS: [&str; 8] = [
         "Paste",
         "---",
         "Split Pane Right",
         "Split Pane Down",
+        "Watch for Activity",
         "Close Pane",
         "---",
         "Terminal State ▸",
@@ -1071,6 +1080,7 @@ mod tests {
         let mut env = env(&table);
         env.panes = 2;
         env.zoomed = true;
+        env.watch_activity = true;
         env.history = vec!["one".into(), "two\nlines".into()];
         let target = Target {
             selection: Some("hello world".into()),
@@ -1092,6 +1102,7 @@ mod tests {
                 "Split Pane Down",
                 "✓ Zoom Pane",
                 "Broadcast Input",
+                "✓ Watch for Activity",
                 "Close Pane",
                 "---",
                 "Terminal State ▸",

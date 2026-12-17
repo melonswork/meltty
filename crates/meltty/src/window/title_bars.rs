@@ -33,14 +33,20 @@ pub(super) struct BarText {
     color: Option<Rgb>,
     /// The bell rang in the pane since it last had the focus.
     bell: bool,
+    /// It is watched and printed since it was last looked at.
+    alert: bool,
+    /// It is watched (`watch_activity`).
+    watched: bool,
 }
 
 /// The title bars `texts` in `colors` (or the colours of their panes),
-/// the bell marks in `bell`.
+/// the bell marks in `bell`, the marks of watched panes that printed in
+/// `alert`.
 pub(super) fn paints<'a>(
     texts: &'a [BarText],
     colors: &TitleColors,
     bell: Rgb,
+    alert: Rgb,
 ) -> Vec<TitleBarPaint<'a>> {
     texts
         .iter()
@@ -52,7 +58,8 @@ pub(super) fn paints<'a>(
                 title: &text.title,
                 background,
                 foreground,
-                bell: text.bell.then_some(bell),
+                bell: (text.bell.then_some(bell)).or(text.alert.then_some(alert)),
+                watched: text.watched,
             }
         })
         .collect()
@@ -61,7 +68,7 @@ pub(super) fn paints<'a>(
 /// The title bars of the panes in `layout`, the layout of `tab` with the
 /// panes' area `area` in `bounds`. `pane` says what a pane shows: its
 /// title and its chrome (the colour its program or `pane_color` gave it,
-/// the bell).
+/// the bell, what is watched in it).
 pub(super) fn bar_texts<'a>(
     layout: &Layout<PaneId>,
     tab: &Tab<PaneId>,
@@ -83,6 +90,8 @@ pub(super) fn bar_texts<'a>(
                 state: TitleState::of(focused, tab.is_broadcasting()),
                 color: chrome.tab_color,
                 bell: chrome.title_bell && !focused,
+                alert: chrome.watch.noticed(),
+                watched: chrome.watch.is_watched(),
             })
         })
         .collect()
@@ -151,7 +160,7 @@ mod tests {
         let texts = bar_texts(&layout, tab, area, area, |id| {
             Some((Cow::Borrowed("sh"), chromes.get(&id)?))
         });
-        let paints = paints(&texts, colors, Rgb::new(1, 2, 3));
+        let paints = paints(&texts, colors, Rgb::new(1, 2, 3), Rgb::new(4, 5, 6));
         let at = |x: f32| {
             let bar = paints.iter().find(|b| b.bar.x == x).expect("a bar");
             (bar.background, bar.foreground)
@@ -200,5 +209,47 @@ mod tests {
         }
         let [_, r] = bars(&tab, &chromes, &colors);
         assert_eq!(r, colors.of(TitleState::Active));
+    }
+
+    #[test]
+    fn watched_panes_have_a_ring_and_a_dot_after_output_out_of_sight() {
+        let config = Config::default();
+        let colors = TitleColors::new(&config);
+        let (left, right) = (PaneId::next(), PaneId::next());
+        let mut tab = Tab::new(left);
+        tab.split(left, Direction::Right, right).unwrap();
+        tab.focus(left).unwrap();
+        let mut chromes: HashMap<PaneId, PaneChrome> = [left, right]
+            .into_iter()
+            .map(|pane| (pane, PaneChrome::default()))
+            .collect();
+        let (bell, alert) = (Rgb::new(1, 2, 3), Rgb::new(4, 5, 6));
+        let marks = |chromes: &HashMap<PaneId, PaneChrome>| {
+            let area = Rect::new(0, 0, 400, 300);
+            let params = LayoutParams {
+                title_bar: 24,
+                ..LayoutParams::new(area)
+            };
+            let layout = tab.layout(&params);
+            let texts = bar_texts(&layout, &tab, area, area, |id| {
+                Some((Cow::Borrowed("sh"), chromes.get(&id)?))
+            });
+            let paints = paints(&texts, &colors, bell, alert);
+            let right = paints.iter().find(|b| b.bar.x == 200.0).expect("a bar");
+            (right.watched, right.bell)
+        };
+        assert_eq!(marks(&chromes), (false, None));
+        let watch = &mut chromes.get_mut(&right).unwrap().watch;
+        watch.set_activity(true);
+        assert_eq!(marks(&chromes), (true, None), "a ring while watched");
+        let watch = &mut chromes.get_mut(&right).unwrap().watch;
+        assert!(watch.output(std::time::Instant::now(), false).is_some());
+        assert_eq!(marks(&chromes), (true, Some(alert)), "and a dot");
+        // The bell's dot comes first.
+        chromes.get_mut(&right).unwrap().title_bell = true;
+        assert_eq!(marks(&chromes), (true, Some(bell)));
+        chromes.get_mut(&right).unwrap().watch.looked_at();
+        chromes.get_mut(&right).unwrap().title_bell = false;
+        assert_eq!(marks(&chromes), (true, None));
     }
 }

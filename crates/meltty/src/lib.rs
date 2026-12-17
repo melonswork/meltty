@@ -44,4 +44,5 @@ pub mod tabs;
 pub mod timestamps;
 pub mod triggers;
 pub mod undo_close;
+pub mod watch;
 pub mod window;

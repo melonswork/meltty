@@ -136,6 +136,7 @@ pub const SCROLL: &[Node] = &[
 /// Pane: the focused pane.
 pub const PANE: &[Node] = &[
     N(A::ToggleBroadcastInput),
+    N(A::WatchActivity),
     S,
     N(A::RenamePane),
     N(A::PaneColor),
@@ -233,6 +234,8 @@ pub struct BarState {
     pub zoomed: bool,
     /// Typed input goes to every pane of the tab.
     pub broadcasting: bool,
+    /// The focused pane is watched for activity.
+    pub watch_activity: bool,
     /// Timestamps are shown.
     pub timestamps: bool,
     /// The window is fullscreen.
@@ -253,6 +256,7 @@ impl BarState {
         Some(match action {
             A::ToggleZoom => self.zoomed,
             A::ToggleBroadcastInput => self.broadcasting,
+            A::WatchActivity => self.watch_activity,
             A::ToggleTimestamps => self.timestamps,
             A::ToggleFullscreen => self.fullscreen,
             A::CopyMode => self.copy_mode,
@@ -624,6 +628,13 @@ mod tests {
             .unwrap();
         assert_eq!(broadcast.checked, Some(true));
         assert_eq!(broadcast.keys, ["⌥", "⌘", "I"]);
+        let watch = pane
+            .entries()
+            .into_iter()
+            .find(|e| e.command == MenuCommand::Action(Action::WatchActivity))
+            .unwrap();
+        assert_eq!(watch.title, "Watch for Activity");
+        assert_eq!(watch.checked, Some(false), "a check mark, off");
         let shell = bar.submenu(&[1]).unwrap();
         let undo = shell
             .entries()

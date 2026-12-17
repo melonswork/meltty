@@ -130,6 +130,7 @@ impl TermWindow {
             }
             if let Some(pane) = after {
                 self.report_focus(pane, true);
+                self.watch_looked_at(pane);
             }
         }
         // For the jump-to-session picker's order: the pane got the focus

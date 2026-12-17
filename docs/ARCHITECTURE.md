@@ -409,6 +409,10 @@ icon.
   on macOS and meltty's own on Linux), combining and animating progress
   (`progress.rs`), and what each pane contributes to its tab
   (`PaneChrome`).
+- `watch.rs`: watching a pane for activity (`watch_activity`), pure:
+  what is watched and what was seen, kept in the pane's `PaneChrome` so
+  it moves with the pane; `window/watch.rs` feeds it the pane's output
+  and focus and sends the notification.
 - `actions.rs`: every config `Action` → a `Command`, and one `perform`
   that carries it out in a window (every action is implemented; one
   waiting for a terminal feature would map to `Command::Unavailable` and

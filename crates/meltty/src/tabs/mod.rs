@@ -1,6 +1,7 @@
 //! Tabs as the user sees them: titles, the tab bar's geometry and hit
 //! testing, progress bars (OSC 9;4), tab colours (OSC 6) and the
-//! activity and bell marks of background tabs.
+//! activity and bell marks of background tabs, and of panes watched for
+//! activity.
 //!
 //! Everything here is pure and tested below each module: the window
 //! keeps [`PaneChrome`] up to date from terminal events and handles the
@@ -28,6 +29,7 @@ use meltty_config::Config;
 use meltty_term::{Progress, Rgb, TermEvent};
 
 use crate::config::term_rgb;
+use crate::watch::Watch;
 
 /// What a pane shows in the window chrome, from its terminal's events.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -57,16 +59,21 @@ pub struct PaneChrome {
     /// The bell rang while it was not the focused pane of its tab: its
     /// title bar marks it until it gets the focus.
     pub title_bell: bool,
+    /// What is watched in it (`watch_activity`) and what was seen.
+    pub watch: Watch,
 }
 
-/// A mark on a background tab: something happened there since it was
-/// last active. The bell is the stronger one.
+/// A mark on a tab: something happened there since it was last active.
+/// Later ones are stronger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Mark {
     /// New output.
     Activity,
     /// The bell rang.
     Bell,
+    /// A pane watched for activity printed and has not been looked at
+    /// since; shown on the active tab too.
+    Watched,
 }
 
 impl PaneChrome {
@@ -92,7 +99,9 @@ impl PaneChrome {
 
     /// The mark this pane puts on its tab.
     pub fn mark(&self) -> Option<Mark> {
-        if self.bell {
+        if self.watch.noticed() {
+            Some(Mark::Watched)
+        } else if self.bell {
             Some(Mark::Bell)
         } else if self.activity {
             Some(Mark::Activity)
@@ -228,8 +237,12 @@ pub struct TabView<'a> {
     pub progress: Option<Progress>,
     /// The tab colour of its focused pane.
     pub color: Option<Rgb>,
-    /// Activity or bell in its panes since it was last active.
+    /// Activity or bell in its panes since it was last active, or
+    /// activity in a watched one not looked at yet.
     pub mark: Option<Mark>,
+    /// A pane of it is watched (`watch_activity`): a ring after the
+    /// title.
+    pub watched: bool,
     /// The key combo that goes to it (`tabs.show_shortcuts`), drawn
     /// dimmed at its right where there is room.
     pub shortcut: Option<&'a str>,

@@ -1251,8 +1251,9 @@ impl ApplicationHandler<UserEvent> for App {
         }
         match event {
             UserEvent::Wake(pane) => {
-                if let Some(window) = self.window_of(pane) {
-                    window.on_wake(pane);
+                let shared = &mut self.shared;
+                if let Some(window) = self.windows.values_mut().find(|w| w.has_pane(pane)) {
+                    window.on_wake(pane, shared);
                 }
             }
             UserEvent::Term(pane, events) => {

@@ -124,6 +124,7 @@ not done (with the reason).
 | Shell integration: prompt marks, jump between prompts, select last output, command exit status | [x] zsh, bash 4.4+ and fish, loaded without editing startup files |
 | Set Mark, jump between marks (they are stops for the prompt jumps) | [x] |
 | Alert on next mark | [-] `notify_command_after_ms` notifies when a long command ends |
+| Alert on activity / silence (Terminator ActivityWatch, tmux monitor-activity / monitor-silence) | [-] `watch_activity` (palette, Pane menu, context menu): a watched pane that prints out of sight marks its tab and title bar and notifies once until looked at; a ring marks watched panes; the watch moves with the pane |
 | Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it cannot raise the window |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [x] |

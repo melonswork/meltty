@@ -56,7 +56,8 @@ reports an error. Made with `meltty --snapshot` by
   typing,
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long
-  command ends), marks, triggers, notifications, tab and pane colours,
+  command ends), marks, triggers, notifications, watching a pane for
+  activity, tab and pane colours,
   tab and pane names,
   each tab's shortcut on it, OSC 52 clipboard with a read policy, Option
   as Meta, minimum contrast, secure keyboard entry, timestamps (when each

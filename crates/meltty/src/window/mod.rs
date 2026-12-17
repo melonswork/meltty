@@ -86,6 +86,7 @@ mod tab_bar;
 mod title_bars;
 mod title_row;
 mod undo;
+mod watch;
 
 use overlays::{OverlayKey, Overlays};
 use pointer::Pointer;
@@ -652,12 +653,13 @@ impl TermWindow {
     // --- events from panes ---
 
     /// New output in `pane`.
-    pub fn on_wake(&mut self, pane: PaneId) {
+    pub fn on_wake(&mut self, pane: PaneId, shared: &mut Shared) {
         if let Some(closed) = self.closed.get(pane) {
             // Not drawn: take the wake-up so the next one is sent.
             closed.io().take_wake();
             return;
         }
+        self.watch_output(pane, shared);
         let titled = self.tab_bar.pane_titles && self.mux.active_tab().contains(pane);
         if pane == self.mux.focused_pane() || self.names_a_tab(pane) || titled {
             // Output often means another program took over the terminal.
@@ -1391,7 +1393,9 @@ impl TermWindow {
         let bar_texts = self.title_bar_texts(&layout, params.area, bounds);
         self.tab_bar.pane_titles = !bar_texts.is_empty();
         let paused = config::term_rgb(config.colors.progress.paused);
-        let title_bars = title_bars::paints(&bar_texts, &TitleColors::new(config), paused);
+        let normal = config::term_rgb(config.colors.progress.normal);
+        let title_colors = TitleColors::new(config);
+        let title_bars = title_bars::paints(&bar_texts, &title_colors, paused, normal);
         let mut paints = Vec::with_capacity(layout.panes.len());
         for pane in self.panes.values_mut() {
             let Some(place) = layout.pane(pane.id()) else {

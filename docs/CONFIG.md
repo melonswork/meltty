@@ -465,7 +465,9 @@ Layouts are checked like the rest of the file: a layout with an invalid
 value (an unknown `split`, a `command` that is not a list, a colour that
 is not one, sizes over 100, more than 32 panes in a tab or 128 in all) is
 reported and left out, the other layouts still load; unknown keys are
-reported and ignored. Opening a layout always opens new windows.
+reported and ignored. Opening a layout always opens new windows. What a
+pane is watched for ([Watching panes](#watching-panes)) is not part of
+a layout.
 
 ## `[colors]`
 
@@ -525,7 +527,7 @@ program reports with OSC 9;4.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `normal` | `"#62a8f5"` | Normal and indeterminate progress. |
+| `normal` | `"#62a8f5"` | Normal and indeterminate progress. Also the mark of a pane watched for activity that printed out of sight (`watch_activity`). |
 | `error` | `"#ec6a72"` | Error state. |
 | `paused` | `"#e5c07b"` | Paused (warning) state. Also the outline around panes that receive broadcast input (`toggle_broadcast_input`) and the bell mark on background tabs. |
 
@@ -764,6 +766,27 @@ the values a reset returns to.
 | `image_memory_limit_mb` | integer, 0–65536 | `320` | Memory for images per pane (kitty graphics protocol, iTerm2 inline images, sixel), in MB of decoded pixels and of image data still being received: images are evicted to make room before data arrives or is decoded, and an image that does not fit next to the transfers in progress is refused. Least recently used images that are not on screen are evicted first. `0` turns images off. The same amount is also the budget of image textures on the GPU, shared by all panes and windows: images drawn recently stay there, others are uploaded again when they are drawn. So images can take up to the limit once per pane plus once more on the GPU. |
 | `timestamps_format` | string | unset | How `toggle_timestamps` writes the time each line was last written to, as for `strftime` (`%H` hours, `%M` minutes, `%S` seconds, `%d` day, `%b` month name, `%Y` year …), at most 32 bytes. Unset: `%H:%M:%S`, with the date (`%b %d %H:%M:%S`) for lines written on another day. Times are local; lines nothing was written to (blank lines, cleared screens) have none. |
 
+### Watching panes
+
+Watch for Activity (`watch_activity`: the palette, the Pane menu and the
+pane's part of the context menu) watches the focused pane, as
+Terminator's ActivityWatch and tmux's `monitor-activity` do: when it
+prints while it is not the focused pane of the focused window (another
+pane, another tab, another window or another application in front), its
+tab gets a dot in the progress bars' `normal` colour, the active tab
+too, and so does its title bar (with title bars, see
+`[panes] handles`), and a desktop notification says so (with
+`notifications` on); then nothing more until you look at it (give it the
+focus in a focused window), when the marks go. A ring after its title
+in the title bar and on its tab shows that a pane is watched; choosing
+the item again stops. Output in the second after the pane itself was
+resized (its program redrawing, as shells redraw their prompt) does not
+count; a pane whose size did not change is not quiet.
+
+What is watched belongs to the pane: it stays when the pane moves to
+another tab or window, and goes with it. It is not saved in the session
+or in layouts (`[layouts]`).
+
 ### Shell integration
 
 meltty ships scripts for zsh, bash, fish and sh in `shell-integration/`
@@ -916,7 +939,8 @@ FILE:LINE` for VS Code). Without either variable the item is not there.
 
 Every menu ends with Paste and Paste from History (the last ten
 entries), the pane (Split Pane Right, Split Pane Down, Zoom Pane and
-Broadcast Input with check marks when there are other panes, Close Pane)
+Broadcast Input with check marks when there are other panes, Watch for
+Activity with its check mark, Close Pane)
 and Terminal State, which lists the modes a program turned on and may
 have left on after it crashed: mouse reporting (with its mode and
 encoding), focus reporting, bracketed paste, application cursor keys and
@@ -989,13 +1013,13 @@ one tree with the context menu (ADR 0008):
 | Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close, Open Layout…, Save Layout As… |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Select Theme…, Scroll ▸ |
-| Pane | Broadcast Input, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
+| Pane | Broadcast Input, Watch for Activity, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
 
 Items act on the window in front and its focused pane. Check marks show
-Zoom Pane, Broadcast Input, Timestamps, Full Screen, Copy Mode and
-Secure Keyboard Entry; items that could do nothing now (Undo Close with
+Zoom Pane, Broadcast Input, Watch for Activity, Timestamps, Full Screen,
+Copy Mode and Secure Keyboard Entry; items that could do nothing now (Undo Close with
 nothing closed, Copy without a selection) are disabled.
 
 On macOS this is the menu bar, and the Help menu has macOS's search
@@ -1378,6 +1402,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `toggle_fullscreen` | Enter or leave fullscreen |
 | `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
+| `watch_activity` | Watch the focused pane for activity: when it prints while you look elsewhere, mark its tab and title bar and notify once until you look at it; or stop (no default keys), see [Watching panes](#watching-panes) |
 | `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the meltty menu's Secure Keyboard Entry item |
 | `toggle_timestamps` | Show or hide when each line was written, at the right of the panes (in this window, like iTerm2's Show Timestamps) |
 | `reload_config` | Re-read the config file now |

@@ -352,6 +352,7 @@ fn run_layout(
                 .get(index)
                 .filter(|s| !s.is_empty())
                 .map(String::as_str),
+            watched: false,
         })
         .collect();
     // Without a tab bar, progress goes on the panes.
@@ -403,6 +404,7 @@ fn run_layout(
                 background,
                 foreground,
                 bell: None,
+                watched: false,
             }
         })
         .collect();
