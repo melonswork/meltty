@@ -387,8 +387,10 @@ or pause without one, a sliding segment while indeterminate. A tab with
 several reporting panes shows the most urgent state (error, paused,
 normal, indeterminate) with their average percentage. Progress goes
 when the program removes it, when the shell shows its next prompt (OSC
-133 `A`, or, without prompt marks, when the job that reported it leaves
-the foreground) and when the pane closes. On macOS the Dock icon shows
+133 `A`; without prompt marks, when the job that reported it leaves the
+foreground, or, for progress from a program that had already exited
+when meltty looked or from the shell itself, when the shell prints
+after it) and when the pane closes. On macOS the Dock icon shows
 the progress of all windows the same way, combined into one bar
 (indeterminate progress is a still segment there).
 

@@ -94,6 +94,7 @@ impl Terminal {
             }),
             _ => return,
         };
+        self.progress_at = progress.map(|_| self.cursor_point());
         self.set_progress(progress);
     }
 

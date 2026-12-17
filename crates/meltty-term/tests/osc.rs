@@ -780,6 +780,24 @@ fn the_owner_can_clear_the_progress() {
 }
 
 #[test]
+fn printing_after_progress_is_told_apart() {
+    // A program that reported progress and exited, then the prompt.
+    let mut t = term(20, 4, b"$ prog\r\n\x1b]9;4;1;55\x07");
+    assert!(!t.printed_since_progress(), "nothing after it yet");
+    t.advance(b"$ ");
+    assert!(t.printed_since_progress(), "the prompt came after it");
+    // A new report starts again from where the cursor is.
+    t.advance(b"\x1b]9;4;1;60\x07");
+    assert!(!t.printed_since_progress());
+    // A line feed is printing too.
+    t.advance(b"\r\n");
+    assert!(t.printed_since_progress());
+    // Without progress, nothing to tell.
+    t.advance(b"\x1b]9;4;0\x07x");
+    assert!(!t.printed_since_progress());
+}
+
+#[test]
 fn reset_removes_progress() {
     let mut t = term(20, 4, b"\x1b]9;4;3\x07");
     t.drain_events().for_each(drop);
