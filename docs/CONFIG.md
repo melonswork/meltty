@@ -1551,7 +1551,7 @@ of the query, with the toggles:
 | Key | Does |
 | --- | --- |
 | typing, pasting, an input method | edit the query; the panes are searched again when typing pauses |
-| `up`, `down`, `page_up`, `page_down`, `ctrl+p`, `ctrl+n` | choose a match; one in a pane in view is highlighted and scrolled to below the box |
+| `up`, `down`, `page_up`, `page_down`, `ctrl+p`, `ctrl+n` | choose a match; one in a pane in view is highlighted and scrolled to below the box (when it is on a screen too short to scroll it out from under the box, the box moves to the bottom of the window, and back up for a match it covers there) |
 | `enter`, a click on a match | go there: its tab and window come to the front, the pane gets the focus, the match is selected (and copied, `find.copy_on_find`) |
 | `alt+a`, `cmd+alt+a`, a click on the chip | this tab (`This tab`) or every tab (`All tabs`, lit) |
 | `alt+c`, `cmd+alt+c`, a click on the chip | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |

@@ -59,6 +59,9 @@ pub(super) struct FindAllOverlay {
     /// When to look for new output in the panes searched, between frames
     /// (panes of other tabs draw none).
     next_check: Option<Instant>,
+    /// The box is at the bottom of the window: a match chosen was in
+    /// rows under it that scrolling could not move out from under it.
+    at_bottom: bool,
 }
 
 /// What a press went down on.
@@ -147,6 +150,7 @@ impl TermWindow {
             moved: Vec::new(),
             shown: None,
             next_check: None,
+            at_bottom: false,
             reveal: None,
         });
         self.window.request_redraw();
@@ -404,14 +408,16 @@ impl TermWindow {
         let Some(open) = &self.overlays.find_all else {
             return;
         };
+        let at_bottom = open.at_bottom;
         let layout = self.find_all_layout(size, top, open.state.lines().max(1));
         match layout {
             Some(layout) => {
                 if let Some(open) = &mut self.overlays.find_all {
-                    open.layout = Some(layout);
+                    let flipped = layout.at_bottom(size.1 as f32);
+                    open.layout = Some(if at_bottom { flipped } else { layout });
                     open.state.set_shown(layout.rows);
                 }
-                self.reveal_found(params);
+                self.reveal_found(params, (layout, layout.at_bottom(size.1 as f32)));
             }
             None => {
                 log::debug!("find in all panes: no room for a row, closed");
@@ -420,13 +426,15 @@ impl TermWindow {
         }
     }
 
-    /// Scroll the pane of the chosen match so that its lines show below
-    /// the box, if they do not already.
-    fn reveal_found(&mut self, params: &LayoutParams) {
+    /// Scroll the pane of the chosen match so that its lines show beside
+    /// the box, if they do not already. When they cannot (a match on a
+    /// short screen under the box), the box goes to the other end of the
+    /// window, `placed` (at the top, at the bottom), if they show there.
+    fn reveal_found(&mut self, params: &LayoutParams, placed: (PaletteLayout, PaletteLayout)) {
         let Some(open) = &mut self.overlays.find_all else {
             return;
         };
-        let (Some((pane, m)), Some(layout)) = (open.reveal.take(), open.layout) else {
+        let Some((pane, m)) = open.reveal.take() else {
             return;
         };
         let tiles = self.mux.active_tab().layout(params);
@@ -434,15 +442,24 @@ impl TermWindow {
             return;
         };
         let content = place.content;
-        let panel = layout.panel;
-        let beside = panel.right() <= content.x as f32
-            || panel.x >= (content.x + content.width as i32) as f32;
         let cell = self.fonts.metrics().cell_height.max(1) as f32;
-        let covered = (panel.bottom() - content.y as f32) / cell;
-        let hidden = if beside {
-            0
-        } else {
-            covered.ceil().max(0.0) as u64
+        // The pane's rows under the box placed as `layout`, at its top and
+        // at its bottom.
+        let covered = |layout: &PaletteLayout| {
+            let panel = layout.panel;
+            let (top, bottom) = (content.y as f32, (content.y + content.height as i32) as f32);
+            let beside = panel.right() <= content.x as f32
+                || panel.x >= (content.x + content.width as i32) as f32
+                || panel.bottom() <= top
+                || panel.y >= bottom;
+            if beside {
+                (0, 0)
+            } else if panel.y - top <= bottom - panel.bottom() {
+                // Nearer the pane's top: the rows down to the box's bottom.
+                (((panel.bottom() - top) / cell).ceil().max(0.0) as u64, 0)
+            } else {
+                (0, ((bottom - panel.y) / cell).ceil().max(0.0) as u64)
+            }
         };
         let mut term = p.term().lock();
         let grid = term.grid();
@@ -451,7 +468,32 @@ impl TermWindow {
         }
         let rows = grid.rows() as u64;
         let lines = m.start.line..=m.end.line;
-        if let Some(to) = preview_top(lines, grid.viewport_top_line(), rows, hidden) {
+        let view = grid.viewport_top_line();
+        let scrolls = grid.first_line()..=grid.screen_top_line();
+        // Where the view goes with the box placed as `layout`, and whether
+        // the match then shows.
+        let plan = |layout: &PaletteLayout| {
+            let hidden = covered(layout);
+            let to = preview_top(lines.clone(), view, rows, hidden);
+            let top = to.unwrap_or(view).clamp(*scrolls.start(), *scrolls.end());
+            (to, shows(lines.clone(), top, rows, hidden))
+        };
+        let (here, there) = if open.at_bottom {
+            (placed.1, placed.0)
+        } else {
+            placed
+        };
+        let (mut to, fits) = plan(&here);
+        if !fits {
+            let (to_there, fits_there) = plan(&there);
+            if fits_there {
+                open.at_bottom = !open.at_bottom;
+                open.layout = Some(there);
+                to = to_there;
+                self.window.request_redraw();
+            }
+        }
+        if let Some(to) = to {
             term.scroll_to_line(to);
         }
     }
@@ -592,21 +634,40 @@ fn pane_header(tab: String, panes: usize, place: &PanePlace) -> String {
     label
 }
 
-/// Where the view of a pane `rows` high, whose `hidden` top rows are
-/// under the box, should start to show `lines` (a match's first and
-/// last, wrapped) below the box: `None` if they already do, else with
-/// them in the middle of the rows that show (at least the last row
-/// shows), the first one at the top of them if they do not all fit.
-fn preview_top(lines: RangeInclusive<u64>, top: u64, rows: u64, hidden: u64) -> Option<u64> {
-    let (first, last) = (*lines.start(), *lines.end());
-    let hidden = hidden.min(rows.saturating_sub(1));
-    let shows = top + hidden..top + rows;
-    if shows.contains(&first) && shows.contains(&last) {
+/// The rows of a view of a pane `rows` high starting at line `top` that
+/// show, `hidden` rows at its top and at its bottom being under the box
+/// (at least one row shows).
+fn shown_rows(top: u64, rows: u64, (above, below): (u64, u64)) -> std::ops::Range<u64> {
+    let above = above.min(rows.saturating_sub(1));
+    let below = below.min(rows.saturating_sub(1) - above);
+    top + above..top + rows - below
+}
+
+/// Whether `lines` all show in the view starting at `top` (see
+/// [`shown_rows`]).
+fn shows(lines: RangeInclusive<u64>, top: u64, rows: u64, hidden: (u64, u64)) -> bool {
+    let shown = shown_rows(top, rows, hidden);
+    shown.contains(lines.start()) && shown.contains(lines.end())
+}
+
+/// Where the view of a pane `rows` high, starting at line `top`, whose
+/// `hidden` rows at the top and at the bottom are under the box, should
+/// start to show `lines` (a match's first and last, wrapped) beside the
+/// box: `None` if they already do, else with them in the middle of the
+/// rows that show, the first one at the top of them if they do not all
+/// fit.
+fn preview_top(lines: RangeInclusive<u64>, top: u64, rows: u64, hidden: (u64, u64)) -> Option<u64> {
+    if shows(lines.clone(), top, rows, hidden) {
         return None;
     }
-    let shown = rows - hidden;
-    let span = last.saturating_sub(first).saturating_add(1).min(shown);
-    Some(first.saturating_sub(hidden + (shown - span).div_ceil(2)))
+    let (first, last) = (*lines.start(), *lines.end());
+    let shown = shown_rows(0, rows, hidden);
+    let span = last
+        .saturating_sub(first)
+        .saturating_add(1)
+        .min(shown.end - shown.start);
+    let rows_shown = shown.end - shown.start;
+    Some(first.saturating_sub(shown.start + (rows_shown - span).div_ceil(2)))
 }
 
 /// Select `m`, a match `search` found in `term` earlier, if it is still
@@ -779,40 +840,50 @@ mod tests {
     #[test]
     fn a_match_below_the_box_stays_where_it_is() {
         // 30 rows from line 100, the top 10 under the box.
-        assert_eq!(preview_top(115..=115, 100, 30, 10), None);
-        assert_eq!(preview_top(110..=110, 100, 30, 10), None);
-        assert_eq!(preview_top(129..=129, 100, 30, 10), None);
-        assert_eq!(preview_top(110..=129, 100, 30, 10), None);
+        assert_eq!(preview_top(115..=115, 100, 30, (10, 0)), None);
+        assert_eq!(preview_top(110..=110, 100, 30, (10, 0)), None);
+        assert_eq!(preview_top(129..=129, 100, 30, (10, 0)), None);
+        assert_eq!(preview_top(110..=129, 100, 30, (10, 0)), None);
     }
 
     #[test]
     fn a_match_under_the_box_or_off_screen_goes_to_the_middle_below_it() {
         // Lines 110 to 129 show: the middle one is 120.
-        assert_eq!(preview_top(105..=105, 100, 30, 10), Some(85));
-        assert_eq!(preview_top(500..=500, 100, 30, 10), Some(480));
-        assert_eq!(preview_top(20..=20, 100, 30, 10), Some(0));
+        assert_eq!(preview_top(105..=105, 100, 30, (10, 0)), Some(85));
+        assert_eq!(preview_top(500..=500, 100, 30, (10, 0)), Some(480));
+        assert_eq!(preview_top(20..=20, 100, 30, (10, 0)), Some(0));
         // Nothing hidden: the middle of the pane.
-        assert_eq!(preview_top(500..=500, 100, 30, 0), Some(485));
+        assert_eq!(preview_top(500..=500, 100, 30, (0, 0)), Some(485));
     }
 
     #[test]
     fn a_wrapped_match_shows_whole_below_the_box() {
         // Its first row the last that shows, its second below.
-        assert_eq!(preview_top(129..=130, 100, 30, 10), Some(110));
+        assert_eq!(preview_top(129..=130, 100, 30, (10, 0)), Some(110));
         // Two rows show: both of them.
-        assert_eq!(preview_top(129..=130, 100, 30, 28), Some(101));
+        assert_eq!(preview_top(129..=130, 100, 30, (28, 0)), Some(101));
         // Too long for the rows that show: its first row at their top.
-        assert_eq!(preview_top(500..=530, 100, 30, 10), Some(490));
+        assert_eq!(preview_top(500..=530, 100, 30, (10, 0)), Some(490));
         // Half under the box.
-        assert_eq!(preview_top(109..=110, 100, 30, 10), Some(90));
+        assert_eq!(preview_top(109..=110, 100, 30, (10, 0)), Some(90));
     }
 
     #[test]
     fn a_pane_under_the_whole_box_shows_the_match_in_its_last_row() {
-        assert_eq!(preview_top(500..=500, 100, 30, 40), Some(471));
-        assert_eq!(preview_top(129..=129, 100, 30, 40), None);
+        assert_eq!(preview_top(500..=500, 100, 30, (40, 0)), Some(471));
+        assert_eq!(preview_top(129..=129, 100, 30, (40, 0)), None);
         // One row shows: the match's first.
-        assert_eq!(preview_top(129..=130, 100, 30, 40), Some(100));
-        assert_eq!(preview_top(5..=5, 0, 0, 0), Some(5));
+        assert_eq!(preview_top(129..=130, 100, 30, (40, 0)), Some(100));
+        assert_eq!(preview_top(5..=5, 0, 0, (0, 0)), Some(5));
+    }
+
+    #[test]
+    fn with_the_box_at_the_bottom_a_match_goes_to_the_middle_above_it() {
+        // 30 rows from line 100, the bottom 10 under the box: lines 100
+        // to 119 show.
+        assert_eq!(preview_top(101..=101, 100, 30, (0, 10)), None);
+        assert!(shows(119..=119, 100, 30, (0, 10)));
+        assert!(!shows(120..=120, 100, 30, (0, 10)));
+        assert_eq!(preview_top(125..=125, 100, 30, (0, 10)), Some(115));
     }
 }

@@ -133,6 +133,17 @@ impl PaletteLayout {
         })
     }
 
+    /// The same box at the bottom of a window `height` pixels high, its
+    /// margin from the bottom edge.
+    pub fn at_bottom(mut self, height: f32) -> PaletteLayout {
+        let margin = (MARGIN_PT * self.scale).round();
+        let dy = (height - margin - self.panel.bottom()).max(0.0).round();
+        self.panel.y += dy;
+        self.field.y += dy;
+        self.list.y += dy;
+        self
+    }
+
     /// Row `i` (counting the rows shown).
     pub fn row(&self, i: usize) -> Rect {
         Rect::new(
