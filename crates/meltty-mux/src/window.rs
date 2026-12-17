@@ -270,6 +270,32 @@ impl<P: Copy + Eq> Window<P> {
         Ok(Moved { tab, closed })
     }
 
+    /// Exchanges the places of panes `a` and `b`, in one tab or two:
+    /// each takes over the other's tile and place in its tab's focus
+    /// order (in one tab, like [`Tab::swap`], the focus stays on the pane
+    /// that had it, which moves with it). The active tab stays.
+    pub fn swap_panes(&mut self, a: P, b: P) -> Result<(), MuxError> {
+        let from = self.tab_of(a).ok_or(MuxError::NoSuchPane)?;
+        let to = self.tab_of(b).ok_or(MuxError::NoSuchPane)?;
+        if from == to {
+            return self.tabs[from].swap(a, b);
+        }
+        // Each tab holds one of them, so neither replace can refuse.
+        self.tabs[from].replace(a, b)?;
+        self.tabs[to].replace(b, a)
+    }
+
+    /// Puts the pane `new`, from another window, where `old` is (see
+    /// [`Tab::replace`]); `old` leaves the window, for that other one.
+    /// Refuses a `new` already in the window.
+    pub fn replace_pane(&mut self, old: P, new: P) -> Result<(), MuxError> {
+        if self.contains(new) {
+            return Err(MuxError::DuplicatePane);
+        }
+        let index = self.tab_of(old).ok_or(MuxError::NoSuchPane)?;
+        self.tabs[index].replace(old, new)
+    }
+
     /// Moves `pane` into a tab of its own, inserted before the tab at
     /// `index` as the tabs are now (after the last one if `index` is
     /// past it), and activates that tab. A pane alone in its tab moves
@@ -338,6 +364,38 @@ mod tests {
 
     fn order(window: &Window<u32>) -> Vec<u32> {
         window.tabs().iter().map(Tab::focused).collect()
+    }
+
+    #[test]
+    fn panes_swap_within_a_tab_and_between_tabs() {
+        let mut window = window();
+        window.split(10, Direction::Right, 11).unwrap();
+        // In one tab: the panes change tiles, the focus stays with 11.
+        window.focus_pane(11).unwrap();
+        window.swap_panes(11, 10).unwrap();
+        assert_eq!(window.tab(0).unwrap().panes(), [11, 10]);
+        assert_eq!(window.tab(0).unwrap().focused(), 11);
+        // Between tabs: each takes the other's place, the active tab
+        // stays.
+        window.select(2).unwrap();
+        window.swap_panes(11, 30).unwrap();
+        assert_eq!(window.tab(0).unwrap().panes(), [30, 10]);
+        assert_eq!(window.tab(0).unwrap().focused(), 30);
+        assert_eq!(window.tab(2).unwrap().panes(), [11]);
+        assert_eq!(window.active(), 2);
+        assert_eq!(window.focused_pane(), 11);
+        assert_eq!(window.swap_panes(11, 99), Err(MuxError::NoSuchPane));
+    }
+
+    #[test]
+    fn a_pane_from_another_window_replaces_one() {
+        let mut window = window();
+        window.replace_pane(20, 25).unwrap();
+        assert_eq!(order(&window), [10, 25, 30]);
+        assert!(!window.contains(20));
+        assert_eq!(window.replace_pane(10, 30), Err(MuxError::DuplicatePane));
+        assert_eq!(window.replace_pane(99, 98), Err(MuxError::NoSuchPane));
+        assert_eq!(order(&window), [10, 25, 30]);
     }
 
     #[test]

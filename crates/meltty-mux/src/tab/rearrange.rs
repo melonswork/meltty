@@ -24,6 +24,28 @@ impl<P: Copy + Eq> Tab<P> {
         Ok(())
     }
 
+    /// Puts the pane `new`, which is in no tab of the caller's, where
+    /// `old` is: in its tile and its place in the focus order (focused
+    /// if `old` was, with its zoom). `old` leaves the tab, for another one
+    /// (two tabs exchange panes this way). Refuses a `new` already in the
+    /// tab.
+    pub fn replace(&mut self, old: P, new: P) -> Result<(), MuxError> {
+        if !self.contains(old) {
+            return Err(MuxError::NoSuchPane);
+        }
+        if self.contains(new) {
+            return Err(MuxError::DuplicatePane);
+        }
+        // `new` is in no leaf, so this only renames `old`.
+        self.root.swap_leaves(old, new);
+        for pane in &mut self.history {
+            if *pane == old {
+                *pane = new;
+            }
+        }
+        Ok(())
+    }
+
     /// Turns the layout a quarter turn, clockwise or not, as Terminator's
     /// `rotate_cw` and `rotate_ccw` do: panes side by side end up stacked
     /// (the left one on top, turning clockwise) and stacked panes side by
@@ -167,6 +189,26 @@ mod tests {
         );
         assert_eq!(tab.panes(), [1, 2, 3]);
         assert_eq!(tab.focused(), 3);
+    }
+
+    #[test]
+    fn replace_puts_a_new_pane_in_the_old_ones_place() {
+        let p = params(90, 30);
+        let mut tab = three();
+        let before = rect(&tab, 2, &p);
+        tab.replace(2, 9).unwrap();
+        assert_eq!(rect(&tab, 9, &p), before, "its tile");
+        assert!(!tab.contains(2));
+        tab.focus(9).unwrap();
+        tab.toggle_zoom();
+        tab.replace(9, 8).unwrap();
+        assert_eq!(tab.focused(), 8, "its focus");
+        assert_eq!(tab.zoomed(), Some(8), "and its zoom");
+        assert_eq!(tab.len(), 3);
+        // Not there, or already there: nothing changes.
+        assert_eq!(tab.replace(2, 7), Err(MuxError::NoSuchPane));
+        assert_eq!(tab.replace(1, 8), Err(MuxError::DuplicatePane));
+        assert_eq!(tab.panes().len(), 3);
     }
 
     #[test]

@@ -245,7 +245,10 @@ main thread ── winit event loop (App)
   tab of its own (`Window::move_pane`, `Window::move_pane_to_new_tab`;
   a tab left empty closes; the binary moves a running pane into a new
   window, `window/move_pane.rs`), rotating a tab's layout a quarter turn
-  (`Tab::rotate`, Terminator's rotate), where a pane dragged over
+  (`Tab::rotate`, Terminator's rotate), swapping two panes of one tab
+  or of two (`Window::swap_panes`), putting a pane from another window
+  in one's place (`Window::replace_pane`, for swaps between windows),
+  where a pane dragged over
   another one lands (`Layout::drop_target`: an edge quarter puts it on
   that side, the middle swaps the two), and
   reopening a closed pane where it was (`Tab::place_of` before the close,
