@@ -282,9 +282,12 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         // because GNOME and KDE Plasma switch displays with super+p and
         // take it first (ctrl+shift+p is Terminator's previous pane).
         // Likewise jumping to a session: KDE Plasma and Ubuntu open the
-        // file manager with super+e.
+        // file manager with super+e; and find in all panes, on iTerm2's
+        // cmd+shift+f with Super for Command, and on g for globally as
+        // ctrl+alt+shift+f is the password manager.
         ("ctrl+alt+shift+z", UndoClose),
         ("ctrl+alt+shift+f", PasswordManager),
+        ("super+shift+f", FindInAllPanes),
         ("ctrl+alt+shift+g", FindInAllPanes),
         ("super+p", CommandPalette),
         ("ctrl+alt+shift+p", CommandPalette),
@@ -501,6 +504,7 @@ mod tests {
             ("ctrl+shift+d", ToggleTimestamps),
             ("ctrl+alt+shift+z", UndoClose),
             ("ctrl+alt+shift+f", PasswordManager),
+            ("super+shift+f", FindInAllPanes),
             ("ctrl+alt+shift+g", FindInAllPanes),
             ("super+p", CommandPalette),
             ("ctrl+alt+shift+p", CommandPalette),
@@ -515,11 +519,12 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 73);
+        assert_eq!(t.len(), 74);
         // Super is left to the desktop but for Terminator's broadcast
-        // toggle, the palette and jumping to a session, Super standing in
-        // for macOS's Command (GNOME and KDE Plasma take super+p, KDE and
-        // Ubuntu super+e; the ctrl+alt+shift keys are there for them).
+        // toggle, the palette, jumping to a session and finding in all
+        // panes, Super standing in for macOS's Command (GNOME and KDE
+        // Plasma take super+p, KDE and Ubuntu super+e; the ctrl+alt+shift
+        // keys are there for them).
         for keys in ["super+r", "shift+super+r", "ctrl+alt+shift+r"] {
             assert_eq!(get(keys), None, "{keys}: the desktops record the screen");
         }
@@ -530,7 +535,12 @@ mod tests {
             .collect();
         assert_eq!(
             super_combos,
-            HashSet::from([combo("super+t"), combo("super+p"), combo("super+e")])
+            HashSet::from([
+                combo("super+t"),
+                combo("super+p"),
+                combo("super+e"),
+                combo("super+shift+f"),
+            ])
         );
     }
 

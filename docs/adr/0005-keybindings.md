@@ -58,7 +58,7 @@ the search bar.
 | ctrl+shift+d | show or hide timestamps (iTerm2's cmd+shift+e is split right here) |
 | ctrl+alt+shift+z | undo close (ctrl+shift+z is toggle zoom) |
 | ctrl+alt+shift+f | password manager (iTerm2's cmd+alt+f) |
-| ctrl+alt+shift+g | find in all panes (iTerm2's cmd+shift+f, Find Globally) |
+| super+shift+f, ctrl+alt+shift+g | find in all panes (iTerm2's cmd+shift+f, Find Globally) |
 | super+p, ctrl+alt+shift+p | command palette (macOS's cmd+p) |
 | super+e, ctrl+alt+shift+e | jump to session (macOS's cmd+e) |
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
@@ -79,9 +79,8 @@ palette has it. Programs get ctrl+alt+letter as ESC
 and the control character (Emacs's C-M-f is forward-sexp in `emacs
 -nw`), so new keys do not take them: undo close and the password
 manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f), and so do
-naming the pane (Terminator's ctrl+alt+x) and find in all panes, on g
-for globally as f is taken (ctrl+alt+shift+g; super+shift+f would be
-iTerm2's own combo, but Super stays the desktop's unless asked for):
+naming the pane (Terminator's ctrl+alt+x) and find in all panes' twin,
+on g for globally as f is taken (ctrl+alt+shift+g):
 the usual
 encoding sends those as the same bytes as without shift, so programs
 hardly ever bind them, and C-M-f typed without shift still reaches the
@@ -91,7 +90,9 @@ macOS's Command as the user asked, and also follows them
 and take it before meltty sees it, ctrl+shift+p is Terminator's previous
 pane and ctrl+p reaches programs. Jumping to a session follows the
 same pattern (super+e, and ctrl+alt+shift+e because KDE Plasma and
-Ubuntu open the file manager with super+e).
+Ubuntu open the file manager with super+e), and so does finding in all
+panes (super+shift+f, iTerm2's cmd+shift+f as the user asked, and
+ctrl+alt+shift+g for desktops that take Super combos).
 ctrl+alt+a is Terminator's and stays. Picking a pane's colour
 (`pane_color`) has no key on either platform: it is rare, and the
 command palette has it; so do opening and saving a named layout

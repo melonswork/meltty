@@ -350,7 +350,7 @@ removed in `[keybindings]`.
 | Select all | `cmd+a` | `ctrl+shift+a` |
 | Paste the primary selection | | `shift+insert` |
 | Find, next, previous | `cmd+f`, `cmd+g`, `cmd+shift+g` | `ctrl+shift+f`, then Enter / Shift+Enter |
-| Find in all panes (this tab or every tab) | `cmd+shift+f` | `ctrl+alt+shift+g` |
+| Find in all panes (this tab or every tab) | `cmd+shift+f` | `super+shift+f`, `ctrl+alt+shift+g` |
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
 | Quick select: hints to copy, open or paste what is on screen | `cmd+shift+j` | `ctrl+shift+j` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |

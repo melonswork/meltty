@@ -1249,7 +1249,8 @@ has them.
 | `ctrl+shift+d` | `toggle_timestamps` | |
 | `ctrl+alt+shift+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom`; `ctrl+alt+z` reaches programs (`ESC ^Z`) |
 | `ctrl+alt+shift+f` | `password_manager` | iTerm2's cmd+alt+f; `ctrl+alt+f` reaches programs (`ESC ^F`, Emacs's C-M-f) |
-| `ctrl+alt+shift+g` | `find_in_all_panes` | iTerm2's Find Globally (cmd+shift+f); `ctrl+shift+f` is `find`, `ctrl+alt+shift+f` the password manager |
+| `shift+super+f` | `find_in_all_panes` | iTerm2's Find Globally (cmd+shift+f), Super standing in for macOS's Command |
+| `ctrl+alt+shift+g` | `find_in_all_panes` | For desktops that take Super combos (g for globally: `ctrl+shift+f` is `find`, `ctrl+alt+shift+f` the password manager) |
 | `super+p` | `command_palette` | Super standing in for macOS's Command; GNOME and KDE Plasma take it for switching displays |
 | `ctrl+alt+shift+p` | `command_palette` | For desktops that take `super+p`; `ctrl+shift+p` is Terminator's `previous_pane` |
 | `super+e` | `jump_to_session` | Super standing in for macOS's Command; KDE Plasma and Ubuntu take it for the file manager |
@@ -1487,14 +1488,14 @@ dropped while the bar is open.
 
 ### Find in all panes
 
-`find_in_all_panes` (`cmd+shift+f` on macOS, `ctrl+alt+shift+g` on
-Linux), like iTerm2's Find Globally, searches every pane of the current
-tab, or of every tab of every window, and lists the matches in a box at
-the top of the window: under a header for each pane (its tab, and its
-title or directory when the tab has several; the window's number when
-there are several), each match with a little of its line, newest first,
-the matched text in the accent colour. The count of matches is at the
-right of the query, with the toggles:
+`find_in_all_panes` (`cmd+shift+f` on macOS, `super+shift+f` or
+`ctrl+alt+shift+g` on Linux), like iTerm2's Find Globally, searches
+every pane of the current tab, or of every tab of every window, and
+lists the matches in a box at the top of the window: under a header for
+each pane (its tab, and its title or directory when the tab has several;
+the window's number when there are several), each match with a little of
+its line, newest first, the matched text in the accent colour. The count
+of matches is at the right of the query, with the toggles:
 
 | Key | Does |
 | --- | --- |

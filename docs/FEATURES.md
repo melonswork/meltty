@@ -108,7 +108,7 @@ not done (with the reason).
 | Maximize pane (zoom), resize with keys and mouse | [x] |
 | Broadcast input to all panes in a tab | [x] |
 | Find with regex, highlights, next/previous | [x] |
-| Find Globally (every pane of the tab, or of every tab) | [x] `find_in_all_panes` (cmd+shift+f / ctrl+alt+shift+g): matches listed by pane with their line, case and regex toggles, Enter goes to the match |
+| Find Globally (every pane of the tab, or of every tab) | [x] `find_in_all_panes` (cmd+shift+f / super+shift+f, ctrl+alt+shift+g): matches listed by pane with their line, case and regex toggles, Enter goes to the match |
 | Grow the find match with Tab / Shift+Tab (mouseless copy) | [x] by words, across wrapped rows and line ends |
 | Copy mode (keyboard selection) | [x] |
 | Open scrollback in pager (kitty's show_scrollback) | [x] `open_scrollback` (cmd+shift+o / ctrl+alt+shift+o): the pane's scrollback and screen in `terminal.scrollback_pager` (`less -R +G` by default, `{file}` for an editor) in a new tab named after the pane, at the end; colours as SGR when less shows them; a private temporary file (mode 600) written off the UI thread, removed with the pager's pane or when meltty quits; a notice when the pager does not start; left out of a restored session |
