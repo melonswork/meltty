@@ -19,7 +19,6 @@
 //! The file is merged over the platform defaults (and the selected theme),
 //! so every option is optional.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
@@ -35,7 +34,7 @@ use toml::{Table, Value};
 use crate::action::Action;
 use crate::keybindings::Keybindings;
 use crate::keys;
-use crate::layouts::{self, Layout, RawLayout};
+use crate::layouts::{self, RawLayout};
 use crate::path::{expand_tilde, home_dir};
 use crate::platform::Platform;
 use crate::schema::{Colors, Config};
@@ -624,7 +623,9 @@ impl Loader<'_> {
         let layouts = user.remove(keys::LAYOUTS);
         let mut config = self.deserialize(base, user);
         if let Some(value) = layouts {
-            config.layouts = self.layouts(value);
+            let read = self.layouts(value);
+            config.layouts = read.layouts;
+            config.invalid_layouts = read.left_out;
         }
         config.theme_colors = self.colors(themes, colors);
         config.set_system_appearance(Appearance::Dark);
@@ -677,7 +678,7 @@ impl Loader<'_> {
 
     /// `[layouts]`: each layout read on its own, the invalid ones
     /// reported and left out.
-    fn layouts(&mut self, value: Value) -> BTreeMap<String, Layout> {
+    fn layouts(&mut self, value: Value) -> layouts::ReadLayouts {
         let mut problems = Vec::new();
         let mut unknown = Vec::new();
         let mut read = |value: Value, at: &[Seg]| -> Option<RawLayout> {
@@ -1286,6 +1287,7 @@ mod tests {
         ));
         let names: Vec<&str> = loaded.config.layouts.keys().map(String::as_str).collect();
         assert_eq!(names, ["dev", "odd"]);
+        assert_eq!(loaded.config.invalid_layouts, ["bad", "typed"]);
         let dev = &loaded.config.layouts["dev"];
         let panes: Vec<_> = dev.panes().collect();
         assert_eq!(panes.len(), 2);
@@ -1306,6 +1308,7 @@ mod tests {
         assert!(loaded.config.layouts.is_empty() && loaded.has_errors());
         let loaded = ok("[layouts.\" x\"]\ntabs = [{}]\n");
         assert!(loaded.config.layouts.is_empty() && loaded.has_errors());
+        assert_eq!(loaded.config.invalid_layouts, [" x"]);
         assert!(ok("layouts = {}\n").diagnostics.is_empty());
     }
 

@@ -1,5 +1,9 @@
 //! The window as the session saves it (see [`crate::session`]).
 
+use meltty_config::layouts::{self, LayoutPane, LayoutTab, LayoutWindow};
+use meltty_config::{Colors, Rgb};
+
+use crate::named_layouts;
 use crate::pane::Pane;
 use crate::session::{Frame, Layout, SavedPane, TabState, WindowState};
 
@@ -48,6 +52,53 @@ impl TermWindow {
             frame,
             tabs,
             active_tab: self.mux.active(),
+        }
+    }
+
+    /// The window as a named layout (Save Layout As…): its tabs with
+    /// their names, splits, sizes and focus, and each pane's directory,
+    /// name, colour (by the theme's name for it, from `colors`) and the
+    /// program it runs when that is not the shell: the job in its
+    /// foreground, else what it was started with.
+    pub fn as_layout(&self, colors: &Colors) -> layouts::Layout {
+        let tabs = self
+            .mux
+            .tabs()
+            .iter()
+            .map(|tab| {
+                let focused = tab
+                    .panes()
+                    .iter()
+                    .position(|&p| p == tab.focused())
+                    .unwrap_or(0);
+                let root = named_layouts::node_from_tree(tab.split_tree(), &mut |id| {
+                    let Some(pane) = self.panes.get(&id) else {
+                        return LayoutPane::default();
+                    };
+                    let foreground = pane.foreground_job().and_then(meltty_pty::process_args);
+                    let color = pane
+                        .chrome
+                        .tab_color
+                        .map(|c| named_layouts::pane_color(Rgb::new(c.r, c.g, c.b), colors));
+                    LayoutPane {
+                        cwd: pane.current_dir(),
+                        command: named_layouts::saved_command(pane.launched.as_deref(), foreground),
+                        name: pane.chrome.name.clone(),
+                        color,
+                    }
+                });
+                LayoutTab {
+                    name: self.tab_bar.name(tab.id()).map(str::to_owned),
+                    root,
+                    focused,
+                }
+            })
+            .collect();
+        layouts::Layout {
+            windows: vec![LayoutWindow {
+                tabs,
+                active: self.mux.active(),
+            }],
         }
     }
 

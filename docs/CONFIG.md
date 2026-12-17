@@ -406,6 +406,24 @@ layouts by name (typing finds them by their tab names too); `enter` opens
 the chosen one's windows, always new ones, its panes without a `cwd`
 starting where a new window from the focused pane would (`panes.cwd`).
 
+Save Layout As… (`save_layout`) asks for a name in the palette, listing
+the layouts there are (those not valid too): `enter` on a new name saves
+the window there, `enter` twice on a layout replaces it. It writes
+`[layouts.NAME]` at the end of the config file, or where the layout it
+replaces was, with the comments above it (the rest of the file, comments
+included, stays as it is; `layouts = { … }` written inline becomes a
+`[layouts]` table in its place, the new layout right after it), and
+loads the file again. It saves the current window only (write layouts of several
+windows by hand): its tabs with their names, the splits with their
+sizes, the pane with the focus and, for each pane, its directory (as
+the shell last reported it, OSC 7), name, colour (by name when it is one
+of the theme's) and the program it runs when that is not a shell: the
+job in its foreground (`htop`, `npm run dev` as the arguments it was
+started with), or the `command` it was opened with. What panes share is
+written once, as the layout's `cwd`. What is written always loads back:
+a window a layout cannot hold (more than 32 panes in a tab, 64 tabs,
+splits nested more than 8 deep) is not saved, the window says why.
+
 Each layout is a table `[layouts.NAME]` (write them at the end of the
 file); the name is one line of at most 64 characters. A layout holds
 `tabs` (one window) or `windows = [{ tabs = [ … ] }, …]` (at most 16).
@@ -415,8 +433,8 @@ A tab is a pane or a split:
 | --- | --- | --- | --- |
 | `cwd` | path | layout, window, tab, split, pane | Where the panes inside start. `~` is your home; a relative path is relative to the `cwd` around it (else to your home). Unset everywhere: where a new window starts. A directory that does not exist is left out (logged). |
 | `color` | colour name or `"#rrggbb"` | layout, window, tab, split, pane | The colour of the panes inside that set none, as `pane_color` gives it: `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `grey` (the theme's colours of those names) or a colour of its own. A tab takes the colour of its focused pane. |
-| `name` | string | tab, pane | The tab's name (as `rename_tab` gives it) or the pane's (`rename_pane`). |
-| `command` | array of strings | pane (or a tab of one pane) | The program and its arguments, run without a shell (no `~`, `$VAR`, pipes or `&&`: write `["sh", "-c", "npm run dev"]` for those). The pane closes when it ends. Unset: your shell. |
+| `name` | string | tab, pane | The tab's name (as `rename_tab` gives it) or the pane's (`rename_pane`), one line of at most 256 characters. In a tab of one pane `name` names the tab: give that pane a name of its own as `panes = [{ name = "…" }]`. |
+| `command` | array of strings | pane (or a tab of one pane) | The program and its arguments (at most 256, 64 KiB together), run without a shell (no `~`, `$VAR`, pipes or `&&`: write `["sh", "-c", "npm run dev"]` for those). The pane closes when it ends. Unset: your shell. |
 | `focus` | bool | pane | The pane that has the focus when the layout opens; its tab is the one shown. Default: the first pane of the first tab. |
 | `split` | `"right"`, `"down"` | tab, split | The tab or split is panes side by side (`right`, the first on the left) or stacked (`down`, the first on top). Default with `panes`: `"right"`. |
 | `panes` | array of tables | tab, split | The parts of the split, left to right or top to bottom: panes, or splits again (at most 8 deep). |
@@ -968,7 +986,7 @@ one tree with the context menu (ADR 0008):
 | Menu | Items |
 | --- | --- |
 | meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
-| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close, Open Layout… |
+| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close, Open Layout…, Save Layout As… |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Select Theme…, Scroll ▸ |
 | Pane | Broadcast Input, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
@@ -1292,6 +1310,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `undo_close` | Bring back the pane or tab closed last, within window.undo_close_seconds: a pane where it was in its tab (next to what is left of its neighbours if the tab changed since, in a tab of its own if the tab is gone), a tab where it was in the tab bar |
 | `new_window` | Open a new window |
 | `open_layout` | Pick a named layout ([layouts] in the config file) from a list and open its windows (no default keys; the palette's and the Shell menu's Open Layout…), see [`[layouts]`](#layouts) |
+| `save_layout` | Save the current window's tabs, splits, directories and programs as a named layout in the config file (no default keys; the palette's and the Shell menu's Save Layout As…), see [`[layouts]`](#layouts) |
 | `close_window` | Close the current window and all its tabs |
 | `quit` | Quit meltty |
 | `hide` | Hide meltty's windows until it is activated again (macOS) |

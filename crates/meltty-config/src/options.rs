@@ -648,7 +648,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("window.confirm_close", Window, "Closing", "Confirm close", "Ask before closing a window, tab or pane whose shell runs another program.", Bool),
     row("window.undo_close_seconds", Window, "Closing", "Undo close", "Seconds a closed pane or tab keeps running, hidden, for undo_close; 0 ends it at once.", int(0, 3600, 1)),
     row("window.restore_session", Window, "Closing", "Restore windows", "Open the windows, tabs, splits and directories of the last session at launch.", Bool),
-    row("layouts", Window, "Layouts", "Layouts", "Named windows, tabs and splits with what each pane runs, that meltty --layout NAME and Open Layout… open.", OptionKind::Table),
+    row("layouts", Window, "Layouts", "Layouts", "Named windows, tabs and splits with what each pane runs, that meltty --layout NAME and Open Layout… open and Save Layout As… writes.", OptionKind::Table),
     // Tabs
     row("tabs.visibility", Tabs, "Tab bar", "Show the tab bar", "Tabs work from the keyboard either way.", Pick(TAB_VISIBILITY)),
     row("tabs.position", Tabs, "Tab bar", "Position", "Above or below the panes.", Pick(TAB_POSITIONS)),

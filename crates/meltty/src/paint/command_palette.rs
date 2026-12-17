@@ -303,8 +303,8 @@ pub(super) fn paint_query(
 }
 
 /// The toggle chips at the right of the query field (lit ones in the
-/// accent colour) and the status left of them. Returns the columns left
-/// for the query.
+/// accent colour) and the status left of them (without chips, at the
+/// field's right end). Returns the columns left for the query.
 fn paint_field_end(
     layer: &mut Layer<'_>,
     painter: &mut CellPainter<'_>,
@@ -314,7 +314,22 @@ fn paint_field_end(
     glyphs: &mut Vec<GlyphInst>,
 ) -> Result<usize, AtlasReset> {
     if view.chips.is_empty() {
-        return Ok(l.cols);
+        let room = l.query_cols(&[], view.status);
+        let (cw, _) = l.cell;
+        let x = l.text_x + (l.cols as f32 - cells(view.status) as f32) * cw;
+        if !view.status.is_empty() && x >= l.text_x + room as f32 * cw {
+            let top = text_top(l.field, l);
+            paint_text(
+                layer,
+                painter,
+                glyphs,
+                (x.round(), top),
+                view.status,
+                &[],
+                (shades.dim, shades.dim),
+            )?;
+        }
+        return Ok(room);
     }
     let labels: Vec<&str> = view.chips.iter().map(|c| c.label).collect();
     let rects = l.chips(&labels);

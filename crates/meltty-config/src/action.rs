@@ -103,6 +103,8 @@ actions! {
         => "New Window",
     OpenLayout = "open_layout": "Pick a named layout ([layouts] in the config file) from a list and open its windows"
         => "Open Layout…" ["arrangement", "workspace", "windows", "restore", "terminator"],
+    SaveLayout = "save_layout": "Save the current window's tabs, splits, directories and programs as a named layout in the config file"
+        => "Save Layout As…" ["arrangement", "workspace", "store", "remember", "terminator"],
     CloseWindow = "close_window": "Close the current window and all its tabs"
         => "Close Window",
     Quit = "quit": "Quit meltty"

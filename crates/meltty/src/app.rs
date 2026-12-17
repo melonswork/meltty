@@ -487,6 +487,61 @@ impl App {
         }
     }
 
+    /// Save window `id` as the layout `name` in the config file (one of
+    /// that name is replaced) and load the file again; says how it went
+    /// in the window.
+    fn save_layout(&mut self, id: WindowId, name: &str) {
+        let Some(window) = self.windows.get(&id) else {
+            return;
+        };
+        let home = meltty_config::path::home_dir();
+        let layout = window.as_layout(&self.shared.settings.config.colors);
+        let table = match layout.to_toml(home.as_deref()) {
+            Ok(table) => table,
+            Err(e) => {
+                // It would not load back: nothing is written.
+                log::warn!("layout {name} not saved: {e}");
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.show_notice(format!("Layout not saved: {e}"));
+                }
+                return;
+            }
+        };
+        let Some(path) = self.shared.settings.path.clone() else {
+            self.show_config_notice(Some("Layout not saved: no config file location".into()));
+            return;
+        };
+        let file = path.file_name().map(|f| f.to_string_lossy().into_owned());
+        let file = file.unwrap_or_default();
+        let mut written = true;
+        let edit = |e: &mut meltty_config::edit::ConfigEditor| written = e.set_layout(name, &table);
+        match meltty_config::edit::edit_config_file(&path, edit) {
+            Ok(_) if !written => {
+                log::warn!("layout {name} not saved: `layouts` is not a table");
+                if let Some(window) = self.windows.get_mut(&id) {
+                    let text = format!("Layout not saved: `layouts` in {file} is not a table");
+                    window.show_notice(text);
+                }
+            }
+            Ok(_) => {
+                log::info!("layout {name} saved to {}", path.display());
+                let update = meltty_config::load(&path);
+                // Problems in the file stay what the window says.
+                let clean = update
+                    .as_ref()
+                    .is_ok_and(|loaded| config::problems_notice(loaded, &path).is_none());
+                self.reload_config(update);
+                if let Some(window) = self.windows.get_mut(&id).filter(|_| clean) {
+                    window.show_notice(format!("Saved the layout “{name}” in {file}"));
+                }
+            }
+            Err(e) => {
+                log::error!("cannot save the layout {name}: {e}");
+                self.show_config_notice(Some(format!("Layout not saved: {e}")));
+            }
+        }
+    }
+
     /// Open the windows of the saved session, if restoring is on and
     /// there is one. Returns whether a window opened.
     fn restore_session(&mut self, event_loop: &ActiveEventLoop) -> bool {
@@ -749,6 +804,7 @@ impl App {
                 }
             }
             Request::SaveTheme(name) => self.save_palette_theme(&name),
+            Request::SaveLayout(name) => self.save_layout(window, &name),
             Request::OpenLayout { name, cwd } => {
                 if let Err(problem) = self.open_layout(event_loop, &name, cwd.as_deref()) {
                     log::error!("{problem}");

@@ -1,6 +1,6 @@
 //! Named layouts, `[layouts.NAME]`: windows, their tabs and each tab's
 //! splits, with what every pane runs and where. `meltty --layout NAME`
-//! opens one.
+//! and the palette's Open Layout… open one; Save Layout As… writes one.
 //!
 //! In the file a layout is `tabs = [ … ]` (one window) or
 //! `windows = [{ tabs = [ … ] }, …]`. A tab is a pane or a split: a pane
@@ -20,7 +20,7 @@ use serde::Deserialize;
 
 use crate::color::Rgb;
 use crate::load::{Seg, key};
-use crate::path::expand_tilde;
+use crate::path::{expand_tilde, tilde_path};
 
 /// Most layouts a config may have.
 pub const MAX_LAYOUTS: usize = 100;
@@ -44,14 +44,21 @@ pub const MAX_LAYOUT_TOTAL_PANES: usize = 128;
 /// How deep splits may nest in a tab of a layout.
 pub const MAX_LAYOUT_DEPTH: usize = 8;
 
-/// Longest tab or pane name of a layout, in characters.
-pub const MAX_LAYOUT_TITLE: usize = 80;
+/// Longest tab or pane name of a layout, in characters: as long as a
+/// saved session keeps them, so Save Layout As… writes them whole.
+pub const MAX_LAYOUT_TITLE: usize = 256;
 
-/// Most arguments of a pane's `command`, the program included.
-pub const MAX_COMMAND_ARGS: usize = 64;
+/// Most arguments of a pane's `command`, the program included: as many
+/// as meltty reads of a running program's, so Save Layout As… can write
+/// any foreground job.
+pub const MAX_COMMAND_ARGS: usize = 256;
 
-/// Longest argument of a pane's `command`, or `cwd`, in bytes.
-pub const MAX_LAYOUT_ARG: usize = 4096;
+/// Most bytes of a pane's `command`, its arguments together (as many as
+/// meltty reads of a running program's).
+pub const MAX_COMMAND_BYTES: usize = 64 * 1024;
+
+/// Longest `cwd`, in bytes.
+pub const MAX_LAYOUT_PATH: usize = 4096;
 
 /// The colour names a layout may give a pane, as `pane_color` offers
 /// them; each stands for the theme's colour of that name.
@@ -505,10 +512,10 @@ fn inherit(
             p.push(key("cwd"));
             p
         };
-        if cwd.trim().is_empty() || cwd.len() > MAX_LAYOUT_ARG || cwd.contains('\0') {
+        if cwd.trim().is_empty() || cwd.len() > MAX_LAYOUT_PATH || cwd.contains('\0') {
             return Err((
                 here(),
-                format!("a directory of 1 to {MAX_LAYOUT_ARG} bytes without NUL"),
+                format!("a directory of 1 to {MAX_LAYOUT_PATH} bytes without NUL"),
             ));
         }
         let path = expand_tilde(Path::new(cwd), home);
@@ -564,16 +571,235 @@ fn check_command(command: Vec<String>, at: &[Seg]) -> Result<Vec<String>, Layout
             format!("at most {MAX_COMMAND_ARGS} arguments are allowed"),
         ));
     }
-    if command
-        .iter()
-        .any(|a| a.len() > MAX_LAYOUT_ARG || a.contains('\0'))
-    {
+    if command.iter().map(String::len).sum::<usize>() > MAX_COMMAND_BYTES {
         return Err((
             here(),
-            format!("an argument is longer than {MAX_LAYOUT_ARG} bytes or holds a NUL"),
+            format!("the arguments are longer than {MAX_COMMAND_BYTES} bytes together"),
         ));
     }
+    if command.iter().any(|a| a.contains('\0')) {
+        return Err((here(), "an argument holds a NUL".to_owned()));
+    }
     Ok(command)
+}
+
+// ------------------------------------------------------------ writing
+
+impl Layout {
+    /// The layout as a `[layouts.NAME]` table: what is shared by all
+    /// panes of a tab (or of the layout) is written once, paths under
+    /// `home` start with `~`, and sizes are whole percents, left out
+    /// where the parts are equal. Names are cut to [`MAX_LAYOUT_TITLE`]
+    /// characters and directories longer than [`MAX_LAYOUT_PATH`] left
+    /// out; `Err` says what else keeps the table from loading back (more
+    /// panes in a tab than a layout may have, a command too long), so
+    /// what is written always loads.
+    pub fn to_toml(&self, home: Option<&Path>) -> Result<toml::Table, String> {
+        let table = self.fitted(home).table(home);
+        let raw: RawLayout = toml::Value::Table(table.clone())
+            .try_into()
+            .map_err(|e: toml::de::Error| e.message().trim().to_owned())?;
+        resolve(raw, &[], home).map_err(|(_, message)| message)?;
+        Ok(table)
+    }
+
+    /// The layout with what a layout cannot hold taken out: names cut
+    /// short, directories too long left out.
+    fn fitted(&self, home: Option<&Path>) -> Layout {
+        fn fit_node(node: &mut LayoutNode, home: Option<&Path>) {
+            match node {
+                LayoutNode::Pane(pane) => {
+                    pane.name = pane.name.as_deref().and_then(fit_title);
+                    pane.cwd = pane
+                        .cwd
+                        .take()
+                        .filter(|cwd| tilde_path(cwd, home).len() <= MAX_LAYOUT_PATH);
+                }
+                LayoutNode::Split { parts, .. } => {
+                    for (_, part) in parts {
+                        fit_node(part, home);
+                    }
+                }
+            }
+        }
+        let mut layout = self.clone();
+        for tab in layout.windows.iter_mut().flat_map(|w| &mut w.tabs) {
+            tab.name = tab.name.as_deref().and_then(fit_title);
+            fit_node(&mut tab.root, home);
+        }
+        layout
+    }
+
+    fn table(&self, home: Option<&Path>) -> toml::Table {
+        let mut table = toml::Table::new();
+        // The directory most panes start in is the layout's, when every
+        // pane has one (a pane without would take it).
+        let panes: Vec<&LayoutPane> = self.panes().collect();
+        let cwds: Option<Vec<&PathBuf>> = panes.iter().map(|p| p.cwd.as_ref()).collect();
+        let shared_cwd = cwds.and_then(|cwds| {
+            let count = |dir: &PathBuf| cwds.iter().filter(|d| **d == dir).count();
+            cwds.iter().copied().max_by_key(|dir| count(dir))
+        });
+        if let Some(cwd) = shared_cwd {
+            table.insert("cwd".into(), tilde_path(cwd, home).into());
+        }
+        let shared = Shared { cwd: shared_cwd };
+        let window = |w: &LayoutWindow| -> Vec<toml::Value> {
+            w.tabs
+                .iter()
+                .enumerate()
+                .map(|(i, tab)| {
+                    let focus =
+                        (i == w.active && (i, tab.focused) != (0, 0)).then_some(tab.focused);
+                    toml::Value::Table(tab_table(tab, &shared, focus, home))
+                })
+                .collect()
+        };
+        match self.windows.as_slice() {
+            [one] => {
+                table.insert("tabs".into(), toml::Value::Array(window(one)));
+            }
+            windows => {
+                let windows = windows
+                    .iter()
+                    .map(|w| {
+                        let mut t = toml::Table::new();
+                        t.insert("tabs".into(), toml::Value::Array(window(w)));
+                        toml::Value::Table(t)
+                    })
+                    .collect();
+                table.insert("windows".into(), toml::Value::Array(windows));
+            }
+        }
+        table
+    }
+}
+
+/// `name` as a layout can hold it: on one line, at most
+/// [`MAX_LAYOUT_TITLE`] characters; `None` when nothing is left.
+fn fit_title(name: &str) -> Option<String> {
+    let line: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let cut: String = line.trim().chars().take(MAX_LAYOUT_TITLE).collect();
+    let cut = cut.trim_end();
+    (!cut.is_empty()).then(|| cut.to_owned())
+}
+
+/// What is written once for the whole layout.
+struct Shared<'a> {
+    cwd: Option<&'a PathBuf>,
+}
+
+/// `Some(value)` when every item is the same (`Some(None)`: all unset),
+/// `None` when they differ or there are none.
+fn common<T: PartialEq + Copy>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let first = items.next()?;
+    items.all(|i| i == first).then_some(first)
+}
+
+fn tab_table(
+    tab: &LayoutTab,
+    shared: &Shared<'_>,
+    focus: Option<usize>,
+    home: Option<&Path>,
+) -> toml::Table {
+    let mut table = toml::Table::new();
+    if let Some(name) = &tab.name {
+        table.insert("name".into(), name.clone().into());
+    }
+    let panes = tab.root.panes();
+    // A colour all panes share is the tab's.
+    let color = common(panes.iter().map(|p| p.color)).flatten();
+    if let Some(color) = color {
+        table.insert("color".into(), color.to_text().into());
+    }
+    let mut index = 0;
+    let context = Context {
+        cwd: shared.cwd,
+        color,
+        focus,
+        home,
+    };
+    match &tab.root {
+        // In a tab of one pane, `name` names the tab: a pane with a name
+        // of its own is the one part of the tab's `panes`.
+        LayoutNode::Pane(pane) if pane.name.is_some() => {
+            let mut part = toml::Table::new();
+            node_into(&tab.root, &context, &mut index, &mut part);
+            let parts = vec![toml::Value::Table(part)];
+            table.insert("panes".into(), toml::Value::Array(parts));
+        }
+        root => node_into(root, &context, &mut index, &mut table),
+    }
+    table
+}
+
+/// What the panes of a tab need not write again.
+struct Context<'a> {
+    cwd: Option<&'a PathBuf>,
+    color: Option<PaneColor>,
+    focus: Option<usize>,
+    home: Option<&'a Path>,
+}
+
+/// Write `node` into `table`: a pane's keys, or `split` and `panes`.
+fn node_into(node: &LayoutNode, context: &Context<'_>, index: &mut usize, table: &mut toml::Table) {
+    match node {
+        LayoutNode::Pane(pane) => {
+            if pane.cwd.as_ref() != context.cwd
+                && let Some(cwd) = &pane.cwd
+            {
+                table.insert("cwd".into(), tilde_path(cwd, context.home).into());
+            }
+            if let Some(command) = &pane.command {
+                let args = command.iter().map(|a| toml::Value::from(a.as_str()));
+                table.insert("command".into(), toml::Value::Array(args.collect()));
+            }
+            if let Some(name) = &pane.name {
+                table.insert("name".into(), name.clone().into());
+            }
+            if pane.color != context.color
+                && let Some(color) = pane.color
+            {
+                table.insert("color".into(), color.to_text().into());
+            }
+            if context.focus == Some(*index) {
+                table.insert("focus".into(), true.into());
+            }
+            *index += 1;
+        }
+        LayoutNode::Split { direction, parts } => {
+            table.insert("split".into(), direction.name().into());
+            let equal = parts
+                .iter()
+                .all(|(s, _)| (s * parts.len() as f64 - 1.0).abs() < 0.01);
+            let parts = parts
+                .iter()
+                .map(|(share, part)| {
+                    let mut t = toml::Table::new();
+                    if !equal {
+                        let percent = (share * 100.0).round().clamp(1.0, 99.0);
+                        t.insert("size".into(), toml::Value::Integer(percent as i64));
+                    }
+                    node_into(part, context, index, &mut t);
+                    toml::Value::Table(t)
+                })
+                .collect();
+            table.insert("panes".into(), toml::Value::Array(parts));
+        }
+    }
+}
+
+/// The layouts of a config file: the valid ones, and the names of the
+/// others.
+#[derive(Debug, Default)]
+pub(crate) struct ReadLayouts {
+    /// The valid layouts, by name.
+    pub(crate) layouts: BTreeMap<String, Layout>,
+    /// The names of the layouts left out as not valid.
+    pub(crate) left_out: Vec<String>,
 }
 
 /// Read every `[layouts.NAME]` of `value` (the `layouts` table) with
@@ -584,9 +810,9 @@ pub(crate) fn read_all(
     report: &mut dyn FnMut(Vec<Seg>, String),
     read: &mut dyn FnMut(toml::Value, &[Seg]) -> Option<RawLayout>,
     home: Option<&Path>,
-) -> BTreeMap<String, Layout> {
+) -> ReadLayouts {
     let root = vec![key("layouts")];
-    let mut out = BTreeMap::new();
+    let mut out = ReadLayouts::default();
     let toml::Value::Table(entries) = value else {
         report(
             root,
@@ -605,6 +831,7 @@ pub(crate) fn read_all(
                 entries.len()
             ),
         );
+        out.left_out = entries.into_iter().map(|(name, _)| name).collect();
         return out;
     }
     for (name, value) in entries {
@@ -612,16 +839,21 @@ pub(crate) fn read_all(
         at.push(key(&name));
         if let Err(e) = check_name(&name) {
             report(at, format!("{e}; layout left out"));
+            out.left_out.push(name);
             continue;
         }
         let Some(raw) = read(value, &at) else {
+            out.left_out.push(name);
             continue;
         };
         match resolve(raw, &at, home) {
             Ok(layout) => {
-                out.insert(name, layout);
+                out.layouts.insert(name, layout);
             }
-            Err((path, message)) => report(path, format!("{message}; layout left out")),
+            Err((path, message)) => {
+                report(path, format!("{message}; layout left out"));
+                out.left_out.push(name);
+            }
         }
     }
     out
@@ -763,7 +995,11 @@ mod tests {
                 .contains("nest")
         );
         let long = format!("tabs = [{{ command = [\"{}\"] }}]", "a".repeat(5000));
-        assert!(layout(&long).is_err());
+        assert!(layout(&long).is_ok());
+        let long = format!("tabs = [{{ command = [\"{}\"] }}]", "a".repeat(70_000));
+        assert!(layout(&long).unwrap_err().contains("bytes together"));
+        let many = format!("tabs = [{{ command = [{}] }}]", "\"a\",".repeat(257));
+        assert!(layout(&many).unwrap_err().contains("at most 256 arguments"));
     }
 
     #[test]
@@ -783,5 +1019,119 @@ mod tests {
         assert!("teal".parse::<PaneColor>().is_err());
         assert_eq!(PaneColor::Named("pink").to_text(), "pink");
         assert_eq!(PaneColor::Rgb(Rgb::new(1, 2, 3)).to_text(), "#010203");
+    }
+
+    #[test]
+    fn writing_shares_what_panes_have_in_common() {
+        let src = concat!(
+            "cwd = \"~/src\"\n",
+            "[[tabs]]\nname = \"code\"\ncolor = \"blue\"\nsplit = \"right\"\npanes = [\n",
+            "  { command = [\"nvim\"], size = 60 },\n",
+            "  { split = \"down\", panes = [{ cwd = \"/tmp\", name = \"t\" }, { focus = true }] },\n",
+            "]\n",
+            "[[tabs]]\n",
+        );
+        let l = layout(src).unwrap();
+        let table = l.to_toml(Some(Path::new("/home/u"))).unwrap();
+        let text = toml::to_string(&table).unwrap();
+        assert!(text.contains("cwd = \"~/src\""), "{text}");
+        assert!(text.contains("color = \"blue\""), "{text}");
+        assert!(text.contains("size = 60"), "{text}");
+        assert!(!text.contains("size = 50"), "equal parts: {text}");
+        assert!(text.contains("focus = true"), "{text}");
+        assert_eq!(layout(&text).unwrap(), l, "{text}");
+    }
+
+    /// `l` written and read back.
+    fn round_trip(l: &Layout) -> Layout {
+        let table = l.to_toml(Some(Path::new("/home/u"))).unwrap();
+        let text = toml::to_string(&table).unwrap();
+        layout(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    }
+
+    fn one_tab(name: Option<&str>, root: LayoutNode) -> Layout {
+        Layout {
+            windows: vec![LayoutWindow {
+                tabs: vec![LayoutTab {
+                    name: name.map(str::to_owned),
+                    root,
+                    focused: 0,
+                }],
+                active: 0,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_tab_of_one_named_pane_keeps_both_names() {
+        let named = LayoutPane {
+            name: Some("solo".into()),
+            ..pane("/tmp")
+        };
+        for tab in [Some("two"), None] {
+            let l = one_tab(tab, LayoutNode::Pane(named.clone()));
+            let text = toml::to_string(&l.to_toml(None).unwrap()).unwrap();
+            assert_eq!(round_trip(&l), l, "{text}");
+        }
+        // A pane without a name is written in the tab, as before.
+        let l = one_tab(Some("two"), LayoutNode::Pane(pane("/tmp")));
+        let table = l.to_toml(None).unwrap();
+        assert!(!table["tabs"][0].as_table().unwrap().contains_key("panes"));
+        assert_eq!(round_trip(&l), l);
+    }
+
+    #[test]
+    fn what_a_layout_cannot_hold_is_cut_short_or_refused() {
+        // Names are cut short, directories too long left out.
+        let long_name = "n".repeat(300);
+        let deep = format!("/{}", "d/".repeat(MAX_LAYOUT_PATH));
+        let l = one_tab(
+            Some(&format!("a\tb{long_name}")),
+            LayoutNode::Pane(LayoutPane {
+                name: Some(long_name.clone()),
+                ..pane(&deep)
+            }),
+        );
+        let back = round_trip(&l);
+        let tab = &back.windows[0].tabs[0];
+        let name = tab.name.as_deref().unwrap();
+        assert_eq!(name.chars().count(), MAX_LAYOUT_TITLE);
+        assert!(name.starts_with("a b"), "{name}");
+        let LayoutNode::Pane(p) = &tab.root else {
+            panic!("{back:?}")
+        };
+        assert_eq!(p.name.as_deref(), Some(&long_name[..MAX_LAYOUT_TITLE]));
+        assert_eq!(p.cwd, None);
+        // As many arguments as a running program shows load back.
+        let args: Vec<String> = (0..MAX_COMMAND_ARGS)
+            .map(|i| format!("/dev/null{i}"))
+            .collect();
+        let l = one_tab(
+            None,
+            LayoutNode::Pane(LayoutPane {
+                command: Some(args),
+                ..LayoutPane::default()
+            }),
+        );
+        assert_eq!(round_trip(&l), l);
+        // What cannot load back is not written.
+        let mut too_many = l.clone();
+        if let LayoutNode::Pane(p) = &mut too_many.windows[0].tabs[0].root {
+            p.command.as_mut().unwrap().push("one more".into());
+        }
+        let e = too_many.to_toml(None).unwrap_err();
+        assert!(e.contains("at most 256 arguments"), "{e}");
+        let panes = (0..=MAX_LAYOUT_PANES)
+            .map(|_| (1.0 / 33.0, LayoutNode::Pane(LayoutPane::default())))
+            .collect();
+        let wide = one_tab(
+            None,
+            LayoutNode::Split {
+                direction: SplitDirection::Right,
+                parts: panes,
+            },
+        );
+        let e = wide.to_toml(None).unwrap_err();
+        assert!(e.contains("at most 32 panes"), "{e}");
     }
 }

@@ -48,6 +48,9 @@ pub enum Request {
     /// Write this theme (a built-in theme or a theme file's name) to the
     /// config file as the theme in effect, and apply it.
     SaveTheme(String),
+    /// Save the window the request came from as the named layout, in
+    /// the config file.
+    SaveLayout(String),
     /// Open the windows of this named layout, its panes without a `cwd`
     /// in this directory.
     OpenLayout {
@@ -159,6 +162,9 @@ pub enum Command {
     SelectTheme,
     /// Open or close the palette's list of named layouts.
     OpenLayout,
+    /// Open or close the palette's field naming the layout to save the
+    /// window as.
+    SaveLayout,
     /// Move the focused pane into a new window.
     MovePaneToNewWindow,
     /// Open the context menu at the cursor or the selection.
@@ -240,6 +246,7 @@ pub fn command(action: &Action) -> Command {
         Action::JumpToSession => C::App(Request::JumpToSession),
         Action::SelectTheme => C::SelectTheme,
         Action::OpenLayout => C::OpenLayout,
+        Action::SaveLayout => C::SaveLayout,
         Action::ContextMenu => C::ContextMenu,
         Action::SendText(text) => C::SendText(text.clone()),
         Action::JumpToPreviousPrompt => C::JumpToPrompt(Jump::Previous),
@@ -316,6 +323,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::CommandPalette => window.command_palette(shared),
         Command::SelectTheme => window.select_theme(shared),
         Command::OpenLayout => window.open_layout(shared),
+        Command::SaveLayout => window.save_layout(shared),
         Command::MovePaneToNewWindow => return window.move_focused_to_new_window(),
         Command::ContextMenu => window.context_menu_at_cursor(shared),
         Command::App(request) => return Some(request),
@@ -411,6 +419,7 @@ mod tests {
             (Action::ContextMenu, Command::ContextMenu),
             (Action::SelectTheme, Command::SelectTheme),
             (Action::OpenLayout, Command::OpenLayout),
+            (Action::SaveLayout, Command::SaveLayout),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),

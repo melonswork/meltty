@@ -68,6 +68,11 @@ pub struct Config {
     /// loader, which leaves out the ones that are not valid.
     #[serde(skip)]
     pub layouts: BTreeMap<String, Layout>,
+    /// The names of the layouts in the file that are not valid, left out
+    /// of `layouts`: Save Layout As… replaces one only on a second
+    /// Enter, as it does a valid one. Filled in by the loader.
+    #[serde(skip)]
+    pub invalid_layouts: Vec<String>,
     /// The effective keybinding table: defaults (if inherited) plus the
     /// user's `[keybindings]`. Filled in by the loader.
     #[serde(skip)]
@@ -99,6 +104,7 @@ impl Config {
             hotkey: String::new(),
             triggers: Vec::new(),
             layouts: BTreeMap::new(),
+            invalid_layouts: Vec::new(),
             keybindings: Keybindings::defaults(platform),
             theme_colors: ThemeColors::default(),
         }

@@ -223,7 +223,10 @@ main thread ── winit event loop (App)
 - Named layouts (`layouts.rs`): the loader reads each `[layouts.NAME]`
   on its own (serde into a raw form, then checked and resolved: `cwd`
   expanded and inherited, colours parsed, sizes made shares), so an
-  invalid layout is reported and left out alone.
+  invalid layout is reported and left out alone. `Layout::to_toml` writes
+  one back, what its panes share written once; `ConfigEditor::set_layout`
+  puts it at the end of the file as `[layouts.NAME]` with
+  `[[layouts.NAME.tabs]]`.
 
 ## Multiplexing (meltty-mux)
 
@@ -335,7 +338,8 @@ icon.
   with. `window/session.rs` captures a window; `app.rs` saves and, at
   launch, restores. `named_layouts.rs` makes the `WindowSetup`s of a
   named layout (`--layout NAME`): splits of several parts become chains
-  of two-part splits. `state_file.rs` reads and writes such state files:
+  of two-part splits, and back when `window/session.rs` captures a window
+  as a layout (Save Layout As…). `state_file.rs` reads and writes such state files:
   only regular files, never waiting on one, written atomically through a
   temporary file, readable by the user only.
 - `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the

@@ -65,7 +65,7 @@ reports an error. Made with `meltty --snapshot` by
   session restoration (windows, tabs, splits and directories), named
   layouts (windows, tabs and splits with each pane's directory and
   program, opened with `meltty --layout NAME` or the palette's Open
-  Layout…), a password
+  Layout…, saved from a window with Save Layout As…), a password
   manager on the Keychain or the Secret Service.
 - **Menus**: every action is in the menu bar on macOS, with its keys,
   so even unbound ones can be found (Help's search finds any item); on

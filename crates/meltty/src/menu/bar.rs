@@ -75,6 +75,7 @@ pub const SHELL: &[Node] = &[
     N(A::UndoClose),
     S,
     N(A::OpenLayout),
+    N(A::SaveLayout),
 ];
 
 /// Edit: the clipboard, the selection, search and clearing.
