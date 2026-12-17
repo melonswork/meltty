@@ -23,7 +23,6 @@ rebound or removed (`"none"`). Defaults:
 | ctrl+shift+n / ctrl+shift+p, ctrl+tab / ctrl+shift+tab | next / previous pane |
 | ctrl+pagedown / ctrl+pageup | next / previous tab |
 | ctrl+shift+pagedown / ctrl+shift+pageup | move tab right / left |
-| ctrl+plus or ctrl+= / ctrl+minus / ctrl+0 | font size up / down / reset |
 | shift+pageup / shift+pagedown | scroll a page |
 | ctrl+shift+r | reset |
 | ctrl+shift+g | reset and clear |
@@ -41,6 +40,7 @@ the search bar.
 | Keys | Action |
 | --- | --- |
 | alt+arrows | focus pane in that direction (Terminator) |
+| ctrl+plus or ctrl+= / ctrl+minus / ctrl+0 | font size up / down / reset (Terminator; macOS has them on cmd and leaves these to programs: ctrl+- is undo in readline and Emacs, as in iTerm2 and Terminal.app) |
 | super+t | toggle broadcast input to all panes in tab (Terminator's group all in tab) |
 | ctrl+alt+a | name the tab (Terminator's edit tab title) |
 | ctrl+alt+shift+x | name the pane (Terminator's edit terminal title, ctrl+alt+x, with shift) |

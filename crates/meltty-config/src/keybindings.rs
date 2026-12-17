@@ -234,10 +234,6 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
         ("ctrl+pageup", PreviousTab),
         ("ctrl+shift+pagedown", MoveTabRight),
         ("ctrl+shift+pageup", MoveTabLeft),
-        ("ctrl+plus", IncreaseFontSize),
-        ("ctrl+equal", IncreaseFontSize),
-        ("ctrl+minus", DecreaseFontSize),
-        ("ctrl+0", ResetFontSize),
         ("shift+pageup", ScrollPageUp),
         ("shift+pagedown", ScrollPageDown),
         ("ctrl+shift+r", ResetTerminal),
@@ -256,6 +252,12 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+right", FocusPaneRight),
         ("alt+up", FocusPaneUp),
         ("alt+down", FocusPaneDown),
+        // Terminator's font size. macOS has it on Command and leaves
+        // these to programs (ctrl+- is undo in readline and Emacs).
+        ("ctrl+plus", IncreaseFontSize),
+        ("ctrl+equal", IncreaseFontSize),
+        ("ctrl+minus", DecreaseFontSize),
+        ("ctrl+0", ResetFontSize),
         // Not Terminator's super+r and shift+super+r for rotate_panes:
         // KDE Plasma's Spectacle records the screen on Meta+R, and GNOME
         // opens its screencast UI on their ctrl+alt+shift+r twin.
@@ -647,6 +649,10 @@ mod tests {
         assert_eq!(get("alt+backspace"), text("\u{1b}\u{7f}"));
         assert_eq!(get("cmd+backspace"), text("\u{15}"));
         assert_eq!(get("alt+delete"), text("\u{1b}d"));
+        // Programs get the font size keys of Linux (ctrl+- is undo).
+        for keys in ["ctrl+plus", "ctrl+equal", "ctrl+minus", "ctrl+0"] {
+            assert_eq!(get(keys), None, "{keys}");
+        }
         for (keys, want) in [
             ("cmd+c", Copy),
             ("cmd+v", Paste),
@@ -720,7 +726,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 77);
+        assert_eq!(t.len(), 28 + 77);
     }
 
     #[test]

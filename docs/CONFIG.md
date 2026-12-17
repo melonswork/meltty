@@ -1205,7 +1205,7 @@ Lock are ignored. Key releases never trigger bindings. Write shifted
 letters as `ctrl+shift+c`, not `ctrl+C`.
 
 Font size keys: `cmd+plus` is Cmd+Shift+= on a US keyboard; `cmd+=`
-(`ctrl+=`) is bound too, so zooming in works with or without Shift.
+(`ctrl+=` on Linux) is bound too, so zooming in works with or without Shift.
 
 ### Default keybindings
 
@@ -1238,10 +1238,6 @@ Terminator's shortcuts.
 | `ctrl+pageup` | `previous_tab` | |
 | `ctrl+shift+pagedown` | `move_tab_right` | |
 | `ctrl+shift+pageup` | `move_tab_left` | |
-| `ctrl+plus` | `increase_font_size` | |
-| `ctrl+=` | `increase_font_size` | |
-| `ctrl+minus` | `decrease_font_size` | |
-| `ctrl+0` | `reset_font_size` | |
 | `shift+pageup` | `scroll_page_up` | |
 | `shift+pagedown` | `scroll_page_down` | |
 | `ctrl+shift+r` | `reset_terminal` | |
@@ -1265,6 +1261,10 @@ has them.
 | `alt+right` | `focus_pane_right` | |
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
+| `ctrl+plus` | `increase_font_size` | Terminator's; macOS has these on Cmd and leaves them to programs (`ctrl+-` is undo in readline and Emacs) |
+| `ctrl+=` | `increase_font_size` | |
+| `ctrl+minus` | `decrease_font_size` | |
+| `ctrl+0` | `reset_font_size` | |
 | `super+t` | `toggle_broadcast_input` | Terminator's "group all in tab"; again to stop |
 | `ctrl+alt+a` | `rename_tab` | Terminator's "edit tab title" |
 | `ctrl+alt+shift+x` | `rename_pane` | Terminator's "edit terminal title" (`ctrl+alt+x`) with shift: `ctrl+alt+x` reaches programs (`ESC ^X`) |
