@@ -56,6 +56,9 @@ pub(super) struct FindAllOverlay {
     /// A match of a pane to scroll into view below the box, once the
     /// box is placed.
     reveal: Option<(PaneId, Match)>,
+    /// When to look for new output in the panes searched, between frames
+    /// (panes of other tabs draw none).
+    next_check: Option<Instant>,
 }
 
 /// What a press went down on.
@@ -143,6 +146,7 @@ impl TermWindow {
             pressed: None,
             moved: Vec::new(),
             shown: None,
+            next_check: None,
             reveal: None,
         });
         self.window.request_redraw();
@@ -319,15 +323,39 @@ impl TermWindow {
         }
     }
 
+    /// When find in all panes looks for new output in its panes next.
+    pub(super) fn find_all_deadline(&self) -> Option<Instant> {
+        self.overlays.find_all.as_ref()?.next_check
+    }
+
+    /// Between frames: look for new output in the panes find in all
+    /// panes searched, and draw again if what it lists changes.
+    pub(super) fn find_all_timer(&mut self, now: Instant) {
+        let Some(open) = &mut self.overlays.find_all else {
+            return;
+        };
+        if open.next_check.is_none_or(|due| due > now) {
+            return;
+        }
+        let changes = open.state.changes();
+        let busy = open.state.step(now, SEARCH_BUDGET);
+        open.next_check = Some(now + find_all::engine::REFRESH_EVERY);
+        if busy || open.state.changes() != changes {
+            self.window.request_redraw();
+        }
+    }
+
     /// Before a frame: search a little, and show the chosen match in its
     /// pane if that is in view.
     pub(super) fn update_find_all(&mut self) {
         let Some(open) = &mut self.overlays.find_all else {
             return;
         };
-        if open.state.step(Instant::now(), SEARCH_BUDGET) {
+        let now = Instant::now();
+        if open.state.step(now, SEARCH_BUDGET) {
             self.window.request_redraw();
         }
+        open.next_check = Some(now + find_all::engine::REFRESH_EVERY);
         let want = open
             .state
             .selected()

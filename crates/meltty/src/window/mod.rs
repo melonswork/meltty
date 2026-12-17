@@ -1278,6 +1278,7 @@ impl TermWindow {
         next = earliest(next, self.autoscroll_deadline());
         next = earliest(next, self.closed.deadline());
         next = earliest(next, self.watch_deadline());
+        next = earliest(next, self.find_all_deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
             let interval = self.blink.interval?;
             let blink = *self.blink.next.get_or_insert(now + interval);
@@ -1320,6 +1321,7 @@ impl TermWindow {
         }
         self.notice_timer(now);
         self.watch_timer(now, shared);
+        self.find_all_timer(now);
         if let (Some(next), Some(interval)) = (self.blink.next, self.blink.interval)
             && next <= now
         {

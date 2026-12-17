@@ -1566,8 +1566,10 @@ runs. At most 2000 matches are listed (200 a pane); a pane with more
 says how many it has. The search runs a little every frame, a few
 thousand rows of one pane at a time, so long scrollbacks in many panes
 never hold up typing or drawing. A pane resized while the box is open
-(its lines reflow) or switching between its screens is searched again.
-A match that changed or scrolled out of the history by the time Enter
+(its lines reflow) or switching between its screens is searched again,
+and so is a pane with new output, at most twice a second, so the list
+follows a log being tailed (what it found stays listed until the new
+search ends). A match that changed or scrolled out of the history by the time Enter
 is pressed only focuses its pane. The context menu's Find in All Panes
 opens it on the selection.
 

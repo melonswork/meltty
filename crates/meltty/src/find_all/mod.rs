@@ -259,6 +259,11 @@ impl FindAll {
         self.edited.is_some() || !self.search.is_done()
     }
 
+    /// A number that changes whenever what was found does.
+    pub fn changes(&self) -> u64 {
+        self.search.changes()
+    }
+
     /// Search the panes again for the scope chosen.
     fn retarget(&mut self) {
         let all = self.scope == Scope::All;
@@ -316,7 +321,7 @@ impl FindAll {
             self.compile();
         }
         if self.edited.is_none() {
-            self.search.step(budget);
+            self.search.step(now, budget);
         }
         self.refresh();
         self.is_busy()
