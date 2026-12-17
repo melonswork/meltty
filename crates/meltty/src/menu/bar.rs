@@ -152,6 +152,7 @@ pub const PANE: &[Node] = &[
     S,
     N(A::MovePaneToNewTab),
     N(A::MovePaneToNewWindow),
+    N(A::MovePaneTo),
     S,
     N(A::JumpToPreviousPrompt),
     N(A::JumpToNextPrompt),

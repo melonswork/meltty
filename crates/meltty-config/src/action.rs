@@ -155,6 +155,8 @@ actions! {
         => "Move Pane to New Tab" ["break out", "detach", "tear off"],
     MovePaneToNewWindow = "move_pane_to_new_window": "Move the focused pane into a new window of its own"
         => "Move Pane to New Window" ["break out", "detach", "tear off"],
+    MovePaneTo = "move_pane_to": "Move the focused pane beside one picked from a list of every window's panes, splitting that pane the long way (a window left without panes closes)"
+        => "Move Pane To…" ["beside", "join", "next to", "pick", "choose", "window"],
     NextTab = "next_tab": "Go to the next tab"
         => "Next Tab",
     PreviousTab = "previous_tab": "Go to the previous tab"

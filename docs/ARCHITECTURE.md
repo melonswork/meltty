@@ -395,9 +395,10 @@ icon.
   gathers the panes of every window and runs the lookup
   (`open_session_picker`, which other features call with a mode of
   their own: `app/rearrange.rs` picks the pane to swap the focused one
-  with, `swap_pane_with`, and swaps them within a window or between
-  two, each window giving up its pane for the other's,
-  `window/move_pane.rs`).
+  with, `swap_pane_with`, or to move it beside, `move_pane_to`, and
+  swaps or moves them within a window or between two, each window
+  giving up its pane for the other's or making room beside the picked
+  one, `window/move_pane.rs`).
 - `find_all/`: find in all panes. `engine.rs` searches many terminals
   one after the other, newest match first in each, a slice of about
   1000 rows (one terminal locked) at a time within a time budget per

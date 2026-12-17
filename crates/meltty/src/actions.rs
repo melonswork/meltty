@@ -71,6 +71,13 @@ pub enum Request {
     /// this pane, in that window or another, and go to it where it is
     /// now.
     SwapPanes(PaneId),
+    /// Open the session picker on every window's panes for the one to
+    /// move the focused pane beside (`move_pane_to`).
+    MovePaneTo,
+    /// Move the focused pane of the window the request came from beside
+    /// this pane, on its long side, in that window or another, and go to
+    /// it there.
+    MovePaneBeside(PaneId),
     /// Move `pane` out of the window the request came from into a new
     /// window of its own, with its top-left corner at `at` (physical
     /// pixels on the desktop; `None`: where new windows go).
@@ -226,6 +233,7 @@ pub fn command(action: &Action) -> Command {
         Action::RotatePanesBack => C::Layout(L::Rotate { clockwise: false }),
         Action::MovePaneToNewTab => C::Layout(L::MovePaneToNewTab),
         Action::MovePaneToNewWindow => C::MovePaneToNewWindow,
+        Action::MovePaneTo => C::App(Request::MovePaneTo),
         Action::ToggleBroadcastInput => C::Layout(L::ToggleBroadcast),
         Action::NextTab => C::Layout(L::NextTab),
         Action::PreviousTab => C::Layout(L::PreviousTab),
@@ -425,6 +433,7 @@ mod tests {
             (Action::OpenSettings, Command::App(Request::OpenSettings)),
             (Action::JumpToSession, Command::App(Request::JumpToSession)),
             (Action::SwapPaneWith, Command::App(Request::SwapPaneWith)),
+            (Action::MovePaneTo, Command::App(Request::MovePaneTo)),
             (
                 Action::FindInAllPanes,
                 Command::App(Request::FindInAllPanes),

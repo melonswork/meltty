@@ -831,6 +831,8 @@ impl App {
             Request::FocusPane(pane) => self.focus_pane(pane),
             Request::SwapPaneWith => self.pick_pane_to_swap(window),
             Request::SwapPanes(pane) => self.swap_panes(window, pane),
+            Request::MovePaneTo => self.pick_pane_to_move_to(window),
+            Request::MovePaneBeside(pane) => self.move_pane_beside(event_loop, window, pane),
             Request::MovePaneToNewWindow { pane, at } => {
                 self.move_pane_to_new_window(event_loop, window, pane, at);
             }

@@ -76,7 +76,8 @@ Swapping panes by direction has no Linux key either: Terminator has
 none, and GNOME takes the combos it would get (ctrl+alt+shift+arrows
 and super+shift+arrows move windows between workspaces); the command
 palette has it, and so does swapping it with a pane picked from a list
-(`swap_pane_with`, no key on either platform, also in Pane ▸ Swap).
+(`swap_pane_with`, no key on either platform, also in Pane ▸ Swap) or
+moving it beside one (`move_pane_to`, also in the Pane menu).
 Programs get ctrl+alt+letter as ESC
 and the control character (Emacs's C-M-f is forward-sexp in `emacs
 -nw`), so new keys do not take them: undo close and the password

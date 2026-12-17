@@ -1,8 +1,9 @@
 //! Moving a pane out of its window into a window of its own
 //! (`move_pane_to_new_window`, or dropping a dragged pane outside the
-//! window), and swapping it with a pane of another window
-//! (`swap_pane_with`). The pane keeps running: its program, scrollback,
-//! title, name, colour and watches go with it.
+//! window), swapping it with a pane of another window
+//! (`swap_pane_with`) and moving it beside one (`move_pane_to`). The
+//! pane keeps running: its program, scrollback, title, name, colour and
+//! watches go with it.
 //!
 //! The application opens the new window first, with the pane's id in its
 //! layout ([`WindowSetup::for_pane`]), then takes the pane out of the old
@@ -13,7 +14,7 @@
 //!
 //! [`WindowSetup::for_pane`]: crate::session::WindowSetup::for_pane
 
-use meltty_mux::PaneClosed;
+use meltty_mux::{Direction, LayoutParams, PaneClosed, Tab};
 
 use super::TermWindow;
 use crate::actions::Request;
@@ -121,5 +122,105 @@ impl TermWindow {
         let given = self.panes.remove(&place);
         self.adopt_pane(pane, shared);
         Ok(given)
+    }
+
+    /// The side of `pane` a pane moved beside it goes to: the long way,
+    /// right of a pane wider than high, else below, its tab laid out
+    /// without a zoom. `None` when `pane` is not here.
+    pub fn long_side(&self, pane: PaneId, shared: &Shared) -> Option<Direction> {
+        let tab = self.mux.tab(self.mux.tab_of(pane)?)?;
+        long_side_in(tab, pane, &self.layout_params(&shared.settings.config))
+    }
+
+    /// Move `pane` of this window beside `target` of this window, on its
+    /// long side (see [`TermWindow::long_side`]). Returns whether it
+    /// moved.
+    pub fn move_pane_beside(&mut self, pane: PaneId, target: PaneId, shared: &Shared) -> bool {
+        let Some(side) = self.long_side(target, shared) else {
+            return false;
+        };
+        if !self.panes.contains_key(&pane) || self.mux.move_pane(pane, target, side).is_err() {
+            return false;
+        }
+        log::info!("{pane} moved beside {target}");
+        self.layout_changed = true;
+        self.relayout();
+        self.update_title();
+        true
+    }
+
+    /// Make room for `pane`, coming from another window, beside `target`
+    /// on its long side: its id goes in the layout, and the pane itself
+    /// with [`TermWindow::adopt_pane`] (or the room goes again with
+    /// [`TermWindow::unreserve`]). Returns whether there is room.
+    pub fn reserve_beside(&mut self, target: PaneId, pane: PaneId, shared: &Shared) -> bool {
+        let Some(side) = self.long_side(target, shared) else {
+            return false;
+        };
+        self.panes.contains_key(&target) && self.mux.split(target, side, pane).is_ok()
+    }
+
+    /// Give up the room [`TermWindow::reserve_beside`] made for `pane`,
+    /// which did not come.
+    pub fn unreserve(&mut self, pane: PaneId) {
+        if !self.panes.contains_key(&pane) && self.mux.close_pane(pane).is_ok() {
+            self.relayout();
+        }
+    }
+
+    /// Take `pane` out of this window for another one, even when it is
+    /// the window's only pane: then the window is left without panes
+    /// (`true`), for the application to close.
+    pub fn give_pane(&mut self, pane: PaneId) -> Option<(Pane, bool)> {
+        if self.can_give_pane(pane) {
+            return self.take_pane(pane).map(|p| (p, false));
+        }
+        let only = self.panes.len() == 1 && self.mux.panes() == [pane];
+        if !only {
+            return None;
+        }
+        self.panes.remove(&pane).map(|p| (p, true))
+    }
+}
+
+/// The side of `pane` in `tab` a pane moved beside it goes to: the long
+/// way, right of a pane wider than high, else below, as the tab is laid
+/// out without a zoom (which shows one pane only, and which the move
+/// ends). `None` when `pane` is not in `tab`.
+fn long_side_in(tab: &Tab<PaneId>, pane: PaneId, params: &LayoutParams) -> Option<Direction> {
+    let mut unzoomed = tab.clone();
+    unzoomed.unzoom();
+    let rect = unzoomed.layout(params).pane(pane)?.rect;
+    Some(if rect.width >= rect.height {
+        Direction::Right
+    } else {
+        Direction::Down
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use meltty_mux::Rect;
+
+    use super::*;
+
+    #[test]
+    fn a_pane_hidden_by_a_zoom_still_has_a_long_side() {
+        let (a, b, c) = (PaneId::next(), PaneId::next(), PaneId::next());
+        // a | (b / c), 160 × 90: a is higher than wide, b and c wider.
+        let mut tab = Tab::new(a);
+        tab.split(a, Direction::Right, b).unwrap();
+        tab.split(b, Direction::Down, c).unwrap();
+        let params = LayoutParams::new(Rect::new(0, 0, 160, 90));
+        assert_eq!(long_side_in(&tab, a, &params), Some(Direction::Down));
+        assert_eq!(long_side_in(&tab, b, &params), Some(Direction::Right));
+        // c zoomed: a and b are not laid out, but go where they would.
+        assert!(tab.toggle_zoom());
+        assert_eq!(tab.layout(&params).pane(a), None);
+        assert_eq!(long_side_in(&tab, a, &params), Some(Direction::Down));
+        assert_eq!(long_side_in(&tab, b, &params), Some(Direction::Right));
+        assert_eq!(long_side_in(&tab, c, &params), Some(Direction::Right));
+        assert_eq!(tab.zoomed(), Some(c), "only looked at");
+        assert_eq!(long_side_in(&tab, PaneId::next(), &params), None);
     }
 }

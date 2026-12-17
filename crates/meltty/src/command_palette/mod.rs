@@ -355,7 +355,7 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         | A::ToggleBroadcastInput => panes,
         A::NextTab | A::PreviousTab => tabs,
         A::MovePaneToNewWindow => panes || tabs,
-        A::SwapPaneWith => panes || tabs || s.windows > 1,
+        A::SwapPaneWith | A::MovePaneTo => panes || tabs || s.windows > 1,
         A::MoveTabLeft => tabs && s.active_tab > 0,
         A::MoveTabRight => tabs && s.active_tab + 1 < s.tabs,
         A::GotoTab(n) => tabs && usize::from(*n) != s.active_tab + 1,
@@ -1601,6 +1601,7 @@ mod tests {
             Action::PasteSelection,
             Action::CommandPalette,
             Action::SwapPaneWith,
+            Action::MovePaneTo,
         ] {
             assert!(!useful(action.clone(), &alone), "{action}");
         }
@@ -1610,6 +1611,7 @@ mod tests {
             ..alone
         };
         assert!(useful(Action::SwapPaneWith, &two_windows));
+        assert!(useful(Action::MovePaneTo, &two_windows));
         for action in [
             Action::SplitRight,
             Action::NewTab,

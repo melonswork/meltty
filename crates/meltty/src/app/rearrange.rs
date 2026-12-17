@@ -1,10 +1,13 @@
 //! Rearranging panes across windows with the session picker: swapping
 //! the focused pane with one picked from every window's panes
-//! (`swap_pane_with`). Within a window the mux does it; between windows
-//! each window gives up its pane for the other's (see
-//! `window/move_pane.rs`), and the picked pane's window comes to the
-//! front with the moved pane focused.
+//! (`swap_pane_with`), or moving it beside one (`move_pane_to`). Within
+//! a window the mux does it; between windows each window gives up its
+//! pane for the other's, or the picked pane's window makes room for the
+//! moved one (see `window/move_pane.rs`; a window left without panes
+//! closes), and the window the pane is in comes to the front with it
+//! focused.
 
+use winit::event_loop::ActiveEventLoop;
 use winit::window::WindowId;
 
 use super::App;
@@ -14,6 +17,9 @@ use crate::sessions::PickerMode;
 
 /// The placeholder of the picker for `swap_pane_with`.
 pub const SWAP_PROMPT: &str = "Swap with…";
+
+/// The placeholder of the picker for `move_pane_to`.
+pub const MOVE_PROMPT: &str = "Move beside…";
 
 impl App {
     /// Open the session picker in `window` for the pane to swap its
@@ -26,6 +32,80 @@ impl App {
         self.open_session_picker(window, mode);
     }
 
+    /// Open the session picker in `window` for the pane to move its
+    /// focused pane beside, or close it there.
+    pub(super) fn pick_pane_to_move_to(&mut self, window: WindowId) {
+        let mode = PickerMode::Choose {
+            prompt: MOVE_PROMPT,
+            then: Request::MovePaneBeside,
+        };
+        self.open_session_picker(window, mode);
+    }
+
+    /// The window that has `pane`.
+    fn window_with(&self, pane: PaneId) -> Option<WindowId> {
+        self.windows
+            .iter()
+            .find_map(|(id, w)| w.has_pane(pane).then_some(*id))
+    }
+
+    /// Move the focused pane of `window` beside `target`, in that window
+    /// or another (a window it leaves without panes closes), and go to
+    /// it there.
+    pub(super) fn move_pane_beside(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window: WindowId,
+        target: PaneId,
+    ) {
+        let focused = self.windows.get(&window).and_then(|w| w.focused_pane());
+        let Some(pane) = focused.map(crate::pane::Pane::id) else {
+            return;
+        };
+        let Some(there) = self.window_with(target).filter(|_| pane != target) else {
+            log::debug!("move: {target} is gone");
+            return;
+        };
+        let shared = &self.shared;
+        if there == window {
+            let moved = self
+                .windows
+                .get_mut(&window)
+                .is_some_and(|w| w.move_pane_beside(pane, target, shared));
+            if moved {
+                self.focus_pane(pane);
+            } else {
+                log::info!("move: {pane} cannot go beside {target}");
+            }
+            return;
+        }
+        if !self
+            .windows
+            .get_mut(&there)
+            .is_some_and(|w| w.reserve_beside(target, pane, shared))
+        {
+            log::info!("move: no room beside {target}");
+            return;
+        }
+        let given = self
+            .windows
+            .get_mut(&window)
+            .and_then(|w| w.give_pane(pane));
+        let Some(destination) = self.windows.get_mut(&there) else {
+            return;
+        };
+        let Some((moved, emptied)) = given else {
+            destination.unreserve(pane);
+            return;
+        };
+        destination.adopt_pane(moved, shared);
+        log::info!("{pane} moved beside {target} in another window");
+        if emptied {
+            self.close_window(event_loop, window);
+        }
+        self.focus_pane(pane);
+    }
+
     /// Swap the focused pane of `window` with `other`, in that window or
     /// another, and go to it where it is now.
     pub(super) fn swap_panes(&mut self, window: WindowId, other: PaneId) {
@@ -36,11 +116,7 @@ impl App {
         if pane == other {
             return;
         }
-        let Some(there) = self
-            .windows
-            .iter()
-            .find_map(|(id, w)| w.has_pane(other).then_some(*id))
-        else {
+        let Some(there) = self.window_with(other) else {
             log::debug!("swap: {other} is gone");
             return;
         };

@@ -47,7 +47,9 @@ not done (with the reason).
      windows), rotate a tab's layout (Terminator's
      rotate; no default key, as the desktops record the screen on its
      super+r), move a pane into a tab
-     or a window of its own (still running)
+     or a window of its own (still running), or beside a pane picked
+     from every window's panes (`move_pane_to`; a window it leaves
+     empty closes)
    - [x] Terminator-style title bars on panes (`panes.handles =
      "title_bars"`): title or program and directory, bell mark, drag
      handle; the grid shrinks to make room

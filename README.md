@@ -24,7 +24,8 @@ reports an error. Made with `meltty --snapshot` by
   with keys or by dragging a divider, zoom a pane, equalize, swap panes
   (with a neighbour, or with any pane of any window picked from a list),
   rotate the layout as Terminator does, move a pane into a tab or a
-  window of its own (with keys, or by dragging it by the handle in its
+  window of its own or beside any pane of any window (with keys, a
+  list to pick from, or by dragging it by the handle in its
   corner, by a Terminator-style title bar or with cmd+alt+shift /
   ctrl+alt+shift held), broadcast input
   to every pane of a tab, several windows. New panes start in the
