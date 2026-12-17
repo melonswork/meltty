@@ -707,8 +707,10 @@ like one marked `Calibrated`: macOS's Generic RGB, which shows lighter
 than the same numbers in sRGB (`#1e1e1e` is `#282828`), and so it does
 in meltty.
 
-Every theme file needs the foreground, the background and the 16 ANSI
-colours; the cursor, cursor text and selection colours are taken when
+Every theme file but an iTerm2 one needs the foreground, the background
+and the 16 ANSI colours; an `.itermcolors` preset may leave colours out
+(iTerm2 keeps its own) and gets meltty Dark's, or meltty Light's for a
+light background; the cursor, cursor text and selection colours are taken when
 the file has them, and everything else (tab bar, search, progress) is
 derived as for the built-in themes. meltty's own format is the
 `[colors]` table on its own (or in a `[colors]` table), so a theme file
