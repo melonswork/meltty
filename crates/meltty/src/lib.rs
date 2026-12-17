@@ -12,6 +12,7 @@ pub mod clipboard;
 pub mod command_palette;
 pub mod config;
 pub mod copy_mode;
+pub mod docs;
 pub mod editor;
 pub mod find;
 pub mod find_all;

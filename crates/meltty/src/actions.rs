@@ -16,6 +16,7 @@ use meltty_term::{Direction as SearchDirection, Match, RegexSearch, Scroll};
 
 use crate::app::Shared;
 use crate::clipboard::Selection;
+use crate::docs::Doc;
 use crate::layout::LayoutCommand;
 use crate::pane::PaneId;
 use crate::prompts::Jump;
@@ -145,6 +146,8 @@ pub enum Command {
     QuickSelect,
     /// Open the focused pane's scrollback in the pager, in a new tab.
     OpenScrollback,
+    /// Show a document of Help in the pager, in a new tab.
+    OpenDoc(Doc),
     /// Show or close the paste history.
     PasteHistory,
     /// Forget the paste history.
@@ -293,6 +296,9 @@ pub fn command(action: &Action) -> Command {
         Action::CopyMode => C::CopyMode,
         Action::QuickSelect => C::QuickSelect,
         Action::OpenScrollback => C::OpenScrollback,
+        Action::OpenReadme => C::OpenDoc(Doc::Readme),
+        Action::OpenConfigReference => C::OpenDoc(Doc::Config),
+        Action::OpenFeatures => C::OpenDoc(Doc::Features),
         Action::PasteHistory => C::PasteHistory,
         Action::ClearPasteHistory => C::ClearPasteHistory,
         Action::RenameTab => C::RenameTab,
@@ -333,6 +339,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::CopyMode => window.copy_mode(),
         Command::QuickSelect => window.quick_select(shared),
         Command::OpenScrollback => window.open_scrollback(shared),
+        Command::OpenDoc(doc) => return window.open_doc(doc, shared),
         Command::PasteHistory => window.paste_history(shared),
         Command::ClearPasteHistory => window.clear_paste_history(shared),
         Command::RenameTab => window.rename_tab(),
@@ -482,6 +489,9 @@ mod tests {
             (Action::CopyMode, Command::CopyMode),
             (Action::QuickSelect, Command::QuickSelect),
             (Action::OpenScrollback, Command::OpenScrollback),
+            (Action::OpenReadme, Command::OpenDoc(Doc::Readme)),
+            (Action::OpenConfigReference, Command::OpenDoc(Doc::Config)),
+            (Action::OpenFeatures, Command::OpenDoc(Doc::Features)),
             (Action::PasteHistory, Command::PasteHistory),
             (Action::ClearPasteHistory, Command::ClearPasteHistory),
             (Action::RenameTab, Command::RenameTab),

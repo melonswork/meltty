@@ -3,11 +3,13 @@
 //! new tab named after the pane; the file goes with that tab's pane (a
 //! notice says why when the pager does not start).
 
+use std::path::Path;
 use std::sync::Arc;
 
 use super::TermWindow;
 use crate::actions::Request;
 use crate::app::{Shared, UserEvent};
+use crate::docs::{self, Doc};
 use crate::layout::LayoutCommand;
 use crate::pane::PaneLaunch;
 use crate::scrollback::{self, MAX_DUMP_BYTES, PagerTab};
@@ -50,6 +52,42 @@ impl TermWindow {
         if let Err(e) = spawned {
             log::error!("open scrollback: cannot start a thread: {e}");
         }
+    }
+
+    /// Show `doc` of Help in `terminal.scrollback_pager` in a new tab,
+    /// read from its top; a notice says so when it is not installed.
+    pub fn open_doc(&mut self, doc: Doc, shared: &mut Shared) -> Option<Request> {
+        let Some(path) = doc.path() else {
+            self.show_notice(format!(
+                "The {} is not installed with this meltty",
+                doc.title()
+            ));
+            return None;
+        };
+        let pager = docs::from_the_top(&shared.settings.config.terminal.scrollback_pager);
+        let command = scrollback::pager_argv(&pager, &path);
+        let program = command
+            .first()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let launch = PaneLaunch {
+            command: Some(command),
+            cwd: path.parent().map(Path::to_path_buf),
+        };
+        let (request, spawned) =
+            self.try_run_layout_with(LayoutCommand::NewTab, Some(launch), shared);
+        match spawned {
+            Ok(_) => {
+                let tab = self.mux.active_tab().id();
+                self.tab_bar.set_name(tab, doc.title());
+            }
+            Err(e) => {
+                log::error!("open {}: {e:#}", doc.title());
+                self.show_notice(scrollback::pager_failed(&program, e.root_cause()));
+            }
+        }
+        self.sync_focus();
+        request
     }
 
     /// Open the written scrollback in the pager in a new tab, which

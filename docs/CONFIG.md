@@ -1085,7 +1085,7 @@ one tree with the context menu (ADR 0008):
 | View | Command Palette, Jump to Session…, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
 | Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane…, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸ (by direction, and Swap Pane With…), Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Move Pane To…, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Move Tab to New Window, Rename Tab…, Go to Tab ▸ (the tabs by title), Bring All to Front (macOS), then the windows (macOS) |
-| Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
+| Help | Open README, Open Configuration Reference and Open Feature List (the documents that ship with meltty, read in `terminal.scrollback_pager` in a new tab: `Contents/Resources/doc` of the app bundle, `share/doc/meltty` of a Linux install, the checkout of a source build), Keyboard Shortcuts (the settings window's Keybindings page) |
 
 Items act on the window in front and its focused pane. With the
 settings window in front, Copy, Paste, Select All and Find… act on its
@@ -1499,6 +1499,9 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `reload_config` | Re-read the config file now |
 | `open_settings` | Open the settings window, or bring it to the front (see [The settings window](#the-settings-window)) |
 | `open_config_file` | Open the config file in the default editor (created if missing) |
+| `open_readme` | Show the README in a new tab, in the scrollback pager (Help ▸ Open README) |
+| `open_config_reference` | Show the configuration reference in a new tab, in the scrollback pager |
+| `open_features` | Show the list of features, and of those left out, in a new tab, in the scrollback pager |
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |
 | `send_text` | `{ send_text = "…" }`: write text to the focused pane as if typed |
 

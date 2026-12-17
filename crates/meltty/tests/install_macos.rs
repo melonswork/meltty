@@ -168,6 +168,11 @@ fn installs_the_bundle_and_links_meltty() {
         Path::new("../../MacOS/meltty")
     );
     assert!(signature_holds(&s.app()));
+    // The documents Help opens ship in it.
+    for doc in ["README.md", "docs/CONFIG.md", "docs/FEATURES.md"] {
+        let file = s.app().join("Contents/Resources/doc").join(doc);
+        assert!(file.is_file(), "{}", file.display());
+    }
     let expected = format!("meltty {}", env!("CARGO_PKG_VERSION"));
     assert_eq!(version(&s.exe()), expected);
     // Shells run it through BINDIR/meltty, the viewer through the

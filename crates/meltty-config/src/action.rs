@@ -271,6 +271,12 @@ actions! {
         => "Open Settings" ["preferences", "options"],
     OpenConfigFile = "open_config_file": "Open the config file in the default editor (created if missing)"
         => "Open Config File" ["configuration", "settings", "preferences", "edit", "toml"],
+    OpenReadme = "open_readme": "Show the README in a new tab, in the scrollback pager"
+        => "Open README" ["help", "manual", "documentation", "guide"],
+    OpenConfigReference = "open_config_reference": "Show the configuration reference in a new tab, in the scrollback pager"
+        => "Open Configuration Reference" ["help", "manual", "documentation", "options", "settings", "config"],
+    OpenFeatures = "open_features": "Show the list of features, and of those left out, in a new tab, in the scrollback pager"
+        => "Open Feature List" ["help", "documentation", "iterm2", "parity", "features"],
 }
 
 impl Action {

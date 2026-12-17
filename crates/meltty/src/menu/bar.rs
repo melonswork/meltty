@@ -212,11 +212,15 @@ pub const WINDOW: &[Node] = &[
     Std(Standard::BringAllToFront),
 ];
 
-/// Help (macOS adds its search field, which finds any item).
+/// Help: the documents that ship with meltty, shown in the pager in a new
+/// tab, and the keyboard shortcuts (macOS adds its search field, which
+/// finds any item).
 pub const HELP: &[Node] = &[
+    N(A::OpenReadme),
+    N(A::OpenConfigReference),
+    N(A::OpenFeatures),
+    S,
     Node::KeyboardShortcuts,
-    Node::Named("Settings Reference", A::OpenSettings),
-    N(A::OpenConfigFile),
 ];
 
 /// The menus of the bar, left to right.
@@ -748,9 +752,11 @@ mod tests {
         assert_eq!(
             help.outline(),
             [
+                "Open README",
+                "Open Configuration Reference",
+                "Open Feature List",
+                "---",
                 "Keyboard Shortcuts",
-                "Settings Reference",
-                "Open Config File"
             ]
         );
         // Live keys and states.
