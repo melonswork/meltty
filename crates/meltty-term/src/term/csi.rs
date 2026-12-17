@@ -269,6 +269,8 @@ impl Terminal {
         let alt = self.alt_active;
         match mode {
             0 => {
+                self.cut_images(y, x..cols);
+                self.cut_images_in(y + 1..rows, 0..cols);
                 let grid = grid_mut!(self);
                 let row = grid.row_mut(y);
                 row.erase(x..cols, &blank);
@@ -276,6 +278,8 @@ impl Terminal {
                 grid.clear_rows(y + 1..rows, &blank);
             }
             1 => {
+                self.cut_images_in(0..y, 0..cols);
+                self.cut_images(y, 0..x + 1);
                 let grid = grid_mut!(self);
                 grid.clear_rows(0..y, &blank);
                 grid.row_mut(y).erase(0..x + 1, &blank);
@@ -309,12 +313,14 @@ impl Terminal {
         let blank = self.cursor.pen.blank();
         let (x, y) = (self.cursor.x, self.cursor.y);
         let cols = self.cols();
-        match mode {
-            0 => self.multicell_before_erase(y, x..cols),
-            1 => self.multicell_before_erase(y, 0..x + 1),
-            2 => self.multicell_before_erase(y, 0..cols),
-            _ => {}
-        }
+        let range = match mode {
+            0 => x..cols,
+            1 => 0..x + 1,
+            2 => 0..cols,
+            _ => return,
+        };
+        self.multicell_before_erase(y, range.clone());
+        self.cut_images(y, range);
         let row = grid_mut!(self).row_mut(y);
         match mode {
             0 => {
@@ -337,6 +343,7 @@ impl Terminal {
         let (x, y) = (self.cursor.x, self.cursor.y);
         let end = x.saturating_add(n).min(self.cols());
         self.multicell_before_erase(y, x..end);
+        self.cut_images(y, x..end);
         grid_mut!(self).row_mut(y).erase(x..end, &blank);
     }
 

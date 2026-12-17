@@ -115,8 +115,11 @@ in `PATH` (kitty's, iTerm2's, The Sleuth Kit's) still wins, and nothing
 lands in your `bin`. A startup file that sets `PATH` outright (Debian's
 `/etc/profile` in login shells) would drop it, so the shell integration
 appends it again after them (zsh, bash, fish and sh). Elsewhere, `meltty
-icat` and `meltty imgcat` do the same. `icat` takes the options of kitty's `icat` and `imgcat` those of
-iTerm2's `imgcat` (`icat --help`). PNG, JPEG, GIF, WebP,
+icat` and `meltty imgcat` do the same. `icat` takes the options of
+kitty's `kitten icat` (directories too; `--engine` is accepted and
+changes nothing, and animations loop as the file says unless `--loop`
+says otherwise, where kitten icat loops them forever) and `imgcat` those
+of iTerm2's `imgcat` (`icat --help`). PNG, JPEG, GIF, WebP,
 BMP and TIFF of up to 67 megapixels (8192 × 8192); images are never
 scaled up unless asked (`--scale-up`), and shown with at most 33
 megapixels (8192 × 4096), which a terminal's image memory holds. It
@@ -126,7 +129,8 @@ same machine and in the escape codes otherwise, so it works in kitty,
 Ghostty, WezTerm and Konsole too. In tmux it uses Unicode placeholders,
 which needs `set -g allow-passthrough on` in `~/.tmux.conf`. A terminal
 without the kitty protocol that says it is iTerm2 gets iTerm2 inline
-images.
+images, and one with only sixel (xterm, foot, Windows Terminal) gets
+sixel in 256 colours.
 
 ## Install
 

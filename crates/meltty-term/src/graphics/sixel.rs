@@ -6,6 +6,12 @@
 //! bounded by [`MAX_SIZE`] pixels per side, a byte budget and a budget of
 //! pixel writes. Pixels beyond those limits are dropped, never an error.
 //!
+//! The work an image costs (pixels allocated and written) is paid for by
+//! its data: each byte earns [`CREDIT_PER_BYTE`] pixels of work, on top
+//! of a reserve of [`MAX_CREDIT`] that refills as data comes. A few
+//! bytes of raster attributes or repeats cannot make the terminal fill
+//! hundreds of megabytes over and over.
+//!
 //! Supported: sixels (`?`…`~`), repeats (`!n`), colour introducers
 //! (`#n` selects a register, `#n;1;h;l;s` defines it in HLS, `#n;2;r;g;b`
 //! in RGB percentages), raster attributes (`"pan;pad;ph;pv`), graphics
@@ -36,11 +42,27 @@ pub const MAX_SIZE: u32 = MAX_DIMENSION;
 /// Most a raster attribute can stretch pixels vertically.
 const MAX_ASPECT: u32 = 10;
 
-/// Most pixel writes one image may cost: generous for any real image
-/// (each pixel is written about once; the largest image has 10^8
-/// pixels), but it stops a few kilobytes of repeats over the same band
-/// from keeping the terminal busy for long.
+/// Most pixel writes one image may cost, whatever its size.
 const MAX_WORK: u64 = 1 << 28;
+
+/// Pixel writes an image may cost besides [`OVERDRAW`] per pixel of its
+/// canvas.
+const MIN_WORK: u64 = 1 << 20;
+
+/// Times an image may write each pixel of its canvas on average. Real
+/// images write each pixel about once; repeats drawn over the same band
+/// again and again (a few bytes each) are dropped past this, so the
+/// work an image costs follows its size rather than its data.
+const OVERDRAW: u64 = 4;
+
+/// Pixels of work (allocated or written) each byte of sixel data pays
+/// for. Real images cost a few pixels per byte; a flat colour drawn with
+/// repeats costs up to about a thousand.
+pub(crate) const CREDIT_PER_BYTE: u64 = 1024;
+
+/// Most work credit kept in reserve: enough for a large image drawn in
+/// a few bytes now and then, not for a stream of them.
+pub(crate) const MAX_CREDIT: u64 = 1 << 27;
 
 /// Colour register used until the image selects one (xterm's choice).
 const DEFAULT_REGISTER: usize = 3;
@@ -189,6 +211,14 @@ struct Canvas {
     height: u32,
     /// Largest allocation allowed, in bytes.
     max_bytes: usize,
+    /// Pixels of work the data has paid for and the canvas may still
+    /// spend.
+    credit: u64,
+}
+
+/// Pixels in a `w × h` area.
+fn area(w: u32, h: u32) -> u64 {
+    u64::from(w) * u64::from(h)
 }
 
 impl Canvas {
@@ -199,11 +229,21 @@ impl Canvas {
             .is_some_and(|n| n <= self.max_bytes)
     }
 
+    /// Pixels of work making the image `w × h` costs: none if it is
+    /// allocated, else a new allocation and a copy of the pixels.
+    fn growth(&self, w: u32, h: u32) -> u64 {
+        if w <= self.stride && h <= self.rows {
+            0
+        } else {
+            area(w, h)
+        }
+    }
+
     /// Whether the allocation may become `w × h` pixels: within the
-    /// budget, and `room` grants what it needs more.
+    /// budget and the credit, and `room` grants what it needs more.
     fn may_take(&self, w: u32, h: u32, room: &mut Room<'_>) -> bool {
         let held = self.pixels.capacity();
-        self.fits(w, h) && {
+        self.fits(w, h) && self.growth(w, h) <= self.credit && {
             let bytes = w as usize * h as usize * 4;
             bytes <= held || room(held, bytes - held)
         }
@@ -232,6 +272,7 @@ impl Canvas {
                 return false;
             }
         }
+        self.credit -= self.growth(sw, sh);
         if sw == self.stride {
             let bytes = sw as usize * sh as usize * 4;
             self.pixels.reserve_exact(bytes - self.pixels.len());
@@ -283,8 +324,21 @@ impl Canvas {
         }
         pixels.truncate(rows * row);
         pixels.resize(h * row, 0);
-        pixels.shrink_to_fit();
+        // A few rows to spare (the last band of a declared size) are not
+        // worth a copy of the whole image.
+        if pixels.capacity() - pixels.len() > pixels.len() / 8 {
+            pixels.shrink_to_fit();
+        }
         pixels
+    }
+
+    /// Most pixel writes an image on this canvas may cost (the credit
+    /// aside).
+    fn work_budget(&self) -> u64 {
+        let pixels = u64::from(self.stride) * u64::from(self.rows);
+        MIN_WORK
+            .saturating_add(OVERDRAW.saturating_mul(pixels))
+            .min(MAX_WORK)
     }
 
     /// Set pixels `x0..x1` of row `y` (inside the allocation) to `color`.
@@ -356,9 +410,22 @@ impl Decoder {
             work: 0,
             canvas: Canvas {
                 max_bytes,
+                credit: MAX_CREDIT,
                 ..Canvas::default()
             },
         }
+    }
+
+    /// The decoder with `credit` pixels of work paid for in advance
+    /// (what earlier images left), instead of a full reserve.
+    pub fn with_credit(mut self, credit: u64) -> Decoder {
+        self.canvas.credit = credit.min(MAX_CREDIT);
+        self
+    }
+
+    /// Credit left for the next image.
+    pub fn credit(&self) -> u64 {
+        self.canvas.credit
     }
 
     /// Memory the image holds so far.
@@ -369,6 +436,8 @@ impl Decoder {
     /// Decode a chunk of the DCS data. The canvas grows only as far as
     /// `room` allows; pixels past that are dropped.
     pub fn feed(&mut self, data: &[u8], room: &mut Room<'_>) {
+        let earned = CREDIT_PER_BYTE.saturating_mul(data.len() as u64);
+        self.canvas.credit = self.canvas.credit.saturating_add(earned).min(MAX_CREDIT);
         for &b in data {
             self.byte(b, room);
         }
@@ -491,8 +560,14 @@ impl Decoder {
         if self.canvas.fits(w, h) {
             self.declared = (w, h);
             if !self.started {
-                // Allocate once for the whole image.
-                self.canvas.reserve(w, h, true, room);
+                // Allocate once for the whole image, down to the end of
+                // the band the last declared row is in: sixels fill
+                // whole bands, and growing the canvas for the last one
+                // would reallocate (and copy) the whole image.
+                let band = 6 * self.aspect;
+                let rows = h.div_ceil(band).saturating_mul(band).min(MAX_SIZE);
+                let rows = if self.canvas.fits(w, rows) { rows } else { h };
+                self.canvas.reserve(w, rows, true, room);
             }
         }
     }
@@ -514,10 +589,14 @@ impl Decoder {
             return;
         }
         let work = u64::from(x1 - x0) * u64::from(bits.count_ones() * self.aspect);
-        if self.work + work > MAX_WORK || !self.canvas.reserve(x1, bottom, false, room) {
+        if !self.canvas.reserve(x1, bottom, false, room)
+            || self.work + work > self.canvas.work_budget()
+            || work > self.canvas.credit
+        {
             return;
         }
         self.work += work;
+        self.canvas.credit -= work;
         for bit in 0..6 {
             if bits & (1 << bit) == 0 {
                 continue;
@@ -553,7 +632,9 @@ impl Decoder {
             canvas.width.max(self.declared.0),
             canvas.height.max(self.declared.1),
         );
-        if !canvas.may_take(w, h, room) {
+        if canvas.may_take(w, h, room) {
+            canvas.credit -= canvas.growth(w, h);
+        } else {
             (w, h) = (canvas.width, canvas.height);
         }
         if w == 0 || h == 0 {
@@ -898,6 +979,25 @@ mod tests {
         assert_eq!(img.rgba.as_ptr(), canvas);
     }
 
+    /// A declared height that is not a whole number of bands takes one
+    /// allocation all the same, whichever rows the last band sets.
+    #[test]
+    fn a_declared_size_allocates_once() {
+        for (last, height) in [(b'~', 66), (b'@', 62)] {
+            let mut d = Decoder::new(0, &Settings::default(), 64 << 20);
+            d.feed(b"\"1;1;100;62#1", &mut any);
+            let canvas = d.canvas.pixels.as_ptr();
+            for _ in 0..10 {
+                d.feed(b"!100~-", &mut any);
+            }
+            d.feed(&[b'!', b'1', b'0', b'0', last], &mut any);
+            assert_eq!(d.canvas.pixels.as_ptr(), canvas, "grown for the last band");
+            let img = d.finish(&mut any).unwrap();
+            assert_eq!((img.width, img.height), (100, height));
+            assert_eq!(img.rgba.as_ptr(), canvas, "copied when finished");
+        }
+    }
+
     #[test]
     fn allocation_stays_within_the_budget() {
         let mut d = Decoder::new(0, &Settings::default(), 4000);
@@ -919,9 +1019,58 @@ mod tests {
         d.feed(b"!100~", &mut any);
         assert_eq!(d.work, 600);
         // Out of work: further sixels are dropped.
-        d.work = MAX_WORK - 10;
+        d.work = d.canvas.work_budget() - 10;
         d.feed(b"-#1;2;100;0;0!100~", &mut any);
         let img = d.finish(&mut any).unwrap();
         assert_eq!((img.width, img.height), (100, 6));
+    }
+
+    /// Drawing over the same band again and again costs in proportion to
+    /// the canvas, not to the data: a few kilobytes of repeats at the
+    /// largest aspect ratio cannot cost billions of pixel writes.
+    #[test]
+    fn overdrawing_a_band_is_bounded_by_the_canvas() {
+        let mut d = Decoder::new(0, &Settings::default(), 64 << 20);
+        d.feed(b"\"10;1;10000;6", &mut any);
+        for _ in 0..1000 {
+            d.feed(b"#1!10000~$", &mut any);
+        }
+        let canvas = u64::from(d.canvas.stride) * u64::from(d.canvas.rows);
+        assert_eq!(canvas, 10_000 * 60);
+        assert!(d.work <= MIN_WORK + OVERDRAW * canvas, "{} writes", d.work);
+        // A real image of that size still gets every pixel drawn.
+        let mut d = Decoder::new(0, &Settings::default(), 64 << 20);
+        d.feed(b"\"1;1;2000;600", &mut any);
+        for _ in 0..100 {
+            d.feed(b"#1!1000~#2!1000~-", &mut any);
+        }
+        assert_eq!(d.work, 2000 * 600);
+    }
+
+    /// Images cost work in proportion to their data: past the reserve, a
+    /// declared size the data has not paid for is not allocated, and
+    /// sixels are drawn only as far as the credit goes.
+    #[test]
+    fn work_is_paid_for_by_the_data() {
+        let mut d = Decoder::new(0, &Settings::default(), 1 << 30).with_credit(0);
+        d.feed(b"\"1;1;1000;1000#1!10~", &mut any);
+        assert!(d.canvas.pixels.len() < 1000 * 1000 * 4);
+        let img = d.finish(&mut any).unwrap();
+        assert_eq!((img.width, img.height), (10, 6));
+        // Repeats drawn over and over stop when the credit runs out.
+        let mut d = Decoder::new(0, &Settings::default(), 1 << 30).with_credit(0);
+        d.feed(b"\"1;1;4000;6", &mut any);
+        let mut fed = 13;
+        for _ in 0..1000 {
+            d.feed(b"!4000~$", &mut any);
+            fed += 7;
+        }
+        let spent = area(d.canvas.stride, d.canvas.rows) + d.work;
+        assert!(spent <= CREDIT_PER_BYTE * fed, "{spent} for {fed} bytes");
+        // The reserve pays for a big image drawn in a few bytes.
+        let mut d = Decoder::new(0, &Settings::default(), 1 << 30);
+        d.feed(b"\"1;1;4000;3000#1!4000~", &mut any);
+        let img = d.finish(&mut any).unwrap();
+        assert_eq!((img.width, img.height), (4000, 3000));
     }
 }

@@ -350,6 +350,13 @@ pub fn animate<W: Write>(
     out.command(&base.add('s', 3).add('v', v), &[])
 }
 
+/// Delete every image with an id, on the screen or in the scrollback,
+/// like kitten icat's `--clear-all` (`a=d,d=R,x=0,y=4294967295`).
+pub fn delete_every_image<W: Write>(out: &mut Out<W>) -> io::Result<()> {
+    let keys = Keys::new().add('a', 'd').add('d', 'R').add('x', 0);
+    out.command(&keys.add('y', u32::MAX).add('q', 2), &[])
+}
+
 /// Delete every image placement on the screen and the images nothing
 /// else shows (`a=d,d=A`).
 pub fn delete_all<W: Write>(out: &mut Out<W>) -> io::Result<()> {

@@ -13,7 +13,7 @@ use crate::kitty::{self, Format, Loops, Medium, Out, Placement, Transmission, Wr
 use crate::query::{self, Support};
 use crate::transfer;
 use crate::tty::{self, Tty, WinSize};
-use crate::{Error, iterm};
+use crate::{Error, iterm, sixel};
 
 /// Cell size assumed when the terminal does not say.
 const DEFAULT_CELL: (u32, u32) = (10, 20);
@@ -45,7 +45,10 @@ pub fn run(flavor: Flavor, args: impl IntoIterator<Item = OsString>) -> u8 {
     for note in &options.notes {
         eprintln!("{note}");
     }
-    let needs_images = !(options.clear || options.detect_support || options.print_window_size);
+    let needs_images = !(options.clear
+        || options.clear_all
+        || options.detect_support
+        || options.print_window_size);
     let inputs = inputs(&options);
     if needs_images && inputs.is_empty() {
         eprintln!("{name}: no image given\n\n{}", flavor.usage());
@@ -68,7 +71,15 @@ pub fn run(flavor: Flavor, args: impl IntoIterator<Item = OsString>) -> u8 {
         terminal.wrap,
     );
     match show_all(&options, &inputs, &terminal, out) {
-        Ok(status) => status,
+        Ok(status) => {
+            if options.hold
+                && let Ok(tty) = Tty::open()
+            {
+                // Whatever happens, the images were shown.
+                let _ = tty.wait_key();
+            }
+            status
+        }
         // The reader went away (`icat … | head`): nothing to complain about.
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => 0,
         Err(e) => {
@@ -85,6 +96,8 @@ pub enum Protocol {
     Kitty,
     /// iTerm2's inline images.
     Iterm,
+    /// Sixel graphics.
+    Sixel,
     /// None the terminal is known to show.
     None,
 }
@@ -132,8 +145,10 @@ impl Terminal {
     ) -> Terminal {
         let tty = Tty::open().ok();
         let stdout = io::stdout();
-        let size = (stdout_tty.then(|| WinSize::of(stdout.as_fd())).flatten())
-            .or_else(|| tty.as_ref().and_then(|t| WinSize::of(t.fd())));
+        let size = options.window_size.or_else(|| {
+            (stdout_tty.then(|| WinSize::of(stdout.as_fd())).flatten())
+                .or_else(|| tty.as_ref().and_then(|t| WinSize::of(t.fd())))
+        });
         let wrap = match options.passthrough {
             Passthrough::Tmux => Wrap::Tmux,
             Passthrough::None => Wrap::None,
@@ -189,7 +204,7 @@ impl Terminal {
                 ..Support::default()
             },
         };
-        let size = size.unwrap_or(WinSize {
+        let size = options.window_size.or(size).unwrap_or(WinSize {
             cols: DEFAULT_WINDOW.0,
             rows: DEFAULT_WINDOW.1,
             width_px: 0,
@@ -210,6 +225,8 @@ impl Terminal {
             Protocol::Kitty
         } else if iterm::supported(support.version.as_deref(), &env) {
             Protocol::Iterm
+        } else if support.sixel {
+            Protocol::Sixel
         } else {
             Protocol::None
         };
@@ -250,11 +267,25 @@ impl Terminal {
 /// The images to show: the command line's, and standard input when
 /// `--stdin` says so.
 fn inputs(options: &Options) -> Vec<Input> {
-    let mut inputs = options.inputs.clone();
+    let mut inputs = Vec::new();
+    for input in &options.inputs {
+        match &input.source {
+            Source::File(path) if path.is_dir() => {
+                let mut files = Vec::new();
+                image::image_files(path, &mut files);
+                inputs.extend(files.into_iter().map(|file| Input {
+                    source: Source::File(file),
+                    ..input.clone()
+                }));
+            }
+            _ => inputs.push(input.clone()),
+        }
+    }
     let read_stdin = match options.stdin {
         Stdin::Yes => true,
         Stdin::No => false,
-        Stdin::Detect => inputs.is_empty() && !io::stdin().is_terminal(),
+        // Not when the files given were directories without images.
+        Stdin::Detect => options.inputs.is_empty() && !io::stdin().is_terminal(),
     };
     if read_stdin && !inputs.iter().any(|i| i.source == Source::Stdin) {
         inputs.push(Input {
@@ -295,14 +326,18 @@ fn show_all<W: Write>(
         eprintln!("{mode}");
         return Ok(0);
     }
-    if options.clear {
+    if options.clear_all {
+        kitty::delete_every_image(&mut out)?;
+    } else if options.clear {
         kitty::delete_all(&mut out)?;
+    }
+    if options.clear || options.clear_all {
         out.flush()?;
         return Ok(0);
     }
     if terminal.protocol == Protocol::None {
         eprintln!(
-            "{name}: this terminal shows no images with the kitty graphics protocol or iTerm2's"
+            "{name}: this terminal shows no images with the kitty graphics protocol, iTerm2's or sixel"
         );
         return Ok(1);
     }
@@ -310,14 +345,21 @@ fn show_all<W: Write>(
         eprintln!("{name}: {warning}");
     }
     let mut status = 0;
+    let mut next_id = options.image_id;
     for input in inputs {
+        // kitten icat's ids from --image-id: one each, never 0.
+        let id = (next_id != 0).then(|| {
+            let id = next_id;
+            next_id = next_id.wrapping_add(1).max(1);
+            id
+        });
         let source = match &input.source {
             Source::File(path) => image::read_file(path),
             Source::Url(url) => image::read_url(url),
             Source::Stdin => image::read_stdin(),
         };
         let shown = source.and_then(|source| {
-            show(options, terminal, &mut out, input, &source)?;
+            show(options, terminal, &mut out, input, &source, id)?;
             Ok(source)
         });
         match shown {
@@ -342,6 +384,14 @@ fn show_all<W: Write>(
                 status = 1;
             }
         }
+    }
+    if options.hold {
+        // Then wait for a key (`run`), like kitten icat.
+        out.text(b"\r")?;
+        if options.place.is_some() {
+            out.text(b"\n")?;
+        }
+        out.flush()?;
     }
     Ok(status)
 }
@@ -387,6 +437,7 @@ fn show<W: Write>(
     out: &mut Out<W>,
     input: &Input,
     source: &image::Source,
+    id: Option<u32>,
 ) -> Result<(), Error> {
     let header = image::header(&source.data)?;
     let req = size_request(options, terminal, input);
@@ -405,18 +456,44 @@ fn show<W: Write>(
         align_left: options.align == Align::Left,
         place: options.place,
         trailing_newline: options.trailing_newline,
+        id,
     };
     match terminal.protocol {
         Protocol::Iterm => {
             let stretched = req.stretch && req.width.is_some() && req.height.is_some();
+            // Changed pixels go as a PNG (an animation as its first frame).
+            let changed = match options.changes_pixels() {
+                true => Some(adjusted_png(options, &source.data, size)?),
+                false => None,
+            };
+            let data = changed.as_deref().unwrap_or(&source.data);
             layout.before(out, false)?;
-            iterm::show(out, &source.name, &source.data, cols, rows, !stretched)?;
+            iterm::show(out, &source.name, data, cols, rows, !stretched)?;
             layout.after_iterm(out)?;
         }
         Protocol::Kitty => show_kitty(options, terminal, out, source, &header, size, &layout)?,
+        Protocol::Sixel => {
+            // The first frame, at the size it is shown at.
+            let mut still = image::decode(&source.data, size)?;
+            image::adjust(&mut still, options.background, options.mirror);
+            layout.before(out, false)?;
+            out.text(&sixel::encode(&still))?;
+            layout.after_sixel(out)?;
+        }
         Protocol::None => {}
     }
     Ok(())
+}
+
+/// The image decoded at `size`, changed as the options ask, as a PNG.
+fn adjusted_png(options: &Options, data: &[u8], size: (u32, u32)) -> Result<Vec<u8>, Error> {
+    let mut still = image::decode(data, size)?;
+    image::adjust(&mut still, options.background, options.mirror);
+    let mut png = Vec::new();
+    still
+        .write_to(&mut io::Cursor::new(&mut png), ::image::ImageFormat::Png)
+        .map_err(|e| Error::Decode(e.to_string()))?;
+    Ok(png)
 }
 
 /// Where an image goes and where the cursor goes after it.
@@ -428,6 +505,8 @@ struct Layout {
     align_left: bool,
     place: Option<args::Place>,
     trailing_newline: bool,
+    /// The kitty graphics id asked for (`--image-id`).
+    id: Option<u32>,
 }
 
 impl Layout {
@@ -457,6 +536,18 @@ impl Layout {
             // Index (ESC D) moves down a line, scrolling at the bottom,
             // without changing the column.
             out.text(&b"\x1bD".repeat(self.rows.saturating_sub(1) as usize))?;
+            out.text(format!("\x1b[{}C", self.cols).as_bytes())
+        }
+    }
+
+    /// After a sixel image, which leaves the cursor on its last row at
+    /// its left edge (xterm).
+    fn after_sixel<W: Write>(&self, out: &mut Out<W>) -> io::Result<()> {
+        if self.place.is_some() {
+            out.text(b"\x1b8")
+        } else if self.trailing_newline {
+            out.text(b"\r\n")
+        } else {
             out.text(format!("\x1b[{}C", self.cols).as_bytes())
         }
     }
@@ -522,17 +613,21 @@ fn show_kitty<W: Write>(
     layout: &Layout,
 ) -> Result<(), Error> {
     let animate = header.animated && options.loops != Some(0);
-    let animation = if animate {
+    let mut animation = if animate {
         Some(image::decode_animation(&source.data, header.format, size)?)
     } else {
         None
     };
-    let still;
+    for frame in animation.iter_mut().flat_map(|a| &mut a.frames) {
+        image::adjust(&mut frame.image, options.background, options.mirror);
+    }
+    let mut still;
     let first = match &animation {
         Some(a) => Pixels::Rgba(&a.frames[0].image),
         // A PNG that needs no change goes as it is, if it is whole.
         None if header.format == ::image::ImageFormat::Png
             && !header.oriented
+            && !options.changes_pixels()
             && size == (header.width, header.height)
             && image::png_decodes(&source.data) =>
         {
@@ -543,10 +638,11 @@ fn show_kitty<W: Write>(
         }
         None => {
             still = image::decode(&source.data, size)?;
+            image::adjust(&mut still, options.background, options.mirror);
             Pixels::Rgba(&still)
         }
     };
-    let id = image_id(terminal.placeholder);
+    let id = layout.id.unwrap_or_else(|| image_id(terminal.placeholder));
     let placement = Placement {
         cols: if terminal.placeholder { layout.cols } else { 0 },
         rows: if terminal.placeholder { layout.rows } else { 0 },
@@ -801,6 +897,115 @@ mod tests {
         assert_eq!(drawn(&out), (300.0, 0.0, 200.0, 100.0));
         let t = term(&out);
         assert_eq!((t.cursor().row, t.cursor().col), (5, 0));
+    }
+
+    /// A 2 × 1 PNG: a transparent pixel, then a red one.
+    fn half_transparent() -> Vec<u8> {
+        let img = ::image::RgbaImage::from_raw(2, 1, vec![0, 0, 255, 0, 255, 0, 0, 255]).unwrap();
+        let mut out = Vec::new();
+        img.write_to(&mut io::Cursor::new(&mut out), ::image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    /// The pixels of the one image drawn.
+    fn shown_pixels(bytes: &[u8]) -> Vec<u8> {
+        let mut t = term(bytes);
+        let key = draws(&mut t)[0].image;
+        t.image_pixels(key).unwrap().rgba.to_vec()
+    }
+
+    #[test]
+    fn image_ids_window_size_and_hold() {
+        let a = scratch("ids-a.png", &png(600, 100));
+        let b = scratch("ids-b.png", &png(10, 10));
+        let args = [
+            "--image-id=7",
+            "--use-window-size=40,10,400,200",
+            "--hold",
+            &a,
+            &b,
+        ];
+        let out = icat(&args);
+        let out_text = text(&out);
+        assert!(
+            out_text.contains("i=7,") && out_text.contains("i=8,"),
+            "{out_text}"
+        );
+        assert!(out.ends_with(b"\r"), "held at the start of the line");
+        // Shrunk to the given window, 400 pixels wide.
+        let mut t = term(&out);
+        let d = draws(&mut t);
+        assert_eq!((d[0].dst.x, d[0].dst.width), (0.0, 400.0));
+    }
+
+    #[test]
+    fn sixel_when_the_terminal_has_only_that() {
+        let file = scratch("sixel.png", &png(100, 40));
+        let xterm = Support {
+            answered: true,
+            sixel: true,
+            version: Some("XTerm(390)".into()),
+            ..Support::default()
+        };
+        let (out, status) = run_with(Flavor::Icat, &["--align=left", &file], xterm);
+        assert_eq!(status, 0);
+        assert!(
+            out.starts_with(b"\x1bP0;1;0q\"1;1;100;40#"),
+            "{}",
+            text(&out[..40])
+        );
+        assert_eq!(drawn(&out), (0.0, 0.0, 100.0, 40.0));
+        let t = term(&out);
+        assert_eq!((t.cursor().row, t.cursor().col), (2, 0), "below the image");
+        let px = shown_pixels(&out);
+        for (i, want) in [(0, [0, 0, 128]), (99 * 4 + 39 * 400, [99, 39, 128])] {
+            for (a, b) in px[i..i + 3].iter().zip(want) {
+                assert!(a.abs_diff(b) <= 16, "{:?} for {want:?}", &px[i..i + 3]);
+            }
+        }
+    }
+
+    #[test]
+    fn background_and_mirror_change_the_pixels() {
+        let file = scratch("half.png", &half_transparent());
+        let out = icat(&["--background=#00ff00", "--mirror=horizontal", &file]);
+        assert!(!text(&out).contains("f=100"), "not the file as it is");
+        assert_eq!(shown_pixels(&out), [255, 0, 0, 255, 0, 255, 0, 255]);
+        // Over iTerm2's protocol, as a PNG.
+        let (out, status) = run_with(
+            Flavor::Icat,
+            &["--background=white", &file],
+            Support {
+                answered: true,
+                version: Some("iTerm2 3.5.10".into()),
+                ..Support::default()
+            },
+        );
+        assert_eq!(status, 0);
+        assert!(text(&out).contains("\x1b]1337;File="));
+        assert_eq!(shown_pixels(&out), [255, 255, 255, 255, 255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_directory_shows_the_images_in_it_and_under_it() {
+        let dir = std::env::temp_dir().join(format!("meltty-icat-dir-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("b.PNG"), png(10, 10)).unwrap();
+        std::fs::write(dir.join("sub/a.png"), png(20, 10)).unwrap();
+        std::fs::write(dir.join("notes.txt"), "not an image").unwrap();
+        let options = args::parse(Flavor::Icat, [dir.as_os_str().to_owned()]).unwrap();
+        let files: Vec<Source> = inputs(&options).into_iter().map(|i| i.source).collect();
+        assert_eq!(
+            files,
+            [
+                Source::File(dir.join("b.PNG")),
+                Source::File(dir.join("sub/a.png"))
+            ]
+        );
+        let out = icat(&[dir.to_str().unwrap()]);
+        assert_eq!(draws(&mut term(&out)).len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1091,8 +1296,13 @@ mod tests {
         let (out, status) = run_with(Flavor::Icat, &["--clear"], kitty(false, false));
         assert_eq!(status, 0);
         assert_eq!(text(&out), "\x1b_Ga=d,d=A,q=2\x1b\\");
+        let (out, _) = run_with(Flavor::Icat, &["--clear-all"], kitty(false, false));
+        assert_eq!(text(&out), "\x1b_Ga=d,d=R,x=0,y=4294967295,q=2\x1b\\");
         let (out, _) = run_with(Flavor::Icat, &["--print-window-size"], kitty(false, false));
         assert_eq!(text(&out), "800x480");
+        let size = ["--print-window-size", "--use-window-size=40,10,400,200"];
+        let (out, _) = run_with(Flavor::Icat, &size, kitty(false, false));
+        assert_eq!(text(&out), "400x200");
         let (_, status) = run_with(Flavor::Icat, &["--detect-support"], kitty(true, false));
         assert_eq!(status, 0);
         let (_, status) = run_with(Flavor::Icat, &["--detect-support"], Support::default());

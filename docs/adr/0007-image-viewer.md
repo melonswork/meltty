@@ -20,8 +20,10 @@ The `meltty` binary is also the image viewer.
   too. `main` checks this first (`meltty_icat::multicall`) and returns
   before the logger, winit, AppKit or the GPU are touched: no window, no
   application object, no Dock icon, and the start costs what `meltty
-  --version` costs (about 6 ms). `icat` takes kitty's `icat` options,
-  `imgcat` iTerm2's `imgcat` ones, so habits and scripts carry over.
+  --version` costs (about 6 ms). `icat` takes every option of kitten
+  icat (`--engine` is accepted and changes nothing: there is one
+  decoder), `imgcat` iTerm2's `imgcat` ones, so habits and scripts carry
+  over.
 - **Links in a directory of meltty's own, appended to `PATH`.** The links
   live in `meltty.app/Contents/Resources/bin`, `PREFIX/lib/meltty/bin` or
   `target/*/meltty-bin`, and meltty appends that directory (found
@@ -40,7 +42,10 @@ The `meltty` binary is also the image viewer.
   memory, else base64 in the escape codes. Inside tmux the escape codes
   are wrapped for passthrough and the image placed with Unicode
   placeholders. A terminal that answers neither but says it is iTerm2
-  (XTVERSION, `LC_TERMINAL`) gets iTerm2 inline images.
+  (XTVERSION, `LC_TERMINAL`) gets iTerm2 inline images, and one that
+  only has sixel (device attribute 4: xterm, foot, Windows Terminal)
+  gets sixel, quantized to 256 colours by median cut, without
+  dithering.
 - **Its own crate.** `meltty-icat` depends on no other meltty crate and no
   GUI library, so it can become a small static binary to copy to remote
   machines (where `meltty` itself is not installed) without the

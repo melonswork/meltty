@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::fit::Dimension;
+use crate::tty::WinSize;
 
 /// Which command line is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,13 +37,15 @@ impl Flavor {
 
 /// `icat --help`.
 pub const ICAT_USAGE: &str = "\
-usage: icat [OPTIONS] FILE|URL...
+usage: icat [OPTIONS] FILE|DIRECTORY|URL...
        COMMAND | icat [OPTIONS]
 
 Show images in the terminal with the kitty graphics protocol (meltty,
-kitty, Ghostty, WezTerm, Konsole …), also inside tmux. PNG, JPEG, GIF,
-WebP, BMP and TIFF; animated GIF, PNG and WebP play. Images wider than
-the window are shrunk to fit it. Same as `meltty icat`.
+kitty, Ghostty, WezTerm, Konsole …), also inside tmux; else iTerm2's
+inline images, or sixel in 256 colours (xterm, foot …). PNG, JPEG, GIF,
+WebP, BMP and TIFF; animated GIF, PNG and WebP play. A directory shows
+the files with those extensions in it and under it, by name. Images
+wider than the window are shrunk to fit it. Same as `meltty icat`.
 
 Options:
       --align left|center|right  Where the image goes in the line
@@ -55,6 +58,14 @@ Options:
                                  width (default), height, both or neither
       --scale-up                 Also enlarge smaller images, to fill the
                                  --place box or the --fit size
+      --background COLOR         Show transparent images over COLOR:
+                                 #RGB, #RRGGBB, rgb:R/G/B (hex) or black,
+                                 white, red, green, blue, yellow, cyan,
+                                 magenta, gray (default none)
+      --mirror none|horizontal|vertical|both
+                                 Flip the image left to right
+                                 (horizontal), top to bottom (vertical)
+                                 or both
   -z, --z-index N                Stacking order: below 0 the image goes
                                  under the text
   -l, --loop N                   Play animations N times (-1 forever, 0
@@ -63,6 +74,8 @@ Options:
   -n, --no-trailing-newline      Leave the cursor right of the image's
                                  last row
       --clear                    Remove the images on the screen and exit
+      --clear-all                Remove every image, also those in the
+                                 scrollback, and exit
       --stdin yes|no|detect      Read an image from standard input
                                  (default detect: when no FILE is given
                                  and it is not a terminal)
@@ -85,6 +98,13 @@ Options:
                                  print the transfer mode (memory, files or
                                  stream) and exit 0, or exit 1
       --print-window-size        Print the window size in pixels (WxH)
+      --use-window-size COLS,ROWS,WIDTH,HEIGHT
+                                 Take this window size (in cells and in
+                                 pixels) instead of the terminal's
+      --image-id N               Give the images the kitty graphics ids
+                                 N, N+1, … (default: ids unlikely to be
+                                 in use)
+      --hold                     Wait for a key press before exiting
   -h, --help                     Print this help and exit
 ";
 
@@ -140,6 +160,19 @@ pub enum Fit {
     Both,
     /// Neither.
     None,
+}
+
+/// How the image is flipped (`--mirror`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mirror {
+    /// Not at all.
+    None,
+    /// Left to right.
+    Horizontal,
+    /// Top to bottom.
+    Vertical,
+    /// Both ways.
+    Both,
 }
 
 /// How image data gets to the terminal.
@@ -233,6 +266,10 @@ pub struct Options {
     pub fit: Fit,
     /// `--scale-up`.
     pub scale_up: bool,
+    /// Colour transparent pixels are composed over (`--background`).
+    pub background: Option<[u8; 3]>,
+    /// `--mirror`.
+    pub mirror: Mirror,
     /// `--z-index`.
     pub z_index: i32,
     /// `--loop`: `None` plays as the file says, negative forever.
@@ -241,6 +278,14 @@ pub struct Options {
     pub trailing_newline: bool,
     /// `--clear`.
     pub clear: bool,
+    /// `--clear-all`.
+    pub clear_all: bool,
+    /// `--use-window-size`.
+    pub window_size: Option<WinSize>,
+    /// `--image-id`: the first image's id, 0 for ids picked at random.
+    pub image_id: u32,
+    /// `--hold`.
+    pub hold: bool,
     /// `--stdin`.
     pub stdin: Stdin,
     /// `--transfer-mode`.
@@ -262,6 +307,12 @@ pub struct Options {
 }
 
 impl Options {
+    /// Whether the pixels are changed before they are shown
+    /// (`--background`, `--mirror`): a file cannot go as it is.
+    pub fn changes_pixels(&self) -> bool {
+        self.background.is_some() || self.mirror != Mirror::None
+    }
+
     /// The defaults of `flavor`.
     pub fn new(flavor: Flavor) -> Options {
         Options {
@@ -276,10 +327,16 @@ impl Options {
             place: None,
             fit: Fit::Width,
             scale_up: false,
+            background: None,
+            mirror: Mirror::None,
             z_index: 0,
             loops: None,
             trailing_newline: true,
             clear: false,
+            clear_all: false,
+            window_size: None,
+            image_id: 0,
+            hold: false,
             stdin: Stdin::Detect,
             transfer: Transfer::Detect,
             passthrough: Passthrough::Detect,
@@ -413,6 +470,26 @@ impl Parser {
                     }
                 }
                 "--scale-up" => self.options.scale_up = true,
+                "--background" => {
+                    let v = self.value(name, inline)?;
+                    self.options.background = match v.as_str() {
+                        "none" | "" => None,
+                        v => Some(parse_color(v).ok_or_else(|| {
+                            UsageError(format!(
+                                "--background: {v:?} is not #RGB, #RRGGBB, rgb:R/G/B or a colour name"
+                            ))
+                        })?),
+                    }
+                }
+                "--mirror" => {
+                    self.options.mirror = match self.value(name, inline)?.as_str() {
+                        "none" => Mirror::None,
+                        "horizontal" => Mirror::Horizontal,
+                        "vertical" => Mirror::Vertical,
+                        "both" => Mirror::Both,
+                        v => return Err(bad(name, v, "none, horizontal, vertical or both")),
+                    }
+                }
                 "-z" | "--z-index" => {
                     let v = self.value(name, inline)?;
                     self.options.z_index = number(name, &v)?;
@@ -423,6 +500,16 @@ impl Parser {
                 }
                 "-n" | "--no-trailing-newline" => self.options.trailing_newline = false,
                 "--clear" => self.options.clear = true,
+                "--clear-all" => self.options.clear_all = true,
+                "--hold" => self.options.hold = true,
+                "--image-id" => {
+                    let v = self.value(name, inline)?;
+                    self.options.image_id = number(name, &v)?;
+                }
+                "--use-window-size" => {
+                    let v = self.value(name, inline)?;
+                    self.options.window_size = Some(parse_window_size(&v)?);
+                }
                 "--stdin" => {
                     self.options.stdin = match self.value(name, inline)?.as_str() {
                         "detect" => Stdin::Detect,
@@ -555,6 +642,70 @@ fn dimension(name: &str, value: &str) -> Result<Dimension, UsageError> {
     })
 }
 
+/// A colour: `#RGB`, `#RRGGBB`, `rgb:R/G/B` with 1–4 hex digits a
+/// component, or a basic name.
+fn parse_color(value: &str) -> Option<[u8; 3]> {
+    let hex = |s: &str| -> Option<u8> {
+        if s.is_empty() || s.len() > 4 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        // Scaled to 8 bits, like X11: `f` is 255, `fff` is 255.
+        let v = u32::from_str_radix(s, 16).ok()?;
+        let max = (1u32 << (4 * s.len())) - 1;
+        Some(((v * 255 + max / 2) / max) as u8)
+    };
+    let lower = value.to_ascii_lowercase();
+    if let Some(digits) = lower.strip_prefix('#') {
+        let n = match digits.len() {
+            3 => 1,
+            6 => 2,
+            _ => return None,
+        };
+        let c = |i: usize| hex(digits.get(i * n..(i + 1) * n)?);
+        return Some([c(0)?, c(1)?, c(2)?]);
+    }
+    if let Some(parts) = lower.strip_prefix("rgb:") {
+        let mut parts = parts.split('/');
+        let mut c = || hex(parts.next()?);
+        let rgb = [c()?, c()?, c()?];
+        return parts.next().is_none().then_some(rgb);
+    }
+    Some(match lower.as_str() {
+        "black" => [0, 0, 0],
+        "white" => [255, 255, 255],
+        "red" => [255, 0, 0],
+        "green" => [0, 255, 0],
+        "blue" => [0, 0, 255],
+        "yellow" => [255, 255, 0],
+        "cyan" => [0, 255, 255],
+        "magenta" => [255, 0, 255],
+        "gray" | "grey" => [190, 190, 190],
+        _ => return None,
+    })
+}
+
+/// `COLS,ROWS,WIDTH,HEIGHT`: cells, then pixels.
+fn parse_window_size(value: &str) -> Result<WinSize, UsageError> {
+    let err = || {
+        UsageError(format!(
+            "--use-window-size: expected COLS,ROWS,WIDTH,HEIGHT, got {value:?}"
+        ))
+    };
+    let n: Vec<u16> = value
+        .split(',')
+        .map(|n| n.trim().parse().map_err(|_| err()))
+        .collect::<Result<_, _>>()?;
+    match n[..] {
+        [cols, rows, width_px, height_px] if cols > 0 && rows > 0 => Ok(WinSize {
+            cols,
+            rows,
+            width_px,
+            height_px,
+        }),
+        _ => Err(err()),
+    }
+}
+
 /// `WxH@XxY`.
 fn parse_place(value: &str) -> Result<Place, UsageError> {
     let err = || UsageError(format!("--place: expected WxH@XxY in cells, got {value:?}"));
@@ -586,6 +737,65 @@ mod tests {
 
     fn file(path: &str) -> Source {
         Source::File(PathBuf::from(path))
+    }
+
+    #[test]
+    fn kitten_icat_options() {
+        let o = icat(&[
+            "--clear-all",
+            "--hold",
+            "--image-id=7",
+            "--use-window-size",
+            "100,30,1000,600",
+        ])
+        .unwrap();
+        assert!(o.clear_all && o.hold);
+        assert_eq!(o.image_id, 7);
+        let size = o.window_size.unwrap();
+        assert_eq!(
+            (size.cols, size.rows, size.width_px, size.height_px),
+            (100, 30, 1000, 600)
+        );
+        for bad in [
+            "100,30,1000",
+            "0,30,1000,600",
+            "a,b,c,d",
+            "1,2,3,4,5",
+            "99999,1,1,1",
+        ] {
+            assert!(icat(&["--use-window-size", bad]).is_err(), "{bad}");
+        }
+        assert!(icat(&["--image-id", "-1"]).is_err());
+    }
+
+    #[test]
+    fn background_and_mirror() {
+        let o = icat(&["--background", "#0f8", "--mirror=both", "a.png"]).unwrap();
+        assert_eq!(o.background, Some([0, 255, 136]));
+        assert_eq!(o.mirror, Mirror::Both);
+        assert!(o.changes_pixels());
+        let o = icat(&["--background=none", "a.png"]).unwrap();
+        assert!(!o.changes_pixels());
+        for (v, rgb) in [
+            ("#102030", [16, 32, 48]),
+            ("rgb:f/80/ffff", [255, 128, 255]),
+            ("Grey", [190, 190, 190]),
+        ] {
+            assert_eq!(parse_color(v), Some(rgb), "{v}");
+        }
+        for v in [
+            "#12",
+            "#1234567",
+            "rgb:1/2",
+            "rgb:1/2/3/4",
+            "rgb:12345/0/0",
+            "puce",
+            "#ggg",
+        ] {
+            assert_eq!(parse_color(v), None, "{v}");
+        }
+        assert!(icat(&["--mirror", "sideways", "a.png"]).is_err());
+        assert!(icat(&["--background", "puce", "a.png"]).is_err());
     }
 
     #[test]
@@ -679,7 +889,7 @@ mod tests {
         assert!(icat(&["-z", "x"]).is_err());
         assert!(icat(&["--detection-timeout", "nan"]).is_err());
         assert!(icat(&["--detection-timeout", "-1"]).is_err());
-        assert!(icat(&["--mirror", "both"]).is_err());
+        assert!(icat(&["--no-such-option"]).is_err());
         assert!(
             icat(&["-W", "10"]).is_err(),
             "imgcat's options are not icat's"

@@ -27,6 +27,7 @@ pub mod kitty;
 pub mod query;
 pub mod reply;
 pub mod run;
+pub mod sixel;
 pub mod transfer;
 pub mod tty;
 

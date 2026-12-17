@@ -157,10 +157,11 @@ fn aborted_image_shows_what_arrived() {
     // CAN cancels the DCS.
     let mut input = b"\x1bPq#1;2;100;0;0~~".to_vec();
     input.push(0x18);
-    input.extend(b"x");
+    // (Below the image: text written over it would cut it.)
+    input.extend(b"\nx");
     let (mut t, _) = feed(10, 3, &input);
     assert_eq!(draws(&mut t).len(), 1);
-    assert_eq!(t.grid().screen_row(0).unwrap().text(), "x");
+    assert_eq!(t.grid().screen_row(1).unwrap().text(), "x");
 }
 
 #[test]
@@ -208,6 +209,103 @@ fn sixel_with_images_disabled_is_ignored() {
     t.advance(&block(6, 60));
     assert!(draws(&mut t).is_empty());
     assert_eq!(cursor(&t), (1, 1));
+}
+
+// ----- erasing and writing over images -------------------------------------------------
+
+/// A 30 × 24 pixel image at the top-left corner: 3 × 2 cells.
+fn image_at_home(cols: u16, rows: u16, after: &[u8]) -> Terminal {
+    let mut input = b"\x1b[H".to_vec();
+    input.extend(block(30, 24));
+    input.extend(after);
+    feed(cols, rows, &input).0
+}
+
+#[test]
+fn text_written_over_a_sixel_cuts_it_out_of_those_cells() {
+    let mut t = image_at_home(10, 4, b"\x1b[1;2Hx");
+    let d = draws(&mut t);
+    let dst: Vec<ImageRect> = d.iter().map(|d| d.dst).collect();
+    assert_eq!(
+        dst,
+        [
+            rect(0.0, 0.0, 10.0, 20.0),
+            rect(20.0, 0.0, 10.0, 20.0),
+            rect(0.0, 20.0, 30.0, 4.0)
+        ]
+    );
+    let src: Vec<ImageRect> = d.iter().map(|d| d.src).collect();
+    assert_eq!(src, dst, "drawn at its own size");
+}
+
+#[test]
+fn spaces_over_every_cell_remove_the_sixel() {
+    // How yazi's iTerm2 driver erases an image.
+    let mut t = image_at_home(10, 4, b"\x1b[1;1H   \x1b[2;1H   ");
+    assert!(draws(&mut t).is_empty());
+    assert_eq!(t.image_stats().images, 0);
+}
+
+#[test]
+fn el_and_ech_cut_sixels() {
+    let mut t = image_at_home(10, 4, b"\x1b[1;2H\x1b[K\x1b[2;1H\x1b[2X");
+    let dst: Vec<ImageRect> = draws(&mut t).iter().map(|d| d.dst).collect();
+    assert_eq!(
+        dst,
+        [rect(0.0, 0.0, 10.0, 20.0), rect(20.0, 20.0, 10.0, 4.0)]
+    );
+    let mut t = image_at_home(10, 4, b"\x1b[1;2H\x1b[1K\x1b[2;1H\x1b[2K");
+    let dst: Vec<ImageRect> = draws(&mut t).iter().map(|d| d.dst).collect();
+    assert_eq!(dst, [rect(20.0, 0.0, 10.0, 20.0)]);
+}
+
+#[test]
+fn ed_below_and_above_the_cursor_cut_sixels() {
+    let t = image_at_home(10, 4, b"\x1b[1;1H\x1b[J");
+    assert_eq!(t.image_stats().images, 0);
+    let mut t = image_at_home(10, 4, b"\x1b[2;2H\x1b[1J");
+    let dst: Vec<ImageRect> = draws(&mut t).iter().map(|d| d.dst).collect();
+    assert_eq!(dst, [rect(20.0, 20.0, 10.0, 4.0)]);
+}
+
+#[test]
+fn an_opaque_sixel_takes_over_the_text_under_it() {
+    // The cells it covers whole: 2 of 3 columns, 1 of 2 rows.
+    let mut input = b"XXXXXXXX\r\nXXXXXXXX\x1b[H".to_vec();
+    input.extend(block(25, 24));
+    let (t, _) = feed(10, 4, &input);
+    let text = |y| t.grid().screen_row(y).unwrap().text();
+    assert_eq!((text(0), text(1)), ("  XXXXXX".into(), "XXXXXXXX".into()));
+    // Through a transparent one the text stays.
+    let mut input = b"XXXXXXXX\x1b[H".to_vec();
+    input.extend(sixel(1, "#1;2;100;0;0~@"));
+    let (t, _) = feed(10, 4, &input);
+    assert_eq!(t.grid().screen_row(0).unwrap().text(), "XXXXXXXX");
+}
+
+#[test]
+fn text_cuts_a_sixel_after_it_scrolled() {
+    // On the alternate screen scrolling changes the lines images are on.
+    let mut input = b"\x1b[?1049h\x1b[3;1H".to_vec();
+    input.extend(block(30, 24));
+    input.extend(b"\x1b[2S\x1b[1;1H   \x1b[2;1H   ");
+    let (mut t, _) = feed(10, 6, &input);
+    assert!(draws(&mut t).is_empty());
+}
+
+#[test]
+fn cut_cells_scroll_with_a_clipped_sixel() {
+    // 3 rows tall in the scroll region 1–5 of 6 rows; its second row is
+    // cut at the left, then its first row scrolls out of the region.
+    let mut input = b"\x1b[1;5r\x1b[H".to_vec();
+    input.extend(block(30, 60));
+    input.extend(b"\x1b[2;1H\x1b[X\x1b[S");
+    let (mut t, _) = feed(10, 6, &input);
+    let dst: Vec<ImageRect> = draws(&mut t).iter().map(|d| d.dst).collect();
+    assert_eq!(
+        dst,
+        [rect(10.0, 0.0, 20.0, 20.0), rect(0.0, 20.0, 30.0, 20.0)]
+    );
 }
 
 // ----- modes ----------------------------------------------------------------------------

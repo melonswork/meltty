@@ -98,6 +98,14 @@ impl Tty {
         fg == own
     }
 
+    /// Wait for a key press (any input), the terminal in the modes of
+    /// [`Tty::ask`] meanwhile.
+    pub fn wait_key(&self) -> io::Result<()> {
+        // A year: select takes it, and nobody waits that long.
+        let forever = Instant::now() + Duration::from_secs(365 * 24 * 3600);
+        self.ask(b"", forever, |_| true).map(drop)
+    }
+
     /// Write `bytes`, `ask` the terminal, and read its answers until
     /// `done` says they are complete or the `deadline` passes. The
     /// terminal is in non-canonical mode without echo meanwhile (and

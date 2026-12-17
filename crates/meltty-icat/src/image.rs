@@ -24,6 +24,7 @@ use image::{
 };
 
 use crate::Error;
+use crate::args::Mirror;
 
 /// Largest image file read.
 pub const MAX_FILE: u64 = 256 << 20;
@@ -281,6 +282,58 @@ pub fn decode(data: &[u8], size: (u32, u32)) -> Result<RgbaImage, Error> {
     let mut image = scale(image, stored);
     image.apply_orientation(orientation);
     Ok(image.into_rgba8())
+}
+
+/// Extensions of the files a directory given to icat shows.
+const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
+
+/// Add the image files in directory `dir` and under it to `out`, by
+/// name, depth first: the files with an extension of a format icat
+/// reads. Symbolic links to directories are not followed (no loops);
+/// directories that cannot be read are skipped.
+pub fn image_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let is_image = || {
+            path.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        };
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => image_files(&path, out),
+            Ok(_) if is_image() && path.is_file() => out.push(path),
+            _ => {}
+        }
+    }
+}
+
+/// Change the pixels as `--mirror` and `--background` ask: flip, then
+/// compose transparent pixels over the background colour.
+pub fn adjust(image: &mut RgbaImage, background: Option<[u8; 3]>, mirror: Mirror) {
+    if matches!(mirror, Mirror::Horizontal | Mirror::Both) {
+        image::imageops::flip_horizontal_in_place(image);
+    }
+    if matches!(mirror, Mirror::Vertical | Mirror::Both) {
+        image::imageops::flip_vertical_in_place(image);
+    }
+    let Some(bg) = background else {
+        return;
+    };
+    for px in image.pixels_mut() {
+        let a = u32::from(px[3]);
+        if a == 255 {
+            continue;
+        }
+        for (c, &b) in px.0[..3].iter_mut().zip(&bg) {
+            *c = ((u32::from(*c) * a + u32::from(b) * (255 - a) + 127) / 255) as u8;
+        }
+        px[3] = 255;
+    }
 }
 
 /// Whether the PNG `data` decodes: its image data is read row by row,
