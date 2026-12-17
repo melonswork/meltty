@@ -42,6 +42,15 @@ pub enum Scroll {
     Bottom,
 }
 
+/// Which way [`Grid::rotate_rows`] moves rows.
+#[derive(Debug, Clone, Copy)]
+enum Rotate {
+    /// Towards the top: row `n` becomes the first.
+    Up,
+    /// Towards the bottom: the first row becomes row `n`.
+    Down,
+}
+
 /// Screen rows and scrollback.
 #[derive(Debug, Clone)]
 pub struct Grid {
@@ -303,13 +312,7 @@ impl Grid {
                 self.row_mut(y);
             }
         } else {
-            let base = self.history_len();
-            for y in top..bottom + 1 - n {
-                self.lines.swap(base + y, base + y + n);
-            }
-            for y in top..=bottom {
-                self.row_mut(y);
-            }
+            self.rotate_rows(top..bottom + 1, n, Rotate::Up);
             self.clear_rows(bottom + 1 - n..bottom + 1, template);
         }
     }
@@ -325,14 +328,51 @@ impl Grid {
         if n == 0 {
             return;
         }
-        let base = self.history_len();
-        for y in (top + n..=bottom).rev() {
-            self.lines.swap(base + y, base + y - n);
-        }
-        for y in top..=bottom {
-            self.row_mut(y);
-        }
+        self.rotate_rows(top..bottom + 1, n, Rotate::Down);
         self.clear_rows(top..top + n, template);
+    }
+
+    /// Move screen rows `range` up or down by `n` (at most the length of
+    /// the range), the rows moved past one end coming back in at the
+    /// other, and mark them modified.
+    ///
+    /// The hot path of scrolling a region: the rows are almost always
+    /// contiguous in the ring buffer, where this is one move of the row
+    /// structs instead of a ring buffer swap per row.
+    fn rotate_rows(&mut self, range: std::ops::Range<usize>, n: usize, rotate: Rotate) {
+        let generation = self.generation;
+        let base = self.history_len();
+        let (start, end) = (base + range.start, base + range.end);
+        let (front, back) = self.lines.as_mut_slices();
+        let split = front.len();
+        let rows = if end <= split {
+            Some(&mut front[start..end])
+        } else if start >= split {
+            Some(&mut back[start - split..end - split])
+        } else {
+            None
+        };
+        if let Some(rows) = rows {
+            match rotate {
+                Rotate::Up => rows.rotate_left(n),
+                Rotate::Down => rows.rotate_right(n),
+            }
+            for row in rows {
+                row.generation = generation;
+            }
+            return;
+        }
+        // The rows wrap around the end of the ring buffer (now and then,
+        // as full history recycles its oldest line).
+        match rotate {
+            Rotate::Up => (start..end - n).for_each(|i| self.lines.swap(i, i + n)),
+            Rotate::Down => (start + n..end)
+                .rev()
+                .for_each(|i| self.lines.swap(i, i - n)),
+        }
+        for row in self.lines.range_mut(start..end) {
+            row.generation = generation;
+        }
     }
 
     /// Scroll the rectangle `top..=bottom` × `left..=right` up by `n`
@@ -544,6 +584,36 @@ mod tests {
         assert_eq!(g.history_len(), 0, "top margin set: no history");
         g.scroll_down(0, 1, 1, &Cell::default());
         assert_eq!(screen(&g), ["", "a", ""]);
+    }
+
+    #[test]
+    fn region_scroll_across_the_end_of_the_ring_buffer() {
+        // Full history recycles its oldest line, moving where the ring
+        // buffer starts: scroll a region at each offset, so that some
+        // regions wrap around the buffer's end.
+        let mut wrapped = false;
+        for scrolls in 0..12 {
+            let mut g = Grid::new(1, 4, 3);
+            for _ in 0..scrolls {
+                g.scroll_up(0, 3, 1, &Cell::default(), true);
+            }
+            for (y, s) in ["a", "b", "c", "d"].into_iter().enumerate() {
+                write(&mut g, y, s);
+            }
+            let start = g.history_len() + 1;
+            let front = g.lines.as_slices().0.len();
+            wrapped |= start < front && start + 3 > front;
+            g.set_generation(9);
+            g.scroll_up(1, 3, 1, &Cell::default(), false);
+            assert_eq!(screen(&g), ["a", "c", "d", ""], "after {scrolls} scrolls");
+            assert!(
+                (1..4).all(|y| g.row(y).generation() == 9),
+                "region rows are modified"
+            );
+            g.scroll_down(1, 3, 2, &Cell::default());
+            assert_eq!(screen(&g), ["a", "", "", "c"], "after {scrolls} scrolls");
+        }
+        assert!(wrapped, "no region wrapped around the end of the buffer");
     }
 
     #[test]

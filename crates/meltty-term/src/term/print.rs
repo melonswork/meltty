@@ -12,6 +12,9 @@ use crate::modes::TermModes;
 use crate::row::RowFlags;
 use crate::unicode::{self, VS15, VS16};
 
+/// Most characters [`Terminal::print_cells`] writes at once.
+const STRETCH: usize = 64;
+
 impl Terminal {
     /// Print a run of text (no C0 controls).
     pub(crate) fn print_text(&mut self, s: &str) {
@@ -31,10 +34,95 @@ impl Terminal {
                 let mut chars = rest.chars();
                 if let Some(c) = chars.next() {
                     self.print_char(c);
+                    rest = chars.as_str();
+                    if unicode::own_cell_width(c, self.clustering()).is_some() {
+                        let n = self.print_cells(rest);
+                        rest = &rest[n..];
+                    }
                 }
-                rest = chars.as_str();
             }
         }
+    }
+
+    /// Whether grapheme clustering (mode 2027) is on.
+    fn clustering(&self) -> bool {
+        self.modes.contains(TermModes::GRAPHEME_CLUSTERING)
+    }
+
+    /// Print the characters at the start of `s` that take cells of their
+    /// own ([`unicode::own_cell_width`]), a stretch of a row at a time like
+    /// ASCII. The character printed just before must be one of them too,
+    /// so that the first does not join it.
+    ///
+    /// Returns how many bytes it printed. It stops at any other character,
+    /// at a wide character that has to wrap, over a multicell character,
+    /// and right away without autowrap or in insert mode: what is left is
+    /// for [`print_char`](Terminal::print_char).
+    fn print_cells(&mut self, s: &str) -> usize {
+        if !self.modes.contains(TermModes::AUTOWRAP) || self.modes.contains(TermModes::INSERT) {
+            return 0;
+        }
+        let clustering = self.clustering();
+        let mut chars = ['\0'; STRETCH];
+        let mut wide = [false; STRETCH];
+        let mut printed = 0;
+        loop {
+            let rest = &s[printed..];
+            match rest.chars().next() {
+                Some(c) if unicode::own_cell_width(c, clustering).is_some() => {}
+                _ => break,
+            }
+            if self.cursor.pending_wrap {
+                self.wrap_line();
+            }
+            let (x, y) = (self.cursor.x, self.cursor.y);
+            let limit = self.right_limit();
+            // The characters that fit in the row, up to a stretch.
+            let (mut n, mut end, mut len) = (0, x, 0);
+            for c in rest.chars().take(STRETCH) {
+                let Some(width) = unicode::own_cell_width(c, clustering) else {
+                    break;
+                };
+                if end + width > limit {
+                    break;
+                }
+                chars[n] = c;
+                wide[n] = width == 2;
+                n += 1;
+                end += width;
+                len += c.len_utf8();
+            }
+            if n == 0 || (self.multicell_active() && self.span_has_multicell(y, x..end)) {
+                break;
+            }
+            self.cut_images(y, x..end);
+            let pen = &self.cursor.pen;
+            let row = grid_mut!(self).row_written(y);
+            row.split_wide_at(x);
+            row.split_wide_at(end);
+            let mut cells = row.cells_mut_range(x..end);
+            for (&c, &wide) in chars[..n].iter().zip(&wide[..n]) {
+                let mut cell = pen.cell(c);
+                if wide {
+                    cell.flags.insert(CellFlags::WIDE);
+                    cells[1] = wide_spacer(&cell);
+                    cells[0] = cell;
+                    cells = &mut cells[2..];
+                } else {
+                    cells[0] = cell;
+                    cells = &mut cells[1..];
+                }
+            }
+            if end == limit {
+                self.cursor.x = limit - 1;
+                self.cursor.pending_wrap = true;
+            } else {
+                self.cursor.x = end;
+            }
+            self.last_char = Some(chars[n - 1]);
+            printed += len;
+        }
+        printed
     }
 
     /// Print printable ASCII: whole runs are written into the row at once.
@@ -589,6 +677,79 @@ mod tests {
                     slow.advance("Z\u{301}".as_bytes());
                     assert_eq!(state(&fast), state(&slow), "{input:?} REP {n}, then Z");
                 }
+            }
+        }
+    }
+
+    /// Runs of characters that take cells of their own are written a
+    /// stretch of a row at a time; the result must be what printing them
+    /// one at a time gives.
+    #[test]
+    fn own_cell_runs_match_printing_one_at_a_time() {
+        let setups = [
+            "",
+            "\x1b[1;15H",
+            "\x1b[1;19H",
+            "\x1b[1;20H",
+            "\x1b[5;1H",
+            "\x1b[?7l\x1b[1;15H",
+            "\x1b[1;1Habc\u{6f22}def\u{5b57}gh\x1b[4h\x1b[1;2H",
+            "\x1b[1;1Habc\u{6f22}def\u{5b57}gh\x1b[1;5H",
+            "\x1b[1;1H\u{6f22}\u{5b57}\u{6f22}\u{5b57}\u{6f22}\x1b[1;2H",
+            "\x1b[?69h\x1b[3;12s\x1b[1;10H",
+            "\x1b[?69h\x1b[3;12s\x1b[1;16H",
+            "\x1b[2;4r\x1b[4;1H",
+            "\x1b[?2027l",
+            "\x1b[31;44m\x1b[1;3H",
+            "\x1b[4:3m\x1b[58;5;1m",
+            "\x1b[1;7H\x1b]66;s=2;AB\x07\x1b[1;1H",
+            "\x1b[1;1H\u{200D}",
+            "\x1b[1;1H\u{1F468}\u{200D}",
+        ];
+        let wide_run = "\u{6f22}".repeat(45);
+        let narrow_run = "\u{20ac}".repeat(70);
+        let texts = [
+            "\u{17c}\u{f3}\u{142}\u{107}\u{20ac}\u{2192}\u{21d2}",
+            "\u{6f22}\u{5b57}\u{6f22}\u{5b57}\u{6f22}\u{5b57}\u{6f22}\u{5b57}\u{6f22}\u{5b57}\u{6f22}",
+            "\u{17c}\u{6f22}\u{f3}\u{5b57}\u{142}\u{6f22}\u{107}\u{5b57}\u{119}\u{6f22}\u{15b}",
+            "\u{6f22}\u{301}\u{5b57}\u{e9}\u{323}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{6f22}\u{5b57}",
+            "\u{1F44D}\u{1F3FD}\u{1F600}\u{2764}\u{FE0F}\u{2764}",
+            "\u{6f22}\u{85}\u{5b57}\u{200B}\u{6f22}",
+            "\u{1F1F5}\u{1F1F1}\u{6f22}\u{1F1F5}",
+            "\u{1200}\u{1201}\u{1202}\u{1203}\u{135D}\u{1204}",
+            "\u{AC00}\u{B098}\u{B2E4}\u{B77C}\u{B9C8}\u{BC14}\u{C0AC}\u{C544}\u{C790}\u{CC28}\u{CE74}",
+            "\u{1100}\u{1161}\u{11A8}\u{AC00}\u{11A8}",
+            "\u{915}\u{94D}\u{937}\u{93F}\u{915}",
+            &wide_run,
+            &narrow_run,
+        ];
+        let make = |input: &str| {
+            let config = TermConfig {
+                scrollback_lines: 8,
+                ..TermConfig::default()
+            };
+            let mut t = Terminal::new(TermSize::new(20, 5), config);
+            t.advance(input.as_bytes());
+            t
+        };
+        for setup in setups {
+            for text in texts {
+                let mut fast = make(setup);
+                fast.advance(text.as_bytes());
+                let mut slow = make(setup);
+                for c in text.chars() {
+                    slow.print_char(c);
+                }
+                assert_eq!(state(&fast), state(&slow), "{setup:?} then {text:?}");
+                // What follows prints the same way too.
+                fast.advance("Z\u{301}\u{6f22}".as_bytes());
+                slow.advance("Z\u{301}\u{6f22}".as_bytes());
+                assert_eq!(
+                    state(&fast),
+                    state(&slow),
+                    "{setup:?} then {text:?}, then Z"
+                );
             }
         }
     }

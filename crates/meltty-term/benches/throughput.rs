@@ -229,12 +229,55 @@ fn cursor_redraw() -> Vec<u8> {
     out.into_bytes()
 }
 
+/// Lines scrolled inside a scroll region on the alternate screen, the
+/// way a pager or editor with a status line scrolls (vtebench's
+/// `scrolling_top_region`): the region leaves out the top row, and every
+/// line feed at its bottom margin scrolls it.
+fn scroll_region() -> Vec<u8> {
+    let mut out = format!("\x1b[?1049h\x1b[2;{ROWS}r").into_bytes();
+    while out.len() < TARGET_LEN {
+        out.extend_from_slice(b"y\n");
+    }
+    out
+}
+
+/// Runs of consecutive code points from many scripts with no ASCII
+/// between them (vtebench's `unicode`): Latin, Greek, Cyrillic with
+/// combining marks, Devanagari, Ethiopic, symbols, box drawing, braille,
+/// CJK, Hangul and emoji.
+fn unicode_blocks() -> Vec<u8> {
+    let blocks = [
+        0xA1..=0x304,
+        0x370..=0x487,
+        0x910..=0x945,
+        0x1200..=0x135A,
+        0x1D00..=0x1DBF,
+        0x1E00..=0x1FFF,
+        0x2100..=0x28FF,
+        0x2E80..=0x2FD5,
+        0x3041..=0x30FF,
+        0x4E00..=0x9FEF,
+        0xAC00..=0xD7A3,
+        0x1F600..=0x1F64F,
+    ];
+    let mut out = String::with_capacity(TARGET_LEN + 256);
+    while out.len() < TARGET_LEN {
+        for block in blocks.clone() {
+            out.extend(block.filter_map(char::from_u32));
+        }
+        out.push('\n');
+    }
+    out.into_bytes()
+}
+
 fn workloads() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         ("plain_ascii", plain_ascii()),
         ("sgr_heavy", sgr_heavy()),
         ("mixed_utf8", mixed_utf8()),
         ("cursor_redraw", cursor_redraw()),
+        ("scroll_region", scroll_region()),
+        ("unicode_blocks", unicode_blocks()),
     ]
 }
 

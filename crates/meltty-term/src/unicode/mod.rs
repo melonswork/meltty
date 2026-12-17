@@ -16,6 +16,8 @@
 //! new cell and zero-width ones are combined into the previous cell
 //! (traditional xterm behaviour).
 
+mod breaks;
+
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -34,6 +36,18 @@ pub(crate) fn char_width(c: char, clustering: bool) -> Option<usize> {
     c.width().map(|w| w.min(2))
 }
 
+/// Width of `c` if it takes one or two cells of its own whatever comes
+/// after it: a non-ASCII code point that is printed, not zero-width, and
+/// that with clustering never joins a grapheme cluster with another such
+/// code point before it. `None` for all other code points.
+#[inline]
+pub(crate) fn own_cell_width(c: char, clustering: bool) -> Option<usize> {
+    if c.is_ascii() || (clustering && !breaks::always_breaks(c)) {
+        return None;
+    }
+    char_width(c, clustering).filter(|&width| width > 0)
+}
+
 /// `true` for regional indicators (flag halves), which pair up into
 /// clusters.
 #[inline]
@@ -41,48 +55,11 @@ pub(crate) fn is_regional_indicator(c: char) -> bool {
     ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
 }
 
-/// Code points between any two of which there is always a cluster
-/// boundary, so the full segmentation can be skipped: ones that certainly
-/// have `Grapheme_Cluster_Break` `Other` or `Control`, are not
-/// `Extended_Pictographic`, not `Prepend` and not an Indic conjunct
-/// consonant, plus precomposed Hangul syllables (LV/LVT, which only join
-/// following V/T jamo). Covers Latin, Greek, Cyrillic, CJK, kana, Hangul,
-/// box drawing and the private use area.
-#[inline]
-fn is_simple(c: char) -> bool {
-    matches!(c as u32,
-        0x20..=0x7E
-        | 0xA0..=0xA8
-        | 0xAA..=0xAD
-        | 0xAF..=0x2FF
-        | 0x370..=0x482
-        | 0x48A..=0x52F
-        | 0x2010..=0x2027
-        | 0x2030..=0x203B
-        | 0x2500..=0x259F
-        | 0x2800..=0x28FF
-        | 0x3000..=0x3029
-        | 0x3031..=0x303C
-        | 0x3041..=0x3096
-        | 0x309B..=0x30FF
-        | 0x3105..=0x312F
-        | 0x3131..=0x318E
-        | 0x31F0..=0x31FF
-        | 0x3400..=0x4DBF
-        | 0x4E00..=0x9FFF
-        | 0xAC00..=0xD7A3
-        | 0xE000..=0xF8FF
-        | 0xF900..=0xFAFF
-        | 0xFF01..=0xFF9D
-        | 0x20000..=0x3FFFD
-    )
-}
-
 /// Whether `c` continues the grapheme cluster `base` + `tail` (the text of
 /// the previous cell) rather than starting a new one.
 pub(crate) fn extends_cluster(base: char, tail: &str, c: char) -> bool {
     let last = tail.chars().next_back().unwrap_or(base);
-    if is_simple(c) && is_simple(last) {
+    if breaks::always_breaks(c) && breaks::always_breaks(last) {
         return false;
     }
     // Segment the virtual text `base tail c` in chunks, handing the
