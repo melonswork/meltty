@@ -1562,7 +1562,8 @@ As in the search bar, the search is literal and smart about case
 unless toggled, and Option+A, C and R type their characters on macOS
 unless `macos.option_as_alt` makes Option Alt (`cmd+alt+…` toggle
 either way). The query and the toggles are remembered while meltty
-runs. At most 2000 matches are listed (200 a pane); a pane with more
+runs; opened while the search bar has a query, the box starts with the
+bar's query and toggles, widening that search. At most 2000 matches are listed (200 a pane); a pane with more
 says how many it has. The search runs a little every frame, a few
 thousand rows of one pane at a time, so long scrollbacks in many panes
 never hold up typing or drawing. A pane resized while the box is open

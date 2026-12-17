@@ -36,6 +36,13 @@ pub(super) struct Find {
     copied: Copied,
 }
 
+impl Find {
+    /// The bar.
+    pub(super) fn bar(&self) -> &FindBar {
+        &self.bar
+    }
+}
+
 impl TermWindow {
     /// Whether the focused pane's search bar takes the keys.
     pub(super) fn find_has_keyboard(&self) -> bool {
