@@ -216,6 +216,10 @@ impl TermWindow {
             Command::Layout(LayoutCommand::CloseTab) => {
                 ("Close this tab", self.mux.active_tab().panes())
             }
+            Command::Layout(LayoutCommand::CloseOtherTabs) => (
+                "Close the other tabs",
+                crate::layout::other_tabs(&self.mux).concat(),
+            ),
             _ => return false,
         };
         let busy = self.busy_programs(panes);

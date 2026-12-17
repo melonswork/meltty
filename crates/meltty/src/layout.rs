@@ -324,6 +324,8 @@ pub enum LayoutCommand {
     NewTab,
     /// Close the active tab with all its panes.
     CloseTab,
+    /// Close every tab but the active one.
+    CloseOtherTabs,
     /// Focus the neighbour of the focused pane in a direction.
     Focus(Direction),
     /// Focus the next pane of the tab (wrapping).
@@ -376,6 +378,21 @@ pub enum Outcome {
     /// These panes must be closed (their programs hung up). The model is
     /// not changed yet: closing a pane removes it.
     Close(Vec<PaneId>),
+    /// These tabs (their panes) must be closed one after the other, in
+    /// this order: the last first, so the places of those still to close
+    /// stay as they were, and undoing brings them back where they were.
+    CloseTabs(Vec<Vec<PaneId>>),
+}
+
+/// The panes of every tab of `mux` but the active one, a tab at a time,
+/// the last tab first (see [`Outcome::CloseTabs`]).
+pub fn other_tabs(mux: &Mux) -> Vec<Vec<PaneId>> {
+    let active = mux.active();
+    (0..mux.len())
+        .rev()
+        .filter(|&index| index != active)
+        .filter_map(|index| mux.tab(index).map(Tab::panes))
+        .collect()
 }
 
 /// Apply `command` to `mux` laid out with `params`. New panes get fresh
@@ -416,6 +433,14 @@ pub fn apply(mux: &mut Mux, command: LayoutCommand, params: &LayoutParams) -> Ou
             }
         }
         LayoutCommand::CloseTab => Outcome::Close(mux.active_tab().panes()),
+        LayoutCommand::CloseOtherTabs => {
+            let others = other_tabs(mux);
+            if others.is_empty() {
+                Outcome::Unchanged
+            } else {
+                Outcome::CloseTabs(others)
+            }
+        }
         LayoutCommand::Focus(direction) => changed(
             mux.active_tab_mut()
                 .focus_direction(direction, params)
@@ -864,6 +889,18 @@ mod tests {
         assert_eq!(
             apply(&mut mux, LayoutCommand::ClosePane, &p),
             Outcome::Close(vec![split])
+        );
+        assert_eq!(
+            apply(&mut mux, LayoutCommand::CloseOtherTabs, &p),
+            Outcome::CloseTabs(vec![vec![third], vec![first]]),
+            "the last tab first"
+        );
+        for pane in [third, first] {
+            mux.close_pane(pane).unwrap();
+        }
+        assert_eq!(
+            apply(&mut mux, LayoutCommand::CloseOtherTabs, &p),
+            Outcome::Unchanged
         );
     }
 

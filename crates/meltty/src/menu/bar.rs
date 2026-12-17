@@ -70,6 +70,7 @@ pub const SHELL: &[Node] = &[
     S,
     N(A::ClosePane),
     N(A::CloseTab),
+    N(A::CloseOtherTabs),
     N(A::CloseWindow),
     S,
     N(A::UndoClose),

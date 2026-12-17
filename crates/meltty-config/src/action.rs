@@ -99,6 +99,8 @@ actions! {
         => "New Tab",
     CloseTab = "close_tab": "Close the current tab and all its panes"
         => "Close Tab",
+    CloseOtherTabs = "close_other_tabs": "Close every tab of the window but the current one; undo_close brings them back one by one"
+        => "Close Other Tabs" ["tabs", "keep", "only", "others"],
     NewWindow = "new_window": "Open a new window"
         => "New Window",
     OpenLayout = "open_layout": "Pick a named layout ([layouts] in the config file) from a list and open its windows"

@@ -209,6 +209,7 @@ pub fn command(action: &Action) -> Command {
         Action::ClosePane => C::Layout(L::ClosePane),
         Action::NewTab => C::Layout(L::NewTab),
         Action::CloseTab => C::Layout(L::CloseTab),
+        Action::CloseOtherTabs => C::Layout(L::CloseOtherTabs),
         Action::NewWindow => C::App(Request::NewWindow),
         Action::CloseWindow => C::App(Request::CloseWindow),
         Action::Quit => C::App(Request::Quit),
@@ -416,6 +417,7 @@ mod tests {
             (Action::MovePaneToNewTab, LayoutCommand::MovePaneToNewTab),
             (Action::GotoTab(4), LayoutCommand::GotoTab(4)),
             (Action::CloseTab, LayoutCommand::CloseTab),
+            (Action::CloseOtherTabs, LayoutCommand::CloseOtherTabs),
         ];
         for (action, layout) in cases {
             assert_eq!(command(&action), Command::Layout(layout), "{action}");

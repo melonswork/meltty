@@ -262,7 +262,7 @@ them). An invalid regular expression is reported and the whole
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
 | `confirm_close` | bool | `true` | Ask before closing a window, tab or pane (or quitting) while a shell in it runs another program: a bar over the bottom of the focused pane names the programs; Enter or `y` closes, Escape or `n` keeps them. |
-| `undo_close_seconds` | integer, 0–3600 | `5` | How long a pane or tab closed with `close_pane`, `close_tab` or a middle click on the tab bar keeps running, hidden, so `undo_close` can bring it back where it was (with its scrollback and running programs). After that its programs are hung up (SIGHUP), as closing does at once with `0`. Panes whose program exits, and the last pane of a window (which closes the window), are not kept. At most 16 closes per window are kept; closing more ends the oldest. |
+| `undo_close_seconds` | integer, 0–3600 | `5` | How long a pane or tab closed with `close_pane`, `close_tab`, `close_other_tabs` or a middle click on the tab bar keeps running, hidden, so `undo_close` can bring it back where it was (with its scrollback and running programs). After that its programs are hung up (SIGHUP), as closing does at once with `0`. Panes whose program exits, and the last pane of a window (which closes the window), are not kept. At most 16 closes per window are kept; closing more ends the oldest. |
 | `restore_session` | bool | `true` | Save the open windows and open them again at the next launch, see [Session restoration](#session-restoration). |
 
 ### The unified title row
@@ -356,9 +356,12 @@ narrower than 10 cells, the bar shows as many as fit around the active
 tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
 middle-click it to close it with its panes (while programs run in it,
 the tab is shown and asks first, see `window.confirm_close`), drag it to
-move it. A dot before the title of a background tab says something
-happened there since it was last active: new output (in the title
-colour) or the bell (in `colors.progress.paused`).
+move it. `close_other_tabs` (Shell ▸ Close Other Tabs, no default keys)
+closes every tab but the current one, asking first the same way; each is
+kept for `undo_close` as if closed on its own. A dot before the title of
+a background tab says something happened there since it was last active:
+new output (in the title colour) or the bell (in
+`colors.progress.paused`).
 
 Programs can colour their tab like in iTerm2, with `OSC 6 ; 1 ; bg ;
 red|green|blue ; brightness ; N ST` (one component at a time, `* ;
@@ -1050,7 +1053,7 @@ one tree with the context menu (ADR 0008):
 | Menu | Items |
 | --- | --- |
 | meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
-| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close, Open Layout…, Save Layout As… |
+| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Other Tabs, Close Window, Undo Close, Open Layout…, Save Layout As… |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Use Selection for Find, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
 | Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸ (by direction, and Swap Pane With…), Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Move Pane To…, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
@@ -1377,6 +1380,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `close_pane` | Close the focused pane (its tab and window when it is the last one) |
 | `new_tab` | Open a new tab |
 | `close_tab` | Close the current tab and all its panes |
+| `close_other_tabs` | Close every tab of the window but the current one; undo_close brings them back one by one |
 | `undo_close` | Bring back the pane or tab closed last, within window.undo_close_seconds: a pane where it was in its tab (next to what is left of its neighbours if the tab changed since, in a tab of its own if the tab is gone), a tab where it was in the tab bar |
 | `new_window` | Open a new window |
 | `open_layout` | Pick a named layout ([layouts] in the config file) from a list and open its windows (no default keys; the palette's and the Shell menu's Open Layout…), see [`[layouts]`](#layouts) |

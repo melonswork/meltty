@@ -212,11 +212,14 @@ impl SnapshotTabs {
         let params = layout::layout_params(config, &m, (width, height), scale, &edges);
         let mut mux = Mux::new(Tab::new(PaneId::next()));
         for &command in &args.layout {
-            if let Outcome::Close(panes) = layout::apply(&mut mux, command, &params) {
-                for pane in panes {
-                    if let Ok(PaneClosed::Window) = mux.close_pane(pane) {
-                        anyhow::bail!("--snapshot-layout closed the last pane");
-                    }
+            let closed = match layout::apply(&mut mux, command, &params) {
+                Outcome::Close(panes) => panes,
+                Outcome::CloseTabs(tabs) => tabs.concat(),
+                _ => Vec::new(),
+            };
+            for pane in closed {
+                if let Ok(PaneClosed::Window) = mux.close_pane(pane) {
+                    anyhow::bail!("--snapshot-layout closed the last pane");
                 }
             }
         }

@@ -353,7 +353,7 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         | A::RotatePanesBack
         | A::MovePaneToNewTab
         | A::ToggleBroadcastInput => panes,
-        A::NextTab | A::PreviousTab => tabs,
+        A::NextTab | A::PreviousTab | A::CloseOtherTabs => tabs,
         A::MovePaneToNewWindow => panes || tabs,
         A::SwapPaneWith | A::MovePaneTo => panes || tabs || s.windows > 1,
         A::MoveTabLeft => tabs && s.active_tab > 0,
@@ -1593,6 +1593,7 @@ mod tests {
             Action::EqualizePanes,
             Action::ToggleBroadcastInput,
             Action::NextTab,
+            Action::CloseOtherTabs,
             Action::MoveTabLeft,
             Action::GotoTab(1),
             Action::UndoClose,
@@ -1603,6 +1604,7 @@ mod tests {
             Action::SwapPaneWith,
             Action::MovePaneTo,
             Action::UseSelectionForFind,
+            Action::CloseOtherTabs,
         ] {
             assert!(!useful(action.clone(), &alone), "{action}");
         }

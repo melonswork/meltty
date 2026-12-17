@@ -81,7 +81,8 @@ moving it beside one (`move_pane_to`, also in the Pane menu).
 Making the selection the search's query (`use_selection_for_find`,
 iTerm2's cmd+e) has no key on either platform: cmd+e jumps to a
 session, as the user chose; the Edit menu, the context menu and the
-palette have it.
+palette have it. Close Other Tabs (`close_other_tabs`) has none
+either, as `close_tab` has none on macOS: it is in the Shell menu.
 Programs get ctrl+alt+letter as ESC
 and the control character (Emacs's C-M-f is forward-sexp in `emacs
 -nw`), so new keys do not take them: undo close and the password
