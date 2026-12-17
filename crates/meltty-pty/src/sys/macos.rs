@@ -2,9 +2,12 @@
 //! login shells through `login(1)`.
 
 use std::ffi::{OsStr, OsString, c_char, c_int};
+use std::io;
 use std::mem::{MaybeUninit, size_of, size_of_val};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::ptr;
 
 use crate::options::CommandLine;
 use crate::process::parse_procargs2;
@@ -327,6 +330,94 @@ mod cf {
             .map(|&c| c.to_ne_bytes()[0])
             .collect();
         String::from_utf8(bytes).ok()
+    }
+}
+
+/// Waits until a terminal has output or the PTY is shut down, with a
+/// kqueue made once. poll(2) builds a kqueue and tears it down on every
+/// call: with output arriving about 1 KiB at a time that was four fifths
+/// of the reading thread's time.
+pub(crate) struct OutputWaiter {
+    kq: OwnedFd,
+    master: usize,
+    shutdown: usize,
+}
+
+impl OutputWaiter {
+    /// Watches `master` (the terminal) and `shutdown` (a pipe that turns
+    /// readable when the PTY is closed). Both must outlive the waiter.
+    pub(crate) fn new(master: RawFd, shutdown: RawFd) -> io::Result<Self> {
+        // SAFETY: plain FFI call; the result is checked.
+        let kq = super::check(unsafe { libc::kqueue() })?;
+        // SAFETY: `kqueue` returned a new descriptor that nothing else owns.
+        let kq = unsafe { OwnedFd::from_raw_fd(kq) };
+        let ident =
+            |fd: RawFd| usize::try_from(fd).map_err(|_| io::Error::from_raw_os_error(libc::EBADF));
+        let (master, shutdown) = (ident(master)?, ident(shutdown)?);
+        let changes = [read_event(master), read_event(shutdown)];
+        // SAFETY: `changes` holds two valid kevents and no events are
+        // asked for, so the null output list is never written.
+        super::check(unsafe {
+            libc::kevent(
+                kq.as_raw_fd(),
+                changes.as_ptr(),
+                2,
+                ptr::null_mut(),
+                0,
+                ptr::null(),
+            )
+        })?;
+        Ok(Self {
+            kq,
+            master,
+            shutdown,
+        })
+    }
+
+    /// Blocks until either descriptor is ready.
+    pub(crate) fn wait(&self) -> io::Result<super::Ready> {
+        let mut events = [read_event(0); 2];
+        let n = loop {
+            // SAFETY: `events` is valid for writes of two kevents; no
+            // changes are passed.
+            match super::check(unsafe {
+                libc::kevent(
+                    self.kq.as_raw_fd(),
+                    ptr::null(),
+                    0,
+                    events.as_mut_ptr(),
+                    2,
+                    ptr::null(),
+                )
+            }) {
+                Ok(n) => break usize::try_from(n).unwrap_or(0),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        };
+        let mut ready = super::Ready::default();
+        for event in events.iter().take(n) {
+            if event.flags & libc::EV_ERROR != 0 {
+                ready.invalid = true;
+            } else if event.ident == self.shutdown {
+                ready.shutdown = true;
+            } else if event.ident == self.master && event.flags & libc::EV_EOF != 0 {
+                ready.hangup = true;
+            }
+        }
+        Ok(ready)
+    }
+}
+
+/// A read filter on `ident`, to add.
+fn read_event(ident: usize) -> libc::kevent {
+    libc::kevent {
+        ident,
+        filter: libc::EVFILT_READ,
+        flags: libc::EV_ADD,
+        fflags: 0,
+        data: 0,
+        udata: ptr::null_mut(),
     }
 }
 

@@ -209,22 +209,17 @@ fn gather(
     mut deliver: impl FnMut(&[u8]) -> bool,
 ) -> io::Result<ReadEnd> {
     let mut buf = vec![0; READ_SIZE];
-    let master = master_fd.as_raw_fd();
-    let shutdown = shared.shutdown_rx.as_raw_fd();
+    let waiter = sys::OutputWaiter::new(master_fd.as_raw_fd(), shared.shutdown_rx.as_raw_fd())?;
     loop {
-        let mut fds = [
-            sys::pollfd(shutdown, libc::POLLIN),
-            sys::pollfd(master, libc::POLLIN),
-        ];
-        sys::poll(&mut fds, None)?;
-        if fds[0].revents != 0 || shared.is_closed() {
+        let ready = waiter.wait()?;
+        if ready.shutdown || shared.is_closed() {
             return Ok(ReadEnd::Closed);
         }
-        if fds[1].revents & libc::POLLNVAL != 0 {
+        if ready.invalid {
             return Err(io::Error::from_raw_os_error(libc::EBADF));
         }
-        let hangup = fds[1].revents & (libc::POLLHUP | libc::POLLERR) != 0;
-        // Read until nothing is queued, polling only then: a child that
+        let hangup = ready.hangup;
+        // Read until nothing is queued, waiting only then: a child that
         // keeps writing refills the queue while it is read.
         loop {
             match sys::read(master_fd, &mut buf) {

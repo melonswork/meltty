@@ -27,6 +27,23 @@ mod other;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) use other::*;
 
+// macOS waits for output with a kqueue (in `macos`), the others with poll.
+#[cfg(not(target_os = "macos"))]
+mod poll_waiter;
+#[cfg(not(target_os = "macos"))]
+pub(crate) use poll_waiter::OutputWaiter;
+
+/// What an `OutputWaiter` woke up for.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Ready {
+    /// The shutdown pipe is readable: the PTY is being closed.
+    pub(crate) shutdown: bool,
+    /// The terminal reported a hangup (every process closed its side).
+    pub(crate) hangup: bool,
+    /// The terminal's descriptor is not valid.
+    pub(crate) invalid: bool,
+}
+
 /// The parts of the current user's passwd entry meltty needs.
 pub(crate) struct User {
     #[cfg_attr(
@@ -366,4 +383,36 @@ fn sweep_limit() -> c_int {
     // SAFETY: getrlimit succeeded and filled the struct.
     let soft = unsafe { limit.assume_init() }.rlim_cur;
     c_int::try_from(soft).map_or(CAP, |soft| soft.min(CAP))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+
+    use super::OutputWaiter;
+
+    #[test]
+    fn output_waiter_tells_output_from_shutdown_and_hangup() {
+        let (output_rx, mut output_tx) = std::io::pipe().unwrap();
+        let (shutdown_rx, mut shutdown_tx) = std::io::pipe().unwrap();
+        let waiter = OutputWaiter::new(output_rx.as_raw_fd(), shutdown_rx.as_raw_fd()).unwrap();
+
+        output_tx.write_all(b"x").unwrap();
+        let ready = waiter.wait().unwrap();
+        assert!(
+            !ready.shutdown && !ready.hangup && !ready.invalid,
+            "{ready:?}"
+        );
+
+        // Read the byte first: a child another test forks may hold a copy
+        // of the writing end until it execs, and the wait has to outlast it.
+        let mut byte = [0];
+        (&output_rx).read_exact(&mut byte).unwrap();
+        drop(output_tx);
+        assert!(waiter.wait().unwrap().hangup);
+
+        shutdown_tx.write_all(b"x").unwrap();
+        assert!(waiter.wait().unwrap().shutdown);
+    }
 }
