@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 use meltty_config::options::Page;
-use meltty_config::{Appearance, Config, Platform};
+use meltty_config::{Action, Appearance, Config, Platform};
 use meltty_render::{FrameStatus, Rect, RenderError, Scene, SurfaceOptions, WindowSurface};
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -336,6 +336,26 @@ impl SettingsWindow {
                 self.view.key(key, &mut clipboard, now)
             }
         }
+    }
+
+    /// Edit ▸ Copy, Paste, Select All or Find… from the menu bar, for
+    /// this window's text fields. `None`: not one of them.
+    pub fn edit_action(&mut self, action: &Action, shared: &mut Shared) -> Option<Vec<Effect>> {
+        let now = Instant::now();
+        let mut effects = Vec::new();
+        let taken = match &mut self.private_clipboard {
+            Some(clipboard) => self.view.edit_action(action, clipboard, now, &mut effects),
+            None => {
+                let mut clipboard = SystemClipboard(&mut shared.clipboard);
+                self.view
+                    .edit_action(action, &mut clipboard, now, &mut effects)
+            }
+        };
+        if !taken {
+            return None;
+        }
+        self.after_input(&mut effects);
+        Some(effects)
     }
 
     /// A step of `MELTTY_DEBUG_ACTIONS` played in this window (actions

@@ -770,9 +770,20 @@ impl App {
                 pane,
                 command,
             } => (Some(window), Some(pane), command),
-            MenuChoice::Bar(MenuCommand::Action(action)) if self.settings_has_focus() => {
+            MenuChoice::Bar(MenuCommand::Action(action)) if self.settings_in_front() => {
                 self.settings_action(event_loop, &action);
                 return;
+            }
+            // Terminal State ▸ is about the terminal window in front: it
+            // comes to the front to show what changed.
+            MenuChoice::Bar(command @ MenuCommand::Mode(_)) if self.settings_in_front() => {
+                let front = self.front_window();
+                if let Some(window) = front.and_then(|id| self.windows.get(&id))
+                    && !self.shared.background
+                {
+                    window.focus();
+                }
+                (front, None, command)
             }
             MenuChoice::Bar(command) => (self.front_window(), None, command),
         };
@@ -794,13 +805,15 @@ impl App {
     /// What the menu bar shows: the window in front.
     fn bar_state(&self) -> BarState {
         let window = self.front_window().and_then(|id| self.windows.get(&id));
-        match window {
+        let mut state = match window {
             Some(window) => window.bar_state(&self.shared),
             None => BarState {
                 secure_input: self.shared.secure_input.is_on(),
                 ..BarState::default()
             },
-        }
+        };
+        state.settings = self.settings_in_front();
+        state
     }
 
     /// The window in front (the active one, else any).

@@ -52,6 +52,14 @@ impl App {
             .is_some_and(SettingsWindow::has_focus)
     }
 
+    /// Whether the settings window is in front for the menu bar: it has
+    /// the keyboard, or a scripted run plays its steps there (its windows
+    /// never take the keyboard).
+    pub(super) fn settings_in_front(&self) -> bool {
+        self.settings_has_focus()
+            || (self.shared.background && self.script_settings && self.settings.is_some())
+    }
+
     /// Whether `id` is the settings window.
     pub(super) fn is_settings(&self, id: WindowId) -> bool {
         self.settings.as_ref().is_some_and(|s| s.id() == id)
@@ -155,39 +163,57 @@ impl App {
         }
     }
 
-    /// An action while the settings window has the keyboard: what
-    /// concerns the application runs as from a terminal window, window
-    /// actions apply to the settings window.
+    /// An action while the settings window has the keyboard (a key, a
+    /// menu bar item, a script's step), as [`settings_route`] sends it:
+    /// window actions and editing apply to the settings window, what
+    /// concerns the application runs as from a terminal window, and the
+    /// rest runs in the terminal window in front, which comes to the
+    /// front to show it.
     pub(super) fn settings_action(&mut self, event_loop: &ActiveEventLoop, action: &Action) {
-        match actions::command(action) {
-            Command::App(Request::CloseWindow) => self.close_settings(event_loop),
-            Command::App(Request::OpenSettings) => self.open_settings(event_loop),
-            Command::App(request) => {
-                let window = self
-                    .active_window
-                    .filter(|id| self.windows.contains_key(id))
-                    .or_else(|| self.windows.keys().next().copied());
-                match window {
-                    Some(window) => self.request(event_loop, window, request),
-                    None if request == Request::Quit => event_loop.exit(),
-                    None => {}
-                }
-            }
-            Command::Layout(crate::layout::LayoutCommand::ClosePane)
-            | Command::Layout(crate::layout::LayoutCommand::CloseTab) => {
-                self.close_settings(event_loop);
-            }
-            Command::Minimize => {
+        let front = self.front_window();
+        match (settings_route(action), actions::command(action)) {
+            (_, Command::App(Request::CloseWindow)) => self.close_settings(event_loop),
+            (_, Command::App(Request::OpenSettings)) => self.open_settings(event_loop),
+            (SettingsRoute::Settings, Command::Layout(_)) => self.close_settings(event_loop),
+            (SettingsRoute::Settings, Command::Minimize) => {
                 if let Some(settings) = &self.settings {
                     settings.minimize();
                 }
             }
-            Command::ToggleFullscreen => {
+            (SettingsRoute::Settings, Command::ToggleFullscreen) => {
                 if let Some(settings) = &self.settings {
                     settings.toggle_fullscreen();
                 }
             }
-            _ => log::debug!("{action}: not an action of the settings window"),
+            (SettingsRoute::Settings, _) => {
+                let effects = match &mut self.settings {
+                    Some(settings) => settings.edit_action(action, &mut self.shared),
+                    None => None,
+                };
+                self.settings_effects(event_loop, effects.unwrap_or_default());
+            }
+            (SettingsRoute::App, Command::App(request)) => match front {
+                Some(window) => self.request(event_loop, window, request),
+                None if request == Request::Quit => event_loop.exit(),
+                None => {}
+            },
+            (_, _) => {
+                // A scripted run's windows never take the keyboard (it
+                // stays with the app in front): its next steps go there.
+                let scripted = self.shared.background;
+                self.script_settings &= !scripted;
+                let Some(window) = front.and_then(|id| self.windows.get_mut(&id)) else {
+                    log::debug!("{action}: no terminal window to run it in");
+                    return;
+                };
+                if !scripted {
+                    window.focus();
+                }
+                let request = window.perform(action, &mut self.shared);
+                if let (Some(id), Some(request)) = (front, request) {
+                    self.request(event_loop, id, request);
+                }
+            }
         }
     }
 
@@ -223,6 +249,40 @@ impl App {
         if let Some(settings) = &mut self.settings {
             settings.set_families(families);
         }
+    }
+}
+
+/// Where an action goes while the settings window has the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SettingsRoute {
+    /// The settings window's: closing it (also `close_pane` and
+    /// `close_tab`, whose keys close windows that have no panes),
+    /// minimizing it, full screen, and Copy, Paste, Select All and
+    /// Find… for its text fields.
+    Settings,
+    /// The application's, the same from any window.
+    App,
+    /// A terminal window's (New Tab, Split Pane Right, Increase Font
+    /// Size …): the one in front runs it.
+    Terminal,
+}
+
+/// Where `action` goes while the settings window has the keyboard.
+pub(super) fn settings_route(action: &Action) -> SettingsRoute {
+    use crate::layout::LayoutCommand as L;
+    if crate::menu::is_app_action(action) {
+        return SettingsRoute::App;
+    }
+    match actions::command(action) {
+        Command::App(Request::CloseWindow)
+        | Command::Layout(L::ClosePane | L::CloseTab)
+        | Command::Minimize
+        | Command::ToggleFullscreen
+        | Command::Copy
+        | Command::Paste(crate::clipboard::Selection::Clipboard)
+        | Command::SelectAll
+        | Command::Find => SettingsRoute::Settings,
+        _ => SettingsRoute::Terminal,
     }
 }
 
@@ -288,6 +348,35 @@ mod tests {
         let mut config = parse_for(src, Platform::Linux).unwrap().config;
         config.set_system_appearance(Appearance::Dark);
         config
+    }
+
+    #[test]
+    fn every_action_goes_somewhere_while_the_settings_window_is_in_front() {
+        use SettingsRoute as R;
+        let route = |action: Action| settings_route(&action);
+        assert_eq!(route(Action::Paste), R::Settings, "into its text field");
+        assert_eq!(route(Action::Copy), R::Settings);
+        assert_eq!(route(Action::SelectAll), R::Settings);
+        assert_eq!(route(Action::Find), R::Settings, "its search field");
+        assert_eq!(route(Action::ClosePane), R::Settings, "closes it");
+        assert_eq!(route(Action::CloseWindow), R::Settings);
+        assert_eq!(route(Action::Minimize), R::Settings);
+        assert_eq!(route(Action::Quit), R::App);
+        assert_eq!(route(Action::NewWindow), R::App);
+        assert_eq!(route(Action::OpenConfigFile), R::App);
+        // The rest runs in the terminal window in front: nothing the
+        // menu bar offers is dropped.
+        for action in [
+            Action::NewTab,
+            Action::SplitRight,
+            Action::IncreaseFontSize,
+            Action::FindNext,
+            Action::JumpToSession,
+            Action::ToggleBroadcastInput,
+            Action::PasteHistory,
+        ] {
+            assert_eq!(route(action.clone()), R::Terminal, "{action}");
+        }
     }
 
     #[test]

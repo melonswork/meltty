@@ -1077,7 +1077,10 @@ one tree with the context menu (ADR 0008):
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Move Tab to New Window, Rename Tab…, Go to Tab ▸ (the tabs by title), Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
 
-Items act on the window in front and its focused pane. Check marks show
+Items act on the window in front and its focused pane. With the
+settings window in front, Copy, Paste, Select All and Find… act on its
+text fields and Close and Minimize on it; the rest run in the terminal
+window used last, which comes to the front. Check marks show
 Zoom Pane, Broadcast Input, Watch for Activity and for Silence,
 Timestamps, Full Screen, Copy Mode, Quick Select and Secure Keyboard
 Entry; items that could do nothing now are disabled, as the command

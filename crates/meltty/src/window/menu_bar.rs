@@ -34,6 +34,7 @@ impl TermWindow {
             secure_input: shared.secure_input.is_on(),
             tabs: self.tab_bar.current_titles(&self.mux, &self.panes),
             terminal,
+            settings: false,
         }
     }
 

@@ -261,6 +261,10 @@ pub struct BarState {
     pub tabs: Vec<String>,
     /// The focused pane's terminal modes.
     pub terminal: Option<TermState>,
+    /// The settings window has the keyboard: Copy, Paste, Select All and
+    /// Find… act on its text fields (the rest on the terminal window in
+    /// front).
+    pub settings: bool,
 }
 
 impl BarState {
@@ -285,6 +289,8 @@ impl BarState {
         match (action, &self.situation) {
             // The application's own, with or without a window.
             (action, _) if is_app_action(action) => true,
+            // The settings window's text fields.
+            (A::Copy | A::Paste | A::SelectAll | A::Find, _) if self.settings => true,
             // The palette opens even though it lists nothing about
             // itself.
             (A::CommandPalette, Some(_)) => true,
@@ -625,6 +631,16 @@ mod tests {
             "Clear Scrollback",
         ] {
             assert!(enabled(title), "{title}");
+        }
+        // The settings window's text fields take Copy and Paste.
+        let settings = BarState {
+            settings: true,
+            ..fresh()
+        };
+        let bar = menu_bar(&keys, &settings);
+        for title in ["Copy", "Paste", "Select All", "Find…"] {
+            let entry = bar.entries().into_iter().find(|e| e.title == title);
+            assert!(entry.is_some_and(|e| e.enabled), "{title}");
         }
         // Once there is something to do.
         let mut busy = fresh();
