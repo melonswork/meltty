@@ -119,7 +119,8 @@ pub(crate) enum Remember {
     /// It does (moved to the top if it is there): a paste from the
     /// clipboard or the history, a quick select hint.
     Yes,
-    /// It does not (a dropped file's path).
+    /// It does not: a dropped file's path, a text its owner marked
+    /// secret.
     No,
 }
 
@@ -1184,10 +1185,16 @@ impl TermWindow {
     }
 
     /// Paste text from `selection` into the focused pane (bracketed when
-    /// the program asked for it).
+    /// the program asked for it). A text its owner marked secret (a
+    /// password manager's copy) stays out of the paste history.
     pub fn paste(&mut self, shared: &mut Shared, selection: Selection) {
-        if let Some(text) = shared.clipboard.text(selection) {
-            self.paste_text(&text, shared, Remember::Yes);
+        if let Some(clip) = shared.clipboard.text_to_paste(selection) {
+            let remember = if clip.secret {
+                Remember::No
+            } else {
+                Remember::Yes
+            };
+            self.paste_text(&clip.text, shared, remember);
         }
     }
 

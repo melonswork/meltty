@@ -437,9 +437,58 @@ pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
     clipboard.get_text().ok()
 }
 
+/// Whether the program that put what is on the general pasteboard marked
+/// it as not to be kept ([`crate::clipboard::SECRET_PASTEBOARD_TYPES`]).
+/// macOS has no primary selection: `primary` is the clipboard too.
+pub fn clipboard_is_secret(_primary: bool) -> bool {
+    pasteboard_is_secret(&objc2_app_kit::NSPasteboard::generalPasteboard())
+}
+
+/// Whether `board` holds something marked as not to be kept. Only its
+/// types are read, never its contents.
+fn pasteboard_is_secret(board: &objc2_app_kit::NSPasteboard) -> bool {
+    let Some(types) = board.types() else {
+        return false;
+    };
+    let types: Vec<String> = types.to_vec().iter().map(|t| t.to_string()).collect();
+    crate::clipboard::offers_secret(types.iter().map(String::as_str))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasteboards_marked_concealed_hold_secrets() {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+        use objc2_foundation::NSString;
+
+        // A pasteboard of the test's own: what the user copied is never
+        // read or replaced.
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        // SAFETY: an AppKit pasteboard type constant, valid for the life
+        // of the process.
+        let text_type = unsafe { NSPasteboardTypeString };
+        let password = NSString::from_str("hunter2");
+        board.clearContents();
+        assert!(board.setString_forType(&password, text_type));
+        assert!(!pasteboard_is_secret(&board), "plain text");
+        for marker in crate::clipboard::SECRET_PASTEBOARD_TYPES {
+            board.clearContents();
+            board.setString_forType(&password, text_type);
+            // As 1Password, Bitwarden and arboard's exclude_from_history
+            // mark it.
+            board.setString_forType(&NSString::from_str(""), &NSString::from_str(marker));
+            assert!(pasteboard_is_secret(&board), "{marker}");
+        }
+        board.clearContents();
+        assert!(!pasteboard_is_secret(&board), "empty");
+        // SAFETY: -[NSPasteboard releaseGlobally] takes no arguments and
+        // returns nothing; the pasteboard is not used after it.
+        unsafe {
+            let () = objc2::msg_send![&*board, releaseGlobally];
+        }
+    }
 
     #[test]
     fn title_double_clicks_follow_the_system_setting() {
