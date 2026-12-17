@@ -653,6 +653,51 @@ fn a_theme_search_that_finds_nothing_says_so() {
 }
 
 #[test]
+fn a_search_for_dracula_pro_says_where_a_bought_copy_goes() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("theme.dark")));
+    h.type_text("zzz");
+    assert_eq!(h.view.popup_note().as_deref(), Some("No theme matches"));
+    let popup = h.view.target_rect(Target::Popup).expect("open");
+    h.key(&format!("{}+a", primary()));
+    h.type_text("dracula pro");
+    assert!(h.view.popup_rows().is_empty());
+    let note = h.view.popup_note().expect("a note");
+    let themes = h.path.parent().unwrap().join("themes");
+    assert!(note.starts_with("Dracula PRO is not built in"), "{note}");
+    assert!(
+        note.contains(&config::shown_path(&themes)),
+        "the folder: {note}"
+    );
+    // Several lines, in a taller popup.
+    let taller = h.view.target_rect(Target::Popup).expect("open");
+    assert!(taller.height > popup.height, "{taller:?} {popup:?}");
+    let search = h.view.target_rect(Target::PopupSearch).unwrap();
+    let line = 2.0 * 14.0;
+    let lower = (search.bottom() + 2.0 * line, taller.bottom() - 2.0);
+    assert!(
+        h.ink(lower.0, lower.1, search.x, search.right()) > 50,
+        "a second line"
+    );
+    // Its kitty files, once there, are listed.
+    fs::create_dir(&themes).unwrap();
+    let mut kitty = String::from("foreground #f8f8f2\nbackground #22212c\n");
+    for i in 0..16 {
+        kitty.push_str(&format!("color{i} #{:06x}\n", 0x0f0f0f * (i + 1)));
+    }
+    fs::write(themes.join("dracula-pro.conf"), kitty).unwrap();
+    h.key("escape");
+    h.click(Target::Control(row("theme.dark")));
+    h.type_text("dracula pro");
+    let rows = h.view.popup_rows();
+    assert_eq!(rows.first().map(|r| r.0.as_str()), Some("Theme files"));
+    assert_eq!(rows.get(1).map(|r| r.0.as_str()), Some("dracula-pro"));
+    assert_eq!(h.view.popup_note(), None);
+}
+
+#[test]
 fn theme_files_next_to_the_config_file_are_offered() {
     let Some(mut h) = Harness::new(None, Page::Appearance) else {
         return;

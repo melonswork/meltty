@@ -743,6 +743,92 @@ active_tab_foreground   #282a36
         assert_eq!(parse(&none, "d.conf").unwrap().selection_foreground, None);
     }
 
+    /// A theme in the layout of Dracula's kitty themes (dracula/kitty),
+    /// which Dracula PRO's kitty files share: comments, upper-case hex,
+    /// `cursor_text_color background` and keys for kitty's own chrome
+    /// (marks, borders, tabs) that a terminal theme does not need.
+    const DRACULA_KITTY_TEMPLATE: &str = "\
+# Dracula Theme for Kitty
+# https://draculatheme.com/kitty
+#
+# Installation instructions:
+#
+#  cp dracula.conf ~/.config/kitty/
+#  echo \"include dracula.conf\" >> ~/.config/kitty/kitty.conf
+
+foreground            #F8F8F2
+background            #282A36
+selection_foreground  #ffffff
+selection_background  #44475a
+
+url_color #8be9fd
+
+# black
+color0  #21222c
+color8  #6272a4
+
+# red
+color1  #ff5555
+color9  #ff6e6e
+
+# green
+color2  #50fa7b
+color10 #69ff94
+
+# yellow
+color3  #f1fa8c
+color11 #ffffa5
+
+# blue
+color4  #bd93f9
+color12 #d6acff
+
+# magenta
+color5  #ff79c6
+color13 #ff92df
+
+# cyan
+color6  #8be9fd
+color14 #a4ffff
+
+# white
+color7  #f8f8f2
+color15 #ffffff
+
+# Cursor colors
+cursor            #f8f8f2
+cursor_text_color background
+
+# Tab bar colors
+active_tab_foreground   #282a36
+active_tab_background   #f8f8f2
+inactive_tab_foreground #282a36
+inactive_tab_background #6272a4
+
+# Marks
+mark1_foreground #282a36
+mark1_background #ff5555
+
+# Splits/Windows
+active_border_color #f8f8f2
+inactive_border_color #6272a4
+";
+
+    #[test]
+    fn reads_the_layout_of_dracula_s_kitty_themes() {
+        // As a bought Dracula PRO's files are named and selected.
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join(THEMES_DIR);
+        fs::create_dir(&themes).unwrap();
+        fs::write(themes.join("dracula-pro.conf"), DRACULA_KITTY_TEMPLATE).unwrap();
+        let file = resolve("Dracula Pro", Some(dir.path())).expect("found by name");
+        let colors = load_theme_file(&file).unwrap();
+        check_dracula(&colors);
+        assert_eq!(colors.cursor, rgb(0xf8f8f2));
+        assert_eq!(colors.cursor_text, rgb(0x282a36), "the background");
+        assert_eq!(colors.selection_foreground, Some(rgb(0xffffff)));
+    }
+
     #[test]
     fn reads_ghostty_themes() {
         let mut text = String::from("# Dracula\n");

@@ -152,7 +152,7 @@ not done (with the reason).
 | Hotkey window (global show/hide) | [x] shows and hides meltty's windows (no separate drop-down window); macOS and X11, not Wayland, which gives apps no global hotkeys |
 | Triggers (regex on output → highlight / notify / bell) | [x] |
 | Minimum contrast | [x] |
-| Color presets | [x] 96 built-in themes in 24 families, light and dark (sources in `docs/THEMES.md`) |
+| Color presets | [x] 96 built-in themes in 24 families, light and dark (sources in `docs/THEMES.md`); Dracula PRO, whose licence forbids sharing it, from a bought copy's kitty files in `themes/` (a `theme` naming it and a search for it say so) |
 | Separate colours for light and dark mode | [x] `theme = { mode = "system", light = …, dark = … }`, switched live (macOS; Linux through the XDG settings portal) |
 | Color presets: import `.itermcolors` | [x] theme files in `themes/` or by path: iTerm2 `.itermcolors`, kitty, Ghostty, Alacritty and meltty's own TOML, reloaded when edited |
 | Confirm before closing a pane with a running process | [x] |

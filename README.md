@@ -38,7 +38,8 @@ reports an error. Made with `meltty --snapshot` by
   GitHub, Gruvbox, Kanagawa, Modus, Nord, Rosé Pine, Solarized, Tokyo
   Night and more (`docs/THEMES.md`); a light and a dark one that follow
   the system's appearance, live; theme files of your own, and iTerm2
-  `.itermcolors`, kitty, Ghostty and Alacritty themes as they are. The
+  `.itermcolors`, kitty, Ghostty and Alacritty themes as they are
+  (Dracula PRO, which may not be shared, from your copy's kitty files). The
   command palette's Select Theme… shows each theme in the windows as you
   move through the list.
 - **Images**: the kitty graphics protocol (including Unicode placeholders

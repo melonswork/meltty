@@ -744,9 +744,15 @@ other invalid value, and the default theme is used in its place. Editing
 a theme file, or adding the one `theme` names, reloads the config like
 editing the config file does.
 
-Dracula PRO is a paid theme, so it is not built in: it comes with
-iTerm2, kitty and Alacritty versions, any of which works copied into
-`themes/` (`theme = "Dracula Pro Blade"` for `Dracula Pro Blade.itermcolors`).
+Dracula PRO is a paid theme whose licence forbids sharing it, so
+meltty cannot build it in. A bought copy works as theme files: copy the
+kitty `.conf` files that come with it (the same keys as Dracula's free
+kitty theme, which meltty reads; its iTerm2 and Alacritty files work
+too) into `themes/` and name one by its file name (`theme = "Dracula
+Pro"` for `dracula-pro.conf`, matched like any name); the settings
+window's theme lists and Select Theme… then list them under Theme
+files. A `theme` naming Dracula PRO that is not there yet, or a search
+for it in those lists, says so and where the files go.
 
 ## `[cursor]`
 

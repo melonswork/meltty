@@ -139,6 +139,16 @@ pub fn fold_theme_name(name: &str) -> String {
     folded
 }
 
+/// Whether `name` (a theme name, or a search typed in a theme list)
+/// looks for Dracula PRO: a paid theme whose licence forbids sharing
+/// it, so meltty cannot build it in; its owners put the kitty theme
+/// files that come with it in the themes directory instead. Any
+/// spelling: `Dracula PRO`, `dracula-pro`, `Dracula Pro Blade`.
+pub fn is_dracula_pro(name: &str) -> bool {
+    let squashed: String = folded(name).filter(|c| !c.is_whitespace()).collect();
+    squashed.contains("draculapro")
+}
+
 /// Every alias with the display name of the theme it selects, in display
 /// order: `("Gruvbox Dark", "Gruvbox Dark Medium")`.
 #[cfg(test)]
@@ -482,6 +492,22 @@ mod tests {
         builtin_themes()
             .iter()
             .map(|t| (t, builtin_theme(t.name).unwrap()))
+    }
+
+    #[test]
+    fn dracula_pro_is_found_in_any_spelling() {
+        for name in [
+            "Dracula PRO",
+            "dracula-pro",
+            "Dracula Pro Blade",
+            "DRACULAPRO",
+        ] {
+            assert!(is_dracula_pro(name), "{name}");
+        }
+        assert!(is_dracula_pro(" dracula  pro"));
+        for name in ["Dracula", "Dracula Soft", "pro", "dracula p"] {
+            assert!(!is_dracula_pro(name), "{name}");
+        }
     }
 
     #[test]

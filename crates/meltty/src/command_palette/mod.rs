@@ -61,6 +61,12 @@ pub const THEME_PLACEHOLDER: &str = "Select a theme…";
 /// Shown instead of themes when none matches.
 pub const NO_THEMES: &str = "No matching themes";
 
+/// Shown instead of themes when a search for Dracula PRO finds none
+/// ([`meltty_config::is_dracula_pro`]): where a bought copy goes. Short
+/// enough for the palette's one line at its usual width.
+pub const NO_DRACULA_PRO: &str =
+    "Dracula PRO is not built in: put its kitty .conf files in themes/";
+
 /// The query field's placeholder while picking a pane's colour.
 pub const COLOR_PLACEHOLDER: &str = "Pick a colour for the pane…";
 
@@ -1052,6 +1058,10 @@ impl CommandPalette {
         };
         let (placeholder, no_matches) = match self.mode {
             Mode::Commands => (PLACEHOLDER, NO_MATCHES),
+            // Where a bought copy goes, for someone looking for it.
+            Mode::Themes if meltty_config::is_dracula_pro(self.query.text()) => {
+                (THEME_PLACEHOLDER, NO_DRACULA_PRO)
+            }
             Mode::Themes => (THEME_PLACEHOLDER, NO_THEMES),
             Mode::Colors => (COLOR_PLACEHOLDER, NO_COLORS),
             Mode::Layouts if self.entries.is_empty() => (LAYOUT_PLACEHOLDER, NO_LAYOUTS_AT_ALL),
@@ -1896,6 +1906,11 @@ mod tests {
         p.insert("xyzzy");
         assert!(rows(&p).is_empty());
         assert_eq!(p.view().no_matches, NO_THEMES);
+        // Dracula PRO cannot be built in: where a bought copy goes.
+        let mut p = themes(None);
+        p.insert("dracula pro");
+        assert!(rows(&p).is_empty());
+        assert_eq!(p.view().no_matches, NO_DRACULA_PRO);
         assert_eq!(
             press(&mut p, &named(NamedKey::Enter), NONE),
             PaletteKey::Swallowed

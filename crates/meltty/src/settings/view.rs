@@ -55,6 +55,8 @@ const MAX_DESCRIPTION_LINES: usize = 3;
 const POPUP_ROWS: usize = 10;
 /// Most lines of the broken-file banner's message.
 const BANNER_LINES: usize = 3;
+/// Most lines of the note a popup shows instead of its list.
+const NOTE_LINES: usize = 4;
 
 /// What the window glue must do after an input.
 #[derive(Debug)]
@@ -2499,6 +2501,51 @@ impl SettingsView {
         Ok(bottom)
     }
 
+    /// What the open popup shows instead of its list, if anything (for
+    /// tests and logs).
+    pub fn popup_note(&self) -> Option<String> {
+        let popup = self.popup.as_ref()?;
+        self.note(popup, &self.entries(popup))
+    }
+
+    /// What `popup`, offering `entries`, shows instead of its list: a
+    /// line, or a few.
+    fn note(&self, popup: &Popup, entries: &[Entry]) -> Option<String> {
+        if !popup.kind.searchable() {
+            None
+        } else if popup.kind == PopupKind::Font && self.families.is_none() {
+            Some("Looking for fonts…".to_owned())
+        } else if entries.is_empty() {
+            Some(match popup.kind {
+                PopupKind::Theme => self.no_theme_note(popup.search.text()),
+                _ => "No font matches".to_owned(),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// What the theme list says when the search `text` finds nothing:
+    /// for Dracula PRO, which meltty cannot ship, where a bought copy's
+    /// theme files go.
+    fn no_theme_note(&self, text: &str) -> String {
+        if !meltty_config::is_dracula_pro(text) {
+            return "No theme matches".to_owned();
+        }
+        let folder = self
+            .model
+            .path()
+            .and_then(|path| meltty_config::themes_dir(path))
+            .map_or_else(
+                || "the themes folder next to the config file".to_owned(),
+                |dir| config::shown_path(&dir),
+            );
+        format!(
+            "Dracula PRO is not built in: its licence forbids sharing it. Put the kitty .conf \
+             files of your copy in {folder} and they show up here."
+        )
+    }
+
     fn popup(&mut self, p: &mut Painter<'_>, w: f32, h: f32) -> Result<(), AtlasReset> {
         let pal = p.pal;
         let Some(popup) = self.popup.clone() else {
@@ -2528,7 +2575,6 @@ impl SettingsView {
             (1, item_h)
         };
         let rows_total = entries.len().div_ceil(cols);
-        let visible_rows = rows_total.clamp(1, POPUP_ROWS);
         let width = match popup.kind {
             PopupKind::Color => cols as f32 * (cell + p.px(4.0)) + 2.0 * pad,
             PopupKind::Theme => anchor.width.max(p.px(360.0)),
@@ -2536,6 +2582,14 @@ impl SettingsView {
             PopupKind::Font => anchor.width.max(p.px(320.0)),
             PopupKind::Choice => anchor.width.max(p.px(220.0)),
         };
+        let note = self.note(&popup, &entries);
+        let note_w = width - 2.0 * pad;
+        let note_lines = note
+            .as_deref()
+            .map(|note| wrap(p.font, note, TextStyle::Small, note_w, NOTE_LINES))
+            .unwrap_or_default();
+        let note_h = note_lines.len() as f32 * p.line(TextStyle::Small) + 2.0 * pad;
+        let visible_rows = rows_total.clamp(1, POPUP_ROWS);
         let list_h = visible_rows as f32 * cell
             + if cols > 1 {
                 (visible_rows as f32) * p.px(4.0)
@@ -2547,7 +2601,7 @@ impl SettingsView {
         } else {
             0.0
         };
-        let height = list_h + search_h + 2.0 * pad + extra;
+        let height = list_h.max(note_h) + search_h + 2.0 * pad + extra;
         let below = anchor.bottom() + p.px(4.0);
         let y = if below + height <= h - p.px(8.0) {
             below
@@ -2590,22 +2644,13 @@ impl SettingsView {
             self.fields.push((Target::PopupSearch, layout));
             self.hit_add(Target::PopupSearch, field);
             top += search_h;
-            let note = if popup.kind == PopupKind::Font && self.families.is_none() {
-                Some("Looking for fonts…")
-            } else if entries.is_empty() {
-                Some(match popup.kind {
-                    PopupKind::Theme => "No theme matches",
-                    _ => "No font matches",
-                })
-            } else {
-                None
-            };
-            if let Some(note) = note {
+            let line_h = p.line(TextStyle::Small);
+            for (i, line) in note_lines.iter().enumerate() {
                 p.text(
                     field.x,
-                    top + pad,
-                    note,
-                    TextOpts::new(TextStyle::Small, pal.dim),
+                    top + pad + i as f32 * line_h,
+                    line,
+                    TextOpts::new(TextStyle::Small, pal.dim).max_width(note_w),
                 )?;
             }
         }
