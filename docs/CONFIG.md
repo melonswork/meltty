@@ -961,6 +961,7 @@ group of items for each thing found:
 | an image (kitty graphics, iTerm2, sixel) | Copy Image, Save Image As…, Open in Default Viewer |
 | a command block (shell integration) | Copy Command, Copy Output, Copy Command and Output, Select Output, Run Again in New Split (typed into a new split's shell in the same directory, which stays open after; only when the screen shows the command line where it was typed, every character of it visible: the command line a shell sends with its output mark is shown nowhere, and any program can print a command block) |
 | a selection | Copy, Copy with Colours, Search the Web, Use Selection for Find, Find in All Panes (its first line, as text, not a regular expression) |
+| a pane in [copy mode](#copy-mode) (first) | Copy Line (the cursor's line, as `y` without a selection), Exit Copy Mode; with a selection, its Copy copies it and leaves copy mode, as `y` does |
 
 Open in Editor runs `$VISUAL` (else `$EDITOR`) in a new split, at the
 line when the text had one (`src/main.rs:12`): `+LINE FILE` for vi, vim,
@@ -1593,7 +1594,9 @@ shows at the bottom right of the pane. The view follows the cursor.
 | `escape`, `q`, `ctrl+c` | leave |
 
 Other key combos work as usual (text they would send to the program is
-dropped); pasting leaves copy mode.
+dropped); pasting leaves copy mode. Copy (`cmd+c`, Edit ▸ Copy, the
+context menu's Copy) with a selection is `y`. A right click opens the
+context menu with Copy Line and Exit Copy Mode on top.
 
 ### Quick select
 

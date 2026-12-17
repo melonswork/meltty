@@ -313,7 +313,10 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::SendText(text) => window.write_input(text.as_bytes()),
         Command::Paste(selection) => window.paste(shared, selection),
         Command::Copy => {
-            window.copy_selection(shared);
+            // In copy mode, as `y`: copied, and copy mode ends.
+            if !window.copy_in_copy_mode(shared) {
+                window.copy_selection(shared);
+            }
         }
         Command::CopyWithColors => {
             window.copy_with_colors(shared);

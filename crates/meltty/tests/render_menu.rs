@@ -415,6 +415,7 @@ fn pane_menu_of(build: fn(&meltty_app::menu::context::Env<'_>) -> Menu) -> Menu 
         editor: None,
         actions: &[],
         menus: None,
+        copy_mode: None,
     };
     build(&env)
 }

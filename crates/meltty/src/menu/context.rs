@@ -400,6 +400,9 @@ pub enum ContextCommand {
     /// A `[[context_menu.actions]]` program, its placeholders filled in,
     /// in a directory, run where it says.
     Run(Vec<OsString>, Option<PathBuf>, RunIn),
+    /// Copy mode's `y`: copy its selection (the cursor's line without
+    /// one) and leave copy mode.
+    CopyModeYank,
 }
 
 /// What the menu needs besides the target.
@@ -439,6 +442,8 @@ pub struct Env<'a> {
     /// nor a menu button to open them (Linux with the window manager's
     /// title bar): the menu ends with them.
     pub menus: Option<Menu>,
+    /// Copy mode is on in the pane: whether it has a selection (VISUAL).
+    pub copy_mode: Option<bool>,
 }
 
 fn item(title: impl Into<String>, command: ContextCommand) -> Item {
@@ -451,6 +456,9 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
     let mut menu = Menu::new();
     if let Some(header) = header(target) {
         menu.section([Item::Header(header)]);
+    }
+    if let Some(visual) = env.copy_mode {
+        menu.section(copy_mode_items(visual, env));
     }
     if let Some(link) = &target.link {
         let open = Entry::new(
@@ -552,6 +560,20 @@ pub fn pane_menu(title: &str, env: &Env<'_>) -> Menu {
     menu.section([env.keys.item(Action::OpenScrollback), terminal_state(env)]);
     menus_section(&mut menu, env);
     menu
+}
+
+/// Copy mode's own: copying the cursor's line as `y` does without a
+/// selection (with one, Copy among the selection's items copies it and
+/// leaves, as `y` does), and leaving copy mode.
+fn copy_mode_items(visual: bool, env: &Env<'_>) -> Vec<Item> {
+    let mut items = Vec::new();
+    if !visual {
+        items.push(item("Copy Line", ContextCommand::CopyModeYank));
+    }
+    let mut exit = env.keys.entry(Action::CopyMode);
+    "Exit Copy Mode".clone_into(&mut exit.title);
+    items.push(Item::Entry(exit));
+    items
 }
 
 /// Paste from History ▸: the newest entries, then Clear History.
@@ -984,6 +1006,7 @@ mod tests {
             editor: Some("nvim"),
             actions: &[],
             menus: None,
+            copy_mode: None,
         }
     }
 
@@ -1308,6 +1331,31 @@ mod tests {
             history.entries()[2].command,
             MenuCommand::Action(Action::ClearPasteHistory)
         );
+    }
+
+    #[test]
+    fn copy_mode_has_its_own_items() {
+        let table = Keybindings::defaults(Platform::Linux);
+        let mut env = env(&table);
+        env.copy_mode = Some(false);
+        let menu = context_menu(&Target::default(), &env);
+        let outline = menu.outline();
+        assert_eq!(outline[..3], ["Copy Line", "Exit Copy Mode", "---"]);
+        let entries = menu.entries();
+        assert_eq!(
+            entries[0].command,
+            MenuCommand::Context(ContextCommand::CopyModeYank)
+        );
+        assert_eq!(entries[1].command, MenuCommand::Action(Action::CopyMode));
+        assert_eq!(entries[1].keys, ["Ctrl", "Shift", "Space"]);
+        // With a selection, the selection's Copy copies it (as `y`).
+        env.copy_mode = Some(true);
+        let target = Target {
+            selection: Some("selected".into()),
+            ..Target::default()
+        };
+        let outline = context_menu(&target, &env).outline();
+        assert_eq!(outline[..3], ["Exit Copy Mode", "---", "Copy"]);
     }
 
     /// The submenu titled `title` (without "▸") of `menu`.

@@ -140,9 +140,27 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
+    /// Whether copy mode is on in `pane`, and then whether it has a
+    /// selection (VISUAL).
+    pub(super) fn copy_mode_of(&self, pane: PaneId) -> Option<bool> {
+        let copy = self.overlays.copy.as_ref().filter(|c| c.pane == pane)?;
+        Some(copy.mode.visual().is_some())
+    }
+
+    /// `copy` while copy mode on the focused pane has a selection: copy
+    /// it as `y` does, leaving copy mode. Returns whether copy mode took
+    /// it.
+    pub fn copy_in_copy_mode(&mut self, shared: &mut Shared) -> bool {
+        if self.copy_mode_of(self.mux.focused_pane()) != Some(true) {
+            return false;
+        }
+        self.yank(shared);
+        true
+    }
+
     /// `y`: copy the selection (the cursor's line without one) and leave
     /// copy mode, keeping the selection.
-    fn yank(&mut self, shared: &mut Shared) {
+    pub(super) fn yank(&mut self, shared: &mut Shared) {
         let Some(copy) = &self.overlays.copy else {
             return;
         };

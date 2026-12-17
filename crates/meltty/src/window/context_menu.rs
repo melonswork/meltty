@@ -230,6 +230,7 @@ impl TermWindow {
             editor,
             actions: &config.context_menu.actions,
             menus: self.menus_without_button(shared),
+            copy_mode: self.copy_mode_of(p.id()),
         }
     }
 
@@ -543,6 +544,7 @@ impl TermWindow {
                 let pane = self.mux.focused_pane();
                 self.set_pane_color(pane, color.map(crate::config::term_rgb));
             }
+            C::CopyModeYank => self.yank(shared),
         }
         None
     }
