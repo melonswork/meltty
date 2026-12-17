@@ -376,7 +376,8 @@ colour belongs to the pane that sent it: the tab has it while that pane
 has the focus, and the pane's title bar or handle has it (see
 [`[colors.pane_title]`](#colorspane_title)). `pane_color` picks one
 from a list instead (none, or the theme's red, orange, yellow, green,
-blue, purple, pink or grey); whichever came last stays, and it is kept
+blue, purple, pink or grey, or any other colour typed in the list's
+field as `#rrggbb` or `#rgb`, offered as "Custom #ff8800"); whichever came last stays, and it is kept
 in the session. The active tab is filled with the colour, other tabs
 with a faded version; the title is drawn in whichever of
 `active_foreground` and the bar's `background` reads better on it.

@@ -61,7 +61,7 @@ pub const THEME_PLACEHOLDER: &str = "Select a theme…";
 pub const NO_THEMES: &str = "No matching themes";
 
 /// The query field's placeholder while picking a pane's colour.
-pub const COLOR_PLACEHOLDER: &str = "Pick a colour for the pane…";
+pub const COLOR_PLACEHOLDER: &str = "Pick a colour for the pane, or type #rrggbb…";
 
 /// Shown instead of colours when none matches.
 pub const NO_COLORS: &str = "No matching colours";
@@ -417,7 +417,8 @@ enum Line {
     Header(Section),
     /// The match at this index of [`CommandPalette::matches`].
     Item(usize),
-    /// Saving under the name typed ([`Mode::SaveLayout`]).
+    /// Saving under the name typed ([`Mode::SaveLayout`]), or giving
+    /// the colour typed as `#rrggbb` ([`Mode::Colors`]).
     New,
 }
 
@@ -532,6 +533,8 @@ pub struct CommandPalette {
     in_effect: Option<usize>,
     /// The title of the [`Line::New`] row.
     new_title: String,
+    /// The colour the [`Line::New`] row gives, in a colour list.
+    new_color: Option<Rgb>,
     /// The layout Enter replaces when pressed again.
     confirm: Option<String>,
     /// What the field's status says.
@@ -631,6 +634,7 @@ impl CommandPalette {
             mac,
             in_effect: None,
             new_title: String::new(),
+            new_color: None,
             confirm: None,
             status: String::new(),
         };
@@ -708,6 +712,9 @@ impl CommandPalette {
     /// says why.
     fn run_selected(&mut self) -> PaletteKey {
         if self.lines.get(self.selected) == Some(&Line::New) {
+            if self.mode == Mode::Colors {
+                return PaletteKey::Run(Command::PaneColor(self.new_color));
+            }
             let name = self.query.text().trim().to_owned();
             return match meltty_config::layouts::check_name(&name) {
                 Ok(()) => PaletteKey::Run(Command::SaveLayout(name)),
@@ -846,6 +853,16 @@ impl CommandPalette {
             && !self.entries.iter().any(|e| e.title == name)
         {
             self.new_title = format!("Save as “{name}”");
+            self.lines.insert(0, Line::New);
+        }
+        // A colour typed as hex that the list does not have comes first.
+        self.new_color = None;
+        if self.mode == Mode::Colors
+            && let Ok(rgb) = name.parse::<Rgb>()
+            && !self.entries.iter().any(|e| e.color == Some(rgb))
+        {
+            self.new_color = Some(rgb);
+            self.new_title = format!("Custom {rgb}");
             self.lines.insert(0, Line::New);
         }
         self.first = 0;
@@ -1114,7 +1131,7 @@ impl CommandPalette {
                     marks: &[],
                     keys: &[],
                     swatch: None,
-                    color: None,
+                    color: self.new_color,
                     header: false,
                 },
             })
@@ -1846,6 +1863,16 @@ mod tests {
         // A colour of its own not in the list (OSC 6): the first.
         let p = CommandPalette::colors(entries(), Some(Rgb::new(1, 2, 3)), true);
         assert_eq!(p.selected().unwrap().title, "None");
+        // A hex colour the list lacks is offered as it is.
+        let mut p = CommandPalette::colors(entries(), None, true);
+        p.insert("#ff8800");
+        let custom = Rgb::new(0xff, 0x88, 0);
+        assert_eq!(p.view().rows[0].title, "Custom #ff8800");
+        assert_eq!(p.view().rows[0].color, Some(custom));
+        assert_eq!(
+            press(&mut p, &named(NamedKey::Enter), NONE),
+            PaletteKey::Run(Command::PaneColor(Some(custom)))
+        );
         // A query finds by name, and by hex.
         let mut p = CommandPalette::colors(entries(), None, true);
         p.insert("gre");

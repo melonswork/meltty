@@ -58,8 +58,8 @@ not done (with the reason).
      the session
    - [x] a right click on a pane's title bar opens its menu: rename,
      colour, watches, its place (splits, Move Pane ▸), its scrollback
-   - [x] colour a pane (`pane_color`: a list of the theme's colours, or
-     the program's OSC 6): its title bar or handle and its tab take it,
+   - [x] colour a pane (`pane_color`: a list of the theme's colours or
+     any `#rrggbb` typed in it, or the program's OSC 6): its title bar or handle and its tab take it,
      kept in the session
    - [x] drag a pane by the handle in its corner (shown on hover) or its
      title bar, or with cmd+alt+shift (macOS) / ctrl+alt+shift (Linux)
