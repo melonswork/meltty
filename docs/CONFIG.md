@@ -430,7 +430,8 @@ included, stays as it is; `layouts = { … }` written inline becomes a
 loads the file again. It saves the current window only (write layouts of several
 windows by hand): its tabs with their names, the splits with their
 sizes, the pane with the focus and, for each pane, its directory (as
-the shell last reported it, OSC 7), name, colour (by name when it is one
+the shell last reported it, OSC 7, else the working directory of its
+foreground program or shell), name, colour (by name when it is one
 of the theme's) and the program it runs when that is not a shell: the
 job in its foreground (`htop`, `npm run dev` as the arguments it was
 started with), or the `command` it was opened with. What panes share is
