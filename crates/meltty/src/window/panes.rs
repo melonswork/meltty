@@ -193,7 +193,6 @@ impl TermWindow {
     }
 }
 
-/// What a pane runs, for messages.
 /// What the window says when the program of a pane (`launch`) did not
 /// start (`error`), as the pane closes.
 pub(super) fn start_failure(launch: &PaneLaunch, error: &anyhow::Error) -> String {
@@ -211,6 +210,7 @@ pub(super) fn start_failures(failures: &[String]) -> Option<String> {
     })
 }
 
+/// What a pane runs, for messages.
 fn describe(launch: &PaneLaunch) -> String {
     match &launch.command {
         Some(command) => command
