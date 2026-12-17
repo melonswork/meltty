@@ -344,7 +344,7 @@ removed in `[keybindings]`.
 | Swap pane left/right/up/down | `cmd+alt+shift+arrows` | |
 | Broadcast input to the tab | `cmd+alt+i` | `super+t` |
 | New tab / window | `cmd+t` / `cmd+n` | `ctrl+shift+t` / `ctrl+shift+i` |
-| Next / previous tab | `cmd+shift+]` / `cmd+shift+[` | `ctrl+pagedown` / `ctrl+pageup` |
+| Next / previous tab | `cmd+shift+]` / `cmd+shift+[`, `ctrl+tab` / `ctrl+shift+tab` | `ctrl+pagedown` / `ctrl+pageup` |
 | Go to tab 1–9 | `cmd+1` … `cmd+9` | `alt+1` … `alt+9` |
 | Move tab right / left | `ctrl+shift+pagedown` / `ctrl+shift+pageup` | same |
 | Name the tab | `cmd+shift+i` | `ctrl+alt+a` |

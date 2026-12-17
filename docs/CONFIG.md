@@ -1232,8 +1232,6 @@ Terminator's shortcuts.
 | `ctrl+shift+down` | `resize_pane_down` | |
 | `ctrl+shift+n` | `next_pane` | |
 | `ctrl+shift+p` | `previous_pane` | |
-| `ctrl+tab` | `next_pane` | |
-| `ctrl+shift+tab` | `previous_pane` | |
 | `ctrl+pagedown` | `next_tab` | |
 | `ctrl+pageup` | `previous_tab` | |
 | `ctrl+shift+pagedown` | `move_tab_right` | |
@@ -1261,6 +1259,8 @@ has them.
 | `alt+right` | `focus_pane_right` | |
 | `alt+up` | `focus_pane_up` | |
 | `alt+down` | `focus_pane_down` | |
+| `ctrl+tab` | `next_pane` | Terminator's; on macOS these go through tabs |
+| `ctrl+shift+tab` | `previous_pane` | |
 | `ctrl+plus` | `increase_font_size` | Terminator's; macOS has these on Cmd and leaves them to programs (`ctrl+-` is undo in readline and Emacs) |
 | `ctrl+=` | `increase_font_size` | |
 | `ctrl+minus` | `decrease_font_size` | |
@@ -1351,6 +1351,8 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `cmd+]` | `next_pane` | |
 | `cmd+shift+[` | `previous_tab` | |
 | `cmd+shift+]` | `next_tab` | |
+| `ctrl+tab` | `next_tab` | Like every macOS app with tabs |
+| `ctrl+shift+tab` | `previous_tab` | |
 | `cmd+1` | `{ goto_tab = 1 }` | |
 | `cmd+2` | `{ goto_tab = 2 }` | |
 | `cmd+3` | `{ goto_tab = 3 }` | |

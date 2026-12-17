@@ -20,7 +20,7 @@ rebound or removed (`"none"`). Defaults:
 | ctrl+shift+c / ctrl+shift+v | copy / paste |
 | ctrl+shift+f | find |
 | ctrl+shift+arrows | resize pane |
-| ctrl+shift+n / ctrl+shift+p, ctrl+tab / ctrl+shift+tab | next / previous pane |
+| ctrl+shift+n / ctrl+shift+p | next / previous pane |
 | ctrl+pagedown / ctrl+pageup | next / previous tab |
 | ctrl+shift+pagedown / ctrl+shift+pageup | move tab right / left |
 | shift+pageup / shift+pagedown | scroll a page |
@@ -40,6 +40,7 @@ the search bar.
 | Keys | Action |
 | --- | --- |
 | alt+arrows | focus pane in that direction (Terminator) |
+| ctrl+tab / ctrl+shift+tab | next / previous pane (Terminator; on macOS they go through tabs) |
 | ctrl+plus or ctrl+= / ctrl+minus / ctrl+0 | font size up / down / reset (Terminator; macOS has them on cmd and leaves these to programs: ctrl+- is undo in readline and Emacs, as in iTerm2 and Terminal.app) |
 | super+t | toggle broadcast input to all panes in tab (Terminator's group all in tab) |
 | ctrl+alt+a | name the tab (Terminator's edit tab title) |
@@ -135,6 +136,7 @@ palette has it.
 | cmd+alt+arrows | focus pane in that direction |
 | cmd+[ / cmd+] | previous / next pane |
 | cmd+shift+[ / cmd+shift+] | previous / next tab |
+| ctrl+tab / ctrl+shift+tab | next / previous tab (Terminal, iTerm2, Safari: every macOS app with tabs) |
 | cmd+1 … cmd+9 | go to tab n |
 | cmd+shift+enter | toggle zoom |
 | cmd+ctrl+arrows | resize pane |

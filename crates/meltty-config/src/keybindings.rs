@@ -228,8 +228,6 @@ pub(crate) fn common_defaults() -> Vec<Binding> {
         ("ctrl+shift+down", ResizePaneDown),
         ("ctrl+shift+n", NextPane),
         ("ctrl+shift+p", PreviousPane),
-        ("ctrl+tab", NextPane),
-        ("ctrl+shift+tab", PreviousPane),
         ("ctrl+pagedown", NextTab),
         ("ctrl+pageup", PreviousTab),
         ("ctrl+shift+pagedown", MoveTabRight),
@@ -252,6 +250,10 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+right", FocusPaneRight),
         ("alt+up", FocusPaneUp),
         ("alt+down", FocusPaneDown),
+        // Terminator's other pane keys: macOS apps go through tabs on
+        // these.
+        ("ctrl+tab", NextPane),
+        ("ctrl+shift+tab", PreviousPane),
         // Terminator's font size. macOS has it on Command and leaves
         // these to programs (ctrl+- is undo in readline and Emacs).
         ("ctrl+plus", IncreaseFontSize),
@@ -342,6 +344,9 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+]", NextPane),
         ("cmd+shift+[", PreviousTab),
         ("cmd+shift+]", NextTab),
+        // Like every macOS app with tabs (Terminal, iTerm2, Safari).
+        ("ctrl+tab", NextTab),
+        ("ctrl+shift+tab", PreviousTab),
         ("cmd+1", GotoTab(1)),
         ("cmd+2", GotoTab(2)),
         ("cmd+3", GotoTab(3)),
@@ -670,6 +675,8 @@ mod tests {
             ("cmd+]", NextPane),
             ("cmd+shift+[", PreviousTab),
             ("cmd+shift+]", NextTab),
+            ("ctrl+tab", NextTab),
+            ("ctrl+shift+tab", PreviousTab),
             ("cmd+shift+enter", ToggleZoom),
             ("cmd+ctrl+left", ResizePaneLeft),
             ("cmd+ctrl+right", ResizePaneRight),
@@ -726,7 +733,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 28 + 77);
+        assert_eq!(t.len(), 26 + 79);
     }
 
     #[test]
