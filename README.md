@@ -21,9 +21,11 @@ reports an error. Made with `meltty --snapshot` by
   quads, its own VT parser with a fast path for plain text, and no drawing
   at all while nothing changes.
 - **Splits and tabs**: split right or down, focus by direction, resize
-  with keys or by dragging a divider, zoom a pane, equalize, swap panes,
+  with keys or by dragging a divider, zoom a pane, equalize, swap panes
+  (with a neighbour, or with any pane of any window picked from a list),
   rotate the layout as Terminator does, move a pane into a tab or a
-  window of its own (with keys, or by dragging it by the handle in its
+  window of its own (a whole tab too) or beside any pane of any window
+  (with keys, a list to pick from, or by dragging it by the handle in its
   corner, by a Terminator-style title bar or with cmd+alt+shift /
   ctrl+alt+shift held), broadcast input
   to every pane of a tab, several windows. New panes start in the
@@ -50,10 +52,10 @@ reports an error. Made with `meltty --snapshot` by
 - **iTerm2's everyday features**: regex search with highlights, vi-style
   copy mode, smart double-click selection, block selection, Option-click to
   move the cursor, a context menu about what was right-clicked, copy on
-  select/find, copy with colours, paste history (forget one text or clear
-  them all), paste confirmation with a preview (when the program has no
-  bracketed paste, always, or never), jumping to any pane of any window by
-  typing,
+  select/find, copy with colours, use the selection for find, paste
+  history (forget one text or clear them all), paste confirmation with a
+  preview (when the program has no bracketed paste, always, or never),
+  jumping to any pane of any window by typing,
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long
   command ends), marks, triggers, notifications, watching a pane for
@@ -76,7 +78,9 @@ reports an error. Made with `meltty --snapshot` by
 - **Menus**: every action is in the menu bar on macOS, with its keys,
   so even unbound ones can be found (Help's search finds any item); on
   Linux the title row's menu button opens the same menus (with the
-  window manager's title bar, the context menu's Menus ▸).
+  window manager's title bar, the context menu's Menus ▸). A right
+  click on a tab or a pane's title bar opens a menu about it (rename,
+  move, close; a pane's colour).
 - **Keys**: every shortcut can be rebound or removed, the menu bar's
   too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.
@@ -350,7 +354,7 @@ removed in `[keybindings]`.
 | Select all | `cmd+a` | `ctrl+shift+a` |
 | Paste the primary selection | | `shift+insert` |
 | Find, next, previous | `cmd+f`, `cmd+g`, `cmd+shift+g` | `ctrl+shift+f`, then Enter / Shift+Enter |
-| Find in all panes (this tab or every tab) | `cmd+shift+f` | `ctrl+alt+shift+g` |
+| Find in all panes (this tab or every tab) | `cmd+shift+f` | `super+shift+f`, `ctrl+alt+shift+g` |
 | Copy mode (vi keys) | `cmd+shift+c` | `ctrl+shift+space` |
 | Quick select: hints to copy, open or paste what is on screen | `cmd+shift+j` | `ctrl+shift+j` |
 | Paste history | `cmd+shift+h` | `ctrl+shift+h` |

@@ -245,7 +245,10 @@ main thread ── winit event loop (App)
   tab of its own (`Window::move_pane`, `Window::move_pane_to_new_tab`;
   a tab left empty closes; the binary moves a running pane into a new
   window, `window/move_pane.rs`), rotating a tab's layout a quarter turn
-  (`Tab::rotate`, Terminator's rotate), where a pane dragged over
+  (`Tab::rotate`, Terminator's rotate), swapping two panes of one tab
+  or of two (`Window::swap_panes`), putting a pane from another window
+  in one's place (`Window::replace_pane`, for swaps between windows),
+  where a pane dragged over
   another one lands (`Layout::drop_target`: an edge quarter puts it on
   that side, the middle swaps the two), and
   reopening a closed pane where it was (`Tab::place_of` before the close,
@@ -391,7 +394,11 @@ icon.
   opens the picker and goes to the chosen pane; `app/sessions.rs`
   gathers the panes of every window and runs the lookup
   (`open_session_picker`, which other features call with a mode of
-  their own).
+  their own: `app/rearrange.rs` picks the pane to swap the focused one
+  with, `swap_pane_with`, or to move it beside, `move_pane_to`, and
+  swaps or moves them within a window or between two, each window
+  giving up its pane for the other's or making room beside the picked
+  one, `window/move_pane.rs`).
 - `find_all/`: find in all panes. `engine.rs` searches many terminals
   one after the other, newest match first in each, a slice of about
   1000 rows (one terminal locked) at a time within a time budget per
@@ -408,7 +415,8 @@ icon.
   `context.rs` the context menu: what is under the pointer (a link, an
   existing file or directory, a git hash, an image, a command block, the
   selection), the items for it and the user's own actions with their
-  placeholders, `modes.rs` Terminal State (the modes a program left on
+  placeholders, and a pane's title bar menu, `tab.rs` a tab's menu,
+  `modes.rs` Terminal State (the modes a program left on
   and the sequences that turn them off), `drawn.rs` the menus meltty
   draws (layout, submenus, keys, pointer), painted by `paint/menu.rs`.
   `window/context_menu.rs` opens a context menu and carries out what is

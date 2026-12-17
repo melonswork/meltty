@@ -21,7 +21,8 @@ use crate::pane::PaneId;
 /// Copy mode on a pane.
 #[derive(Debug)]
 pub(super) struct Copy {
-    pane: PaneId,
+    /// The pane it is open on.
+    pub(super) pane: PaneId,
     mode: CopyMode,
     /// The last search (from the search bar): `n` repeats it.
     search: Option<(Arc<RegexSearch>, Direction)>,

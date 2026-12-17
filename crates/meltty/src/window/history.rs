@@ -20,7 +20,8 @@ use crate::paste_history::{PickKey, Picker};
 /// The picker, on a pane.
 #[derive(Debug)]
 pub(super) struct History {
-    pane: PaneId,
+    /// The pane it is open on.
+    pub(super) pane: PaneId,
     picker: Picker,
     /// The pane's tile in the last frame, where the list is.
     tile: Option<Rect>,

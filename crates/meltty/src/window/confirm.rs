@@ -216,6 +216,10 @@ impl TermWindow {
             Command::Layout(LayoutCommand::CloseTab) => {
                 ("Close this tab", self.mux.active_tab().panes())
             }
+            Command::Layout(LayoutCommand::CloseOtherTabs) => (
+                "Close the other tabs",
+                crate::layout::other_tabs(&self.mux).concat(),
+            ),
             _ => return false,
         };
         let busy = self.busy_programs(panes);
@@ -475,6 +479,16 @@ impl TermWindow {
         };
         let exists = self.panes.contains_key(&question.pane);
         if question.is_stale(self.mux.focused_pane(), exists)
+            && let Some(question) = self.clear_question()
+        {
+            self.dismiss(question);
+        }
+    }
+
+    /// Take the question in `pane`'s banner down, unanswered, if one
+    /// shows there.
+    pub(super) fn drop_question_in(&mut self, pane: PaneId) {
+        if self.question.as_ref().is_some_and(|q| q.pane == pane)
             && let Some(question) = self.clear_question()
         {
             self.dismiss(question);

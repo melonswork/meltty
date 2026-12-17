@@ -282,9 +282,12 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         // because GNOME and KDE Plasma switch displays with super+p and
         // take it first (ctrl+shift+p is Terminator's previous pane).
         // Likewise jumping to a session: KDE Plasma and Ubuntu open the
-        // file manager with super+e.
+        // file manager with super+e; and find in all panes, on iTerm2's
+        // cmd+shift+f with Super for Command, and on g for globally as
+        // ctrl+alt+shift+f is the password manager.
         ("ctrl+alt+shift+z", UndoClose),
         ("ctrl+alt+shift+f", PasswordManager),
+        ("super+shift+f", FindInAllPanes),
         ("ctrl+alt+shift+g", FindInAllPanes),
         ("super+p", CommandPalette),
         ("ctrl+alt+shift+p", CommandPalette),
@@ -439,6 +442,54 @@ mod tests {
         }
     }
 
+    /// The key press on a US layout that types `combo`: a shifted
+    /// symbol (`cmd+plus`) is its key with Shift (`cmd+shift+=`).
+    fn us_press(combo: KeyCombo) -> KeyEvent {
+        const PAIRS: &str = "`~1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<.>/?";
+        let pairs: Vec<char> = PAIRS.chars().collect();
+        let shift_of = |c: char| {
+            if c.is_ascii_lowercase() {
+                return Some(c.to_ascii_uppercase());
+            }
+            pairs.chunks(2).find(|p| p[0] == c).map(|p| p[1])
+        };
+        let Key::Char(c) = combo.key else {
+            return ev(combo.key, combo.mods);
+        };
+        let mut press = match pairs.chunks(2).find(|p| p[1] == c) {
+            Some(p) => ch(p[0], combo.mods | SHIFT),
+            None => ch(c, combo.mods),
+        };
+        if let Key::Char(key) = press.key {
+            press.shifted = shift_of(key);
+        }
+        press
+    }
+
+    #[test]
+    fn no_default_binding_shadows_another() {
+        // Pressing each default combo on a US layout runs its own action:
+        // no other default (a shifted symbol, `cmd+plus` against
+        // `cmd+shift+=`; a combo written two ways) takes the key first.
+        for platform in Platform::ALL {
+            let table = Keybindings::defaults(platform);
+            for binding in default_bindings(platform) {
+                let press = us_press(binding.combo);
+                assert_eq!(
+                    action(&table, &press),
+                    Some(binding.action.clone()),
+                    "{platform}: {} is taken by another binding",
+                    format_combo(&binding.combo, platform),
+                );
+            }
+        }
+        // The check sees a shadowed binding.
+        let mut t = Keybindings::defaults(Platform::MacOs);
+        t.bind(combo("cmd+{"), Action::NextTab);
+        let press = us_press(combo("cmd+{"));
+        assert_eq!(action(&t, &press), Some(Action::PreviousTab));
+    }
+
     #[test]
     fn linux_defaults_follow_adr_0005() {
         let t = Keybindings::defaults(Platform::Linux);
@@ -501,6 +552,7 @@ mod tests {
             ("ctrl+shift+d", ToggleTimestamps),
             ("ctrl+alt+shift+z", UndoClose),
             ("ctrl+alt+shift+f", PasswordManager),
+            ("super+shift+f", FindInAllPanes),
             ("ctrl+alt+shift+g", FindInAllPanes),
             ("super+p", CommandPalette),
             ("ctrl+alt+shift+p", CommandPalette),
@@ -515,11 +567,12 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 73);
+        assert_eq!(t.len(), 74);
         // Super is left to the desktop but for Terminator's broadcast
-        // toggle, the palette and jumping to a session, Super standing in
-        // for macOS's Command (GNOME and KDE Plasma take super+p, KDE and
-        // Ubuntu super+e; the ctrl+alt+shift keys are there for them).
+        // toggle, the palette, jumping to a session and finding in all
+        // panes, Super standing in for macOS's Command (GNOME and KDE
+        // Plasma take super+p, KDE and Ubuntu super+e; the ctrl+alt+shift
+        // keys are there for them).
         for keys in ["super+r", "shift+super+r", "ctrl+alt+shift+r"] {
             assert_eq!(get(keys), None, "{keys}: the desktops record the screen");
         }
@@ -530,7 +583,12 @@ mod tests {
             .collect();
         assert_eq!(
             super_combos,
-            HashSet::from([combo("super+t"), combo("super+p"), combo("super+e")])
+            HashSet::from([
+                combo("super+t"),
+                combo("super+p"),
+                combo("super+e"),
+                combo("super+shift+f"),
+            ])
         );
     }
 

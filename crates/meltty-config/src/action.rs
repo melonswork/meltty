@@ -99,6 +99,8 @@ actions! {
         => "New Tab",
     CloseTab = "close_tab": "Close the current tab and all its panes"
         => "Close Tab",
+    CloseOtherTabs = "close_other_tabs": "Close every tab of the window but the current one; undo_close brings them back one by one"
+        => "Close Other Tabs" ["tabs", "keep", "only", "others"],
     NewWindow = "new_window": "Open a new window"
         => "New Window",
     OpenLayout = "open_layout": "Pick a named layout ([layouts] in the config file) from a list and open its windows"
@@ -145,6 +147,8 @@ actions! {
         => "Swap Pane Up" ["move", "exchange", "reorder", "above"],
     SwapPaneDown = "swap_pane_down": "Swap the focused pane with the pane below"
         => "Swap Pane Down" ["move", "exchange", "reorder", "below"],
+    SwapPaneWith = "swap_pane_with": "Swap the focused pane with one picked from a list of every window's panes (the focus moves with it)"
+        => "Swap Pane With…" ["move", "exchange", "reorder", "pick", "choose"],
     RotatePanes = "rotate_panes": "Turn the tab's layout a quarter turn clockwise: panes side by side end up stacked (Terminator's rotate)"
         => "Rotate Panes Clockwise" ["turn", "layout", "arrangement"],
     RotatePanesBack = "rotate_panes_back": "Turn the tab's layout a quarter turn counterclockwise"
@@ -153,6 +157,8 @@ actions! {
         => "Move Pane to New Tab" ["break out", "detach", "tear off"],
     MovePaneToNewWindow = "move_pane_to_new_window": "Move the focused pane into a new window of its own"
         => "Move Pane to New Window" ["break out", "detach", "tear off"],
+    MovePaneTo = "move_pane_to": "Move the focused pane beside one picked from a list of every window's panes, splitting that pane the long way (a window left without panes closes)"
+        => "Move Pane To…" ["beside", "join", "next to", "pick", "choose", "window"],
     NextTab = "next_tab": "Go to the next tab"
         => "Next Tab",
     PreviousTab = "previous_tab": "Go to the previous tab"
@@ -161,6 +167,8 @@ actions! {
         => "Move Tab Left" ["reorder"],
     MoveTabRight = "move_tab_right": "Move the current tab one position right"
         => "Move Tab Right" ["reorder"],
+    MoveTabToNewWindow = "move_tab_to_new_window": "Move the current tab into a new window of its own, with its splits; its panes keep running"
+        => "Move Tab to New Window" ["tear off", "detach", "break out"],
     RenameTab = "rename_tab": "Name the current tab (an empty name goes back to the automatic title)"
         => "Rename Tab" ["name", "title", "label"],
     RenamePane = "rename_pane": "Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title)"
@@ -187,6 +195,8 @@ actions! {
         => "Find Next" ["search", "match"],
     FindPrevious = "find_previous": "Go to the previous search match"
         => "Find Previous" ["search", "match"],
+    UseSelectionForFind = "use_selection_for_find": "Make the selection's first line the search bar's query (and find in all panes' while it is open), for find_next and find_previous (iTerm2's Use Selection for Find)"
+        => "Use Selection for Find" ["search", "query", "find next", "selected"],
     FindInAllPanes = "find_in_all_panes": "Search every pane of this tab, or of every tab, and go to a match"
         => "Find in All Panes" ["search", "global", "everywhere", "tabs"],
     ClearScrollback = "clear_scrollback": "Clear the scrollback and the screen above the cursor line"

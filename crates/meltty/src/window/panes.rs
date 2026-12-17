@@ -111,6 +111,13 @@ impl TermWindow {
                     return (Some(Request::CloseWindow), Ok(None));
                 }
             }
+            Outcome::CloseTabs(tabs) => {
+                for panes in tabs {
+                    if self.close_by_user(panes, &shared.settings.config) {
+                        return (Some(Request::CloseWindow), Ok(None));
+                    }
+                }
+            }
         }
         (None, Ok(None))
     }

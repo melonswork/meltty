@@ -42,16 +42,22 @@ not done (with the reason).
      commands are ignored, so programs detect the feature as missing
 6. **Pane splits with Terminator shortcuts**
    - [x] split right/down, close, directional focus, resize, zoom, tabs — ADR 0005
-   - [x] swap panes by direction, rotate a tab's layout (Terminator's
+   - [x] swap panes by direction or with one picked from every window's
+     panes (`swap_pane_with`, the session picker's list; across tabs and
+     windows), rotate a tab's layout (Terminator's
      rotate; no default key, as the desktops record the screen on its
      super+r), move a pane into a tab
-     or a window of its own (still running)
+     or a window of its own (still running), or beside a pane picked
+     from every window's panes (`move_pane_to`; a window it leaves
+     empty closes)
    - [x] Terminator-style title bars on panes (`panes.handles =
      "title_bars"`): title or program and directory, bell mark, drag
      handle; the grid shrinks to make room
    - [x] name a pane (`rename_pane`, cmd+i / ctrl+alt+shift+x, or a
      double click on its title bar): over its program's title, kept in
      the session
+   - [x] a right click on a pane's title bar opens its menu: rename,
+     colour, watches, its place (splits, Move Pane ▸), its scrollback
    - [x] colour a pane (`pane_color`: a list of the theme's colours, or
      the program's OSC 6): its title bar or handle and its tab take it,
      kept in the session
@@ -108,7 +114,8 @@ not done (with the reason).
 | Maximize pane (zoom), resize with keys and mouse | [x] |
 | Broadcast input to all panes in a tab | [x] |
 | Find with regex, highlights, next/previous | [x] |
-| Find Globally (every pane of the tab, or of every tab) | [x] `find_in_all_panes` (cmd+shift+f / ctrl+alt+shift+g): matches listed by pane with their line, case and regex toggles, Enter goes to the match |
+| Use Selection for Find | [x] `use_selection_for_find` (Edit menu, context menu, palette; no key, as cmd+e jumps to a session): the search bar's query, and find in all panes' |
+| Find Globally (every pane of the tab, or of every tab) | [x] `find_in_all_panes` (cmd+shift+f / super+shift+f, ctrl+alt+shift+g): matches listed by pane (in jump to session's order and words, the focused pane first) with their line, case and regex toggles, Enter goes to the match |
 | Grow the find match with Tab / Shift+Tab (mouseless copy) | [x] by words, across wrapped rows and line ends |
 | Copy mode (keyboard selection) | [x] |
 | Open scrollback in pager (kitty's show_scrollback) | [x] `open_scrollback` (cmd+shift+o / ctrl+alt+shift+o): the pane's scrollback and screen in `terminal.scrollback_pager` (`less -R +G` by default, `{file}` for an editor) in a new tab named after the pane, at the end; colours as SGR when less shows them; a private temporary file (mode 600) written off the UI thread, removed with the pager's pane or when meltty quits; a notice when the pager does not start; left out of a restored session |
@@ -118,8 +125,8 @@ not done (with the reason).
 | Copy on select, paste history | [x] in memory only; forget one text or clear them all |
 | Copy on find (the match a search ends on) | [x] `find.copy_on_find`, on by default |
 | Copy with Styles (the selection in its colours) | [x] `copy_with_colors`: HTML and RTF on macOS, HTML on Linux, with the plain text |
-| Context menu (right click) | [x] about what was clicked, not everything: a header naming it (an OSC 8 link's real target, a URL, a file, a git commit, an image, the command block with its exit status and time), then Open/Copy Link; Open, Reveal, Open in Editor (in a split) and Copy Path for files; New Split/Tab Here for directories; Copy Hash and `git show` in a split; Copy, Save and Open an image; Copy Command/Output, Select Output and Run Again in New Split for a command block; Copy, Copy with Colours, Search the Web (`context_menu.search_url`) and Find in All Panes for the selection; Paste, Paste from History, Quick Select, the pane, and Terminal State (the modes a program left on, unchecked to turn them off); items of your own (`[[context_menu.actions]]`: a program run on the link, file, hash, selection or command, never through a shell); Shift+right click while a program reports the mouse, `context_menu` (Menu key, Shift+F10 on Linux) at the cursor |
-| Menus (every action findable, Help search) | [x] the macOS menu bar lists every action, unbound ones too, with the keys bound to it (shown, never taken from the keybinding table) and check marks (Zoom Pane, Broadcast Input, Timestamps, Full Screen, Copy Mode, Quick Select, Secure Keyboard Entry); Help has macOS's search field, Keyboard Shortcuts, Settings Reference and Open Config File; Window lists the tabs and the windows. Linux has no menu bar: the unified title row's menu button (`window.menu_button`) and a right click on its empty part open the same menus, drawn by meltty; with the window manager's title bar (the default) the context menu's last item, Menus ▸, holds them |
+| Context menu (right click) | [x] about what was clicked, not everything: a header naming it (an OSC 8 link's real target, a URL, a file, a git commit, an image, the command block with its exit status and time), then Open/Copy Link; Open, Reveal, Open in Editor (in a split) and Copy Path for files; New Split/Tab Here for directories; Copy Hash and `git show` in a split; Copy, Save and Open an image; Copy Command/Output, Select Output and Run Again in New Split for a command block; Copy, Copy with Colours, Search the Web (`context_menu.search_url`), Use Selection for Find and Find in All Panes for the selection; Paste, Paste from History (and Clear History), Quick Select; the pane (splits, zoom, broadcast, Move Pane ▸: to a new tab or window, swap with or move beside a pane picked from a list, close) with the rest of it in Pane ▸ to keep the menu short (Rename Pane…, Pane Colour ▸ with its own checked, the watches, rotate, Open Scrollback in Pager); Terminal State (the modes a program left on, unchecked to turn them off); items of your own (`[[context_menu.actions]]`: a program run on the link, file, hash, selection or command, never through a shell); Shift+right click while a program reports the mouse, `context_menu` (Menu key, Shift+F10 on Linux) at the cursor |
+| Menus (every action findable, Help search) | [x] the macOS menu bar lists every action, unbound ones too, with the keys bound to it (shown, never taken from the keybinding table) and check marks (Zoom Pane, Broadcast Input, Watch for Activity, Watch for Silence, Timestamps, Full Screen, Copy Mode, Quick Select, Secure Keyboard Entry); Help has macOS's search field, Keyboard Shortcuts, Settings Reference and Open Config File; Window lists the tabs and the windows. Linux has no menu bar: the unified title row's menu button (`window.menu_button`) and a right click on its empty part open the same menus, drawn by meltty; with the window manager's title bar (the default) the context menu's last item, Menus ▸, holds them |
 | Warn before pasting line breaks or control characters | [x] `terminal.confirm_paste`: `"auto"` unless the program uses bracketed paste, `"always"` before any line break, or `"never"`; shows the first lines with control characters made visible |
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |
@@ -154,7 +161,10 @@ not done (with the reason).
 | Timestamps (when each line was written) | [x] `toggle_timestamps` (cmd+shift+e / ctrl+shift+d) shows each line's time at the right of the panes, with the date for older lines; rows keep the time through scrolling, the scrollback and reflow; `terminal.timestamps_format` |
 | Password manager | [x] `password_manager` (cmd+alt+f / ctrl+alt+shift+f): accounts in the Keychain (macOS) or the Secret Service (Linux), filtered by typing; enter types the password (shift+enter adds Enter), ctrl+a / ctrl+e / ctrl+d add, edit and delete; never pasted, logged or kept in the paste history, wiped after use, secure keyboard entry on while open |
 | Open Quickly (find commands and sessions by typing) | [x] `command_palette` (cmd+p / super+p, ctrl+alt+shift+p): every action and the window's tabs, fuzzy matched with the matched letters marked, each with its keys, the ones run last first; its Select Theme… (`select_theme`) lists the themes under Light and Dark with their colours, previewed in every window as you move, written to the config file with Enter |
-| Jump to any pane of any window | [x] `jump_to_session` (cmd+e / super+e, ctrl+alt+shift+e): every pane of every window with its program and arguments, the command it runs or ran last (OSC 133), directory, tab and window; running, idle or the last command's exit status, progress, bell and activity, the remote host and the git branch; matched field by field, most recently focused first (the key then Enter goes back to the pane before), with the last lines of the chosen pane's screen |
+| Jump to any pane of any window | [x] `jump_to_session` (cmd+e / super+e, ctrl+alt+shift+e): every pane of every window with its program and arguments, its name or title and colour, the command it runs or ran last (OSC 133), directory, tab and window (labelled as find in all panes labels them); running, idle or the last command's exit status, progress, bell and activity, the remote host and the git branch; matched field by field, most recently focused first (the key then Enter goes back to the pane before), with the last lines of the chosen pane's screen |
+| Close Other Tabs | [x] `close_other_tabs` (Shell menu, palette, a tab's menu; asks while programs run, each tab undoable) |
+| A tab's menu (right click on a tab) | [x] New Tab, Rename Tab…, Move Tab Left/Right, Move Tab to New Window, Close Tab, Close Other Tabs (Menus ▸ on Linux without the menu button); native on macOS, drawn on Linux |
+| Move a tab to a new window | [x] `move_tab_to_new_window` (Window menu, palette, a tab's menu): its splits, name and running programs go with it |
 | Undo close (bring back a closed pane or tab) | [x] `undo_close` (cmd+z / ctrl+alt+shift+z) within `window.undo_close_seconds`: the closed panes keep running, hidden, and come back where they were |
 | Window arrangements / layouts (Terminator layouts, iTerm2 arrangements) | [x] `[layouts.NAME]` in the config file: windows, tabs (names, colours) and nested splits with sizes, each pane's directory (`~` and relative paths), program (without a shell), name and colour, and the pane with the focus; `meltty --layout NAME` opens one in new windows instead of restoring the session, and so does the palette's Open Layout… (`open_layout`); Save Layout As… (`save_layout`) writes the current window as one (with each pane's directory from OSC 7 and its foreground program when not a shell) into the config file, keeping its comments, a second Enter to replace one; invalid layouts are reported and left out alone |
 | Session restoration on relaunch | [x] windows (frame), tabs with names, splits, focus and each pane's directory are saved (on changes, every 30 s, on quit) and opened again with fresh login shells (`window.restore_session`, `--no-restore`); scrollback and commands are never saved or run again (tmux or zellij keep running programs) |

@@ -500,6 +500,18 @@ impl FindBar {
         self.set_query(query);
     }
 
+    /// Search for `text` instead of the query (`use_selection_for_find`):
+    /// as it is, escaped while the bar takes regular expressions.
+    pub fn use_text(&mut self, text: &str) {
+        let query = if self.is_regex() {
+            escape(text)
+        } else {
+            text.to_owned()
+        };
+        self.selected = true;
+        self.insert(&query);
+    }
+
     /// Paste `text`: its first line.
     pub fn paste(&mut self, text: &str) {
         let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
@@ -906,6 +918,23 @@ mod tests {
             FindBar::new(&long, Point::default()).query().len(),
             MAX_QUERY
         );
+    }
+
+    #[test]
+    fn a_selection_used_for_find_replaces_the_query() {
+        let mut bar = FindBar::new("old", Point::default());
+        bar.key(&press(Key::Char('x'), Some("x")), Modifiers::empty());
+        assert_eq!(bar.query(), "x", "typed over the selected query");
+        bar.use_text("a.b");
+        assert_eq!(bar.query(), "a.b", "replaced, not appended");
+        assert!(!bar.is_selected());
+        // Taking regular expressions, it still finds the text as it is.
+        bar.key(&press(Key::Char('r'), None), Modifiers::ALT);
+        bar.use_text("a.b(");
+        assert_eq!(bar.query(), r"a\.b\(");
+        assert!(!bar.is_invalid());
+        bar.use_text(&"y".repeat(MAX_QUERY * 2));
+        assert_eq!(bar.query().len(), MAX_QUERY);
     }
 
     #[test]

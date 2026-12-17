@@ -11,7 +11,9 @@
 //!
 //! The panes come most recently focused first and the focused one last,
 //! so that an empty query chooses the pane focused before it: the key,
-//! then Enter, goes back and forth between two panes. A query is matched
+//! then Enter, goes back and forth between two panes. Find in all panes
+//! lists them in the same order, the focused one first
+//! ([`by_recent_focus`]). A query is matched
 //! fuzzily (the command palette's [`Matcher`]) against each field on its
 //! own (the program and its arguments, the directory, the pane's title,
 //! the tab's, the command, the host and the branch), the letters it
@@ -34,7 +36,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use meltty_input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
-use meltty_term::Terminal;
+use meltty_term::{Rgb, Terminal};
 
 use crate::actions::Request;
 use crate::command_palette::fuzzy::Matcher;
@@ -70,8 +72,13 @@ pub struct Session {
     pub window: usize,
     /// Its tab's title, as the tab bar shows it.
     pub tab: String,
-    /// The title its program set (OSC 0/2), if any.
+    /// Its tab's place in the window, from 0.
+    pub tab_index: usize,
+    /// The name it was given (`rename_pane`), else the title its program
+    /// set (OSC 0/2), if any.
     pub title: Option<String>,
+    /// Its own colour (`pane_color` or the program's OSC 6).
+    pub color: Option<Rgb>,
     /// The program in the foreground with its arguments, else the shell's
     /// name.
     pub process: String,
@@ -109,7 +116,9 @@ impl Session {
             pane,
             window: 1,
             tab: String::new(),
+            tab_index: 0,
             title: None,
+            color: None,
             process: String::new(),
             cwd: None,
             host: None,
@@ -123,6 +132,18 @@ impl Session {
             focused_at: 0,
         }
     }
+}
+
+/// Where a pane is, as the session picker and find in all panes say it:
+/// "Window 2 › Tab 1: " then `title` (the window's number only given
+/// when there are several).
+pub fn tab_label(window: Option<usize>, tab_index: usize, title: &str) -> String {
+    let mut label = String::new();
+    if let Some(n) = window {
+        label.push_str(&format!("Window {n} › "));
+    }
+    label.push_str(&format!("Tab {}: {title}", tab_index + 1));
+    label
 }
 
 /// What a thread found out about a pane after the picker opened.
@@ -180,6 +201,37 @@ pub enum SessionKey {
     /// Not a key the picker or its query uses (a combo, a function key):
     /// close it and try the keybindings.
     Bindings,
+}
+
+/// Where [`by_recent_focus`] puts the pane a list is opened from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Current {
+    /// First: find in all panes searches it first.
+    First,
+    /// Last: jump to session goes elsewhere.
+    Last,
+}
+
+/// Sort `panes` (given in window, tab and pane order, `key` saying which
+/// pane each is and when it last got the focus) as jump to session and
+/// find in all panes list them: most recently focused first, the pane
+/// the list is opened from (`current`) where `at` puts it. Panes never
+/// focused keep their order (the sort is stable).
+pub fn by_recent_focus<T>(
+    panes: &mut [T],
+    current: Option<PaneId>,
+    at: Current,
+    key: impl Fn(&T) -> (PaneId, u64),
+) {
+    panes.sort_by_key(|t| {
+        let (pane, focused_at) = key(t);
+        let is_current = Some(pane) == current;
+        let pushed = match at {
+            Current::First => !is_current,
+            Current::Last => is_current,
+        };
+        (pushed, std::cmp::Reverse(focused_at))
+    });
 }
 
 /// A stamp for a pane getting the focus now: larger than every earlier
@@ -371,11 +423,14 @@ impl Listed {
             line2.push_str(" · ");
             0
         });
+        // As find in all panes labels its panes.
+        line2.push_str(&tab_label(
+            (windows > 1).then_some(session.window),
+            session.tab_index,
+            "",
+        ));
         let tab_at = line2.chars().count();
         line2.push_str(&session.tab);
-        if windows > 1 {
-            line2.push_str(&format!(" › window {}", session.window));
-        }
         Listed {
             session,
             line1,
@@ -455,6 +510,8 @@ pub struct SessionRow<'a> {
     pub progress: Option<u8>,
     /// Its tab's mark.
     pub mark: Option<Mark>,
+    /// Its own colour, shown as a stripe before it.
+    pub color: Option<Rgb>,
     /// The focused pane.
     pub current: bool,
 }
@@ -529,9 +586,10 @@ impl SessionPicker {
         if matches!(mode, PickerMode::Choose { .. }) {
             sessions.retain(|s| Some(s.pane) != current);
         }
-        // Most recently focused first, the focused pane last; a stable
-        // sort keeps the window, tab and pane order among the others.
-        sessions.sort_by_key(|s| (Some(s.pane) == current, std::cmp::Reverse(s.focused_at)));
+        // Most recently focused first, the focused pane last.
+        by_recent_focus(&mut sessions, current, Current::Last, |s| {
+            (s.pane, s.focused_at)
+        });
         let listed = sessions
             .into_iter()
             .map(|s| Listed::new(s, windows))
@@ -858,6 +916,7 @@ impl SessionPicker {
                     failed: s.failed,
                     progress: s.progress,
                     mark: s.mark,
+                    color: s.color,
                     current: Some(s.pane) == self.current,
                 }
             })

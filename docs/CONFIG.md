@@ -262,7 +262,7 @@ them). An invalid regular expression is reported and the whole
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
 | `confirm_close` | bool | `true` | Ask before closing a window, tab or pane (or quitting) while a shell in it runs another program: a bar over the bottom of the focused pane names the programs; Enter or `y` closes, Escape or `n` keeps them. |
-| `undo_close_seconds` | integer, 0–3600 | `5` | How long a pane or tab closed with `close_pane`, `close_tab` or a middle click on the tab bar keeps running, hidden, so `undo_close` can bring it back where it was (with its scrollback and running programs). After that its programs are hung up (SIGHUP), as closing does at once with `0`. Panes whose program exits, and the last pane of a window (which closes the window), are not kept. At most 16 closes per window are kept; closing more ends the oldest. |
+| `undo_close_seconds` | integer, 0–3600 | `5` | How long a pane or tab closed with `close_pane`, `close_tab`, `close_other_tabs` or a middle click on the tab bar keeps running, hidden, so `undo_close` can bring it back where it was (with its scrollback and running programs). After that its programs are hung up (SIGHUP), as closing does at once with `0`. Panes whose program exits, and the last pane of a window (which closes the window), are not kept. At most 16 closes per window are kept; closing more ends the oldest. |
 | `restore_session` | bool | `true` | Save the open windows and open them again at the next launch, see [Session restoration](#session-restoration). |
 
 ### The unified title row
@@ -356,9 +356,18 @@ narrower than 10 cells, the bar shows as many as fit around the active
 tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
 middle-click it to close it with its panes (while programs run in it,
 the tab is shown and asks first, see `window.confirm_close`), drag it to
-move it. A dot before the title of a background tab says something
-happened there since it was last active: new output (in the title
-colour) or the bell (in `colors.progress.paused`).
+move it. A right click on a tab (a Control-click on macOS too) goes to
+it and opens its menu: New Tab, Rename Tab…, Move Tab Left and Right (as
+far as it can go), Move Tab to New Window and Close Other Tabs (with
+other tabs), Close Tab, and on Linux without the menu button Menus ▸, as
+the context menu has. `close_other_tabs` (Shell ▸ Close Other Tabs, no
+default keys) closes every tab but the current one, asking first the
+same way; each is kept for `undo_close` as if closed on its own.
+`move_tab_to_new_window` (Window ▸ Move Tab to New Window) moves the
+current tab into a window of its own, with its splits, name, focus and
+running programs. A dot before the title of a background tab says
+something happened there since it was last active: new output (in the
+title colour) or the bell (in `colors.progress.paused`).
 
 Programs can colour their tab like in iTerm2, with `OSC 6 ; 1 ; bg ;
 red|green|blue ; brightness ; N ST` (one component at a time, `* ;
@@ -391,7 +400,7 @@ the progress of all windows the same way, combined into one bar
 | `dim_inactive` | float, 0–1 | `0.2` | How much panes without focus are dimmed: 0 not at all, 1 black. |
 | `focus_follows_mouse` | bool | `false` | Focus the pane under the mouse pointer without clicking. |
 | `cwd` | `"inherit"`, `"home"` | `"inherit"` | Working directory of new panes, tabs and windows (`new_window`). `inherit`: the focused pane's directory (reported by the shell with OSC 7, else its foreground process's directory). `home`: `terminal.working_directory`, else the home directory. |
-| `handles` | `"corner"`, `"title_bars"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `title_bars`: a bar on top of every pane of a tab with several, as Terminator has (a lone pane or a zoomed one has none): the pane's title (the one its program set, else the program in it and its directory), a dot after the bell rang in it until it gets the focus, in the colours of `[colors.pane_title]`; a click focuses the pane, a drag moves it, a double click names it (`rename_pane`). The bars are a line of the terminal font high and the terminals get the rows they leave. `none`: only `mouse.move_pane_modifiers` drags panes. |
+| `handles` | `"corner"`, `"title_bars"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `title_bars`: a bar on top of every pane of a tab with several, as Terminator has (a lone pane or a zoomed one has none): the pane's title (the one its program set, else the program in it and its directory), a dot after the bell rang in it until it gets the focus, in the colours of `[colors.pane_title]`; a click focuses the pane, a drag moves it, a double click names it (`rename_pane`), a right click opens its menu (the context menu's part about the pane, the pane itself first: Rename Pane…, Pane Colour ▸, the watches, then its place and Move Pane ▸, Open Scrollback in Pager and Terminal State). The bars are a line of the terminal font high and the terminals get the rows they leave. `none`: only `mouse.move_pane_modifiers` drags panes. |
 
 ## `[layouts]`
 
@@ -772,7 +781,7 @@ the values a reset returns to.
 ### Watching panes
 
 Watch for Activity (`watch_activity`: the palette, the Pane menu and the
-pane's part of the context menu) watches the focused pane, as
+context menu's Pane ▸) watches the focused pane, as
 Terminator's ActivityWatch and tmux's `monitor-activity` do: when it
 prints while it is not the focused pane of the focused window (another
 pane, another tab, another window or another application in front), its
@@ -903,7 +912,15 @@ nothing takes it) puts the pane back, zoomed again if it was. A tab
 whose last pane leaves closes; the
 moved pane gets the focus. A window's only pane cannot be picked up.
 The keyboard does the same with `swap_pane_*`, `rotate_panes`,
-`move_pane_to_new_tab` and `move_pane_to_new_window`.
+`move_pane_to_new_tab` and `move_pane_to_new_window`. `swap_pane_with`
+(Pane ▸ Swap ▸ Swap Pane With…, no default key) swaps the focused pane
+with one picked from a list of the panes of every window, the session
+picker's ([Jump to session](#jump-to-session)): in one tab, between
+tabs or between windows, each pane taking the other's place, and goes
+to the pane where it is now. `move_pane_to` (Pane ▸ Move Pane To…)
+moves it beside the pane picked from the same list, in that pane's tab
+and window, on its long side (right of a pane wider than high, else
+below); a window it leaves without panes closes.
 
 ## `[find]`
 
@@ -943,24 +960,35 @@ group of items for each thing found:
 | a git hash (7 to 40 hex digits, when the pane's directory is in a git work tree) | Copy Hash, Show in New Split (`git show HASH` typed into a new split's shell) |
 | an image (kitty graphics, iTerm2, sixel) | Copy Image, Save Image As…, Open in Default Viewer |
 | a command block (shell integration) | Copy Command, Copy Output, Copy Command and Output, Select Output, Run Again in New Split (typed into a new split's shell in the same directory, which stays open after; only when the screen shows the command line where it was typed, every character of it visible: the command line a shell sends with its output mark is shown nowhere, and any program can print a command block) |
-| a selection | Copy, Copy with Colours, Search the Web, Find in All Panes (its first line, as text, not a regular expression) |
+| a selection | Copy, Copy with Colours, Search the Web, Use Selection for Find, Find in All Panes (its first line, as text, not a regular expression) |
 
 Open in Editor runs `$VISUAL` (else `$EDITOR`) in a new split, at the
 line when the text had one (`src/main.rs:12`): `+LINE FILE` for vi, vim,
 nvim, nano, emacs and micro, `FILE:LINE` for hx, zed and subl (`-g
 FILE:LINE` for VS Code). Without either variable the item is not there.
 
+A right click on a pane's title bar (`panes.handles = "title_bars"`; a
+Control-click on macOS too) opens a menu with the pane's title as its
+header and the pane's part below, the pane itself first.
+
 Every menu ends with Paste, Paste from History (the last ten
-entries) and [Quick Select](#quick-select), the pane (Split Pane Right,
-Split Pane Down, Zoom Pane and Broadcast Input with check marks when
-there are other panes, Watch for Activity and Watch for Silence with
-their check marks, Close Pane)
-and Terminal State, which lists the modes a program turned on and may
-have left on after it crashed: mouse reporting (with its mode and
-encoding), focus reporting, bracketed paste, application cursor keys and
-keypad, modifyOtherKeys, the kitty keyboard protocol (with its flags)
-and the alternate screen. Unchecking one turns it off as the program
-would have; Reset Terminal and Reset and Clear Terminal follow. On
+entries, then Clear History) and [Quick Select](#quick-select); the
+pane: Split Pane Right, Split Pane Down, Zoom Pane and Broadcast Input
+with check marks when there are other panes, Move Pane ▸ with Move
+Pane to New Tab and to New Window, Swap Pane With… and Move Pane To…
+(those that can move it somewhere, see [Moving panes](#moving-panes)),
+Pane ▸ and Close Pane; and Terminal State. So that the menu stays
+short, Pane ▸ holds the rest about the pane: Rename Pane…, Pane
+Colour ▸ with the colours of `pane_color` (its own checked), Watch for
+Activity and Watch for Silence with their check marks, Rotate Panes
+Clockwise when there are other panes and Open Scrollback in Pager. A
+pane's title bar menu has those opened out. Terminal State lists the
+modes a program turned on and may have left on after it crashed: mouse
+reporting (with its mode and encoding), focus reporting, bracketed
+paste, application cursor keys and keypad, modifyOtherKeys, the kitty
+keyboard protocol (with its flags) and the alternate screen. Unchecking
+one turns it off as the program would have; Reset Terminal and Reset
+and Clear Terminal follow. On
 Linux without the unified title row's menu button (the window manager's
 title bar, the default) Menus ▸ comes last, with the menus the button
 would open ([Menus](#menus)). Items show the keys bound to their action.
@@ -1042,11 +1070,11 @@ one tree with the context menu (ADR 0008):
 | Menu | Items |
 | --- | --- |
 | meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
-| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close, Open Layout…, Save Layout As… |
-| Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
-| View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
-| Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
-| Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
+| Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Other Tabs, Close Window, Undo Close, Open Layout…, Save Layout As… |
+| Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Use Selection for Find, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
+| View | Command Palette, Jump to Session…, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
+| Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane…, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸ (by direction, and Swap Pane With…), Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Move Pane To…, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
+| Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Move Tab to New Window, Rename Tab…, Go to Tab ▸ (the tabs by title), Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
 
 Items act on the window in front and its focused pane. Check marks show
@@ -1249,7 +1277,8 @@ has them.
 | `ctrl+shift+d` | `toggle_timestamps` | |
 | `ctrl+alt+shift+z` | `undo_close` | `ctrl+shift+z` is `toggle_zoom`; `ctrl+alt+z` reaches programs (`ESC ^Z`) |
 | `ctrl+alt+shift+f` | `password_manager` | iTerm2's cmd+alt+f; `ctrl+alt+f` reaches programs (`ESC ^F`, Emacs's C-M-f) |
-| `ctrl+alt+shift+g` | `find_in_all_panes` | iTerm2's Find Globally (cmd+shift+f); `ctrl+shift+f` is `find`, `ctrl+alt+shift+f` the password manager |
+| `shift+super+f` | `find_in_all_panes` | iTerm2's Find Globally (cmd+shift+f), Super standing in for macOS's Command |
+| `ctrl+alt+shift+g` | `find_in_all_panes` | For desktops that take Super combos (g for globally: `ctrl+shift+f` is `find`, `ctrl+alt+shift+f` the password manager) |
 | `super+p` | `command_palette` | Super standing in for macOS's Command; GNOME and KDE Plasma take it for switching displays |
 | `ctrl+alt+shift+p` | `command_palette` | For desktops that take `super+p`; `ctrl+shift+p` is Terminator's `previous_pane` |
 | `super+e` | `jump_to_session` | Super standing in for macOS's Command; KDE Plasma and Ubuntu take it for the file manager |
@@ -1368,6 +1397,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `close_pane` | Close the focused pane (its tab and window when it is the last one) |
 | `new_tab` | Open a new tab |
 | `close_tab` | Close the current tab and all its panes |
+| `close_other_tabs` | Close every tab of the window but the current one; undo_close brings them back one by one |
 | `undo_close` | Bring back the pane or tab closed last, within window.undo_close_seconds: a pane where it was in its tab (next to what is left of its neighbours if the tab changed since, in a tab of its own if the tab is gone), a tab where it was in the tab bar |
 | `new_window` | Open a new window |
 | `open_layout` | Pick a named layout ([layouts] in the config file) from a list and open its windows (no default keys; the palette's and the Shell menu's Open Layout…), see [`[layouts]`](#layouts) |
@@ -1392,14 +1422,17 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `swap_pane_right` | Swap the focused pane with the pane to the right |
 | `swap_pane_up` | Swap the focused pane with the pane above |
 | `swap_pane_down` | Swap the focused pane with the pane below |
+| `swap_pane_with` | Swap the focused pane with one picked from a list of every window's panes (the focus moves with it) |
 | `rotate_panes` | Turn the tab's layout a quarter turn clockwise: panes side by side end up stacked (Terminator's rotate), each keeping its share of the space |
 | `rotate_panes_back` | Turn the tab's layout a quarter turn counterclockwise |
 | `move_pane_to_new_tab` | Move the focused pane into a new tab of its own, right of the current one |
 | `move_pane_to_new_window` | Move the focused pane into a new window of its own; it keeps running, with its scrollback |
+| `move_pane_to` | Move the focused pane beside one picked from a list of every window's panes, splitting that pane the long way (a window left without panes closes) |
 | `next_tab` | Go to the next tab |
 | `previous_tab` | Go to the previous tab |
 | `move_tab_left` | Move the current tab one position left |
 | `move_tab_right` | Move the current tab one position right |
+| `move_tab_to_new_window` | Move the current tab into a new window of its own, with its splits; its panes keep running |
 | `rename_tab` | Name the current tab (an empty name goes back to the automatic title) |
 | `rename_pane` | Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title) |
 | `pane_color` | Pick a colour for the focused pane from a list: its title bar or handle has it, and its tab while it has the focus |
@@ -1418,6 +1451,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
 | `find_previous` | Go to the previous search match |
+| `use_selection_for_find` | Make the selection's first line the search bar's query (and find in all panes' while it is open), for find_next and find_previous (iTerm2's Use Selection for Find); no default keys, as `cmd+e` jumps to a session |
 | `find_in_all_panes` | Search every pane of this tab, or of every tab, and go to a match, see [Find in all panes](#find-in-all-panes) |
 | `clear_scrollback` | Clear the scrollback and the screen above the cursor line |
 | `open_scrollback` | Open the scrollback and screen of the pane in terminal.scrollback_pager (less) in a new tab, at the end, see [Scrollback in a pager](#scrollback-in-a-pager) |
@@ -1477,6 +1511,13 @@ Pro); use `cmd+alt+r` and `cmd+alt+c` there.
 Searches wrap around at both ends. The counter shows which match is
 current, counting from the newest, and how many there are ("3/17").
 
+`use_selection_for_find` (no default keys: iTerm2's `cmd+e` is
+`jump_to_session` here; Edit ▸ Use Selection for Find, the context menu
+on a selection) makes the selection's first line the query: of the
+search bar open on the pane, else of the next `find`, `find_next` and
+`find_previous`, and of [find in all panes](#find-in-all-panes), open
+or not, as text, not as a regular expression.
+
 `tab` and `shift+tab` select text without the mouse, like iTerm2: find
 the start of what you want, grow the match word by word, then `escape`.
 Words are what a double click selects (`mouse.word_separators` ends
@@ -1487,14 +1528,18 @@ dropped while the bar is open.
 
 ### Find in all panes
 
-`find_in_all_panes` (`cmd+shift+f` on macOS, `ctrl+alt+shift+g` on
-Linux), like iTerm2's Find Globally, searches every pane of the current
-tab, or of every tab of every window, and lists the matches in a box at
-the top of the window: under a header for each pane (its tab, and its
-title or directory when the tab has several; the window's number when
-there are several), each match with a little of its line, newest first,
-the matched text in the accent colour. The count of matches is at the
-right of the query, with the toggles:
+`find_in_all_panes` (`cmd+shift+f` on macOS, `super+shift+f` or
+`ctrl+alt+shift+g` on Linux), like iTerm2's Find Globally, searches
+every pane of the current tab, or of every tab of every window, and
+lists the matches in a box at the top of the window: under a header for
+each pane (where it is, as the session picker says it:
+`Window 2 › Tab 1: meltty`, the window only when there are several;
+then, when the tab has several panes, its title as its title bar shows
+it, the name given it first), each match with a little of its line,
+newest first, the matched text in the accent colour. The panes come in
+the session picker's order, most recently focused first, but with the
+focused one first, searched first. The count of matches is at the right
+of the query, with the toggles:
 
 | Key | Does |
 | --- | --- |
@@ -1700,12 +1745,15 @@ lists every pane of every window in a box like the command palette's,
 two lines a pane:
 
 - the program in its foreground with its arguments (`nvim
-  src/main.rs`, `ssh prod-db`), else the shell, then the title the
-  program set and the command running or run last (when the shell marks
-  commands with OSC 133), each when it says something else (`zsh ·
-  cargo test`);
-- its directory (the home directory as `~`), its tab and, with more
-  than one window, its window (`~/src/meltty · meltty › window 2`);
+  src/main.rs`, `ssh prod-db`), else the shell, then the pane's name
+  (`rename_pane`) or else the title the program set, and the command
+  running or run last (when the shell marks commands with OSC 133),
+  each when it says something else (`zsh · cargo test`);
+- its directory (the home directory as `~`), then its tab, after its
+  window when there is more than one, as find in all panes says it
+  (`~/src/meltty · Window 2 › Tab 1: meltty`);
+- before them, a stripe in the pane's colour when it has one
+  (`pane_color` or its program's OSC 6);
 - at the right: its progress (OSC 9;4), the bell or new output while
   its tab was in the background, whether a program runs there (a pane
   started with a program that is not a shell, `meltty -e ssh host`,
@@ -1719,12 +1767,13 @@ Under the box are the last lines with text on the chosen pane's screen.
 The panes come most recently focused first and the focused one last, so
 with nothing typed the first row is the pane focused before: the key
 then `enter` goes back and forth between two panes, across tabs and
-windows. Typing filters the list like the palette's: the program and
-its arguments, the directory, the pane's title, the tab's, the command
-running or run last, the host and the branch each match on their own,
-the matched letters lit, and the words of a query of several may each
-be found in a different one ("vim notes"). Panes closed and kept for
-`undo_close` are not listed.
+windows ([find in all panes](#find-in-all-panes) lists them in this
+order too, the focused one first). Typing filters the list like the
+palette's: the program and its arguments, the directory, the pane's
+title, the tab's, the command running or run last, the host and the
+branch each match on their own, the matched letters lit, and the words
+of a query of several may each be found in a different one ("vim
+notes"). Panes closed and kept for `undo_close` are not listed.
 
 The arguments, the directories of shells that do not report theirs and
 the branches are looked up in the background when the picker opens

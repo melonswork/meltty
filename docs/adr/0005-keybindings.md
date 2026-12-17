@@ -58,7 +58,7 @@ the search bar.
 | ctrl+shift+d | show or hide timestamps (iTerm2's cmd+shift+e is split right here) |
 | ctrl+alt+shift+z | undo close (ctrl+shift+z is toggle zoom) |
 | ctrl+alt+shift+f | password manager (iTerm2's cmd+alt+f) |
-| ctrl+alt+shift+g | find in all panes (iTerm2's cmd+shift+f, Find Globally) |
+| super+shift+f, ctrl+alt+shift+g | find in all panes (iTerm2's cmd+shift+f, Find Globally) |
 | super+p, ctrl+alt+shift+p | command palette (macOS's cmd+p) |
 | super+e, ctrl+alt+shift+e | jump to session (macOS's cmd+e) |
 | alt+1 … alt+9 | go to tab n (GNOME Terminal, Konsole) |
@@ -75,13 +75,23 @@ rotating the layout has no Linux key; the command palette has it.
 Swapping panes by direction has no Linux key either: Terminator has
 none, and GNOME takes the combos it would get (ctrl+alt+shift+arrows
 and super+shift+arrows move windows between workspaces); the command
-palette has it. Programs get ctrl+alt+letter as ESC
+palette has it, and so does swapping it with a pane picked from a list
+(`swap_pane_with`, no key on either platform, also in Pane ▸ Swap) or
+moving it beside one (`move_pane_to`, also in the Pane menu); the
+context menu's Move Pane ▸ has both.
+Making the selection the search's query (`use_selection_for_find`,
+iTerm2's cmd+e) has no key on either platform: cmd+e jumps to a
+session, as the user chose; the Edit menu, the context menu and the
+palette have it. Close Other Tabs (`close_other_tabs`) has none
+either, as `close_tab` has none on macOS: it is in the Shell menu;
+nor has Move Tab to New Window (`move_tab_to_new_window`), in the
+Window menu; a tab's own menu (a right click on it) has both.
+Programs get ctrl+alt+letter as ESC
 and the control character (Emacs's C-M-f is forward-sexp in `emacs
 -nw`), so new keys do not take them: undo close and the password
 manager add shift (ctrl+alt+shift+z, ctrl+alt+shift+f), and so do
-naming the pane (Terminator's ctrl+alt+x) and find in all panes, on g
-for globally as f is taken (ctrl+alt+shift+g; super+shift+f would be
-iTerm2's own combo, but Super stays the desktop's unless asked for):
+naming the pane (Terminator's ctrl+alt+x) and find in all panes' twin,
+on g for globally as f is taken (ctrl+alt+shift+g):
 the usual
 encoding sends those as the same bytes as without shift, so programs
 hardly ever bind them, and C-M-f typed without shift still reaches the
@@ -91,7 +101,9 @@ macOS's Command as the user asked, and also follows them
 and take it before meltty sees it, ctrl+shift+p is Terminator's previous
 pane and ctrl+p reaches programs. Jumping to a session follows the
 same pattern (super+e, and ctrl+alt+shift+e because KDE Plasma and
-Ubuntu open the file manager with super+e).
+Ubuntu open the file manager with super+e), and so does finding in all
+panes (super+shift+f, iTerm2's cmd+shift+f as the user asked, and
+ctrl+alt+shift+g for desktops that take Super combos).
 ctrl+alt+a is Terminator's and stays. Picking a pane's colour
 (`pane_color`) has no key on either platform: it is rare, and the
 command palette has it; so do opening and saving a named layout

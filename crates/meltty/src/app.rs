@@ -45,6 +45,7 @@ use crate::platform;
 use crate::script::{self, Script, Step};
 use crate::secure_input::SecureInput;
 use crate::session::{self, Frame, Session, SessionFile, WindowSetup};
+use crate::sessions::Current;
 use crate::settings::view::Effect;
 use crate::settings::window::SettingsWindow;
 use crate::tabs::ChromeColors;
@@ -54,6 +55,7 @@ use crate::window::TermWindow;
 use crate::window::appearance;
 
 mod palette_theme;
+mod rearrange;
 mod sessions;
 mod settings_window;
 
@@ -177,6 +179,9 @@ pub struct Shared {
     /// The system's light or dark appearance, which a theme with `mode =
     /// "system"` follows (dark until the system tells).
     pub appearance: Appearance,
+    /// Terminal windows open (for the commands that pick a pane of any
+    /// of them).
+    pub windows: usize,
     /// The password manager's store on its thread, started when first
     /// used.
     passwords: Option<worker::StoreWorker>,
@@ -352,6 +357,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             secure_input: SecureInput::default(),
             recent_commands: RecentCommands::in_file(recent::default_path(background)),
             appearance: Appearance::Dark,
+            windows: 0,
             passwords: None,
             proxy: event_loop.create_proxy(),
         },
@@ -399,6 +405,7 @@ impl App {
         self.active_window = Some(id);
         self.order.push(id);
         self.windows.insert(id, window);
+        self.shared.windows = self.windows.len();
         Ok(id)
     }
 
@@ -439,6 +446,33 @@ impl App {
         }
     }
 
+    /// Move the active tab of window `from` with its panes into a new
+    /// window (`move_tab_to_new_window`). Nothing changes when it is that
+    /// window's only tab or the new window does not open.
+    fn move_tab_to_new_window(&mut self, event_loop: &ActiveEventLoop, from: WindowId) {
+        let Some((tab, name)) = self.windows.get(&from).and_then(TermWindow::tab_to_give) else {
+            return;
+        };
+        let to = match self.open_window(event_loop, WindowSetup::for_tab(tab, name)) {
+            Ok(id) => id,
+            Err(e) => {
+                log::error!("cannot open a window for the tab: {e:#}");
+                return;
+            }
+        };
+        let moved = self.windows.get_mut(&from).and_then(TermWindow::take_tab);
+        match (moved, self.windows.get_mut(&to)) {
+            (Some(panes), Some(window)) => {
+                for pane in panes {
+                    window.adopt_pane(pane, &self.shared);
+                }
+            }
+            // Invariant: checked above; an empty window would only show
+            // nothing.
+            _ => self.close_window(event_loop, to),
+        }
+    }
+
     /// Close window `id`; meltty quits with its last window. The session
     /// keeps the last window when it was closed with its panes (as
     /// quitting does), not when its last pane closed or exited.
@@ -456,6 +490,7 @@ impl App {
             drop(window);
         }
         self.order.retain(|&other| other != id);
+        self.shared.windows = self.windows.len();
         if self.windows.is_empty() {
             event_loop.exit();
         } else if let Some(session) = &mut self.session {
@@ -822,9 +857,14 @@ impl App {
             }
             Request::JumpToSession => self.jump_to_session(window),
             Request::FocusPane(pane) => self.focus_pane(pane),
+            Request::SwapPaneWith => self.pick_pane_to_swap(window),
+            Request::SwapPanes(pane) => self.swap_panes(window, pane),
+            Request::MovePaneTo => self.pick_pane_to_move_to(window),
+            Request::MovePaneBeside(pane) => self.move_pane_beside(event_loop, window, pane),
             Request::MovePaneToNewWindow { pane, at } => {
                 self.move_pane_to_new_window(event_loop, window, pane, at);
             }
+            Request::MoveTabToNewWindow => self.move_tab_to_new_window(event_loop, window),
             Request::FindInAllPanes => self.find_in_all_panes(window),
             Request::GoToMatch { pane, found } => {
                 let shared = &mut self.shared;
@@ -855,18 +895,25 @@ impl App {
         if searching.close_find_all() {
             return;
         }
+        let focused = searching.focused_pane().map(crate::pane::Pane::id);
         let several = self.order.len() > 1;
-        let others = self.order.iter().copied().filter(|&id| id != window);
         let mut candidates = Vec::new();
-        for id in std::iter::once(window).chain(others) {
-            let number = self.order.iter().position(|&o| o == id).map(|i| i + 1);
-            if let Some(w) = self.windows.get_mut(&id) {
-                if id != window {
-                    w.close_find_all();
-                }
-                candidates.extend(w.find_candidates(number.filter(|_| several), id == window));
+        let mut count = 0;
+        for &id in &self.order {
+            let Some(w) = self.windows.get_mut(&id) else {
+                continue;
+            };
+            // Numbered as the session picker numbers them.
+            count += 1;
+            if id != window {
+                w.close_find_all();
             }
+            candidates.extend(w.find_candidates(several.then_some(count), id == window));
         }
+        // As jump to session lists them, the focused pane first.
+        crate::sessions::by_recent_focus(&mut candidates, focused, Current::First, |c| {
+            (c.target.pane, c.focused_at)
+        });
         if let Some(searching) = self.windows.get_mut(&window) {
             searching.open_find_all(candidates, &self.shared);
         }

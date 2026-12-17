@@ -33,8 +33,8 @@ use crate::input::keyboard::Keystroke;
 use crate::paint::command_palette::{PaletteColors, PalettePaint};
 use crate::paint::highlight::SearchMarks;
 use crate::pane::PaneId;
+use crate::sessions::tab_label;
 use crate::settings::window::SystemClipboard;
-use crate::tabs::title::tab_title;
 
 /// Time spent searching per frame.
 const SEARCH_BUDGET: Duration = Duration::from_millis(4);
@@ -81,50 +81,30 @@ impl TermWindow {
         self.overlays.find_all.is_some()
     }
 
-    /// The panes of this window for find in all panes, labelled with
-    /// their tab (and `window`'s number, when given) and, in tabs of
-    /// several panes, their own title. `searching`: this is the window
-    /// it opens in, whose current tab comes first, its focused pane
-    /// first, and is the scope "This tab".
+    /// The panes of this window for find in all panes, in tab and pane
+    /// order as the session picker gets them (the application sorts
+    /// them as it lists them), labelled with their tab (and `window`'s
+    /// number, when given) as it says it and, in tabs of several panes,
+    /// their title as their title bar shows it (the name given them
+    /// first). `searching`: this is the window it opens in, whose current
+    /// tab is the scope "This tab".
     pub fn find_candidates(&mut self, window: Option<usize>, searching: bool) -> Vec<Candidate> {
         self.tab_bar.update_titles(&self.mux, &self.panes);
-        let home = std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(std::path::PathBuf::from);
         let views = self.tab_bar.views(self.mux.active());
         let active = self.mux.active();
-        let mut order: Vec<usize> = (0..self.mux.len()).collect();
-        if searching {
-            order.retain(|&i| i != active);
-            order.insert(0, active);
-        }
         let mut candidates = Vec::new();
-        for index in order {
-            let Some(tab) = self.mux.tab(index) else {
-                continue;
-            };
-            let mut panes = tab.panes();
-            // The focused pane first, the others in their order.
-            panes.sort_by_key(|&p| p != tab.focused());
+        for (index, tab) in self.mux.tabs().iter().enumerate() {
             let tab_name = views.get(index).map_or("", |v| v.title);
-            for pane in panes {
+            for pane in tab.panes() {
                 let Some(p) = self.panes.get(&pane) else {
                     continue;
                 };
-                let mut label = String::new();
-                if let Some(n) = window {
-                    label.push_str(&format!("Window {n} › "));
-                }
-                label.push_str(&format!("Tab {}: {tab_name}", index + 1));
+                // As the session picker says where a pane is.
+                let mut label = tab_label(window, index, tab_name);
                 if tab.len() > 1 {
-                    let title = tab_title(
-                        p.title.as_deref(),
-                        p.process_name.as_deref(),
-                        p.chrome.cwd.as_deref(),
-                        home.as_deref(),
-                    );
+                    // As its title bar shows it: its name first.
                     label.push_str(" › ");
-                    label.push_str(&title);
+                    label.push_str(&self.pane_bar_title(p));
                 }
                 candidates.push(Candidate {
                     target: Target {
@@ -133,6 +113,7 @@ impl TermWindow {
                         label,
                     },
                     in_tab: searching && index == active,
+                    focused_at: p.focused_at,
                 });
             }
         }
@@ -318,6 +299,15 @@ impl TermWindow {
             None => open.state.set_preedit(preedit),
         }
         self.window.request_redraw();
+    }
+
+    /// Search for `text` as it is, if find in all panes is open
+    /// (`use_selection_for_find`).
+    pub(super) fn find_all_use_text(&mut self, text: &str) {
+        if let Some(open) = &mut self.overlays.find_all {
+            open.state.use_text(text, Instant::now());
+            self.window.request_redraw();
+        }
     }
 
     /// Pasted text, for the query.

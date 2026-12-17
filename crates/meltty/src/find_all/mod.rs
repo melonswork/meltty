@@ -111,6 +111,9 @@ pub struct Candidate {
     pub target: Target,
     /// Whether it is in the current tab of the window searching.
     pub in_tab: bool,
+    /// When it last got the focus, for the order of the list (see
+    /// [`crate::sessions::by_recent_focus`]).
+    pub focused_at: u64,
 }
 
 /// A match to go to.
@@ -522,6 +525,18 @@ impl FindAll {
         changed
     }
 
+    /// Search for `text` as it is (not as a regular expression) at
+    /// `now`, instead of the query (`use_selection_for_find`).
+    pub fn use_text(&mut self, text: &str, now: Instant) {
+        self.query.set_text(text);
+        self.cap_query(0);
+        if self.regex {
+            self.regex = false;
+            self.compile();
+        }
+        self.edited(now);
+    }
+
     /// Text an input method is composing (`None` when it stops).
     pub fn set_preedit(&mut self, preedit: Option<&str>) {
         self.query.set_preedit(preedit);
@@ -766,6 +781,7 @@ mod tests {
                 label: label.to_owned(),
             },
             in_tab,
+            focused_at: 0,
         }
     }
 

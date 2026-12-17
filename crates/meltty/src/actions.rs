@@ -64,6 +64,23 @@ pub enum Request {
     /// Go to this pane: its window to the front, its tab, the pane
     /// focused.
     FocusPane(PaneId),
+    /// Open the session picker on every window's panes for the one to
+    /// swap the focused pane with (`swap_pane_with`).
+    SwapPaneWith,
+    /// Swap the focused pane of the window the request came from with
+    /// this pane, in that window or another, and go to it where it is
+    /// now.
+    SwapPanes(PaneId),
+    /// Open the session picker on every window's panes for the one to
+    /// move the focused pane beside (`move_pane_to`).
+    MovePaneTo,
+    /// Move the active tab of the window the request came from into a new
+    /// window (`move_tab_to_new_window`).
+    MoveTabToNewWindow,
+    /// Move the focused pane of the window the request came from beside
+    /// this pane, on its long side, in that window or another, and go to
+    /// it there.
+    MovePaneBeside(PaneId),
     /// Move `pane` out of the window the request came from into a new
     /// window of its own, with its top-left corner at `at` (physical
     /// pixels on the desktop; `None`: where new windows go).
@@ -120,6 +137,8 @@ pub enum Command {
     Find,
     /// Go to the next match up (`Backward`) or down (`Forward`).
     FindNext(SearchDirection),
+    /// Make the selection the search's query.
+    UseSelectionForFind,
     /// Enter or leave copy mode.
     CopyMode,
     /// Start or stop quick select.
@@ -193,6 +212,7 @@ pub fn command(action: &Action) -> Command {
         Action::ClosePane => C::Layout(L::ClosePane),
         Action::NewTab => C::Layout(L::NewTab),
         Action::CloseTab => C::Layout(L::CloseTab),
+        Action::CloseOtherTabs => C::Layout(L::CloseOtherTabs),
         Action::NewWindow => C::App(Request::NewWindow),
         Action::CloseWindow => C::App(Request::CloseWindow),
         Action::Quit => C::App(Request::Quit),
@@ -214,16 +234,19 @@ pub fn command(action: &Action) -> Command {
         Action::SwapPaneRight => C::Layout(L::Swap(Direction::Right)),
         Action::SwapPaneUp => C::Layout(L::Swap(Direction::Up)),
         Action::SwapPaneDown => C::Layout(L::Swap(Direction::Down)),
+        Action::SwapPaneWith => C::App(Request::SwapPaneWith),
         Action::RotatePanes => C::Layout(L::Rotate { clockwise: true }),
         Action::RotatePanesBack => C::Layout(L::Rotate { clockwise: false }),
         Action::MovePaneToNewTab => C::Layout(L::MovePaneToNewTab),
         Action::MovePaneToNewWindow => C::MovePaneToNewWindow,
+        Action::MovePaneTo => C::App(Request::MovePaneTo),
         Action::ToggleBroadcastInput => C::Layout(L::ToggleBroadcast),
         Action::NextTab => C::Layout(L::NextTab),
         Action::PreviousTab => C::Layout(L::PreviousTab),
         Action::GotoTab(n) => C::Layout(L::GotoTab(*n)),
         Action::MoveTabLeft => C::Layout(L::MoveTabLeft),
         Action::MoveTabRight => C::Layout(L::MoveTabRight),
+        Action::MoveTabToNewWindow => C::App(Request::MoveTabToNewWindow),
         Action::Copy => C::Copy,
         Action::CopyWithColors => C::CopyWithColors,
         Action::Paste => C::Paste(Selection::Clipboard),
@@ -264,6 +287,7 @@ pub fn command(action: &Action) -> Command {
         Action::Find => C::Find,
         Action::FindNext => C::FindNext(SearchDirection::Backward),
         Action::FindPrevious => C::FindNext(SearchDirection::Forward),
+        Action::UseSelectionForFind => C::UseSelectionForFind,
         Action::FindInAllPanes => C::App(Request::FindInAllPanes),
         Action::CopyMode => C::CopyMode,
         Action::QuickSelect => C::QuickSelect,
@@ -301,6 +325,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         }
         Command::Find => window.find(),
         Command::FindNext(direction) => window.find_next(direction),
+        Command::UseSelectionForFind => window.use_selection_for_find(),
         Command::CopyMode => window.copy_mode(),
         Command::QuickSelect => window.quick_select(shared),
         Command::OpenScrollback => window.open_scrollback(shared),
@@ -396,6 +421,7 @@ mod tests {
             (Action::MovePaneToNewTab, LayoutCommand::MovePaneToNewTab),
             (Action::GotoTab(4), LayoutCommand::GotoTab(4)),
             (Action::CloseTab, LayoutCommand::CloseTab),
+            (Action::CloseOtherTabs, LayoutCommand::CloseOtherTabs),
         ];
         for (action, layout) in cases {
             assert_eq!(command(&action), Command::Layout(layout), "{action}");
@@ -416,6 +442,12 @@ mod tests {
             ),
             (Action::OpenSettings, Command::App(Request::OpenSettings)),
             (Action::JumpToSession, Command::App(Request::JumpToSession)),
+            (Action::SwapPaneWith, Command::App(Request::SwapPaneWith)),
+            (Action::MovePaneTo, Command::App(Request::MovePaneTo)),
+            (
+                Action::MoveTabToNewWindow,
+                Command::App(Request::MoveTabToNewWindow),
+            ),
             (
                 Action::FindInAllPanes,
                 Command::App(Request::FindInAllPanes),
@@ -438,6 +470,7 @@ mod tests {
             (Action::SaveLayout, Command::SaveLayout),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
+            (Action::UseSelectionForFind, Command::UseSelectionForFind),
             (Action::CopyMode, Command::CopyMode),
             (Action::QuickSelect, Command::QuickSelect),
             (Action::OpenScrollback, Command::OpenScrollback),

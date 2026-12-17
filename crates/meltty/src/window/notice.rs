@@ -67,6 +67,13 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
+    /// Take the notice in `pane`'s banner down, if one shows there.
+    pub(super) fn hide_notice_in(&mut self, pane: PaneId) {
+        if self.notice.as_ref().is_some_and(|n| n.pane == pane) {
+            self.hide_notice();
+        }
+    }
+
     /// Take a notice about the config file down, if one shows; other
     /// notices stay.
     pub fn hide_config_notice(&mut self) {

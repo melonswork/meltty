@@ -1,5 +1,6 @@
-//! Menus: one model for the context menu (`context.rs`), the macOS menu
-//! bar and the Linux menu button (`bar.rs`), ADR 0008.
+//! Menus: one model for the context menu (`context.rs`), a tab's menu
+//! (`tab.rs`), the macOS menu bar and the Linux menu button (`bar.rs`),
+//! ADR 0008.
 //!
 //! A [`Menu`] is a list of [`Item`]s: entries that run something (an
 //! action, with its title from the command palette and its keys from the
@@ -17,6 +18,7 @@ pub mod bar;
 pub mod context;
 pub mod drawn;
 pub mod modes;
+pub mod tab;
 
 /// The longest title an item shows, in characters; longer ones end in
 /// "…" (a header naming a long URL, a paste history entry).
@@ -338,6 +340,7 @@ pub fn menu_title(action: &Action) -> &'static str {
         Action::CommandPalette => "Command Palette",
         Action::PasswordManager => "Password Manager…",
         Action::RenameTab => "Rename Tab…",
+        Action::RenamePane => "Rename Pane…",
         Action::Find => "Find…",
         Action::ToggleZoom => "Zoom Pane",
         Action::Minimize => "Minimize",
@@ -461,6 +464,8 @@ mod tests {
         );
         assert_eq!(keys.entry(Action::OpenSettings).title, "Settings…");
         assert_eq!(keys.entry(Action::OpenSettings).keys, ["⌘", ","]);
+        // It asks for the name first, as Rename Tab… does.
+        assert_eq!(keys.entry(Action::RenamePane).title, "Rename Pane…");
         // Nothing bound: no chips.
         assert!(keys.entry(Action::EqualizePanes).keys.is_empty());
         let linux = Keybindings::defaults(Platform::Linux);

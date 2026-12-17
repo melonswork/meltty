@@ -1,6 +1,7 @@
 //! The jump-to-session picker: the command palette's box with rows of
-//! two lines (the program and the pane's title over its directory and
-//! tab, the matched letters in the accent colour), badges at their right
+//! two lines (the program and the pane's name or title over its
+//! directory and tab, the matched letters in the accent colour; a stripe
+//! in the pane's own colour before them), badges at their right
 //! (progress, the bell or activity, running, idle or how the last command
 //! failed; the remote host and the git branch), and under the box the
 //! last lines of the chosen pane's screen. Its geometry is
@@ -135,15 +136,26 @@ pub fn paint_sessions(
         } else {
             None
         };
+        let r = l.row(i);
+        let inset = l.px(5.0);
         if let Some(color) = band {
-            let r = l.row(i);
-            let inset = l.px(5.0);
             layer.background_quad(
                 Quad::new(
                     Rect::new(r.x + inset, r.y, r.width - 2.0 * inset, r.height),
                     rgb(color),
                 )
                 .with_corner_radius(l.px(5.0)),
+            );
+        }
+        if let Some(color) = row.color {
+            // The pane's own colour, as its title bar or handle has it.
+            let (width, gap) = (l.px(3.0), l.px(6.0));
+            layer.background_quad(
+                Quad::new(
+                    Rect::new(r.x + inset, r.y + gap, width, r.height - 2.0 * gap),
+                    rgb(color),
+                )
+                .with_corner_radius(width / 2.0),
             );
         }
         paint_row(

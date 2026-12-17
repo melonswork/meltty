@@ -16,7 +16,8 @@ use crate::quick_select::{QuickKey, QuickSelect, ScanEnv, Screen};
 /// Quick select on a pane.
 #[derive(Debug)]
 pub(super) struct QuickSelectMode {
-    pane: PaneId,
+    /// The pane it is open on.
+    pub(super) pane: PaneId,
     select: QuickSelect,
     /// The terminal's lines epoch and screen when it started: the hints
     /// name lines of those.

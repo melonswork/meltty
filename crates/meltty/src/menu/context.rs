@@ -9,11 +9,16 @@
 //!   tab there), a git commit (copy, `git show` in a split), an image
 //!   (copy, save, open), the command block (copy its command and output,
 //!   select the output, run it again in a split), the selection (copy,
-//!   with colours, search the web);
-//! - always: paste (and the paste history), quick select, the pane
-//!   (splits, zoom, broadcast, close) and Terminal State;
+//!   with colours, search the web, find it);
+//! - always: paste (and the paste history), quick select; the pane's
+//!   place (splits, zoom, broadcast, Move Pane ▸, close) with Pane ▸
+//!   holding the pane itself (rename, colour, watches), rotating and the
+//!   scrollback in a pager, so the menu stays short; Terminal State;
 //! - the menus of the menu bar, where nothing else opens them (Linux
 //!   without the unified title row's menu button).
+//!
+//! [`pane_menu`] is the menu of a pane's title bar: the pane's part of
+//! it with Pane ▸ opened out, the pane itself first.
 //!
 //! Detection only looks: a path counts when the file exists, a hash
 //! when the pane's directory is in a git work tree (a `.git` above it,
@@ -25,7 +30,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use meltty_config::schema::CONTEXT_PLACEHOLDERS;
-use meltty_config::{Action, ContextAction, ContextOn, Platform, RunIn};
+use meltty_config::{Action, ContextAction, ContextOn, Platform, Rgb, RunIn};
 use meltty_term::{CommandInfo, Point, Terminal};
 
 use super::modes::{TermState, terminal_state_menu};
@@ -390,6 +395,8 @@ pub enum ContextCommand {
     FindInAllPanes(String),
     /// Paste text from the paste history.
     Paste(Arc<str>),
+    /// Give the pane a colour (`None`: none), as `pane_color` does.
+    PaneColor(Option<Rgb>),
     /// A `[[context_menu.actions]]` program, its placeholders filled in,
     /// in a directory, run where it says.
     Run(Vec<OsString>, Option<PathBuf>, RunIn),
@@ -402,6 +409,10 @@ pub struct Env<'a> {
     pub keys: Keys<'a>,
     /// Panes in the tab.
     pub panes: usize,
+    /// Tabs in the window.
+    pub tabs: usize,
+    /// Windows.
+    pub windows: usize,
     /// The focused pane is zoomed.
     pub zoomed: bool,
     /// Input goes to every pane.
@@ -410,6 +421,10 @@ pub struct Env<'a> {
     pub watch_activity: bool,
     /// The pane is watched for silence.
     pub watch_silence: bool,
+    /// The colours `pane_color` offers, by name.
+    pub colors: Vec<(&'static str, Option<Rgb>)>,
+    /// The pane's own colour (`pane_color` or the program's OSC 6).
+    pub color: Option<Rgb>,
     /// The paste history, newest first.
     pub history: Vec<Arc<str>>,
     /// The pane's modes.
@@ -485,6 +500,7 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
             items.push(item("Search the Web", C::SearchWeb(url)));
         }
         if let Some(query) = crate::find_all::query_of(selection) {
+            items.push(env.keys.item(Action::UseSelectionForFind));
             items.push(item("Find in All Panes", C::FindInAllPanes(query)));
         }
         menu.section(items);
@@ -492,52 +508,161 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
     menu.section(custom_items(target, env.actions));
     let mut clipboard = vec![env.keys.item(Action::Paste)];
     if !env.history.is_empty() {
-        let mut history = Menu::new();
-        for text in env.history.iter().take(PASTE_HISTORY_ITEMS) {
-            history.push(item(
-                crate::paste_history::preview(text),
-                C::Paste(Arc::clone(text)),
-            ));
-        }
         clipboard.push(Item::Submenu(Submenu {
             title: "Paste from History".into(),
-            menu: history,
+            menu: history_menu(env),
             role: None,
         }));
     }
     clipboard.push(env.keys.item(Action::QuickSelect));
     menu.section(clipboard);
-    let mut pane = vec![
+    // Short: what is used most, the rest of the pane in Pane ▸.
+    let mut pane = place_items(env);
+    pane.extend(move_item(env));
+    pane.push(Item::Submenu(Submenu {
+        title: "Pane".into(),
+        menu: more_menu(env),
+        role: None,
+    }));
+    pane.push(env.keys.item(Action::ClosePane));
+    menu.section(pane);
+    menu.section([terminal_state(env)]);
+    menus_section(&mut menu, env);
+    menu
+}
+
+/// The menu of a pane's title bar (`panes.handles = "title_bars"`): what
+/// the context menu has about the pane, Pane ▸ opened out, the pane
+/// itself first, under a header with its `title`.
+pub fn pane_menu(title: &str, env: &Env<'_>) -> Menu {
+    let mut menu = Menu::new();
+    menu.section([Item::Header(shorten(title, MAX_HEADER))]);
+    menu.section(own_items(env));
+    let mut place = place_items(env);
+    place.extend(rotate_item(env));
+    place.extend(move_item(env));
+    place.push(env.keys.item(Action::ClosePane));
+    menu.section(place);
+    menu.section([env.keys.item(Action::OpenScrollback), terminal_state(env)]);
+    menus_section(&mut menu, env);
+    menu
+}
+
+/// Paste from History ▸: the newest entries, then Clear History.
+fn history_menu(env: &Env<'_>) -> Menu {
+    let mut history = Menu::new();
+    for text in env.history.iter().take(PASTE_HISTORY_ITEMS) {
+        history.push(item(
+            crate::paste_history::preview(text),
+            ContextCommand::Paste(Arc::clone(text)),
+        ));
+    }
+    let mut clear = env.keys.entry(Action::ClearPasteHistory);
+    clear.title = "Clear History".into();
+    history.section([Item::Entry(clear)]);
+    history
+}
+
+/// The pane's place: splits, zoom and broadcast when it has neighbours.
+fn place_items(env: &Env<'_>) -> Vec<Item> {
+    let mut items = vec![
         env.keys.item(Action::SplitRight),
         env.keys.item(Action::SplitDown),
     ];
-    if env.panes > 1 {
-        pane.push(Item::Entry(
+    let neighbours = env.panes > 1;
+    if neighbours {
+        items.push(Item::Entry(
             env.keys.entry(Action::ToggleZoom).checked(env.zoomed),
         ));
-        pane.push(Item::Entry(
+        items.push(Item::Entry(
             env.keys
                 .entry(Action::ToggleBroadcastInput)
                 .checked(env.broadcasting),
         ));
     }
-    pane.push(Item::Entry(
-        env.keys
-            .entry(Action::WatchActivity)
-            .checked(env.watch_activity),
-    ));
-    pane.push(Item::Entry(
-        env.keys
-            .entry(Action::WatchSilence)
-            .checked(env.watch_silence),
-    ));
-    pane.push(env.keys.item(Action::ClosePane));
-    menu.section(pane);
-    menu.section([Item::Submenu(Submenu {
+    items
+}
+
+/// Move Pane ▸ with the moves that can take the pane somewhere, if any.
+fn move_item(env: &Env<'_>) -> Option<Item> {
+    let neighbours = env.panes > 1;
+    let others = neighbours || env.tabs > 1 || env.windows > 1;
+    let mut moves = Menu::new();
+    for (action, useful) in [
+        (Action::MovePaneToNewTab, neighbours),
+        (Action::MovePaneToNewWindow, neighbours || env.tabs > 1),
+        (Action::SwapPaneWith, others),
+        (Action::MovePaneTo, others),
+    ] {
+        if useful {
+            moves.push(env.keys.item(action));
+        }
+    }
+    (!moves.is_empty()).then(|| {
+        Item::Submenu(Submenu {
+            title: "Move Pane".into(),
+            menu: moves,
+            role: None,
+        })
+    })
+}
+
+/// Rotate Panes Clockwise, when the pane has neighbours.
+fn rotate_item(env: &Env<'_>) -> Option<Item> {
+    (env.panes > 1).then(|| env.keys.item(Action::RotatePanes))
+}
+
+/// Pane ▸ of the context menu: the pane itself (its name, colour and
+/// watches), then rotating the tab's panes and its scrollback in a pager.
+fn more_menu(env: &Env<'_>) -> Menu {
+    let mut menu = Menu::new();
+    menu.section(own_items(env));
+    let mut more: Vec<Item> = rotate_item(env).into_iter().collect();
+    more.push(env.keys.item(Action::OpenScrollback));
+    menu.section(more);
+    menu
+}
+
+/// The pane itself: its name, its colour, its watches.
+fn own_items(env: &Env<'_>) -> Vec<Item> {
+    let mut colors = Menu::new();
+    for &(name, color) in &env.colors {
+        colors.push(Item::Entry(
+            Entry::new(name, MenuCommand::Context(ContextCommand::PaneColor(color)))
+                .checked(color == env.color),
+        ));
+    }
+    vec![
+        env.keys.item(Action::RenamePane),
+        Item::Submenu(Submenu {
+            title: "Pane Colour".into(),
+            menu: colors,
+            role: None,
+        }),
+        Item::Entry(
+            env.keys
+                .entry(Action::WatchActivity)
+                .checked(env.watch_activity),
+        ),
+        Item::Entry(
+            env.keys
+                .entry(Action::WatchSilence)
+                .checked(env.watch_silence),
+        ),
+    ]
+}
+
+/// Terminal State ▸: the modes the pane's program turned on.
+fn terminal_state(env: &Env<'_>) -> Item {
+    Item::Submenu(Submenu {
         title: "Terminal State".into(),
         menu: terminal_state_menu(&env.terminal),
         role: None,
-    })]);
+    })
+}
+
+/// Menus ▸, last, where nothing else opens the menu bar's menus.
+fn menus_section(menu: &mut Menu, env: &Env<'_>) {
     if let Some(menus) = &env.menus {
         menu.section([Item::Submenu(Submenu {
             title: "Menus".into(),
@@ -545,7 +670,6 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
             role: None,
         })]);
     }
-    menu
 }
 
 /// The header naming what was hit, the most specific first.
@@ -840,10 +964,14 @@ mod tests {
                 platform: Platform::Linux,
             },
             panes: 1,
+            tabs: 1,
+            windows: 1,
             zoomed: false,
             broadcasting: false,
             watch_activity: false,
             watch_silence: false,
+            colors: vec![("None", None), ("Red", Some(Rgb::new(204, 0, 0)))],
+            color: None,
             history: Vec::new(),
             terminal: TermState::default(),
             search_url: "https://www.google.com/search?q={query}",
@@ -859,14 +987,13 @@ mod tests {
     }
 
     /// The items every menu ends with.
-    const ALWAYS: [&str; 10] = [
+    const ALWAYS: [&str; 9] = [
         "Paste",
         "Quick Select",
         "---",
         "Split Pane Right",
         "Split Pane Down",
-        "Watch for Activity",
-        "Watch for Silence",
+        "Pane ▸",
         "Close Pane",
         "---",
         "Terminal State ▸",
@@ -1114,6 +1241,7 @@ mod tests {
                 "Copy",
                 "Copy with Colours",
                 "Search the Web",
+                "Use Selection for Find",
                 "Find in All Panes",
                 "---",
                 "Paste",
@@ -1124,11 +1252,23 @@ mod tests {
                 "Split Pane Down",
                 "✓ Zoom Pane",
                 "Broadcast Input",
-                "✓ Watch for Activity",
-                "Watch for Silence",
+                "Move Pane ▸",
+                "Pane ▸",
                 "Close Pane",
                 "---",
                 "Terminal State ▸",
+            ]
+        );
+        assert_eq!(
+            submenu(&menu, "Pane").outline(),
+            [
+                "Rename Pane…",
+                "Pane Colour ▸",
+                "✓ Watch for Activity",
+                "Watch for Silence",
+                "---",
+                "Rotate Panes Clockwise",
+                "Open Scrollback in Pager",
             ]
         );
         let entries = menu.entries();
@@ -1141,13 +1281,177 @@ mod tests {
         );
         assert_eq!(
             entries[3].command,
+            MenuCommand::Action(Action::UseSelectionForFind)
+        );
+        assert_eq!(
+            entries[4].command,
             MenuCommand::Context(ContextCommand::FindInAllPanes("hello world".into()))
         );
-        let history = menu.submenu(&[6]).unwrap();
-        assert_eq!(history.outline(), ["one", "two↵lines"]);
+        let history = menu.submenu(&[7]).unwrap();
+        assert_eq!(
+            history.outline(),
+            ["one", "two↵lines", "---", "Clear History"]
+        );
         assert_eq!(
             history.entries()[1].command,
             MenuCommand::Context(ContextCommand::Paste("two\nlines".into()))
+        );
+        assert_eq!(
+            history.entries()[2].command,
+            MenuCommand::Action(Action::ClearPasteHistory)
+        );
+    }
+
+    /// The submenu titled `title` (without "▸") of `menu`.
+    fn submenu<'m>(menu: &'m Menu, title: &str) -> &'m Menu {
+        menu.items
+            .iter()
+            .find_map(|item| match item {
+                Item::Submenu(s) if s.title == title => Some(&s.menu),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {title} ▸ in {:?}", menu.outline()))
+    }
+
+    #[test]
+    fn move_pane_offers_only_where_the_pane_can_go() {
+        let table = Keybindings::defaults(Platform::Linux);
+        let mut env = env(&table);
+        let has_move = |env: &Env<'_>| {
+            context_menu(&Target::default(), env)
+                .outline()
+                .contains(&"Move Pane ▸".to_owned())
+        };
+        // Alone in its window, the only window: nowhere to go.
+        assert!(!has_move(&env));
+        // Another window: swap with or move beside a pane there.
+        env.windows = 2;
+        let menu = context_menu(&Target::default(), &env);
+        assert_eq!(
+            submenu(&menu, "Move Pane").outline(),
+            ["Swap Pane With…", "Move Pane To…"]
+        );
+        // Another tab: into a window of its own too.
+        env.windows = 1;
+        env.tabs = 2;
+        let menu = context_menu(&Target::default(), &env);
+        assert_eq!(
+            submenu(&menu, "Move Pane").outline(),
+            [
+                "Move Pane to New Window",
+                "Swap Pane With…",
+                "Move Pane To…"
+            ]
+        );
+        // A neighbour: everything, with its keys.
+        env.panes = 2;
+        let menu = context_menu(&Target::default(), &env);
+        let moves = submenu(&menu, "Move Pane");
+        assert_eq!(
+            moves.outline(),
+            [
+                "Move Pane to New Tab",
+                "Move Pane to New Window",
+                "Swap Pane With…",
+                "Move Pane To…"
+            ]
+        );
+        assert_eq!(
+            moves.entries()[2].command,
+            MenuCommand::Action(Action::SwapPaneWith)
+        );
+    }
+
+    #[test]
+    fn pane_colour_checks_the_pane_s_own() {
+        let table = Keybindings::defaults(Platform::Linux);
+        let mut env = env(&table);
+        let red = Some(Rgb::new(204, 0, 0));
+        let colors = |env: &Env<'_>| {
+            let menu = context_menu(&Target::default(), env);
+            submenu(submenu(&menu, "Pane"), "Pane Colour").clone()
+        };
+        assert_eq!(colors(&env).outline(), ["✓ None", "Red"]);
+        env.color = red;
+        assert_eq!(colors(&env).outline(), ["None", "✓ Red"]);
+        assert_eq!(
+            colors(&env).entries()[1].command,
+            MenuCommand::Context(ContextCommand::PaneColor(red))
+        );
+        // A colour of the program's own (OSC 6) is none of them.
+        env.color = Some(Rgb::new(1, 2, 3));
+        assert_eq!(colors(&env).outline(), ["None", "Red"]);
+        // The title bar's menu has the same, at the top.
+        env.color = red;
+        let menu = pane_menu("x", &env);
+        assert_eq!(submenu(&menu, "Pane Colour").outline(), ["None", "✓ Red"]);
+    }
+
+    #[test]
+    fn the_menu_on_an_empty_spot_stays_short() {
+        let table = Keybindings::defaults(Platform::Linux);
+        let mut env = env(&table);
+        let items = |env: &Env<'_>| {
+            let menu = context_menu(&Target::default(), env);
+            menu.outline().iter().filter(|i| *i != "---").count()
+        };
+        // As short as before Move Pane ▸ and Pane ▸ (8 items alone, 10
+        // with neighbours): the rest of the pane is one item.
+        assert_eq!(items(&env), 7);
+        env.panes = 2;
+        env.tabs = 2;
+        env.windows = 2;
+        assert_eq!(items(&env), 10);
+        // Everything about the pane is still there, a level down.
+        let menu = context_menu(&Target::default(), &env);
+        let mut titles: Vec<String> = menu.outline();
+        for sub in ["Pane", "Move Pane"] {
+            titles.extend(submenu(&menu, sub).outline());
+        }
+        for title in [
+            "Rename Pane…",
+            "Pane Colour ▸",
+            "Watch for Activity",
+            "Watch for Silence",
+            "Rotate Panes Clockwise",
+            "Open Scrollback in Pager",
+            "Swap Pane With…",
+            "Move Pane To…",
+            "Move Pane to New Tab",
+            "Move Pane to New Window",
+        ] {
+            assert!(titles.iter().any(|t| t == title), "no {title}");
+        }
+    }
+
+    #[test]
+    fn a_title_bar_s_menu_is_about_the_pane_itself_first() {
+        let table = Keybindings::defaults(Platform::Linux);
+        let mut env = env(&table);
+        env.panes = 2;
+        env.watch_silence = true;
+        let menu = pane_menu("vim\tnotes.md", &env);
+        assert_eq!(
+            menu.outline(),
+            [
+                "[vim notes.md]",
+                "---",
+                "Rename Pane…",
+                "Pane Colour ▸",
+                "Watch for Activity",
+                "✓ Watch for Silence",
+                "---",
+                "Split Pane Right",
+                "Split Pane Down",
+                "Zoom Pane",
+                "Broadcast Input",
+                "Rotate Panes Clockwise",
+                "Move Pane ▸",
+                "Close Pane",
+                "---",
+                "Open Scrollback in Pager",
+                "Terminal State ▸",
+            ]
         );
     }
 
@@ -1164,8 +1468,8 @@ mod tests {
         let menu = context_menu(&Target::default(), &env);
         let outline = menu.outline();
         assert_eq!(
-            outline[outline.len() - 4..],
-            ["---", "Terminal State ▸", "---", "Menus ▸"]
+            outline[outline.len() - 5..],
+            ["Close Pane", "---", "Terminal State ▸", "---", "Menus ▸"]
         );
         let menus = menu.submenu(&[menu.items.len() - 1]).unwrap();
         assert_eq!(menus.outline(), bar.outline());

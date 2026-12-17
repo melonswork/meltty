@@ -70,6 +70,7 @@ pub const SHELL: &[Node] = &[
     S,
     N(A::ClosePane),
     N(A::CloseTab),
+    N(A::CloseOtherTabs),
     N(A::CloseWindow),
     S,
     N(A::UndoClose),
@@ -93,6 +94,7 @@ pub const EDIT: &[Node] = &[
     N(A::Find),
     N(A::FindNext),
     N(A::FindPrevious),
+    N(A::UseSelectionForFind),
     N(A::FindInAllPanes),
     S,
     N(A::ClearScrollback),
@@ -105,6 +107,7 @@ pub const EDIT: &[Node] = &[
 /// View: what the window shows and how.
 pub const VIEW: &[Node] = &[
     N(A::CommandPalette),
+    N(A::JumpToSession),
     N(A::ContextMenu),
     S,
     N(A::ToggleZoom),
@@ -152,6 +155,7 @@ pub const PANE: &[Node] = &[
     S,
     N(A::MovePaneToNewTab),
     N(A::MovePaneToNewWindow),
+    N(A::MovePaneTo),
     S,
     N(A::JumpToPreviousPrompt),
     N(A::JumpToNextPrompt),
@@ -187,6 +191,8 @@ pub const SWAP: &[Node] = &[
     N(A::SwapPaneRight),
     N(A::SwapPaneUp),
     N(A::SwapPaneDown),
+    S,
+    N(A::SwapPaneWith),
 ];
 
 /// Window: the window and its tabs (macOS lists the windows after it).
@@ -198,9 +204,9 @@ pub const WINDOW: &[Node] = &[
     N(A::PreviousTab),
     N(A::MoveTabLeft),
     N(A::MoveTabRight),
+    N(A::MoveTabToNewWindow),
     N(A::RenameTab),
     Node::Tabs,
-    N(A::JumpToSession),
     S,
     Std(Standard::BringAllToFront),
 ];
@@ -514,6 +520,7 @@ mod tests {
         Situation {
             panes: 2,
             tabs: 3,
+            windows: 1,
             active_tab: 1,
             can_undo_close: false,
             has_selection: false,

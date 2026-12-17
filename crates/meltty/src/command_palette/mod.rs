@@ -304,6 +304,8 @@ pub struct Situation {
     pub panes: usize,
     /// Tabs in the window.
     pub tabs: usize,
+    /// Terminal windows open, this one included.
+    pub windows: usize,
     /// The active tab, counting from 0.
     pub active_tab: usize,
     /// A pane or tab closed recently can come back (`undo_close`).
@@ -351,13 +353,14 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         | A::RotatePanesBack
         | A::MovePaneToNewTab
         | A::ToggleBroadcastInput => panes,
-        A::NextTab | A::PreviousTab => tabs,
+        A::NextTab | A::PreviousTab | A::CloseOtherTabs | A::MoveTabToNewWindow => tabs,
         A::MovePaneToNewWindow => panes || tabs,
+        A::SwapPaneWith | A::MovePaneTo => panes || tabs || s.windows > 1,
         A::MoveTabLeft => tabs && s.active_tab > 0,
         A::MoveTabRight => tabs && s.active_tab + 1 < s.tabs,
         A::GotoTab(n) => tabs && usize::from(*n) != s.active_tab + 1,
         A::UndoClose => s.can_undo_close,
-        A::Copy | A::CopyWithColors => s.has_selection,
+        A::Copy | A::CopyWithColors | A::UseSelectionForFind => s.has_selection,
         A::IncreaseFontSize => s.font_size < s.font_sizes.1 - 0.01,
         A::DecreaseFontSize => s.font_size > s.font_sizes.0 + 0.01,
         A::ResetFontSize => !near(s.font_size, s.configured_font_size),
@@ -1572,6 +1575,7 @@ mod tests {
         let alone = Situation {
             panes: 1,
             tabs: 1,
+            windows: 1,
             active_tab: 0,
             can_undo_close: false,
             has_selection: false,
@@ -1589,6 +1593,8 @@ mod tests {
             Action::EqualizePanes,
             Action::ToggleBroadcastInput,
             Action::NextTab,
+            Action::CloseOtherTabs,
+            Action::MoveTabToNewWindow,
             Action::MoveTabLeft,
             Action::GotoTab(1),
             Action::UndoClose,
@@ -1596,9 +1602,21 @@ mod tests {
             Action::ResetFontSize,
             Action::PasteSelection,
             Action::CommandPalette,
+            Action::SwapPaneWith,
+            Action::MovePaneTo,
+            Action::UseSelectionForFind,
+            Action::CloseOtherTabs,
+            Action::MoveTabToNewWindow,
         ] {
             assert!(!useful(action.clone(), &alone), "{action}");
         }
+        // A pane of another window to swap with.
+        let two_windows = Situation {
+            windows: 2,
+            ..alone
+        };
+        assert!(useful(Action::SwapPaneWith, &two_windows));
+        assert!(useful(Action::MovePaneTo, &two_windows));
         for action in [
             Action::SplitRight,
             Action::NewTab,
@@ -1630,6 +1648,7 @@ mod tests {
             Action::GotoTab(3),
             Action::UndoClose,
             Action::Copy,
+            Action::UseSelectionForFind,
             Action::ResetFontSize,
         ] {
             assert!(useful(action.clone(), &busy), "{action}");

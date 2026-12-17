@@ -1,7 +1,8 @@
 //! The context menu in a window (ADR 0008): opened by a right click
 //! that is not the program's, or by `context_menu` at the cursor or the
-//! selection; built by [`crate::menu::context`], drawn by meltty
-//! ([`DrawnMenu`]), and the item chosen carried out here.
+//! selection, and a pane's menu by a right click on its title bar;
+//! built by [`crate::menu::context`], drawn by meltty ([`DrawnMenu`])
+//! or the system's on macOS, and the item chosen carried out here.
 //!
 //! An open menu is modal: it takes the keys, the pointer, the buttons
 //! and the wheel until it closes (Escape, a click outside, the window
@@ -31,7 +32,7 @@ use crate::menu::modes::TermState;
 use crate::menu::{Keys, Menu, MenuCommand};
 use crate::paint::command_palette::PaletteColors;
 use crate::paint::menu::MenuPaint;
-use crate::pane::{PaneId, PaneLaunch, is_local_host};
+use crate::pane::{Pane, PaneId, PaneLaunch, is_local_host};
 use crate::platform;
 use crate::prompts;
 
@@ -97,6 +98,19 @@ impl TermWindow {
         let Some(menu) = self.context_menu_for(pane, pos, shared) else {
             return;
         };
+        self.show_menu(pane, menu, at);
+    }
+
+    /// The menu of `pane`'s title bar, opened at `at` (window pixels): a
+    /// right click on it.
+    pub(super) fn open_pane_menu(&mut self, pane: PaneId, at: (f32, f32), shared: &Shared) {
+        let Some(p) = self.panes.get(&pane) else {
+            return;
+        };
+        let terminal = TermState::of(&p.term().lock());
+        let editor = editor();
+        let env = self.menu_env(p, terminal, editor.as_deref(), shared);
+        let menu = context::pane_menu(&self.pane_bar_title(p), &env);
         self.show_menu(pane, menu, at);
     }
 
@@ -171,19 +185,39 @@ impl TermWindow {
             let target = context::detect(&mut term, spot, cwd.as_deref(), home.as_deref(), local);
             (target, TermState::of(&term))
         };
-        let config = &shared.settings.config;
         let editor = editor();
+        let env = self.menu_env(p, terminal, editor.as_deref(), shared);
+        Some(context::context_menu(&target, &env))
+    }
+
+    /// What the context menu and the title bar's menu of `p` need besides
+    /// what was clicked.
+    fn menu_env<'a>(
+        &self,
+        p: &Pane,
+        terminal: TermState,
+        editor: Option<&'a str>,
+        shared: &'a Shared,
+    ) -> Env<'a> {
+        let config = &shared.settings.config;
         let tab = self.mux.active_tab();
-        let env = Env {
+        Env {
             keys: Keys {
                 keybindings: &config.keybindings,
                 platform: Platform::current(),
             },
             panes: tab.len(),
+            tabs: self.mux.len(),
+            windows: shared.windows,
             zoomed: tab.zoomed().is_some(),
             broadcasting: tab.is_broadcasting(),
             watch_activity: p.chrome.watch.watches_activity(),
             watch_silence: p.chrome.watch.watches_silence(),
+            colors: crate::pane_title::color_choices(&config.colors).to_vec(),
+            color: p
+                .chrome
+                .tab_color
+                .map(|c| meltty_config::Rgb::new(c.r, c.g, c.b)),
             history: shared
                 .clipboard
                 .history()
@@ -193,18 +227,17 @@ impl TermWindow {
                 .collect(),
             terminal,
             search_url: &config.context_menu.search_url,
-            editor: editor.as_deref(),
+            editor,
             actions: &config.context_menu.actions,
             menus: self.menus_without_button(shared),
-        };
-        Some(context::context_menu(&target, &env))
+        }
     }
 
     /// The menu button's menus, for the end of the context menu, where
     /// the window has no menu bar (macOS) and no menu button to open them:
     /// on Linux with the window manager's title bar (`window.decorations
     /// = "full"`, the default), unless `window.menu_button` is off.
-    fn menus_without_button(&self, shared: &Shared) -> Option<Menu> {
+    pub(super) fn menus_without_button(&self, shared: &Shared) -> Option<Menu> {
         let config = &shared.settings.config;
         let button = self
             .row_layout(config)
@@ -215,7 +248,7 @@ impl TermWindow {
 
     /// Show `menu` about `pane` at `at` (window pixels): the system's
     /// menu on macOS, else one meltty draws.
-    fn show_menu(&mut self, pane: PaneId, menu: Menu, at: (f32, f32)) {
+    pub(super) fn show_menu(&mut self, pane: PaneId, menu: Menu, at: (f32, f32)) {
         if platform::native_menus() {
             self.close_palette();
             platform::popup_menu(&self.window, &menu, at, pane);
@@ -499,6 +532,10 @@ impl TermWindow {
             C::Paste(text) => {
                 shared.clipboard.record_paste(&text);
                 self.paste_text(&text, shared);
+            }
+            C::PaneColor(color) => {
+                let pane = self.mux.focused_pane();
+                self.set_pane_color(pane, color.map(crate::config::term_rgb));
             }
         }
         None

@@ -28,7 +28,8 @@ const MAX_SELECTION_QUERY: usize = 256;
 /// A search bar open on a pane.
 #[derive(Debug)]
 pub(super) struct Find {
-    pane: PaneId,
+    /// The pane it is open on.
+    pub(super) pane: PaneId,
     bar: FindBar,
 }
 
@@ -86,6 +87,27 @@ impl TermWindow {
         let pane = self.mux.focused_pane();
         let bar = FindBar::with_direction(&self.overlays.last_query, origin, direction);
         self.overlays.find = Some(Find { pane, bar });
+        self.window.request_redraw();
+    }
+
+    /// `use_selection_for_find`: the selection's first line becomes the
+    /// query of the focused pane's search bar if it is open, else of the
+    /// next one (and of `find_next`, which opens it), and of find in all
+    /// panes, open or not.
+    pub fn use_selection_for_find(&mut self) {
+        let text = self
+            .focused_pane()
+            .and_then(|p| p.term().lock().selection_text());
+        let Some(query) = text.as_deref().and_then(crate::find_all::query_of) else {
+            return;
+        };
+        let pane = self.mux.focused_pane();
+        match &mut self.overlays.find {
+            Some(find) if find.pane == pane => find.bar.use_text(&query),
+            _ => self.overlays.last_query.clone_from(&query),
+        }
+        self.find_all_use_text(&query);
+        crate::find_all::Choices::remember_text(query);
         self.window.request_redraw();
     }
 

@@ -37,7 +37,8 @@ static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
 /// The password manager, on a pane.
 #[derive(Debug)]
 pub(super) struct Passwords {
-    pane: PaneId,
+    /// The pane it is open on.
+    pub(super) pane: PaneId,
     picker: PasswordPicker,
     ticket: Ticket,
 }

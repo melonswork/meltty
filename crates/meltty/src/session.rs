@@ -463,6 +463,23 @@ impl WindowSetup {
         }
     }
 
+    /// A window for the running panes of `tab`, moved out of another
+    /// window with its splits, focus and `name` ([`TermWindow::take_tab`]):
+    /// nothing to start, where new windows go.
+    ///
+    /// [`TermWindow::take_tab`]: crate::window::TermWindow::take_tab
+    pub fn for_tab(tab: Tab<PaneId>, name: Option<String>) -> WindowSetup {
+        let names = name.map(|name| vec![(tab.id(), name)]).unwrap_or_default();
+        WindowSetup {
+            mux: Mux::new(tab),
+            launches: Vec::new(),
+            names,
+            pane_names: Vec::new(),
+            pane_colors: Vec::new(),
+            frame: None,
+        }
+    }
+
     /// A saved window again: its tabs with their splits, names and focus,
     /// a fresh shell in each pane in its saved directory (the configured
     /// one when it was not saved), with its saved name and colour. `None`
@@ -1099,6 +1116,21 @@ mod tests {
         assert!(setup.pane_names.is_empty());
         assert!(setup.pane_colors.is_empty());
         assert_eq!(setup.frame, Some(frame));
+    }
+
+    #[test]
+    fn a_window_for_a_moved_tab_keeps_its_splits_and_name() {
+        let (a, b) = (PaneId::next(), PaneId::next());
+        let mut tab = Tab::new(a);
+        tab.split(a, meltty_mux::Direction::Right, b).unwrap();
+        let id = tab.id();
+        let setup = WindowSetup::for_tab(tab, Some("logs".into()));
+        assert_eq!(setup.mux.panes(), [a, b]);
+        assert_eq!(setup.mux.focused_pane(), b);
+        assert_eq!(setup.names, [(id, "logs".to_owned())]);
+        assert!(setup.launches.is_empty());
+        assert_eq!(setup.frame, None);
+        assert!(WindowSetup::for_tab(Tab::new(a), None).names.is_empty());
     }
 
     #[test]
