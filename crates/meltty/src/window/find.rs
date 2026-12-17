@@ -1,8 +1,8 @@
 //! The search bar in a window: opening it on the focused pane (with the
 //! selected text or the last query), keys, typing and pastes, growing
-//! the match by words, running the search a little every frame, and
-//! closing it with the current match selected and copied
-//! (`find.copy_on_find`, [`crate::find::copy_found`]). The bar itself is
+//! the match by words, running the search a little every frame, copying
+//! each match chosen (`find.copy_on_find`, [`crate::find::Copied`]), and
+//! closing it with the match chosen selected. The bar itself is
 //! [`crate::find::FindBar`].
 
 use std::time::Duration;
@@ -12,11 +12,12 @@ use meltty_term::{Direction, Point};
 use super::TermWindow;
 use super::overlays::OverlayKey;
 use crate::app::Shared;
-use crate::find::{FindBar, FindKey, copy_found};
+use crate::find::{Copied, FindBar, FindKey};
 use crate::input::keyboard::Keystroke;
 use crate::paint::highlight::SearchMarks;
 use crate::paint::overlay::{FindView, Overlay};
 use crate::pane::PaneId;
+use crate::settings::window::SystemClipboard;
 
 /// Time spent searching per frame.
 const SEARCH_BUDGET: Duration = Duration::from_millis(4);
@@ -30,6 +31,15 @@ pub(super) struct Find {
     /// The pane it is open on.
     pub(super) pane: PaneId,
     bar: FindBar,
+    /// What it copied.
+    copied: Copied,
+}
+
+impl Find {
+    /// The bar.
+    pub(super) fn bar(&self) -> &FindBar {
+        &self.bar
+    }
 }
 
 impl TermWindow {
@@ -75,6 +85,7 @@ impl TermWindow {
         self.overlays.find = Some(Find {
             pane,
             bar: FindBar::new(&query, origin),
+            copied: Copied::default(),
         });
         self.window.request_redraw();
     }
@@ -85,7 +96,11 @@ impl TermWindow {
         self.close_find(false);
         let pane = self.mux.focused_pane();
         let bar = FindBar::with_direction(&self.overlays.last_query, origin, direction);
-        self.overlays.find = Some(Find { pane, bar });
+        self.overlays.find = Some(Find {
+            pane,
+            bar,
+            copied: Copied::default(),
+        });
         self.window.request_redraw();
     }
 
@@ -124,28 +139,28 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
-    /// Close the search bar; with `select`, select its current match (as
-    /// grown). Returns the text selected (none when copy mode took the
-    /// match, or without one).
-    pub(super) fn close_find(&mut self, select: bool) -> Option<String> {
-        let find = self.overlays.find.take()?;
+    /// Close the search bar; with `select` (Escape), select the match
+    /// chosen in it (as grown), or move copy mode's cursor to the current
+    /// match. Copies nothing: matches are copied as they are chosen.
+    pub(super) fn close_find(&mut self, select: bool) {
+        let Some(find) = self.overlays.find.take() else {
+            return;
+        };
         self.overlays.last_query = find.bar.query().to_owned();
         if let Some(p) = self.panes.get_mut(&find.pane) {
             p.render.highlights.search = None;
             p.render.overlay = None;
         }
-        let mut selected = None;
         if select && let Some(m) = find.bar.shown_match() {
             let search = find.bar.search().map(|(regex, _)| regex);
             // Copy mode moves its cursor to the match instead.
             if !self.copy_mode_found(find.pane, m, search, find.bar.direction())
                 && let Some(p) = self.panes.get(&find.pane)
             {
-                selected = find.bar.select_shown(&mut p.term().lock());
+                find.bar.select_chosen(&mut p.term().lock());
             }
         }
         self.window.request_redraw();
-        selected
     }
 
     /// A key while the search bar has the keyboard.
@@ -157,9 +172,11 @@ impl TermWindow {
         let Some(find) = &mut self.overlays.find else {
             return OverlayKey::Pass;
         };
-        let result = find.bar.key(key, raw);
+        let mut clipboard = SystemClipboard(&mut shared.clipboard);
+        let result = find.bar.key(key, raw, &mut clipboard);
         match result {
-            FindKey::Edited | FindKey::Swallowed => {}
+            // Copied before the next frame (`update_find`).
+            FindKey::Edited | FindKey::Moved | FindKey::Swallowed | FindKey::Chosen => {}
             FindKey::Next => find.bar.go(find.bar.direction()),
             FindKey::Previous => find.bar.go(opposite(find.bar.direction())),
             FindKey::Grow(side) => {
@@ -170,12 +187,7 @@ impl TermWindow {
                     return OverlayKey::Handled(None);
                 }
             }
-            FindKey::Close => {
-                // Copied once, as the search ends.
-                if let Some(text) = self.close_find(true) {
-                    copy_found(&mut shared.clipboard, &shared.settings.config.find, &text);
-                }
-            }
+            FindKey::Close => self.close_find(true),
             FindKey::NotMine => {
                 // Text sent by a binding would go to the program.
                 let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
@@ -214,22 +226,37 @@ impl TermWindow {
         }
     }
 
-    /// Before a frame: search on for a while and show the bar and its
-    /// matches.
-    pub(super) fn update_find(&mut self) {
+    /// Before a frame: search on for a while, copy a match just chosen
+    /// (not for copy mode, which moves its cursor to it), and show the
+    /// bar and its matches.
+    pub(super) fn update_find(&mut self, shared: &mut Shared) {
         let keyboard = self.find_has_keyboard();
         let Some(find) = &mut self.overlays.find else {
             return;
         };
+        let copy_mode = self
+            .overlays
+            .copy
+            .as_ref()
+            .is_some_and(|c| c.pane == find.pane);
         let Some(p) = self.panes.get_mut(&find.pane) else {
             self.overlays.find = None;
             return;
         };
-        let busy = {
+        let (busy, chosen) = {
             let mut term = p.term().lock();
             find.bar.step(&mut term, SEARCH_BUDGET);
-            find.bar.is_busy()
+            let chosen = find
+                .bar
+                .take_chosen()
+                .filter(|_| !copy_mode)
+                .map(|m| term.text_between(m.start, m.end));
+            (find.bar.is_busy(), chosen)
         };
+        if let Some(text) = chosen {
+            let config = &shared.settings.config.find;
+            find.copied.copy(&mut shared.clipboard, config, &text);
+        }
         p.render.highlights.search = find.bar.search().map(|(regex, serial)| SearchMarks {
             regex,
             serial,
@@ -237,8 +264,9 @@ impl TermWindow {
         });
         p.render.overlay = Some(Overlay::Find(FindView {
             query: find.bar.query().to_owned(),
+            cursor: find.bar.cursor(),
+            selection: find.bar.selection(),
             preedit: find.bar.preedit().map(str::to_owned),
-            selected: find.bar.is_selected(),
             invalid: find.bar.is_invalid(),
             regex: find.bar.is_regex(),
             case: find.bar.case(),

@@ -259,6 +259,11 @@ impl FindAll {
         self.edited.is_some() || !self.search.is_done()
     }
 
+    /// A number that changes whenever what was found does.
+    pub fn changes(&self) -> u64 {
+        self.search.changes()
+    }
+
     /// Search the panes again for the scope chosen.
     fn retarget(&mut self) {
         let all = self.scope == Scope::All;
@@ -316,7 +321,7 @@ impl FindAll {
             self.compile();
         }
         if self.edited.is_none() {
-            self.search.step(budget);
+            self.search.step(now, budget);
         }
         self.refresh();
         self.is_busy()
@@ -713,7 +718,12 @@ impl FindAll {
             Scope::All => "Find in every pane of every tab",
         };
         let no_matches = if self.query.text().is_empty() {
-            "Type to search; Alt+A: this tab or all tabs"
+            // Option+A types a character on macOS (unless it is Alt).
+            if self.mac {
+                "Type to search; ⌥⌘A: this tab or all tabs"
+            } else {
+                "Type to search; Alt+A: this tab or all tabs"
+            }
         } else if self.invalid {
             "Not a valid regular expression"
         } else if self.is_busy() {
@@ -938,6 +948,14 @@ mod tests {
         let cmd_alt = Modifiers::SUPER | Modifiers::ALT;
         press(&mut f, Key::Char('a'), Some("a"), cmd_alt);
         assert_eq!(f.scope(), Scope::All);
+    }
+
+    #[test]
+    fn the_empty_hint_names_a_scope_key_that_works_on_the_platform() {
+        let mac = FindAll::new(three_panes(), Choices::default(), true);
+        assert!(mac.view().no_matches.contains("⌥⌘A"));
+        let linux = FindAll::new(three_panes(), Choices::default(), false);
+        assert!(linux.view().no_matches.contains("Alt+A"));
     }
 
     #[test]

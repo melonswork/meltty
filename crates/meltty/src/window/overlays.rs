@@ -211,11 +211,12 @@ impl TermWindow {
         }
     }
 
-    /// Bring the overlays up to date before a frame: run searches and
-    /// tell the panes what to draw.
-    pub(super) fn update_overlays(&mut self) {
+    /// Bring the overlays up to date before a frame: run searches (and
+    /// copy the search bar's match chosen) and tell the panes what to
+    /// draw.
+    pub(super) fn update_overlays(&mut self, shared: &mut Shared) {
         self.update_find_all();
-        self.update_find();
+        self.update_find(shared);
         self.update_copy();
         self.update_quick_select();
         self.update_history();

@@ -13,6 +13,11 @@
 //! searched to the end: what was found in it no longer names its cells.
 //! It is searched again after the panes left to search, so one whose
 //! lines keep changing holds up no other.
+//!
+//! A pane searched to the end that shows new output is searched again
+//! too, at most every [`REFRESH_EVERY`], so the results follow a log
+//! being tailed; what it found before stays listed until that search
+//! ends, so the list does not flicker.
 
 use std::fmt;
 use std::ops::Range;
@@ -38,6 +43,9 @@ pub const SNIPPET_CHARS: usize = 160;
 
 /// Characters of the line kept before the match.
 const CONTEXT_BEFORE: usize = 20;
+
+/// Shortest time between two searches of a pane for its new output.
+pub const REFRESH_EVERY: Duration = Duration::from_millis(500);
 
 /// A pane to search.
 #[derive(Clone)]
@@ -78,6 +86,12 @@ pub struct PaneResults {
     scan: MatchScan,
     /// The lines the scan started on (see [`Lines`]), once it did.
     lines: Option<Lines>,
+    /// When the scan started, and the terminal's
+    /// [`generation`](Terminal::generation) then.
+    started: Option<(Instant, u64)>,
+    /// What the last search found, listed while the pane is searched
+    /// again for its new output.
+    before: Option<Box<Found>>,
     hits: Vec<Hit>,
     /// The snippets of the hits.
     text: String,
@@ -93,6 +107,8 @@ impl PaneResults {
             target,
             scan: MatchScan::new(),
             lines: None,
+            started: None,
+            before: None,
             hits: Vec::new(),
             text: String::new(),
             marks: Vec::new(),
@@ -104,6 +120,8 @@ impl PaneResults {
     fn reset(&mut self) {
         self.scan = MatchScan::new();
         self.lines = None;
+        self.started = None;
+        self.before = None;
         self.hits.clear();
         self.text.clear();
         self.marks.clear();
@@ -125,14 +143,27 @@ impl PaneResults {
         &self.target.term
     }
 
+    /// Search again for new output: the scan starts over, what it found
+    /// listed until the new one is done.
+    fn refresh(&mut self) {
+        let before = Found {
+            hits: std::mem::take(&mut self.hits),
+            text: std::mem::take(&mut self.text),
+            marks: std::mem::take(&mut self.marks),
+            count: std::mem::take(&mut self.count),
+        };
+        self.reset();
+        self.before = Some(Box::new(before));
+    }
+
     /// The matches kept, newest first.
     pub fn hits(&self) -> &[Hit] {
-        &self.hits
+        self.before.as_ref().map_or(&self.hits, |b| &b.hits)
     }
 
     /// Matches found so far, kept or not.
     pub fn count(&self) -> usize {
-        self.count
+        self.before.as_ref().map_or(self.count, |b| b.count)
     }
 
     /// Whether the whole pane was searched.
@@ -147,14 +178,26 @@ impl PaneResults {
 
     /// The line of `hit` around it.
     pub fn snippet(&self, hit: &Hit) -> &str {
-        self.text.get(hit.snippet.clone()).unwrap_or("")
+        let text = self.before.as_ref().map_or(&self.text, |b| &b.text);
+        text.get(hit.snippet.clone()).unwrap_or("")
     }
 
     /// The indexes of the characters of [`snippet`](Self::snippet) that
     /// `hit` matched.
     pub fn marks(&self, hit: &Hit) -> &[usize] {
-        self.marks.get(hit.marks.clone()).unwrap_or(&[])
+        let marks = self.before.as_ref().map_or(&self.marks, |b| &b.marks);
+        marks.get(hit.marks.clone()).unwrap_or(&[])
     }
+}
+
+/// What a search of a pane found: the hits kept, their snippets and
+/// marks, and how many there were.
+#[derive(Debug)]
+struct Found {
+    hits: Vec<Hit>,
+    text: String,
+    marks: Vec<usize>,
+    count: usize,
 }
 
 /// Which lines of a terminal a scan is over: its
@@ -244,11 +287,11 @@ impl PanesSearch {
         self.regex.is_none() || self.panes.iter().all(PaneResults::is_done)
     }
 
-    /// Search for about `budget`, a slice at a time, after looking for
-    /// panes searched to the end whose lines changed since
+    /// Search for about `budget`, a slice at a time, after looking at
+    /// `now` for panes searched to the end whose lines changed since
     /// ([`recheck`](Self::recheck)). Returns whether there is more to do.
-    pub fn step(&mut self, budget: Duration) -> bool {
-        self.recheck();
+    pub fn step(&mut self, now: Instant, budget: Duration) -> bool {
+        self.recheck(now);
         let start = Instant::now();
         while self.slice() {
             if start.elapsed() >= budget {
@@ -261,9 +304,10 @@ impl PanesSearch {
     /// Search again the panes searched to the end whose lines were
     /// renumbered or that switched screens since, after the pane being
     /// searched and the others left (that one is looked at as it is
-    /// searched). A pane whose lock is taken is looked at the next time:
-    /// this never waits for a terminal.
-    pub fn recheck(&mut self) {
+    /// searched), and at `now` those with new output searched
+    /// [`REFRESH_EVERY`] ago or longer. A pane whose lock is taken is
+    /// looked at the next time: this never waits for a terminal.
+    pub fn recheck(&mut self, now: Instant) {
         if self.regex.is_none() {
             return;
         }
@@ -271,13 +315,24 @@ impl PanesSearch {
             let Some(lines) = pane.lines.filter(|_| pane.is_done()) else {
                 continue;
             };
-            let Some(now) = pane.target.term.try_lock().map(|t| Lines::of(&t)) else {
+            let Some((lines_now, generation)) = pane
+                .target
+                .term
+                .try_lock()
+                .map(|t| (Lines::of(&t), t.generation()))
+            else {
                 continue;
             };
-            if now != lines {
+            let output = pane.started.is_some_and(|(at, was)| {
+                was != generation && now.saturating_duration_since(at) >= REFRESH_EVERY
+            });
+            if lines_now != lines {
                 self.kept -= pane.hits.len();
                 pane.reset();
                 self.changes += 1;
+            } else if output {
+                self.kept -= pane.hits.len();
+                pane.refresh();
             }
         }
     }
@@ -310,6 +365,9 @@ impl PanesSearch {
             return true;
         }
         pane.lines = Some(lines);
+        if pane.started.is_none() {
+            pane.started = Some((Instant::now(), term.generation()));
+        }
         let before = pane.count;
         let PaneResults {
             scan,
@@ -328,7 +386,8 @@ impl PanesSearch {
             }
         });
         drop(term);
-        if pane.count != before {
+        let refreshed = pane.is_done() && pane.before.take().is_some();
+        if pane.count != before || refreshed {
             self.changes += 1;
         }
         !self.is_done()
@@ -534,11 +593,11 @@ mod tests {
         let lines: String = (0..8000).map(|i| format!("line {i}\r\n")).collect();
         let mut search = PanesSearch::new(vec![target_sized(&lines, 20, 5)], regex("line"));
         assert!(
-            search.step(Duration::ZERO),
+            search.step(Instant::now(), Duration::ZERO),
             "one slice, then the time is up"
         );
         assert!(search.panes()[0].rows_scanned() <= SLICE_ROWS as u64);
-        while search.step(Duration::from_millis(5)) {}
+        while search.step(Instant::now(), Duration::from_millis(5)) {}
         assert_eq!(search.panes()[0].count(), 8000);
     }
 
@@ -580,12 +639,40 @@ mod tests {
         let changes = search.changes();
         // Each line now wraps: the lines found are numbered anew.
         term.lock().resize(size(20, 5));
-        search.step(Duration::from_secs(1));
+        search.step(Instant::now(), Duration::from_secs(1));
         assert!(search.is_done());
         assert_ne!(search.changes(), changes);
         assert_eq!(search.panes()[0].count(), 20, "not counted twice");
         assert_eq!(search.kept(), 20);
         hits_name_their_cells(&search.panes()[0]);
+    }
+
+    #[test]
+    fn new_output_is_searched_at_most_every_little_while() {
+        let t = target("tick1\r\n");
+        let term = t.term.clone();
+        let mut search = PanesSearch::new(vec![t], regex("tick"));
+        finish(&mut search);
+        assert_eq!(search.total(), 1);
+        term.lock().advance(b"tick2\r\ntick3\r\n");
+        // Too soon: the pane was just searched.
+        search.recheck(Instant::now());
+        assert!(search.is_done());
+        assert_eq!(search.total(), 1);
+        // Later, searched again, what was found listed meanwhile.
+        let later = Instant::now() + REFRESH_EVERY;
+        search.recheck(later);
+        assert!(!search.is_done());
+        assert_eq!(search.panes()[0].hits().len(), 1, "the old results");
+        let changes = search.changes();
+        while search.slice() {}
+        assert_eq!(search.total(), 3);
+        assert_eq!(search.kept(), 3);
+        assert_ne!(search.changes(), changes);
+        hits_name_their_cells(&search.panes()[0]);
+        // No output since: not searched again.
+        search.recheck(later + REFRESH_EVERY * 2);
+        assert!(search.is_done());
     }
 
     #[test]
@@ -596,10 +683,10 @@ mod tests {
         finish(&mut search);
         term.lock()
             .advance(b"\x1b[?1049hno match on the alternate screen");
-        search.step(Duration::from_secs(1));
+        search.step(Instant::now(), Duration::from_secs(1));
         assert_eq!(search.total(), 0);
         term.lock().advance(b"\x1b[?1049l");
-        search.step(Duration::from_secs(1));
+        search.step(Instant::now(), Duration::from_secs(1));
         assert_eq!(
             snippets(&search.panes()[0]),
             ["error on the primary screen"]
@@ -670,10 +757,10 @@ mod tests {
         finish(&mut search);
         let mut locked = term.lock();
         locked.resize(size(30, 5));
-        search.recheck();
+        search.recheck(Instant::now());
         assert!(search.is_done(), "not waited for");
         drop(locked);
-        search.recheck();
+        search.recheck(Instant::now());
         assert!(!search.is_done());
         finish(&mut search);
         assert_eq!(search.total(), 1);

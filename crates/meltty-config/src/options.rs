@@ -670,7 +670,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("terminal.confirm_paste", Terminal, "Behaviour", "Confirm paste", "When to ask before pasting: line breaks run commands, control characters act as keys.", Pick(CONFIRM_PASTE)),
     row("terminal.osc52", Terminal, "Behaviour", "Clipboard access", "What programs may do with the clipboard (OSC 52).", Pick(OSC52)),
     row("terminal.timestamps_format", Terminal, "Behaviour", "Timestamp format", "How toggle_timestamps writes the time of a line, as for strftime; unset: %H:%M:%S.", text(true, "%H:%M:%S")),
-    row("find.copy_on_find", Terminal, "Search", "Copy on find", "Copy the match a search ends on (Escape in the search bar, Enter in find in all panes) to the clipboard.", Bool),
+    row("find.copy_on_find", Terminal, "Search", "Copy on find", "Copy the match you choose in a search (Enter, the arrows, Tab growing it; Enter in find in all panes) to the clipboard. Never as you type, never on Escape.", Bool),
     row("quick_select.alphabet", Terminal, "Quick select", "Hint letters", "The letters of quick select's hints (2 to 26 different ones, a to z), the first ones for the matches nearest the cursor.", text(false, "asdfghjklqwertyuiopzxcvbnm")),
     row("quick_select.patterns", Terminal, "Quick select", "Patterns", "More things to pick, as regular expressions, comma-separated; quote one with a comma: \"\\d{2,5}\" (and write \\\\ for a backslash in quotes). With a capture group, its first group is picked.", OptionKind::List { placeholder: "None" }),
     // Mouse

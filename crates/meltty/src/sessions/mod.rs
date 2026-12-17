@@ -74,6 +74,9 @@ pub struct Session {
     pub tab: String,
     /// Its tab's place in the window, from 0.
     pub tab_index: usize,
+    /// Its place in its tab, from 1, when another pane of the tab reads
+    /// the same (see [`pane_numbers`]).
+    pub number: Option<usize>,
     /// The name it was given (`rename_pane`), else the title its program
     /// set (OSC 0/2), if any.
     pub title: Option<String>,
@@ -117,6 +120,7 @@ impl Session {
             window: 1,
             tab: String::new(),
             tab_index: 0,
+            number: None,
             title: None,
             color: None,
             process: String::new(),
@@ -144,6 +148,30 @@ pub fn tab_label(window: Option<usize>, tab_index: usize, title: &str) -> String
     }
     label.push_str(&format!("Tab {}: {title}", tab_index + 1));
     label
+}
+
+/// The numbers that tell apart the panes of one tab that would read the
+/// same: `keys` are what each pane of the tab reads as (its title and its
+/// directory), in the tab's order; a pane whose key another pane shares
+/// gets its place in the tab, from 1, the others `None`. Jump to session
+/// and find in all panes show them alike ([`pane_label`]).
+pub fn pane_numbers<K: PartialEq>(keys: &[K]) -> Vec<Option<usize>> {
+    keys.iter()
+        .enumerate()
+        .map(|(i, key)| {
+            let shared = keys.iter().enumerate().any(|(j, k)| j != i && k == key);
+            shared.then_some(i + 1)
+        })
+        .collect()
+}
+
+/// "Pane 2", the pane numbered `number` in its tab ([`pane_numbers`]),
+/// with `: title` when there is one.
+pub fn pane_label(number: usize, title: Option<&str>) -> String {
+    match title {
+        Some(title) => format!("Pane {number}: {title}"),
+        None => format!("Pane {number}"),
+    }
 }
 
 /// What a thread found out about a pane after the picker opened.
@@ -431,6 +459,10 @@ impl Listed {
         ));
         let tab_at = line2.chars().count();
         line2.push_str(&session.tab);
+        if let Some(number) = session.number {
+            line2.push_str(" › ");
+            line2.push_str(&pane_label(number, None));
+        }
         Listed {
             session,
             line1,

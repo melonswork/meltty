@@ -398,9 +398,10 @@
 # Searching.
 # [find]
 
-# Copy the match a search ends on to the clipboard and the paste
-# history: closing the search bar on a match (Escape), or going to a
-# match of find in all panes (Enter).
+# Copy the match you choose in a search to the clipboard and the paste
+# history: the one Enter takes or goes to in the search bar (or Up,
+# Down, find_next, find_previous), as Tab grows it, or the one Enter goes
+# to in find in all panes. Never as you type, never on Escape.
 # copy_on_find = true
 
 

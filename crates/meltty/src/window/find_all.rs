@@ -24,6 +24,7 @@ use meltty_term::{Match, RegexSearch, Scroll, SelectionType, Terminal};
 
 use super::TermWindow;
 use super::overlays::OverlayKey;
+use super::sessions::PanePlace;
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::command_palette::layout::PaletteLayout;
@@ -33,7 +34,7 @@ use crate::input::keyboard::Keystroke;
 use crate::paint::command_palette::{PaletteColors, PalettePaint};
 use crate::paint::highlight::SearchMarks;
 use crate::pane::PaneId;
-use crate::sessions::tab_label;
+use crate::sessions::{pane_label, tab_label};
 use crate::settings::window::SystemClipboard;
 
 /// Time spent searching per frame.
@@ -55,6 +56,12 @@ pub(super) struct FindAllOverlay {
     /// A match of a pane to scroll into view below the box, once the
     /// box is placed.
     reveal: Option<(PaneId, Match)>,
+    /// When to look for new output in the panes searched, between frames
+    /// (panes of other tabs draw none).
+    next_check: Option<Instant>,
+    /// The box is at the bottom of the window: a match chosen was in
+    /// rows under it that scrolling could not move out from under it.
+    at_bottom: bool,
 }
 
 /// What a press went down on.
@@ -83,29 +90,28 @@ impl TermWindow {
 
     /// The panes of this window for find in all panes, in tab and pane
     /// order as the session picker gets them (the application sorts
-    /// them as it lists them), labelled with their tab (and `window`'s
-    /// number, when given) as it says it and, in tabs of several panes,
-    /// their title as their title bar shows it (the name given them
-    /// first). `searching`: this is the window it opens in, whose current
-    /// tab is the scope "This tab".
+    /// them as it lists them), labelled as it tells them apart: with
+    /// their tab (and `window`'s number, when given), in tabs of several
+    /// panes their name (the one given them first, else their title, else
+    /// their program's) and their number when another pane of the tab
+    /// has the same name and directory, then their directory
+    /// ([`pane_places`](Self::pane_places)). `searching`: this is the
+    /// window it opens in, whose current tab is the scope "This tab".
     pub fn find_candidates(&mut self, window: Option<usize>, searching: bool) -> Vec<Candidate> {
         self.tab_bar.update_titles(&self.mux, &self.panes);
         let views = self.tab_bar.views(self.mux.active());
         let active = self.mux.active();
+        // As jump to session shows directories.
+        let home = meltty_config::path::home_dir();
         let mut candidates = Vec::new();
         for (index, tab) in self.mux.tabs().iter().enumerate() {
             let tab_name = views.get(index).map_or("", |v| v.title);
-            for pane in tab.panes() {
+            for place in self.pane_places(tab, home.as_deref()) {
+                let pane = place.pane;
                 let Some(p) = self.panes.get(&pane) else {
                     continue;
                 };
-                // As the session picker says where a pane is.
-                let mut label = tab_label(window, index, tab_name);
-                if tab.len() > 1 {
-                    // As its title bar shows it: its name first.
-                    label.push_str(" › ");
-                    label.push_str(&self.pane_bar_title(p));
-                }
+                let label = pane_header(tab_label(window, index, tab_name), tab.len(), &place);
                 candidates.push(Candidate {
                     target: Target {
                         pane,
@@ -121,7 +127,8 @@ impl TermWindow {
     }
 
     /// Open find in all panes over `candidates`, with the query and
-    /// toggles of the last one. It replaces the search bar, the paste
+    /// toggles of the search bar open, else of the last one. It replaces
+    /// the search bar, the paste
     /// history, the password manager, the palette and the jump-to-session
     /// picker. A window too short for a row of it does not open it.
     pub fn open_find_all(&mut self, candidates: Vec<Candidate>, shared: &Shared) {
@@ -129,6 +136,16 @@ impl TermWindow {
         if self.find_all_layout(self.surface.size(), top, 1).is_none() {
             log::info!("find in all panes: the window is too small for it");
             return;
+        }
+        // Widening a search from the search bar: its query and toggles
+        // go on.
+        let mut choices = Choices::last();
+        if let Some(bar) = self.overlays.find.as_ref().map(|f| f.bar())
+            && !bar.query().is_empty()
+        {
+            choices.query = bar.query().to_owned();
+            choices.regex = bar.is_regex();
+            choices.case = bar.case();
         }
         self.close_find(false);
         self.close_history();
@@ -138,11 +155,13 @@ impl TermWindow {
         let mac = Platform::current() == Platform::MacOs;
         log::debug!("find in all panes: {} panes", candidates.len());
         self.overlays.find_all = Some(FindAllOverlay {
-            state: FindAll::new(candidates, Choices::last(), mac),
+            state: FindAll::new(candidates, choices, mac),
             layout: None,
             pressed: None,
             moved: Vec::new(),
             shown: None,
+            next_check: None,
+            at_bottom: false,
             reveal: None,
         });
         self.window.request_redraw();
@@ -320,15 +339,39 @@ impl TermWindow {
         }
     }
 
+    /// When find in all panes looks for new output in its panes next.
+    pub(super) fn find_all_deadline(&self) -> Option<Instant> {
+        self.overlays.find_all.as_ref()?.next_check
+    }
+
+    /// Between frames: look for new output in the panes find in all
+    /// panes searched, and draw again if what it lists changes.
+    pub(super) fn find_all_timer(&mut self, now: Instant) {
+        let Some(open) = &mut self.overlays.find_all else {
+            return;
+        };
+        if open.next_check.is_none_or(|due| due > now) {
+            return;
+        }
+        let changes = open.state.changes();
+        let busy = open.state.step(now, SEARCH_BUDGET);
+        open.next_check = Some(now + find_all::engine::REFRESH_EVERY);
+        if busy || open.state.changes() != changes {
+            self.window.request_redraw();
+        }
+    }
+
     /// Before a frame: search a little, and show the chosen match in its
     /// pane if that is in view.
     pub(super) fn update_find_all(&mut self) {
         let Some(open) = &mut self.overlays.find_all else {
             return;
         };
-        if open.state.step(Instant::now(), SEARCH_BUDGET) {
+        let now = Instant::now();
+        if open.state.step(now, SEARCH_BUDGET) {
             self.window.request_redraw();
         }
+        open.next_check = Some(now + find_all::engine::REFRESH_EVERY);
         let want = open
             .state
             .selected()
@@ -377,14 +420,16 @@ impl TermWindow {
         let Some(open) = &self.overlays.find_all else {
             return;
         };
+        let at_bottom = open.at_bottom;
         let layout = self.find_all_layout(size, top, open.state.lines().max(1));
         match layout {
             Some(layout) => {
                 if let Some(open) = &mut self.overlays.find_all {
-                    open.layout = Some(layout);
+                    let flipped = layout.at_bottom(size.1 as f32);
+                    open.layout = Some(if at_bottom { flipped } else { layout });
                     open.state.set_shown(layout.rows);
                 }
-                self.reveal_found(params);
+                self.reveal_found(params, (layout, layout.at_bottom(size.1 as f32)));
             }
             None => {
                 log::debug!("find in all panes: no room for a row, closed");
@@ -393,13 +438,15 @@ impl TermWindow {
         }
     }
 
-    /// Scroll the pane of the chosen match so that its lines show below
-    /// the box, if they do not already.
-    fn reveal_found(&mut self, params: &LayoutParams) {
+    /// Scroll the pane of the chosen match so that its lines show beside
+    /// the box, if they do not already. When they cannot (a match on a
+    /// short screen under the box), the box goes to the other end of the
+    /// window, `placed` (at the top, at the bottom), if they show there.
+    fn reveal_found(&mut self, params: &LayoutParams, placed: (PaletteLayout, PaletteLayout)) {
         let Some(open) = &mut self.overlays.find_all else {
             return;
         };
-        let (Some((pane, m)), Some(layout)) = (open.reveal.take(), open.layout) else {
+        let Some((pane, m)) = open.reveal.take() else {
             return;
         };
         let tiles = self.mux.active_tab().layout(params);
@@ -407,15 +454,24 @@ impl TermWindow {
             return;
         };
         let content = place.content;
-        let panel = layout.panel;
-        let beside = panel.right() <= content.x as f32
-            || panel.x >= (content.x + content.width as i32) as f32;
         let cell = self.fonts.metrics().cell_height.max(1) as f32;
-        let covered = (panel.bottom() - content.y as f32) / cell;
-        let hidden = if beside {
-            0
-        } else {
-            covered.ceil().max(0.0) as u64
+        // The pane's rows under the box placed as `layout`, at its top and
+        // at its bottom.
+        let covered = |layout: &PaletteLayout| {
+            let panel = layout.panel;
+            let (top, bottom) = (content.y as f32, (content.y + content.height as i32) as f32);
+            let beside = panel.right() <= content.x as f32
+                || panel.x >= (content.x + content.width as i32) as f32
+                || panel.bottom() <= top
+                || panel.y >= bottom;
+            if beside {
+                (0, 0)
+            } else if panel.y - top <= bottom - panel.bottom() {
+                // Nearer the pane's top: the rows down to the box's bottom.
+                (((panel.bottom() - top) / cell).ceil().max(0.0) as u64, 0)
+            } else {
+                (0, ((bottom - panel.y) / cell).ceil().max(0.0) as u64)
+            }
         };
         let mut term = p.term().lock();
         let grid = term.grid();
@@ -424,7 +480,32 @@ impl TermWindow {
         }
         let rows = grid.rows() as u64;
         let lines = m.start.line..=m.end.line;
-        if let Some(to) = preview_top(lines, grid.viewport_top_line(), rows, hidden) {
+        let view = grid.viewport_top_line();
+        let scrolls = grid.first_line()..=grid.screen_top_line();
+        // Where the view goes with the box placed as `layout`, and whether
+        // the match then shows.
+        let plan = |layout: &PaletteLayout| {
+            let hidden = covered(layout);
+            let to = preview_top(lines.clone(), view, rows, hidden);
+            let top = to.unwrap_or(view).clamp(*scrolls.start(), *scrolls.end());
+            (to, shows(lines.clone(), top, rows, hidden))
+        };
+        let (here, there) = if open.at_bottom {
+            (placed.1, placed.0)
+        } else {
+            placed
+        };
+        let (mut to, fits) = plan(&here);
+        if !fits {
+            let (to_there, fits_there) = plan(&there);
+            if fits_there {
+                open.at_bottom = !open.at_bottom;
+                open.layout = Some(there);
+                to = to_there;
+                self.window.request_redraw();
+            }
+        }
+        if let Some(to) = to {
             term.scroll_to_line(to);
         }
     }
@@ -541,21 +622,64 @@ impl TermWindow {
     }
 }
 
-/// Where the view of a pane `rows` high, whose `hidden` top rows are
-/// under the box, should start to show `lines` (a match's first and
-/// last, wrapped) below the box: `None` if they already do, else with
-/// them in the middle of the rows that show (at least the last row
-/// shows), the first one at the top of them if they do not all fit.
-fn preview_top(lines: RangeInclusive<u64>, top: u64, rows: u64, hidden: u64) -> Option<u64> {
-    let (first, last) = (*lines.start(), *lines.end());
-    let hidden = hidden.min(rows.saturating_sub(1));
-    let shows = top + hidden..top + rows;
-    if shows.contains(&first) && shows.contains(&last) {
+/// The header of a pane's matches: `place` in its tab (`tab`, as
+/// [`tab_label`] says it, with `panes` panes): "Tab 1: zsh", then in a
+/// tab of several panes " › " and its name, numbered when another pane
+/// of the tab reads the same ("Pane 2: zsh"), then " · " and its
+/// directory.
+fn pane_header(tab: String, panes: usize, place: &PanePlace) -> String {
+    let mut label = tab;
+    if panes > 1 {
+        let name = match place.number {
+            Some(number) => Some(pane_label(number, place.name.as_deref())),
+            None => place.name.clone(),
+        };
+        if let Some(name) = name {
+            label.push_str(" › ");
+            label.push_str(&name);
+        }
+    }
+    if let Some(cwd) = &place.cwd {
+        label.push_str(" · ");
+        label.push_str(cwd);
+    }
+    label
+}
+
+/// The rows of a view of a pane `rows` high starting at line `top` that
+/// show, `hidden` rows at its top and at its bottom being under the box
+/// (at least one row shows).
+fn shown_rows(top: u64, rows: u64, (above, below): (u64, u64)) -> std::ops::Range<u64> {
+    let above = above.min(rows.saturating_sub(1));
+    let below = below.min(rows.saturating_sub(1) - above);
+    top + above..top + rows - below
+}
+
+/// Whether `lines` all show in the view starting at `top` (see
+/// [`shown_rows`]).
+fn shows(lines: RangeInclusive<u64>, top: u64, rows: u64, hidden: (u64, u64)) -> bool {
+    let shown = shown_rows(top, rows, hidden);
+    shown.contains(lines.start()) && shown.contains(lines.end())
+}
+
+/// Where the view of a pane `rows` high, starting at line `top`, whose
+/// `hidden` rows at the top and at the bottom are under the box, should
+/// start to show `lines` (a match's first and last, wrapped) beside the
+/// box: `None` if they already do, else with them in the middle of the
+/// rows that show, the first one at the top of them if they do not all
+/// fit.
+fn preview_top(lines: RangeInclusive<u64>, top: u64, rows: u64, hidden: (u64, u64)) -> Option<u64> {
+    if shows(lines.clone(), top, rows, hidden) {
         return None;
     }
-    let shown = rows - hidden;
-    let span = last.saturating_sub(first).saturating_add(1).min(shown);
-    Some(first.saturating_sub(hidden + (shown - span).div_ceil(2)))
+    let (first, last) = (*lines.start(), *lines.end());
+    let shown = shown_rows(0, rows, hidden);
+    let span = last
+        .saturating_sub(first)
+        .saturating_add(1)
+        .min(shown.end - shown.start);
+    let rows_shown = shown.end - shown.start;
+    Some(first.saturating_sub(shown.start + (rows_shown - span).div_ceil(2)))
 }
 
 /// Select `m`, a match `search` found in `term` earlier, if it is still
@@ -682,43 +806,96 @@ mod tests {
         assert!(range.end.line < top + 10);
     }
 
+    fn place(name: Option<&str>, cwd: Option<&str>, number: Option<usize>) -> PanePlace {
+        PanePlace {
+            pane: PaneId::next(),
+            name: name.map(str::to_owned),
+            cwd: cwd.map(str::to_owned),
+            number,
+        }
+    }
+
+    #[test]
+    fn pane_headers_tell_panes_of_one_tab_apart() {
+        let tab = || tab_label(None, 0, "bash");
+        // Two shells in /tmp, one in /usr/share: the same name, so the
+        // directory and the number say which.
+        let headers = [
+            pane_header(tab(), 3, &place(Some("bash"), Some("/usr/share"), None)),
+            pane_header(tab(), 3, &place(Some("bash"), Some("/tmp"), Some(2))),
+            pane_header(tab(), 3, &place(Some("bash"), Some("/tmp"), Some(3))),
+        ];
+        assert_eq!(
+            headers,
+            [
+                "Tab 1: bash › bash · /usr/share",
+                "Tab 1: bash › Pane 2: bash · /tmp",
+                "Tab 1: bash › Pane 3: bash · /tmp",
+            ]
+        );
+        // A pane alone in its tab: the tab says which.
+        assert_eq!(
+            pane_header(tab(), 1, &place(Some("bash"), Some("~"), None)),
+            "Tab 1: bash · ~"
+        );
+        // Nothing known yet.
+        assert_eq!(
+            pane_header(tab(), 2, &place(None, None, None)),
+            "Tab 1: bash"
+        );
+        assert_eq!(
+            pane_header(tab(), 2, &place(None, None, Some(1))),
+            "Tab 1: bash › Pane 1"
+        );
+    }
+
     #[test]
     fn a_match_below_the_box_stays_where_it_is() {
         // 30 rows from line 100, the top 10 under the box.
-        assert_eq!(preview_top(115..=115, 100, 30, 10), None);
-        assert_eq!(preview_top(110..=110, 100, 30, 10), None);
-        assert_eq!(preview_top(129..=129, 100, 30, 10), None);
-        assert_eq!(preview_top(110..=129, 100, 30, 10), None);
+        assert_eq!(preview_top(115..=115, 100, 30, (10, 0)), None);
+        assert_eq!(preview_top(110..=110, 100, 30, (10, 0)), None);
+        assert_eq!(preview_top(129..=129, 100, 30, (10, 0)), None);
+        assert_eq!(preview_top(110..=129, 100, 30, (10, 0)), None);
     }
 
     #[test]
     fn a_match_under_the_box_or_off_screen_goes_to_the_middle_below_it() {
         // Lines 110 to 129 show: the middle one is 120.
-        assert_eq!(preview_top(105..=105, 100, 30, 10), Some(85));
-        assert_eq!(preview_top(500..=500, 100, 30, 10), Some(480));
-        assert_eq!(preview_top(20..=20, 100, 30, 10), Some(0));
+        assert_eq!(preview_top(105..=105, 100, 30, (10, 0)), Some(85));
+        assert_eq!(preview_top(500..=500, 100, 30, (10, 0)), Some(480));
+        assert_eq!(preview_top(20..=20, 100, 30, (10, 0)), Some(0));
         // Nothing hidden: the middle of the pane.
-        assert_eq!(preview_top(500..=500, 100, 30, 0), Some(485));
+        assert_eq!(preview_top(500..=500, 100, 30, (0, 0)), Some(485));
     }
 
     #[test]
     fn a_wrapped_match_shows_whole_below_the_box() {
         // Its first row the last that shows, its second below.
-        assert_eq!(preview_top(129..=130, 100, 30, 10), Some(110));
+        assert_eq!(preview_top(129..=130, 100, 30, (10, 0)), Some(110));
         // Two rows show: both of them.
-        assert_eq!(preview_top(129..=130, 100, 30, 28), Some(101));
+        assert_eq!(preview_top(129..=130, 100, 30, (28, 0)), Some(101));
         // Too long for the rows that show: its first row at their top.
-        assert_eq!(preview_top(500..=530, 100, 30, 10), Some(490));
+        assert_eq!(preview_top(500..=530, 100, 30, (10, 0)), Some(490));
         // Half under the box.
-        assert_eq!(preview_top(109..=110, 100, 30, 10), Some(90));
+        assert_eq!(preview_top(109..=110, 100, 30, (10, 0)), Some(90));
     }
 
     #[test]
     fn a_pane_under_the_whole_box_shows_the_match_in_its_last_row() {
-        assert_eq!(preview_top(500..=500, 100, 30, 40), Some(471));
-        assert_eq!(preview_top(129..=129, 100, 30, 40), None);
+        assert_eq!(preview_top(500..=500, 100, 30, (40, 0)), Some(471));
+        assert_eq!(preview_top(129..=129, 100, 30, (40, 0)), None);
         // One row shows: the match's first.
-        assert_eq!(preview_top(129..=130, 100, 30, 40), Some(100));
-        assert_eq!(preview_top(5..=5, 0, 0, 0), Some(5));
+        assert_eq!(preview_top(129..=130, 100, 30, (40, 0)), Some(100));
+        assert_eq!(preview_top(5..=5, 0, 0, (0, 0)), Some(5));
+    }
+
+    #[test]
+    fn with_the_box_at_the_bottom_a_match_goes_to_the_middle_above_it() {
+        // 30 rows from line 100, the bottom 10 under the box: lines 100
+        // to 119 show.
+        assert_eq!(preview_top(101..=101, 100, 30, (0, 10)), None);
+        assert!(shows(119..=119, 100, 30, (0, 10)));
+        assert!(!shows(120..=120, 100, 30, (0, 10)));
+        assert_eq!(preview_top(125..=125, 100, 30, (0, 10)), Some(115));
     }
 }

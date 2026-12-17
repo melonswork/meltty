@@ -342,6 +342,7 @@ pub fn menu_title(action: &Action) -> &'static str {
         Action::RenameTab => "Rename Tab…",
         Action::RenamePane => "Rename Pane…",
         Action::Find => "Find…",
+        Action::FindInAllPanes => "Find in All Panes…",
         Action::ToggleZoom => "Zoom Pane",
         Action::Minimize => "Minimize",
         Action::HideOthers => "Hide Others",

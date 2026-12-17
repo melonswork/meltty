@@ -540,7 +540,7 @@ impl TermWindow {
 
     /// A split of the focused pane running `launch`; also the pane
     /// spawned, if it was.
-    fn split_with(
+    pub(super) fn split_with(
         &mut self,
         launch: PaneLaunch,
         shared: &mut Shared,
@@ -594,8 +594,24 @@ fn shell_in(cwd: Option<PathBuf>) -> PaneLaunch {
     PaneLaunch { command: None, cwd }
 }
 
+/// `editor` opening `path` at `line` (and `column`), in `path`'s
+/// directory, as Open in Editor runs it in a split: `None` for an empty
+/// `editor`.
+pub(super) fn editor_launch(
+    editor: &str,
+    path: &Path,
+    line: Option<u32>,
+    column: Option<u32>,
+) -> Option<PaneLaunch> {
+    let argv = context::editor_argv(editor, path, line, column)?;
+    Some(PaneLaunch {
+        command: Some(argv),
+        cwd: path.parent().map(Path::to_path_buf),
+    })
+}
+
 /// `$VISUAL`, else `$EDITOR`, when set.
-fn editor() -> Option<String> {
+pub(super) fn editor() -> Option<String> {
     ["VISUAL", "EDITOR"]
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())

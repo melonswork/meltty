@@ -17,6 +17,7 @@
 use std::path::Path;
 
 use meltty_config::{Action, Platform};
+use meltty_mux::Tab;
 
 use super::TermWindow;
 use super::overlays::OverlayKey;
@@ -28,7 +29,8 @@ use crate::pane::{PaneId, is_local_host};
 use crate::sessions::layout::SessionLayout;
 use crate::sessions::probe::Probe;
 use crate::sessions::{
-    Details, PickerMode, Session, SessionKey, SessionPicker, is_shell, preview_lines, tilde,
+    Details, PickerMode, Session, SessionKey, SessionPicker, is_shell, pane_numbers, preview_lines,
+    tilde,
 };
 use crate::settings::window::SystemClipboard;
 
@@ -55,7 +57,64 @@ impl Sessions {
     }
 }
 
+/// What jump to session and find in all panes tell a pane apart by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PanePlace {
+    /// The pane.
+    pub(super) pane: PaneId,
+    /// Its name (`rename_pane`), else the title its program set, else
+    /// the name of the program in its foreground.
+    pub(super) name: Option<String>,
+    /// Its directory: the one its shell reports (OSC 7), else its
+    /// foreground program's (or its shell's), the home directory as `~`.
+    pub(super) cwd: Option<String>,
+    /// Its place in the tab, from 1, when another pane of the tab has
+    /// the same name and directory ([`pane_numbers`]).
+    pub(super) number: Option<usize>,
+}
+
 impl TermWindow {
+    /// The panes of `tab` as jump to session and find in all panes tell
+    /// them apart, in the tab's order, the home directory `home` shown as
+    /// `~`. A directory the shell does not report is asked of the kernel
+    /// (as for a new split), which answers at once.
+    pub(super) fn pane_places(&self, tab: &Tab<PaneId>, home: Option<&Path>) -> Vec<PanePlace> {
+        let mut places: Vec<PanePlace> = tab
+            .panes()
+            .into_iter()
+            .filter_map(|id| {
+                let pane = self.panes.get(&id)?;
+                let reported = pane
+                    .term()
+                    .lock()
+                    .working_directory()
+                    .map(|wd| wd.path.clone());
+                let dir = reported.or_else(|| {
+                    pane.foreground_job()
+                        .or_else(|| pane.shell_pid())
+                        .and_then(meltty_pty::process_cwd)
+                });
+                let name = pane
+                    .named_title()
+                    .or(pane.process_name.as_deref())
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty());
+                Some(PanePlace {
+                    pane: id,
+                    name: name.map(str::to_owned),
+                    cwd: dir.map(|d| tilde(&d, home)),
+                    number: None,
+                })
+            })
+            .collect();
+        let keys: Vec<_> = places.iter().map(|p| (&p.name, &p.cwd)).collect();
+        let numbers = pane_numbers(&keys);
+        for (place, number) in places.iter_mut().zip(numbers) {
+            place.number = number;
+        }
+        places
+    }
+
     /// Whether the jump-to-session picker is open (it takes the keys).
     pub(super) fn sessions_has_keyboard(&self) -> bool {
         self.overlays.sessions.is_some()
@@ -81,7 +140,8 @@ impl TermWindow {
         let mut sessions = Vec::new();
         let mut probes = Vec::new();
         for (tab_index, (tab, view)) in self.mux.tabs().iter().zip(&views).enumerate() {
-            for id in tab.panes() {
+            for place in self.pane_places(tab, home) {
+                let id = place.pane;
                 let Some(pane) = self.panes.get(&id) else {
                     continue;
                 };
@@ -110,13 +170,14 @@ impl TermWindow {
                     window,
                     tab: view.title.to_owned(),
                     tab_index,
+                    number: place.number,
                     title: pane.named_title().map(str::to_owned),
                     color: pane.chrome.tab_color,
                     process: pane
                         .process_name
                         .clone()
                         .unwrap_or_else(|| "shell".to_owned()),
-                    cwd: reported.map(|wd| tilde(&wd.path, home)),
+                    cwd: place.cwd,
                     host: remote.map(str::to_owned),
                     branch: None,
                     command: command.and_then(|c| c.command_line.clone()),

@@ -933,7 +933,7 @@ panes](#find-in-all-panes)).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `copy_on_find` | bool | `true` | Copy the match a search ends on to the clipboard and the paste history, like iTerm2: closing the search bar on a match (`escape`, which selects it), as grown with `tab`, or going to a match of [find in all panes](#find-in-all-panes) (`enter`). Copied once, when the search ends; on Linux the primary selection is set too. |
+| `copy_on_find` | bool | `true` | Copy the match you choose in a search to the clipboard and the paste history, like iTerm2: in the search bar the match `enter` takes or goes to (and `up`, `down`, `find_next`, `find_previous`), as `tab` grows it; in [find in all panes](#find-in-all-panes) the match `enter` goes to. Never as you type, and never on `escape`, which only closes. A search leaves one entry in the paste history, its last match; on Linux the primary selection is set too. |
 
 ## `[context_menu]`
 
@@ -1075,7 +1075,7 @@ one tree with the context menu (ADR 0008):
 | --- | --- |
 | meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
 | Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Other Tabs, Close Window, Undo Close, Open Layout…, Save Layout As… |
-| Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Use Selection for Find, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
+| Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Use Selection for Find, Find in All Panes…, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Jump to Session…, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
 | Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane…, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸ (by direction, and Swap Pane With…), Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Move Pane To…, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Move Tab to New Window, Rename Tab…, Go to Tab ▸ (the tabs by title), Bring All to Front (macOS), then the windows (macOS) |
@@ -1527,15 +1527,18 @@ letter. In the bar:
 
 | Key | Does |
 | --- | --- |
-| typing, pasting, an input method | edit the query; matches in view are highlighted as you type |
-| `enter`, `up` | next match up into the scrollback (`find_next`) |
-| `shift+enter`, `down` | previous match, back down (`find_previous`) |
+| typing, pasting, an input method | edit the query; matches in view are highlighted as you type, the nearest one above the bottom of the view current |
+| `enter` | take the current match (copying it, `find.copy_on_find`); again, the next match up into the scrollback |
+| `up` | next match up into the scrollback (`find_next`), copying it |
+| `shift+enter`, `down` | previous match, back down (`find_previous`), copying it |
 | `alt+r`, `cmd+alt+r` | toggle regular expressions |
 | `alt+c`, `cmd+alt+c` | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
-| `tab` | grow the current match to the end of the next word |
-| `shift+tab` | grow it to the start of the word before it |
-| `backspace`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character, a word, everything |
-| `escape` | close the bar and select the current match (as grown), copying it (`find.copy_on_find`) |
+| `tab` | grow the current match to the end of the next word, copying it |
+| `shift+tab` | grow it to the start of the word before it, copying it |
+| `left`, `right`; `alt+left`, `alt+right` (`ctrl+…` on Linux); `cmd+left`, `cmd+right`, `home`, `end` | move the caret by a character, a word, to an end; with `shift`, select |
+| `backspace`, `delete`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character (the selection), a word, everything before the caret |
+| `cmd+a`, `cmd+c`, `cmd+x` (`ctrl+…` on Linux) | select the whole query, copy or cut the selected part of it (with nothing selected in it, `cmd+c` copies the pane's selection as usual) |
+| `escape` | close the bar, leaving the match taken, gone to or grown selected (nothing is copied, and nothing selected when you only typed) |
 
 On macOS, where Option types characters unless `macos.option_as_alt`
 makes it Alt, Option+R and Option+C type their characters (`ć` on Polish
@@ -1552,7 +1555,8 @@ search bar open on the pane, else of the next `find`, `find_next` and
 or not, as text, not as a regular expression.
 
 `tab` and `shift+tab` select text without the mouse, like iTerm2: find
-the start of what you want, grow the match word by word, then `escape`.
+the start of what you want, grow the match word by word (each step is
+copied), then `escape`.
 Words are what a double click selects (`mouse.word_separators` ends
 them); growing follows wrapped rows and goes on across line ends.
 Editing the query or going to another match starts from the match again.
@@ -1567,8 +1571,11 @@ every pane of the current tab, or of every tab of every window, and
 lists the matches in a box at the top of the window: under a header for
 each pane (where it is, as the session picker says it:
 `Window 2 › Tab 1: meltty`, the window only when there are several;
-then, when the tab has several panes, its title as its title bar shows
-it, the name given it first), each match with a little of its line,
+then, when the tab has several panes, its name: the one given it, else
+its title, else its program's, as `Pane 2: zsh` when another pane of
+the tab has the same name and directory; then its directory, as the
+session picker shows it: `Tab 1: build › Pane 2: zsh · ~/src/meltty`),
+each match with a little of its line,
 newest first, the matched text in the accent colour. The panes come in
 the session picker's order, most recently focused first, but with the
 focused one first, searched first. The count of matches is at the right
@@ -1577,7 +1584,7 @@ of the query, with the toggles:
 | Key | Does |
 | --- | --- |
 | typing, pasting, an input method | edit the query; the panes are searched again when typing pauses |
-| `up`, `down`, `page_up`, `page_down`, `ctrl+p`, `ctrl+n` | choose a match; one in a pane in view is highlighted and scrolled to below the box |
+| `up`, `down`, `page_up`, `page_down`, `ctrl+p`, `ctrl+n` | choose a match; one in a pane in view is highlighted and scrolled to below the box (when it is on a screen too short to scroll it out from under the box, the box moves to the bottom of the window, and back up for a match it covers there) |
 | `enter`, a click on a match | go there: its tab and window come to the front, the pane gets the focus, the match is selected (and copied, `find.copy_on_find`) |
 | `alt+a`, `cmd+alt+a`, a click on the chip | this tab (`This tab`) or every tab (`All tabs`, lit) |
 | `alt+c`, `cmd+alt+c`, a click on the chip | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
@@ -1588,12 +1595,15 @@ As in the search bar, the search is literal and smart about case
 unless toggled, and Option+A, C and R type their characters on macOS
 unless `macos.option_as_alt` makes Option Alt (`cmd+alt+…` toggle
 either way). The query and the toggles are remembered while meltty
-runs. At most 2000 matches are listed (200 a pane); a pane with more
+runs; opened while the search bar has a query, the box starts with the
+bar's query and toggles, widening that search. At most 2000 matches are listed (200 a pane); a pane with more
 says how many it has. The search runs a little every frame, a few
 thousand rows of one pane at a time, so long scrollbacks in many panes
 never hold up typing or drawing. A pane resized while the box is open
-(its lines reflow) or switching between its screens is searched again.
-A match that changed or scrolled out of the history by the time Enter
+(its lines reflow) or switching between its screens is searched again,
+and so is a pane with new output, at most twice a second, so the list
+follows a log being tailed (what it found stays listed until the new
+search ends). A match that changed or scrolled out of the history by the time Enter
 is pressed only focuses its pane. The context menu's Find in All Panes
 opens it on the selection.
 
@@ -1635,11 +1645,14 @@ tmux-fingers, and dims the rest:
   URLs in the text, found as a click finds them;
 - files and directories that exist: absolute, relative to the pane's
   directory (OSC 7) or under `~/`, with a `:line` or `:line:column` after
-  them (the 256 names nearest the cursor are looked up; a name without
-  a `/` or a letter, such as `0.5`, is a number);
+  them (the 256 names nearest the cursor are looked up, for at most
+  0.2 s so that a hung network mount cannot hang the window; a name
+  without a `/` or a letter, such as `0.5`, is a number);
 - git commit hashes (7 to 40 hex digits with a digit and a letter, not
-  a colour such as `#ff00ff00`), UUIDs, IPv4 and IPv6 addresses (with a
-  digit: `a::b` is code) and numbers of 4 digits or more;
+  a colour such as `#ff00ff00`), UUIDs, IPv4 addresses (with a `:port`
+  after them) and IPv6 addresses (with a digit: `a::b` is code), and
+  numbers of 4 digits or more, whole with their decimals or the parts
+  of a date or a time (`3.14159`, `2026-12-17`, `12:34:56`);
 - what `quick_select.patterns` matches.
 
 Text that wraps onto the next row is one match. Where matches overlap,
@@ -1653,7 +1666,7 @@ get one, the nearest first.
 | Key | Does |
 | --- | --- |
 | a hint's letters | copy what it marks to the clipboard (and the paste history, and the primary selection on Linux) and leave |
-| a hint's letters with `shift` (`A`, or `aS`) | open it, as a click with `mouse.url_modifier` does, if it is a link or a file; anything else is pasted into the pane (as `paste` does, asking first when `terminal.confirm_paste` says so) |
+| a hint's letters with `shift` (`A`, or `aS`) | open it, as a click with `mouse.url_modifier` does, if it is a link or a file, a file with a `:line` in your editor (`$VISUAL`, else `$EDITOR`) at that line in a split, as the context menu's Open in Editor does; anything else is pasted into the pane (as `paste` does, asking first when `terminal.confirm_paste` says so) |
 | `backspace` | take back the last letter typed |
 | `escape`, `ctrl+c`, `ctrl+g`, the key again | leave |
 
@@ -1786,7 +1799,9 @@ two lines a pane:
   each when it says something else (`zsh · cargo test`);
 - its directory (the home directory as `~`), then its tab, after its
   window when there is more than one, as find in all panes says it
-  (`~/src/meltty · Window 2 › Tab 1: meltty`);
+  (`~/src/meltty · Window 2 › Tab 1: meltty`), then `Pane 2` (its place
+  in the tab, counting from the top left) when another pane of the tab
+  has the same name and directory, so that no two rows read the same;
 - before them, a stripe in the pane's colour when it has one
   (`pane_color` or its program's OSC 6);
 - at the right: its progress (OSC 9;4), the bell or new output while
@@ -1810,12 +1825,12 @@ branch each match on their own, the matched letters lit, and the words
 of a query of several may each be found in a different one ("vim
 notes"). Panes closed and kept for `undo_close` are not listed.
 
-The arguments, the directories of shells that do not report theirs and
-the branches are looked up in the background when the picker opens
-(each read is bounded), and appear as they arrive: the programs and
-directories first, then the branches one directory at a time, so a slow
-file system holds up no more than its own. Until then a pane shows the
-program's name.
+The directory of a shell that does not report its own is the one the
+kernel says it is in. The arguments and the branches are looked up in
+the background when the picker opens (each read is bounded), and appear
+as they arrive: the programs first, then the branches one directory at
+a time, so a slow file system holds up no more than its own. Until then
+a pane shows the program's name.
 
 | Key | Does |
 | --- | --- |

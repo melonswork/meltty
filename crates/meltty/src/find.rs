@@ -1,26 +1,34 @@
 //! The search bar of a pane: its text field, toggles and the search it
 //! runs.
 //!
-//! - Typing (keys, an input method, a paste) edits the query; the search
-//!   is literal and case-smart (case matters only if the query has an
-//!   upper case letter). Alt+R toggles regular expressions, Alt+C cycles
-//!   the case mode (smart, sensitive, insensitive); Cmd+Alt+R and
-//!   Cmd+Alt+C do too, for macOS where Option types characters.
+//! - Typing (keys, an input method, a paste) edits the query, a
+//!   [`TextField`] edited as the command palette's is: a caret moved by
+//!   characters, words (Option on macOS, Control on Linux) and to the
+//!   ends (Cmd+arrows, Home, End), Shift selecting, the platform's
+//!   deletions, plus a shell's Ctrl+U and Ctrl+W. The search is literal
+//!   and case-smart (case matters only if the query has an upper case
+//!   letter). Alt+R toggles regular expressions, Alt+C cycles the case
+//!   mode (smart, sensitive, insensitive); Cmd+Alt+R and Cmd+Alt+C do
+//!   too, for macOS where Option types characters.
 //! - Every change searches again from where the bar was opened (the
 //!   bottom of the view) upwards, so the current match is the nearest
-//!   one above. Enter (and `find_next`) goes to the next match up into
-//!   the history, Shift+Enter (`find_previous`) back down; both wrap.
+//!   one above. Enter takes it ([`FindKey::Chosen`]), and then goes to
+//!   the next match up into the history; Up and `find_next` go there at
+//!   once, Shift+Enter, Down and `find_previous` back down; all wrap.
 //! - The bar counts the matches (from the newest, so the first match
 //!   found is 1) and shows "3/17". New output is counted as it arrives,
 //!   without counting the history again.
 //! - Tab grows the current match to the end of the next word, Shift+Tab
 //!   to the start of the word before it (iTerm2's mouseless copy):
 //!   words as a double click selects them, across wrapped rows and line
-//!   ends. The match shows grown, and closing the bar selects it so;
-//!   typing or going to another match starts from the match again.
-//! - Closing the bar (Escape) ends the search: the window selects the
-//!   match shown ([`FindBar::select_shown`]) and copies it once
-//!   ([`copy_found`], `find.copy_on_find`), never as the query is typed.
+//!   ends. The match shows grown; typing or going to another match
+//!   starts from the match again.
+//! - A match is chosen when Enter takes it, a key goes to it or Tab
+//!   grows it, never as the query is typed nor by the search a bar
+//!   opening with the last query runs: the window copies each match
+//!   chosen ([`FindBar::take_chosen`], [`Copied`], `find.copy_on_find`).
+//!   Closing the bar (Escape) copies nothing: it leaves the match chosen
+//!   selected ([`FindBar::select_chosen`]), and without one nothing.
 //!
 //! Searching and counting are incremental ([`FindBar::step`] runs them
 //! for a time budget per frame), so a huge scrollback never blocks
@@ -30,6 +38,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::clipboard::{Clipboard, Selection};
+use crate::settings::text_field::{ClipboardAccess, FieldKey, TextField};
 use meltty_config::FindConfig;
 use meltty_input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use meltty_term::search::MAX_CHUNK_ROWS;
@@ -37,9 +47,6 @@ use meltty_term::{
     CellFlags, Direction, Grid, Match, Point, RegexSearch, SearchError, SearchJob, SearchStep,
     SelectionType, Side, Terminal,
 };
-use unicode_segmentation::UnicodeSegmentation;
-
-use crate::clipboard::{Clipboard, Selection};
 
 /// Longest query, in bytes.
 pub const MAX_QUERY: usize = 1024;
@@ -79,6 +86,8 @@ impl CaseMode {
 pub enum FindKey {
     /// The query or a toggle changed (searching again).
     Edited,
+    /// Only the caret or the query's selection moved: draw again.
+    Moved,
     /// Go to the next match (up).
     Next,
     /// Go to the previous match (down).
@@ -86,6 +95,8 @@ pub enum FindKey {
     /// Grow the current match by a word: its end to the right
     /// ([`Side::Right`], Tab), its start to the left (Shift+Tab).
     Grow(Side),
+    /// Enter took the current match: it is chosen (to copy).
+    Chosen,
     /// Close the bar.
     Close,
     /// Nothing to do, but the key belongs to the bar.
@@ -261,13 +272,10 @@ fn live_start(grid: &Grid) -> u64 {
 /// The state of a search bar. See the [module docs](self).
 #[derive(Debug, Clone, Default)]
 pub struct FindBar {
-    query: String,
+    /// The query, its caret, selection and input method text.
+    query: TextField,
     regex: bool,
     case: CaseMode,
-    /// Text being composed with an input method.
-    preedit: Option<String>,
-    /// The query is selected: typing replaces it.
-    selected: bool,
     /// The compiled query; `None` when it is empty or invalid.
     search: Option<Arc<RegexSearch>>,
     /// The query does not compile.
@@ -284,9 +292,20 @@ pub struct FindBar {
     grown: Option<Match>,
     /// A search for the current match, still running.
     job: Option<SearchJob>,
+    /// The running search goes to a match the user asked for: it is
+    /// chosen when found.
+    choosing: bool,
+    /// The match shown was chosen (taken with Enter, gone to, grown),
+    /// not only found as the query was typed.
+    chosen: bool,
+    /// A match was chosen that [`take_chosen`](FindBar::take_chosen) has
+    /// not handed out yet.
+    fresh: bool,
     /// The damage epoch `job` started in.
     job_epoch: u64,
     count: Count,
+    /// The query is edited with the macOS keys.
+    mac: bool,
 }
 
 impl FindBar {
@@ -302,10 +321,11 @@ impl FindBar {
         let mut bar = FindBar {
             origin,
             direction,
+            mac: cfg!(target_os = "macos"),
             ..FindBar::default()
         };
-        bar.insert(query);
-        bar.selected = !bar.query.is_empty();
+        bar.set_query(query);
+        bar.select_query();
         bar
     }
 
@@ -316,17 +336,27 @@ impl FindBar {
 
     /// The query.
     pub fn query(&self) -> &str {
-        &self.query
+        self.query.text()
+    }
+
+    /// The query's caret, as a byte offset.
+    pub fn cursor(&self) -> usize {
+        self.query.cursor()
+    }
+
+    /// The selected bytes of the query, if any.
+    pub fn selection(&self) -> Option<std::ops::Range<usize>> {
+        self.query.selection()
     }
 
     /// Text being composed with an input method.
     pub fn preedit(&self) -> Option<&str> {
-        self.preedit.as_deref()
+        self.query.preedit()
     }
 
-    /// Whether the query is selected (typing replaces it).
+    /// Whether the whole query is selected (typing replaces it).
     pub fn is_selected(&self) -> bool {
-        self.selected
+        !self.query().is_empty() && self.selection() == Some(0..self.query().len())
     }
 
     /// Whether the query is a regular expression.
@@ -380,6 +410,8 @@ impl FindBar {
             return false;
         };
         self.grown = Some(grown);
+        self.chosen = true;
+        self.fresh = true;
         term.reveal_line(match side {
             Side::Right => grown.end.line,
             Side::Left => grown.start.line,
@@ -387,23 +419,61 @@ impl FindBar {
         true
     }
 
+    /// Whether the match shown was chosen: taken with Enter, gone to
+    /// with a key or grown, not only found as the query was typed.
+    pub fn is_chosen(&self) -> bool {
+        self.chosen && self.shown_match().is_some()
+    }
+
+    /// The match shown (as grown), if it was chosen since the last call:
+    /// for the window to copy, once.
+    pub fn take_chosen(&mut self) -> Option<Match> {
+        if !std::mem::take(&mut self.fresh) || !self.chosen {
+            return None;
+        }
+        self.shown_match()
+    }
+
     /// End the search on `term`, the terminal it searched: select the
-    /// match shown (as grown) and return the text selected, if there is
-    /// a match.
-    pub fn select_shown(&self, term: &mut Terminal) -> Option<String> {
+    /// match chosen (as grown) and return the text selected. Nothing
+    /// without a match chosen.
+    pub fn select_chosen(&self, term: &mut Terminal) -> Option<String> {
+        if !self.chosen {
+            return None;
+        }
         let m = self.shown_match()?;
         term.select(SelectionType::Simple, m.start, m.end);
         term.selection_text()
     }
 
+    /// Take the current match (Enter): choose it without moving, if
+    /// there is one not chosen yet. Returns whether it did.
+    fn take_current(&mut self) -> bool {
+        if self.job.is_some() || self.current.is_none() || self.chosen {
+            return false;
+        }
+        self.chosen = true;
+        self.fresh = true;
+        true
+    }
+
     /// Select the query, so typing replaces it (`find` again).
     pub fn select_query(&mut self) {
-        self.selected = !self.query.is_empty();
+        if !self.query().is_empty() {
+            self.query.select_all();
+        }
     }
 
     /// Handle a key. `raw` are the modifiers held, Option included on
-    /// macOS even when it types characters.
-    pub fn key(&mut self, key: &KeyEvent, raw: Modifiers) -> FindKey {
+    /// macOS even when it types characters. Copying and cutting a part
+    /// of the query use `clipboard`; pasting is the window's (the first
+    /// line of the clipboard, [`paste`](FindBar::paste)).
+    pub fn key(
+        &mut self,
+        key: &KeyEvent,
+        raw: Modifiers,
+        clipboard: &mut dyn ClipboardAccess,
+    ) -> FindKey {
         if key.state == KeyState::Release {
             return FindKey::Swallowed;
         }
@@ -420,19 +490,21 @@ impl FindBar {
         match key.key {
             Key::Named(NamedKey::Escape) => return FindKey::Close,
             Key::Named(NamedKey::Enter) if !command && !alt => {
-                self.selected = false;
+                self.query.deselect();
                 return if shift {
                     FindKey::Previous
+                } else if self.take_current() {
+                    FindKey::Chosen
                 } else {
                     FindKey::Next
                 };
             }
             Key::Named(NamedKey::ArrowUp) if !command => {
-                self.selected = false;
+                self.query.deselect();
                 return FindKey::Next;
             }
             Key::Named(NamedKey::ArrowDown) if !command => {
-                self.selected = false;
+                self.query.deselect();
                 return FindKey::Previous;
             }
             // Ctrl+Tab and Ctrl+Shift+Tab go to the keybindings (the next
@@ -440,64 +512,63 @@ impl FindBar {
             Key::Named(NamedKey::Tab) if !command && !alt => {
                 return FindKey::Grow(if shift { Side::Left } else { Side::Right });
             }
-            Key::Named(NamedKey::Backspace) => {
-                if raw.contains(Modifiers::SUPER) {
-                    self.set_query(String::new());
-                } else if raw.intersects(Modifiers::CTRL | Modifiers::ALT) {
-                    self.delete_word();
-                } else {
-                    self.backspace();
-                }
-                return FindKey::Edited;
+            // On both platforms: Cmd (Super) deletes to the start, Alt and
+            // Control a word, as readline's M-Backspace does on Linux.
+            Key::Named(NamedKey::Backspace) if raw.contains(Modifiers::SUPER) => {
+                return self.edit(TextField::delete_to_start);
+            }
+            Key::Named(NamedKey::Backspace) if command || alt => {
+                return self.edit(TextField::delete_word_before);
             }
             Key::Char('r') if toggle => {
                 self.regex = !self.regex;
-                self.selected = false;
+                self.query.deselect();
                 self.compile();
                 return FindKey::Edited;
             }
             Key::Char('c') if toggle => {
                 self.case = self.case.cycle();
-                self.selected = false;
+                self.query.deselect();
                 self.compile();
                 return FindKey::Edited;
             }
             Key::Char('u') if raw == Modifiers::CTRL => {
-                self.set_query(String::new());
-                return FindKey::Edited;
+                return self.edit(TextField::delete_to_start);
             }
             Key::Char('w') if raw == Modifiers::CTRL => {
-                self.delete_word();
-                return FindKey::Edited;
+                return self.edit(TextField::delete_word_before);
+            }
+            // The window pastes (the first line), and copies the terminal's
+            // selection when the query has none.
+            Key::Char('v') if command => return FindKey::NotMine,
+            Key::Char('c' | 'x') if command && self.query.selection().is_none() => {
+                return FindKey::NotMine;
             }
             _ => {}
         }
-        if command {
-            return FindKey::NotMine;
-        }
-        match key.text.as_deref() {
-            Some(text) if !text.is_empty() && !text.chars().any(char::is_control) => {
-                self.insert(text);
+        // With every modifier held: Option moves by words even where it
+        // composes characters.
+        let mut held = key.clone();
+        held.mods = raw;
+        let before = self.query().to_owned();
+        match self.query.key(&held, self.mac, clipboard) {
+            FieldKey::Edited => {
+                self.edited(&before);
                 FindKey::Edited
             }
-            _ => FindKey::Swallowed,
+            FieldKey::Moved => FindKey::Moved,
+            // Enter and Escape are the bar's, above.
+            FieldKey::Submit | FieldKey::Cancel => FindKey::Swallowed,
+            FieldKey::NotMine if command => FindKey::NotMine,
+            FieldKey::NotMine => FindKey::Swallowed,
         }
     }
 
-    /// Type `text` (keys, an input method's commit).
+    /// Type `text` (keys, an input method's commit) at the caret,
+    /// replacing the selection. Control characters go.
     pub fn insert(&mut self, text: &str) {
-        let mut query = if self.selected {
-            String::new()
-        } else {
-            self.query.clone()
-        };
-        for c in text.chars().filter(|c| !c.is_control()) {
-            if query.len() + c.len_utf8() > MAX_QUERY {
-                break;
-            }
-            query.push(c);
-        }
-        self.set_query(query);
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.edit(|field| field.insert(&text));
     }
 
     /// Search for `text` instead of the query (`use_selection_for_find`):
@@ -508,8 +579,7 @@ impl FindBar {
         } else {
             text.to_owned()
         };
-        self.selected = true;
-        self.insert(&query);
+        self.set_query(&query);
     }
 
     /// Paste `text`: its first line.
@@ -520,41 +590,40 @@ impl FindBar {
 
     /// Set what an input method is composing.
     pub fn set_preedit(&mut self, preedit: Option<String>) {
-        self.preedit = preedit.filter(|p| !p.is_empty());
+        self.query.set_preedit(preedit.as_deref());
     }
 
-    fn backspace(&mut self) {
-        let mut query = std::mem::take(&mut self.query);
-        if self.selected {
-            query.clear();
-        } else if let Some((i, _)) = query.grapheme_indices(true).next_back() {
-            query.truncate(i);
+    /// Change the query with `edit` and search again if it changed.
+    fn edit(&mut self, edit: impl FnOnce(&mut TextField)) -> FindKey {
+        let before = self.query().to_owned();
+        edit(&mut self.query);
+        self.edited(&before);
+        FindKey::Edited
+    }
+
+    /// The query was `before` and was edited: cut it to [`MAX_QUERY`]
+    /// and search again if it changed.
+    fn edited(&mut self, before: &str) {
+        let text = self.query.text();
+        if text.len() > MAX_QUERY {
+            let mut end = MAX_QUERY;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let cut = text[..end].to_owned();
+            self.query.set_text(&cut);
         }
-        self.set_query(query);
-    }
-
-    fn delete_word(&mut self) {
-        let mut query = std::mem::take(&mut self.query);
-        if self.selected {
-            query.clear();
-        } else {
-            let trimmed = query.trim_end().len();
-            let start = query[..trimmed]
-                .char_indices()
-                .rev()
-                .find(|&(_, c)| c.is_whitespace())
-                .map_or(0, |(i, c)| i + c.len_utf8());
-            query.truncate(start);
-        }
-        self.set_query(query);
-    }
-
-    fn set_query(&mut self, query: String) {
-        self.selected = false;
-        if query != self.query || self.search.is_none() {
-            self.query = query;
+        if self.query() != before || self.search.is_none() {
             self.compile();
         }
+    }
+
+    /// Replace the query, the caret at its end, and search again if it
+    /// changed.
+    fn set_query(&mut self, query: &str) {
+        let before = self.query().to_owned();
+        self.query.set_text(query);
+        self.edited(&before);
     }
 
     /// Compile the query and search again from the origin.
@@ -564,12 +633,15 @@ impl FindBar {
         self.current = None;
         self.grown = None;
         self.job = None;
+        self.choosing = false;
+        self.chosen = false;
+        self.fresh = false;
         self.invalid = false;
         self.search = None;
-        if self.query.is_empty() {
+        if self.query().is_empty() {
             return;
         }
-        match compile(&self.query, self.regex, self.case) {
+        match compile(self.query.text(), self.regex, self.case) {
             Ok(search) => {
                 self.search = Some(Arc::new(search));
                 self.job = Some(SearchJob::new(self.origin, self.direction));
@@ -579,7 +651,7 @@ impl FindBar {
     }
 
     /// Go to the next match up (`Backward`) or down (`Forward`) from the
-    /// current one.
+    /// current one; it is chosen when found.
     pub fn go(&mut self, direction: Direction) {
         if self.search.is_none() {
             return;
@@ -587,6 +659,9 @@ impl FindBar {
         let from = self.current.map_or(self.origin, |m| m.start);
         self.job = Some(SearchJob::new(from, direction));
         self.grown = None;
+        self.choosing = true;
+        self.chosen = false;
+        self.fresh = false;
     }
 
     /// Whether [`step`](FindBar::step) has work left (a search or the
@@ -617,6 +692,8 @@ impl FindBar {
                         self.current = Some(m);
                         self.grown = None;
                         self.job = None;
+                        self.chosen = std::mem::take(&mut self.choosing);
+                        self.fresh = self.chosen;
                         term.reveal_line(m.end.line);
                         term.reveal_line(m.start.line);
                         changed = true;
@@ -626,6 +703,9 @@ impl FindBar {
                         self.current = None;
                         self.grown = None;
                         self.job = None;
+                        self.choosing = false;
+                        self.chosen = false;
+                        self.fresh = false;
                         changed = true;
                         break;
                     }
@@ -701,10 +781,9 @@ impl FindBar {
     }
 }
 
-/// Copy `text`, the match a search ended on, to the clipboard (and so
+/// Copy `text`, a match chosen in a search, to the clipboard (and so
 /// the paste history) and the primary selection, if `config` says to
-/// (`find.copy_on_find`). Returns whether it did. Searches call it once,
-/// as they end.
+/// (`find.copy_on_find`). Returns whether it did.
 pub fn copy_found(clipboard: &mut Clipboard, config: &FindConfig, text: &str) -> bool {
     if !config.copy_on_find || text.is_empty() {
         return false;
@@ -712,6 +791,35 @@ pub fn copy_found(clipboard: &mut Clipboard, config: &FindConfig, text: &str) ->
     clipboard.set_text(Selection::Clipboard, text);
     clipboard.set_text(Selection::Primary, text);
     true
+}
+
+/// What a search bar copied: each match chosen in one search replaces
+/// the one chosen before it in the paste history (when that was new
+/// there), so a search leaves one entry however many matches it went
+/// through or however many words Tab grew it by.
+#[derive(Debug, Default)]
+pub struct Copied {
+    /// The text this search added to the paste history last.
+    added: Option<String>,
+}
+
+impl Copied {
+    /// Copy `text`, a match chosen, as [`copy_found`] does, taking back
+    /// the entry the search added before. Returns whether it copied.
+    pub fn copy(&mut self, clipboard: &mut Clipboard, config: &FindConfig, text: &str) -> bool {
+        if !config.copy_on_find || text.is_empty() {
+            return false;
+        }
+        if let Some(before) = self.added.take() {
+            clipboard.forget_paste(&before);
+        }
+        let new = !clipboard.history().entries().any(|e| **e == *text);
+        copy_found(clipboard, config, text);
+        if new {
+            self.added = Some(text.to_owned());
+        }
+        true
+    }
 }
 
 /// The search for `query`: a regular expression with `regex`, else
@@ -761,6 +869,7 @@ mod tests {
     use meltty_term::{TermConfig, TermSize};
 
     use super::*;
+    use crate::settings::text_field::MemoryClipboard;
 
     fn press(key: Key, text: Option<&str>) -> KeyEvent {
         KeyEvent {
@@ -784,30 +893,61 @@ mod tests {
     fn typing_and_deleting() {
         let mut bar = FindBar::new("", Point::default());
         for c in "foo bar".chars() {
-            assert_eq!(bar.key(&typed(c), NONE), FindKey::Edited);
+            assert_eq!(
+                bar.key(&typed(c), NONE, &mut MemoryClipboard::default()),
+                FindKey::Edited
+            );
         }
         assert_eq!(bar.query(), "foo bar");
-        bar.key(&named(NamedKey::Backspace), NONE);
+        bar.key(
+            &named(NamedKey::Backspace),
+            NONE,
+            &mut MemoryClipboard::default(),
+        );
         assert_eq!(bar.query(), "foo ba");
-        bar.key(&named(NamedKey::Backspace), Modifiers::ALT);
+        bar.key(
+            &named(NamedKey::Backspace),
+            Modifiers::ALT,
+            &mut MemoryClipboard::default(),
+        );
         assert_eq!(bar.query(), "foo ");
-        bar.key(&typed('x'), NONE);
-        bar.key(&press(Key::Char('w'), None), Modifiers::CTRL);
+        bar.key(&typed('x'), NONE, &mut MemoryClipboard::default());
+        bar.key(
+            &press(Key::Char('w'), None),
+            Modifiers::CTRL,
+            &mut MemoryClipboard::default(),
+        );
         assert_eq!(bar.query(), "foo ");
-        bar.key(&typed('x'), NONE);
+        bar.key(&typed('x'), NONE, &mut MemoryClipboard::default());
         let caps_ctrl = Modifiers::CTRL | Modifiers::CAPS_LOCK;
-        bar.key(&press(Key::Char('w'), None), caps_ctrl);
+        bar.key(
+            &press(Key::Char('w'), None),
+            caps_ctrl,
+            &mut MemoryClipboard::default(),
+        );
         assert_eq!(bar.query(), "foo ", "Caps Lock does not matter");
-        bar.key(&press(Key::Char('u'), None), Modifiers::CTRL);
+        bar.key(
+            &press(Key::Char('u'), None),
+            Modifiers::CTRL,
+            &mut MemoryClipboard::default(),
+        );
         assert_eq!(bar.query(), "");
         // Graphemes go whole.
         bar.insert("e\u{301}");
-        bar.key(&named(NamedKey::Backspace), NONE);
+        bar.key(
+            &named(NamedKey::Backspace),
+            NONE,
+            &mut MemoryClipboard::default(),
+        );
         assert_eq!(bar.query(), "");
         // Control characters are not typed.
         bar.insert("a\x1bb\n");
         assert_eq!(bar.query(), "ab");
-        bar.key(&named(NamedKey::Backspace), Modifiers::SUPER);
+        bar.key(
+            &named(NamedKey::Backspace),
+            Modifiers::SUPER,
+            &mut MemoryClipboard::default(),
+        );
         assert_eq!(bar.query(), "", "cmd+backspace clears");
     }
 
@@ -815,15 +955,26 @@ mod tests {
     fn a_selected_query_is_replaced_by_typing() {
         let mut bar = FindBar::new("old", Point::default());
         assert!(bar.is_selected());
-        bar.key(&typed('n'), NONE);
+        bar.key(&typed('n'), NONE, &mut MemoryClipboard::default());
         assert_eq!(bar.query(), "n");
         assert!(!bar.is_selected());
         let mut bar = FindBar::new("old", Point::default());
-        bar.key(&named(NamedKey::Backspace), NONE);
+        bar.key(
+            &named(NamedKey::Backspace),
+            NONE,
+            &mut MemoryClipboard::default(),
+        );
         assert_eq!(bar.query(), "", "backspace deletes the selection");
         let mut bar = FindBar::new("old", Point::default());
-        assert_eq!(bar.key(&named(NamedKey::Enter), NONE), FindKey::Next);
-        bar.key(&typed('s'), NONE);
+        assert_eq!(
+            bar.key(
+                &named(NamedKey::Enter),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Next
+        );
+        bar.key(&typed('s'), NONE, &mut MemoryClipboard::default());
         assert_eq!(bar.query(), "olds", "Enter keeps the query");
     }
 
@@ -831,27 +982,64 @@ mod tests {
     fn keys_for_moving_and_closing() {
         let mut bar = FindBar::new("x", Point::default());
         let enter = named(NamedKey::Enter);
-        assert_eq!(bar.key(&enter, NONE), FindKey::Next);
-        assert_eq!(bar.key(&enter, Modifiers::SHIFT), FindKey::Previous);
-        assert_eq!(bar.key(&named(NamedKey::ArrowUp), NONE), FindKey::Next);
         assert_eq!(
-            bar.key(&named(NamedKey::ArrowDown), NONE),
+            bar.key(&enter, NONE, &mut MemoryClipboard::default()),
+            FindKey::Next
+        );
+        assert_eq!(
+            bar.key(&enter, Modifiers::SHIFT, &mut MemoryClipboard::default()),
             FindKey::Previous
         );
-        assert_eq!(bar.key(&named(NamedKey::Escape), NONE), FindKey::Close);
-        let tab = named(NamedKey::Tab);
-        assert_eq!(bar.key(&tab, NONE), FindKey::Grow(Side::Right));
-        assert_eq!(bar.key(&tab, Modifiers::SHIFT), FindKey::Grow(Side::Left));
         assert_eq!(
-            bar.key(&tab, Modifiers::CTRL),
+            bar.key(
+                &named(NamedKey::ArrowUp),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Next
+        );
+        assert_eq!(
+            bar.key(
+                &named(NamedKey::ArrowDown),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Previous
+        );
+        assert_eq!(
+            bar.key(
+                &named(NamedKey::Escape),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Close
+        );
+        let tab = named(NamedKey::Tab);
+        assert_eq!(
+            bar.key(&tab, NONE, &mut MemoryClipboard::default()),
+            FindKey::Grow(Side::Right)
+        );
+        assert_eq!(
+            bar.key(&tab, Modifiers::SHIFT, &mut MemoryClipboard::default()),
+            FindKey::Grow(Side::Left)
+        );
+        assert_eq!(
+            bar.key(&tab, Modifiers::CTRL, &mut MemoryClipboard::default()),
             FindKey::NotMine,
             "next pane"
         );
         // Shortcuts go to the keybindings.
         let v = press(Key::Char('v'), None);
-        assert_eq!(bar.key(&v, Modifiers::SUPER), FindKey::NotMine);
         assert_eq!(
-            bar.key(&v, Modifiers::CTRL | Modifiers::SHIFT),
+            bar.key(&v, Modifiers::SUPER, &mut MemoryClipboard::default()),
+            FindKey::NotMine
+        );
+        assert_eq!(
+            bar.key(
+                &v,
+                Modifiers::CTRL | Modifiers::SHIFT,
+                &mut MemoryClipboard::default()
+            ),
             FindKey::NotMine
         );
         // Releases are the bar's.
@@ -859,7 +1047,10 @@ mod tests {
             state: KeyState::Release,
             ..typed('a')
         };
-        assert_eq!(bar.key(&release, NONE), FindKey::Swallowed);
+        assert_eq!(
+            bar.key(&release, NONE, &mut MemoryClipboard::default()),
+            FindKey::Swallowed
+        );
         assert_eq!(bar.query(), "x");
     }
 
@@ -873,14 +1064,17 @@ mod tests {
             mods: Modifiers::ALT,
             ..press(Key::Char('r'), Some("r"))
         };
-        assert_eq!(bar.key(&alt_r, Modifiers::ALT), FindKey::Edited);
+        assert_eq!(
+            bar.key(&alt_r, Modifiers::ALT, &mut MemoryClipboard::default()),
+            FindKey::Edited
+        );
         assert!(bar.is_regex());
         assert_eq!(bar.query(), "a.c", "no r typed");
         let alt_c = KeyEvent {
             mods: Modifiers::ALT,
             ..press(Key::Char('c'), Some("c"))
         };
-        bar.key(&alt_c, Modifiers::ALT);
+        bar.key(&alt_c, Modifiers::ALT, &mut MemoryClipboard::default());
         assert_eq!(bar.case(), CaseMode::Sensitive);
         // Cmd+Alt+C, for Option typing characters on a Mac.
         let cmd_alt = Modifiers::SUPER | Modifiers::ALT;
@@ -888,15 +1082,21 @@ mod tests {
             mods: cmd_alt,
             ..press(Key::Char('c'), Some("c"))
         };
-        assert_eq!(bar.key(&cmd_alt_c, cmd_alt), FindKey::Edited);
+        assert_eq!(
+            bar.key(&cmd_alt_c, cmd_alt, &mut MemoryClipboard::default()),
+            FindKey::Edited
+        );
         assert_eq!(bar.case(), CaseMode::Insensitive);
-        bar.key(&cmd_alt_c, cmd_alt);
+        bar.key(&cmd_alt_c, cmd_alt, &mut MemoryClipboard::default());
         assert_eq!(bar.case(), CaseMode::Smart);
         // Characters Option types are typed: ć (Option+C on Polish Pro),
         // ® (Option+R on a US Mac), ą.
         for (key, text) in [('c', "ć"), ('r', "®"), ('a', "ą")] {
             let option = press(Key::Char(key), Some(text));
-            assert_eq!(bar.key(&option, Modifiers::ALT), FindKey::Edited);
+            assert_eq!(
+                bar.key(&option, Modifiers::ALT, &mut MemoryClipboard::default()),
+                FindKey::Edited
+            );
         }
         assert_eq!(bar.query(), "a.cć®ą");
         assert!(bar.is_regex());
@@ -908,7 +1108,11 @@ mod tests {
         let mut bar = FindBar::new("(", Point::default());
         assert!(!bar.is_invalid(), "literal");
         assert!(bar.search().is_some());
-        bar.key(&press(Key::Char('r'), None), Modifiers::ALT);
+        bar.key(
+            &press(Key::Char('r'), None),
+            Modifiers::ALT,
+            &mut MemoryClipboard::default(),
+        );
         assert!(bar.is_invalid());
         assert!(bar.search().is_none());
         assert_eq!(bar.counter(), "");
@@ -921,15 +1125,78 @@ mod tests {
     }
 
     #[test]
+    fn the_caret_moves_by_characters_words_and_to_the_ends() {
+        let mut clipboard = MemoryClipboard::default();
+        for mac in [true, false] {
+            let (word, line) = if mac {
+                (Modifiers::ALT, Modifiers::SUPER)
+            } else {
+                (Modifiers::CTRL, Modifiers::empty())
+            };
+            let line_key = if mac {
+                named(NamedKey::ArrowLeft)
+            } else {
+                named(NamedKey::Home)
+            };
+            let mut bar = FindBar::new("", Point::default());
+            bar.mac = mac;
+            bar.insert("abc def");
+            let left = named(NamedKey::ArrowLeft);
+            assert_eq!(bar.key(&left, word, &mut clipboard), FindKey::Moved);
+            assert_eq!(bar.cursor(), 4);
+            bar.key(&left, NONE, &mut clipboard);
+            assert_eq!(bar.cursor(), 3);
+            bar.key(&typed('X'), NONE, &mut clipboard);
+            assert_eq!(bar.query(), "abcX def", "typed at the caret");
+            bar.key(&line_key, line, &mut clipboard);
+            bar.key(&typed('Y'), NONE, &mut clipboard);
+            assert_eq!(bar.query(), "YabcX def");
+            // Shift selects, typing replaces the selection.
+            bar.key(
+                &named(NamedKey::ArrowRight),
+                Modifiers::SHIFT,
+                &mut clipboard,
+            );
+            let cmd_c = press(Key::Char('c'), None);
+            let command = if mac {
+                Modifiers::SUPER
+            } else {
+                Modifiers::CTRL
+            };
+            assert_eq!(bar.key(&cmd_c, command, &mut clipboard), FindKey::Moved);
+            assert_eq!(
+                clipboard.0.as_deref(),
+                Some("a"),
+                "copies the selected part"
+            );
+            bar.key(&typed('Z'), NONE, &mut clipboard);
+            assert_eq!(bar.query(), "YZbcX def");
+            // Nothing selected: copying is the window's (the terminal's
+            // selection).
+            assert_eq!(bar.key(&cmd_c, command, &mut clipboard), FindKey::NotMine);
+            let cmd_v = press(Key::Char('v'), None);
+            assert_eq!(bar.key(&cmd_v, command, &mut clipboard), FindKey::NotMine);
+        }
+    }
+
+    #[test]
     fn a_selection_used_for_find_replaces_the_query() {
         let mut bar = FindBar::new("old", Point::default());
-        bar.key(&press(Key::Char('x'), Some("x")), Modifiers::empty());
+        bar.key(
+            &press(Key::Char('x'), Some("x")),
+            Modifiers::empty(),
+            &mut MemoryClipboard::default(),
+        );
         assert_eq!(bar.query(), "x", "typed over the selected query");
         bar.use_text("a.b");
         assert_eq!(bar.query(), "a.b", "replaced, not appended");
         assert!(!bar.is_selected());
         // Taking regular expressions, it still finds the text as it is.
-        bar.key(&press(Key::Char('r'), None), Modifiers::ALT);
+        bar.key(
+            &press(Key::Char('r'), None),
+            Modifiers::ALT,
+            &mut MemoryClipboard::default(),
+        );
         bar.use_text("a.b(");
         assert_eq!(bar.query(), r"a\.b\(");
         assert!(!bar.is_invalid());
@@ -1002,15 +1269,23 @@ mod tests {
         settle(&mut bar, &mut t);
         assert_eq!(bar.counter(), "1/5", "and from the oldest to the newest");
         // Smart case: an upper case letter makes case matter.
-        bar.set_query("FOO".into());
+        bar.set_query("FOO");
         settle(&mut bar, &mut t);
         assert_eq!(bar.counter(), "1/1");
-        bar.key(&press(Key::Char('c'), None), Modifiers::ALT);
-        bar.key(&press(Key::Char('c'), None), Modifiers::ALT);
+        bar.key(
+            &press(Key::Char('c'), None),
+            Modifiers::ALT,
+            &mut MemoryClipboard::default(),
+        );
+        bar.key(
+            &press(Key::Char('c'), None),
+            Modifiers::ALT,
+            &mut MemoryClipboard::default(),
+        );
         assert_eq!(bar.case(), CaseMode::Insensitive);
         settle(&mut bar, &mut t);
         assert_eq!(bar.counter(), "1/5");
-        bar.set_query("nothing".into());
+        bar.set_query("nothing");
         settle(&mut bar, &mut t);
         assert_eq!(bar.counter(), "0/0");
         assert_eq!(bar.current(), None);
@@ -1031,7 +1306,11 @@ mod tests {
     fn regex_search_and_the_count_cap() {
         let mut t = term(4, "a1 b22 c333");
         let mut bar = FindBar::new("", Point::new(u64::MAX, 0));
-        bar.key(&press(Key::Char('r'), None), Modifiers::ALT);
+        bar.key(
+            &press(Key::Char('r'), None),
+            Modifiers::ALT,
+            &mut MemoryClipboard::default(),
+        );
         bar.insert(r"\d+");
         settle(&mut bar, &mut t);
         let m = bar.current().expect("a match");
@@ -1053,14 +1332,18 @@ mod tests {
         // " ab", and one "b a" spans the rows.
         let mut t = term(4, "ab ab ab ab ab ab ab ab\r\n日本ab   \r\n");
         let mut bar = FindBar::new("", Point::new(u64::MAX, 0));
-        bar.key(&press(Key::Char('r'), None), Modifiers::ALT);
+        bar.key(
+            &press(Key::Char('r'), None),
+            Modifiers::ALT,
+            &mut MemoryClipboard::default(),
+        );
         bar.insert("b a|本a");
         settle(&mut bar, &mut t);
         assert_eq!(bar.counter(), "1/8");
-        bar.set_query("x*".into());
+        bar.set_query("x*");
         settle(&mut bar, &mut t);
         assert_eq!(bar.counter(), "0/0");
-        bar.set_query(" +$".into());
+        bar.set_query(" +$");
         settle(&mut bar, &mut t);
         assert_eq!(bar.counter(), "0/0");
     }
@@ -1165,7 +1448,7 @@ mod tests {
             Some("bar".into())
         );
         // A new query starts from its match again.
-        bar.set_query("baz".into());
+        bar.set_query("baz");
         settle(&mut bar, &mut t);
         assert_eq!(shown(&bar, &t), "baz");
     }
@@ -1193,42 +1476,180 @@ mod tests {
         assert_eq!(shown(&bar, &t), "alpha");
     }
 
+    /// Copy what the bar chose since the last frame, as the window does
+    /// before each frame.
+    fn frame(bar: &mut FindBar, t: &mut Terminal, copied: &mut Copied, clipboard: &mut Clipboard) {
+        settle(bar, t);
+        if let Some(m) = bar.take_chosen() {
+            let text = t.text_between(m.start, m.end);
+            copied.copy(clipboard, &FindConfig::default(), &text);
+        }
+    }
+
+    fn history(clipboard: &Clipboard) -> Vec<String> {
+        clipboard
+            .history()
+            .entries()
+            .map(|e| e.to_string())
+            .collect()
+    }
+
     #[test]
-    fn closing_selects_and_copies_the_grown_match_once() {
+    fn a_search_typed_then_closed_copies_and_selects_nothing() {
+        let mut t = term(4, "alpha beta gamma");
+        let mut clipboard = Clipboard::in_memory();
+        clipboard.set_text(Selection::Clipboard, "12345");
+        let mut copied = Copied::default();
+        // The bar opens with the last query, already searched.
+        let mut bar = FindBar::new("beta", Point::new(u64::MAX, 0));
+        frame(&mut bar, &mut t, &mut copied, &mut clipboard);
+        assert_eq!(shown(&bar, &t), "beta", "found and shown");
+        assert!(!bar.is_chosen());
+        assert_eq!(
+            bar.key(
+                &named(NamedKey::Escape),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Close
+        );
+        assert_eq!(bar.select_chosen(&mut t), None, "nothing selected");
+        assert_eq!(t.selection_text(), None);
+        // Typing finds matches without choosing them.
+        bar.set_query("gam");
+        frame(&mut bar, &mut t, &mut copied, &mut clipboard);
+        assert_eq!(shown(&bar, &t), "gam");
+        assert_eq!(bar.select_chosen(&mut t), None);
+        assert_eq!(
+            clipboard.text(Selection::Clipboard).as_deref(),
+            Some("12345"),
+            "the clipboard kept what it had"
+        );
+        assert_eq!(history(&clipboard), ["12345"]);
+    }
+
+    #[test]
+    fn enter_takes_the_match_shown_then_goes_on_copying_each() {
+        let mut t = term(6, "foo 1\r\nfoo 2\r\nfoo 3");
+        let mut clipboard = Clipboard::in_memory();
+        let mut copied = Copied::default();
+        let mut bar = FindBar::new("", Point::new(u64::MAX, 0));
+        bar.set_query(r"foo \d");
+        bar.key(
+            &KeyEvent {
+                mods: Modifiers::ALT,
+                ..press(Key::Char('r'), Some("r"))
+            },
+            Modifiers::ALT,
+            &mut MemoryClipboard::default(),
+        );
+        frame(&mut bar, &mut t, &mut copied, &mut clipboard);
+        assert_eq!(shown(&bar, &t), "foo 3", "the nearest");
+        assert_eq!(clipboard.text(Selection::Clipboard), None, "not as typed");
+        // Enter takes it where it is.
+        assert_eq!(
+            bar.key(
+                &named(NamedKey::Enter),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Chosen
+        );
+        frame(&mut bar, &mut t, &mut copied, &mut clipboard);
+        assert_eq!(shown(&bar, &t), "foo 3");
+        assert_eq!(
+            clipboard.text(Selection::Clipboard).as_deref(),
+            Some("foo 3")
+        );
+        assert_eq!(clipboard.text(Selection::Primary).as_deref(), Some("foo 3"));
+        // Again: the next one up.
+        assert_eq!(
+            bar.key(
+                &named(NamedKey::Enter),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Next
+        );
+        bar.go(Direction::Backward);
+        frame(&mut bar, &mut t, &mut copied, &mut clipboard);
+        assert_eq!(shown(&bar, &t), "foo 2");
+        assert_eq!(
+            clipboard.text(Selection::Clipboard).as_deref(),
+            Some("foo 2")
+        );
+        // Up goes on at once.
+        assert_eq!(
+            bar.key(
+                &named(NamedKey::ArrowUp),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Next
+        );
+        bar.go(Direction::Backward);
+        frame(&mut bar, &mut t, &mut copied, &mut clipboard);
+        assert_eq!(
+            clipboard.text(Selection::Clipboard).as_deref(),
+            Some("foo 1")
+        );
+        assert_eq!(history(&clipboard), ["foo 1"], "one entry for the search");
+        // Closing selects what was copied, and copies nothing more.
+        assert_eq!(bar.select_chosen(&mut t).as_deref(), Some("foo 1"));
+        assert_eq!(bar.take_chosen(), None);
+        // Typing again: no longer chosen.
+        bar.insert(" ");
+        frame(&mut bar, &mut t, &mut copied, &mut clipboard);
+        assert!(!bar.is_chosen());
+    }
+
+    #[test]
+    fn tab_copies_the_grown_match_and_leaves_one_history_entry() {
         let mut t = term(4, "alpha beta gamma delta");
         let mut bar = FindBar::new("", Point::new(u64::MAX, 0));
         let mut clipboard = Clipboard::in_memory();
-        let config = FindConfig::default();
-        assert!(config.copy_on_find, "on by default");
-        // As the window does: a key, then a frame's search.
+        clipboard.set_text(Selection::Clipboard, "older");
+        let mut copied = Copied::default();
+        // As the window does: a key, then a frame.
         for c in "gam".chars() {
-            assert_eq!(bar.key(&typed(c), NONE), FindKey::Edited);
-            settle(&mut bar, &mut t);
+            assert_eq!(
+                bar.key(&typed(c), NONE, &mut MemoryClipboard::default()),
+                FindKey::Edited
+            );
+            frame(&mut bar, &mut t, &mut copied, &mut clipboard);
         }
         // Tab twice: the rest of "gamma", then "delta".
-        for _ in 0..2 {
+        for want in ["gamma", "gamma delta"] {
             assert_eq!(
-                bar.key(&named(NamedKey::Tab), NONE),
+                bar.key(&named(NamedKey::Tab), NONE, &mut MemoryClipboard::default()),
                 FindKey::Grow(Side::Right)
             );
             assert!(bar.grow(&mut t, Side::Right));
+            frame(&mut bar, &mut t, &mut copied, &mut clipboard);
+            assert_eq!(clipboard.text(Selection::Clipboard).as_deref(), Some(want));
         }
         assert_eq!(t.selection_text(), None, "nothing selected while searching");
-        assert_eq!(bar.key(&named(NamedKey::Escape), NONE), FindKey::Close);
-        let text = bar.select_shown(&mut t).expect("a match");
-        assert_eq!(text, "gamma delta");
+        assert_eq!(
+            bar.key(
+                &named(NamedKey::Escape),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Close
+        );
+        assert_eq!(bar.select_chosen(&mut t).as_deref(), Some("gamma delta"));
         assert_eq!(t.selection_text().as_deref(), Some("gamma delta"));
-        assert!(copy_found(&mut clipboard, &config, &text));
         assert_eq!(
-            clipboard.text(Selection::Clipboard).as_deref(),
-            Some("gamma delta")
+            history(&clipboard),
+            ["gamma delta", "older"],
+            "one entry, not one a key"
         );
-        assert_eq!(
-            clipboard.text(Selection::Primary).as_deref(),
-            Some("gamma delta")
-        );
-        let history: Vec<&str> = clipboard.history().entries().map(|e| &**e).collect();
-        assert_eq!(history, ["gamma delta"], "one entry, not one a key");
+        // A text that was in the history before stays there.
+        let mut copied = Copied::default();
+        let config = FindConfig::default();
+        assert!(copied.copy(&mut clipboard, &config, "older"));
+        assert!(copied.copy(&mut clipboard, &config, "new"));
+        assert_eq!(history(&clipboard), ["new", "older", "gamma delta"]);
     }
 
     #[test]
@@ -1240,16 +1661,40 @@ mod tests {
         };
         let mut bar = FindBar::new("beta", Point::new(u64::MAX, 0));
         settle(&mut bar, &mut t);
-        let text = bar.select_shown(&mut t).expect("a match");
-        assert_eq!(text, "beta", "still selected");
-        assert!(!copy_found(&mut clipboard, &off, &text));
-        assert!(!copy_found(&mut clipboard, &FindConfig::default(), ""));
+        assert_eq!(
+            bar.key(
+                &named(NamedKey::Enter),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Chosen
+        );
+        let m = bar.take_chosen().expect("chosen");
+        let text = t.text_between(m.start, m.end);
+        assert!(!Copied::default().copy(&mut clipboard, &off, &text));
+        assert!(!Copied::default().copy(&mut clipboard, &FindConfig::default(), ""));
+        assert_eq!(
+            bar.select_chosen(&mut t).as_deref(),
+            Some("beta"),
+            "still selected"
+        );
         assert_eq!(clipboard.text(Selection::Clipboard), None);
         assert_eq!(clipboard.text(Selection::Primary), None);
         assert!(clipboard.history().is_empty());
         let mut bar = FindBar::new("nothing", Point::new(u64::MAX, 0));
         settle(&mut bar, &mut t);
-        assert_eq!(bar.select_shown(&mut t), None);
+        assert_eq!(
+            bar.key(
+                &named(NamedKey::Enter),
+                NONE,
+                &mut MemoryClipboard::default()
+            ),
+            FindKey::Next
+        );
+        bar.go(Direction::Backward);
+        settle(&mut bar, &mut t);
+        assert_eq!(bar.take_chosen(), None);
+        assert_eq!(bar.select_chosen(&mut t), None);
     }
 
     #[test]

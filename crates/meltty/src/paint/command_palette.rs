@@ -252,12 +252,74 @@ pub(super) fn paint_query(
         layer.overlay(Rect::new(l.text_x, top, caret_width, ch), rgb(shades.text));
         return Ok(());
     }
-    let cursor = view.cursor.min(view.query.len());
-    let (before, after) = view.query.split_at(cursor);
+    let field = FieldText {
+        text: view.query,
+        cursor: view.cursor,
+        selection: view.selection.clone(),
+        preedit,
+    };
+    let colors = FieldColors {
+        text: shades.text,
+        selection: shades.selection,
+        caret: Some(shades.text),
+    };
+    paint_field_text(
+        layer,
+        painter,
+        glyphs,
+        (l.text_x, top),
+        l.cell,
+        room,
+        &field,
+        colors,
+    )
+}
+
+/// A one-line text field as drawn: its text, the caret and the selection
+/// (byte offsets into the text), the text an input method is composing
+/// at the caret.
+#[derive(Debug, Clone)]
+pub(super) struct FieldText<'a> {
+    pub text: &'a str,
+    pub cursor: usize,
+    pub selection: Option<std::ops::Range<usize>>,
+    pub preedit: &'a str,
+}
+
+/// The colours of a text field: its text, the selection under it and the
+/// caret (none: not drawn).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FieldColors {
+    pub text: Rgb,
+    pub selection: Rgb,
+    pub caret: Option<Rgb>,
+}
+
+/// Draw `field` from `origin` (pixels) in cells `cell` big, at most
+/// `room` cells wide, scrolled to keep the caret in view: the selected
+/// characters on the selection colour, the input method's text underlined
+/// at the caret, the caret.
+#[allow(clippy::too_many_arguments)] // The painter's usual state, and the field.
+pub(super) fn paint_field_text(
+    layer: &mut Layer<'_>,
+    painter: &mut CellPainter<'_>,
+    glyphs: &mut Vec<GlyphInst>,
+    origin: (f32, f32),
+    cell: (f32, f32),
+    room: usize,
+    field: &FieldText<'_>,
+    colors: FieldColors,
+) -> Result<(), AtlasReset> {
+    let (cw, ch) = cell;
+    let (x0, top) = origin;
+    let caret_width = (cw / 8.0).round().max(1.0);
+    let preedit = field.preedit;
+    let cursor = field.cursor.min(field.text.len());
+    let (before, after) = field.text.split_at(cursor);
     // Columns scrolled out at the left so the caret stays in view.
     let caret = cells(before) + cells(preedit);
     let skip = caret.saturating_sub(room.saturating_sub(1));
-    let selection = view.selection.clone().unwrap_or(0..0);
+    let selection = field.selection.clone().unwrap_or(0..0);
     glyphs.clear();
     let mut line = TextLine {
         painter,
@@ -275,13 +337,13 @@ pub(super) fn paint_query(
                 let selected = offset.is_some_and(|o| selection.contains(&(o + at)));
                 if selected {
                     layer.background(
-                        Rect::new(l.text_x + x as f32 * cw, top, width as f32 * cw, ch),
-                        rgb(shades.selection),
+                        Rect::new(x0 + x as f32 * cw, top, width as f32 * cw, ch),
+                        rgb(colors.selection),
                     );
                 }
-                line.text(g, x, shades.text)?;
+                line.text(g, x, colors.text)?;
                 if offset.is_none() {
-                    line.underline(x..x + width, shades.text)?;
+                    line.underline(x..x + width, colors.text)?;
                 }
             }
             col += width;
@@ -291,12 +353,14 @@ pub(super) fn paint_query(
         }
     }
     for g in line.glyphs.iter() {
-        layer.glyph(l.text_x + g.x, top + g.y, g.glyph, g.color);
+        layer.glyph(x0 + g.x, top + g.y, g.glyph, g.color);
     }
-    if caret_col <= room {
+    if let Some(color) = colors.caret
+        && caret_col <= room
+    {
         layer.overlay(
-            Rect::new(l.text_x + caret_col as f32 * cw, top, caret_width, ch),
-            rgb(shades.text),
+            Rect::new(x0 + caret_col as f32 * cw, top, caret_width, ch),
+            rgb(color),
         );
     }
     Ok(())
