@@ -56,6 +56,8 @@ not done (with the reason).
    - [x] name a pane (`rename_pane`, cmd+i / ctrl+alt+shift+x, or a
      double click on its title bar): over its program's title, kept in
      the session
+   - [x] a right click on a pane's title bar opens its menu: rename,
+     colour, watches, its place (splits, Move Pane ▸), its scrollback
    - [x] colour a pane (`pane_color`: a list of the theme's colours, or
      the program's OSC 6): its title bar or handle and its tab take it,
      kept in the session

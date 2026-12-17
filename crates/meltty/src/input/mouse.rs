@@ -100,20 +100,26 @@ pub fn reports(modes: &MouseModes, shift: bool) -> bool {
     modes.protocol != MouseProtocol::Off && !shift
 }
 
+/// Whether a press of `button` with `mods` asks for a menu: a right
+/// click, or a Control-click (plain Control: Ctrl+Shift selects) where
+/// `control_click` says it is one (macOS). The same over a pane, a pane's
+/// title bar and a tab.
+pub fn is_menu_click(mods: Modifiers, button: MouseButton, control_click: bool) -> bool {
+    button == MouseButton::Right
+        || (control_click && button == MouseButton::Left && mods == Modifiers::CTRL)
+}
+
 /// Whether a press of `button` with `mods` over a pane whose program has
-/// `modes` opens the context menu: a right click, or a Control-click
-/// where `control_click` says it is one (macOS), that is not the
-/// program's. A program that reports the mouse gets the click, unless
-/// Shift (the reporting bypass) is held.
+/// `modes` opens the context menu: a menu click ([`is_menu_click`]) that
+/// is not the program's. A program that reports the mouse gets the
+/// click, unless Shift (the reporting bypass) is held.
 pub fn opens_context_menu(
     modes: &MouseModes,
     mods: Modifiers,
     button: MouseButton,
     control_click: bool,
 ) -> bool {
-    let control_click = control_click && button == MouseButton::Left && mods == Modifiers::CTRL;
-    !reports(modes, mods.contains(Modifiers::SHIFT))
-        && (button == MouseButton::Right || control_click)
+    !reports(modes, mods.contains(Modifiers::SHIFT)) && is_menu_click(mods, button, control_click)
 }
 
 /// Where wheel scrolling goes.
@@ -451,6 +457,19 @@ mod tests {
             ..off
         };
         assert_eq!(wheel_target(&no_1007, true, false), WheelTarget::Scrollback);
+    }
+
+    #[test]
+    fn a_menu_click_is_a_right_click_or_a_plain_control_click_on_macos() {
+        use MouseButton::{Left, Middle, Right};
+        let ctrl = Modifiers::CTRL;
+        assert!(is_menu_click(Modifiers::empty(), Right, false));
+        assert!(is_menu_click(ctrl | Modifiers::SHIFT, Right, true));
+        assert!(is_menu_click(ctrl, Left, true));
+        assert!(!is_menu_click(ctrl, Left, false), "not on Linux");
+        assert!(!is_menu_click(Modifiers::empty(), Left, true));
+        assert!(!is_menu_click(ctrl | Modifiers::SHIFT, Left, true));
+        assert!(!is_menu_click(ctrl, Middle, true));
     }
 
     #[test]

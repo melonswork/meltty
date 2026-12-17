@@ -30,7 +30,7 @@ use crate::clipboard::Selection;
 use crate::input::keyboard;
 use crate::input::mouse::{
     self, Buttons, CellPos, DIVIDER_GRAB, Hit, Wheel, WheelTarget, cell_in, hit_test,
-    opens_context_menu, reports, wheel_target,
+    is_menu_click, opens_context_menu, reports, wheel_target,
 };
 use crate::input::selection::ClickCounter;
 use crate::pane::PaneId;
@@ -283,6 +283,19 @@ impl TermWindow {
             if self.pointer.held.is_empty() {
                 self.pointer.capture = None;
             }
+            return;
+        }
+        if is_menu_click(
+            self.mouse_mods(),
+            button,
+            platform::CONTROL_CLICK_OPENS_MENU,
+        ) && let Some(pane) = self.title_bar_at(point, shared)
+        {
+            // The pane's menu, about the pane, with the focus on it.
+            if pane != self.mux.focused_pane() && self.mux.focus_pane(pane).is_ok() {
+                self.relayout();
+            }
+            self.open_pane_menu(pane, (point.x as f32, point.y as f32), shared);
             return;
         }
         let bar = (button == MouseButton::Left)

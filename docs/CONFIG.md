@@ -394,7 +394,7 @@ the progress of all windows the same way, combined into one bar
 | `dim_inactive` | float, 0–1 | `0.2` | How much panes without focus are dimmed: 0 not at all, 1 black. |
 | `focus_follows_mouse` | bool | `false` | Focus the pane under the mouse pointer without clicking. |
 | `cwd` | `"inherit"`, `"home"` | `"inherit"` | Working directory of new panes, tabs and windows (`new_window`). `inherit`: the focused pane's directory (reported by the shell with OSC 7, else its foreground process's directory). `home`: `terminal.working_directory`, else the home directory. |
-| `handles` | `"corner"`, `"title_bars"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `title_bars`: a bar on top of every pane of a tab with several, as Terminator has (a lone pane or a zoomed one has none): the pane's title (the one its program set, else the program in it and its directory), a dot after the bell rang in it until it gets the focus, in the colours of `[colors.pane_title]`; a click focuses the pane, a drag moves it, a double click names it (`rename_pane`). The bars are a line of the terminal font high and the terminals get the rows they leave. `none`: only `mouse.move_pane_modifiers` drags panes. |
+| `handles` | `"corner"`, `"title_bars"`, `"none"` | `"corner"` | What a pane is grabbed by to drag it to another place, tab or window (see [Moving panes](#moving-panes)). `corner`: a small handle in its top-right corner, shown while the pointer is there and the pane has somewhere to go (it is not the window's only pane), in the colours of `[colors.pane_title]`. `title_bars`: a bar on top of every pane of a tab with several, as Terminator has (a lone pane or a zoomed one has none): the pane's title (the one its program set, else the program in it and its directory), a dot after the bell rang in it until it gets the focus, in the colours of `[colors.pane_title]`; a click focuses the pane, a drag moves it, a double click names it (`rename_pane`), a right click opens its menu (the context menu's part about the pane, the pane itself first: Rename Pane…, Pane Colour ▸, the watches, then its place and Move Pane ▸, Open Scrollback in Pager and Terminal State). The bars are a line of the terminal font high and the terminals get the rows they leave. `none`: only `mouse.move_pane_modifiers` drags panes. |
 
 ## `[layouts]`
 
@@ -960,6 +960,10 @@ Open in Editor runs `$VISUAL` (else `$EDITOR`) in a new split, at the
 line when the text had one (`src/main.rs:12`): `+LINE FILE` for vi, vim,
 nvim, nano, emacs and micro, `FILE:LINE` for hx, zed and subl (`-g
 FILE:LINE` for VS Code). Without either variable the item is not there.
+
+A right click on a pane's title bar (`panes.handles = "title_bars"`; a
+Control-click on macOS too) opens a menu with the pane's title as its
+header and the pane's part below, the pane itself first.
 
 Every menu ends with Paste, Paste from History (the last ten
 entries, then Clear History) and [Quick Select](#quick-select); the

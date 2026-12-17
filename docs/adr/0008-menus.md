@@ -73,5 +73,10 @@ taking on GTK or Qt.
   "full"`, the default) there is no menu button, so the context menu
   ends with Menus ▸ there: one item, last, rather than a menu about
   everything, and the menus can still be found without a key to learn.
+- The pane's part of the context menu comes in two groups, its place
+  (splits, Move Pane ▸ with only the moves that can take it somewhere,
+  close) and the pane itself (name, colour, watches), so it grows with
+  what a pane can do without becoming the menu bar again; a right click
+  on a pane's title bar shows just that part, the pane itself first.
 - The drawn menus have no accessibility tree, like the rest of meltty
   on Linux.

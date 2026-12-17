@@ -1,7 +1,8 @@
 //! The context menu in a window (ADR 0008): opened by a right click
 //! that is not the program's, or by `context_menu` at the cursor or the
-//! selection; built by [`crate::menu::context`], drawn by meltty
-//! ([`DrawnMenu`]), and the item chosen carried out here.
+//! selection, and a pane's menu by a right click on its title bar;
+//! built by [`crate::menu::context`], drawn by meltty ([`DrawnMenu`])
+//! or the system's on macOS, and the item chosen carried out here.
 //!
 //! An open menu is modal: it takes the keys, the pointer, the buttons
 //! and the wheel until it closes (Escape, a click outside, the window
@@ -97,6 +98,19 @@ impl TermWindow {
         let Some(menu) = self.context_menu_for(pane, pos, shared) else {
             return;
         };
+        self.show_menu(pane, menu, at);
+    }
+
+    /// The menu of `pane`'s title bar, opened at `at` (window pixels): a
+    /// right click on it.
+    pub(super) fn open_pane_menu(&mut self, pane: PaneId, at: (f32, f32), shared: &Shared) {
+        let Some(p) = self.panes.get(&pane) else {
+            return;
+        };
+        let terminal = TermState::of(&p.term().lock());
+        let editor = editor();
+        let env = self.menu_env(p, terminal, editor.as_deref(), shared);
+        let menu = context::pane_menu(&self.pane_bar_title(p), &env);
         self.show_menu(pane, menu, at);
     }
 

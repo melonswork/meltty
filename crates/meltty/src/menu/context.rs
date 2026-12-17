@@ -17,6 +17,9 @@
 //! - the menus of the menu bar, where nothing else opens them (Linux
 //!   without the unified title row's menu button).
 //!
+//! [`pane_menu`] is the menu of a pane's title bar: the pane's part of
+//! it, the pane itself first.
+//!
 //! Detection only looks: a path counts when the file exists, a hash
 //! when the pane's directory is in a git work tree (a `.git` above it,
 //! no subprocess). Nothing runs until an item is chosen.
@@ -515,6 +518,18 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
     menu.section(clipboard);
     menu.section(place_items(env));
     menu.section(own_items(env));
+    end_sections(&mut menu, env);
+    menu
+}
+
+/// The menu of a pane's title bar (`panes.handles = "title_bars"`): what
+/// the context menu has about the pane, the pane itself first, under a
+/// header with its `title`.
+pub fn pane_menu(title: &str, env: &Env<'_>) -> Menu {
+    let mut menu = Menu::new();
+    menu.section([Item::Header(shorten(title, MAX_HEADER))]);
+    menu.section(own_items(env));
+    menu.section(place_items(env));
     end_sections(&mut menu, env);
     menu
 }
@@ -1333,6 +1348,37 @@ mod tests {
         env.color = Some(Rgb::new(1, 2, 3));
         let menu = context_menu(&Target::default(), &env);
         assert_eq!(submenu(&menu, "Pane Colour").outline(), ["None", "Red"]);
+    }
+
+    #[test]
+    fn a_title_bar_s_menu_is_about_the_pane_itself_first() {
+        let table = Keybindings::defaults(Platform::Linux);
+        let mut env = env(&table);
+        env.panes = 2;
+        env.watch_silence = true;
+        let menu = pane_menu("vim\tnotes.md", &env);
+        assert_eq!(
+            menu.outline(),
+            [
+                "[vim notes.md]",
+                "---",
+                "Rename Pane…",
+                "Pane Colour ▸",
+                "Watch for Activity",
+                "✓ Watch for Silence",
+                "---",
+                "Split Pane Right",
+                "Split Pane Down",
+                "Zoom Pane",
+                "Broadcast Input",
+                "Rotate Panes Clockwise",
+                "Move Pane ▸",
+                "Close Pane",
+                "---",
+                "Open Scrollback in Pager",
+                "Terminal State ▸",
+            ]
+        );
     }
 
     #[test]

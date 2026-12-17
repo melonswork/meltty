@@ -78,7 +78,9 @@ reports an error. Made with `meltty --snapshot` by
 - **Menus**: every action is in the menu bar on macOS, with its keys,
   so even unbound ones can be found (Help's search finds any item); on
   Linux the title row's menu button opens the same menus (with the
-  window manager's title bar, the context menu's Menus ▸).
+  window manager's title bar, the context menu's Menus ▸). A right
+  click on a pane's title bar opens a menu about it (rename, colour,
+  move, close).
 - **Keys**: every shortcut can be rebound or removed, the menu bar's
   too. Keyboard layouts that type letters with Option (Polish Pro)
   keep working, and shortcuts work on non-Latin layouts.
