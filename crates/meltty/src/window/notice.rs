@@ -19,12 +19,26 @@ pub(super) struct Notice {
     pane: PaneId,
     /// When it goes away.
     until: Instant,
+    /// Whether it is about the config file, for the next load to take
+    /// down.
+    config: bool,
 }
 
 impl TermWindow {
     /// Show `text` in the focused pane, replacing a notice that shows. A
     /// question showing keeps the banner: the notice is only logged then.
     pub fn show_notice(&mut self, text: String) {
+        self.show(text, false);
+    }
+
+    /// Show a problem with the config file as [`TermWindow::show_notice`]
+    /// does; the next load of the file takes it down
+    /// ([`TermWindow::hide_config_notice`]).
+    pub fn show_config_notice(&mut self, text: String) {
+        self.show(text, true);
+    }
+
+    fn show(&mut self, text: String, config: bool) {
         self.hide_notice();
         if self.has_question() {
             return;
@@ -37,6 +51,7 @@ impl TermWindow {
         self.notice = Some(Notice {
             pane,
             until: Instant::now() + NOTICE_TIME,
+            config,
         });
         self.window.request_redraw();
     }
@@ -50,6 +65,14 @@ impl TermWindow {
             pane.render.decor.banner = None;
         }
         self.window.request_redraw();
+    }
+
+    /// Take a notice about the config file down, if one shows; other
+    /// notices stay.
+    pub fn hide_config_notice(&mut self) {
+        if self.notice.as_ref().is_some_and(|n| n.config) {
+            self.hide_notice();
+        }
     }
 
     /// When the notice goes away, if one shows.

@@ -828,7 +828,8 @@ impl App {
     }
 
     /// Show a problem with the config file in the active window, or take
-    /// down what an earlier load showed (`None`: no problems now).
+    /// down what an earlier load showed (`None`: no problems now). Other
+    /// notices stay.
     fn show_config_notice(&mut self, notice: Option<String>) {
         let active = self
             .active_window
@@ -836,8 +837,8 @@ impl App {
             .or_else(|| self.windows.keys().next().copied());
         for (id, window) in &mut self.windows {
             match &notice {
-                Some(text) if Some(*id) == active => window.show_notice(text.clone()),
-                _ => window.hide_notice(),
+                Some(text) if Some(*id) == active => window.show_config_notice(text.clone()),
+                _ => window.hide_config_notice(),
             }
         }
     }
