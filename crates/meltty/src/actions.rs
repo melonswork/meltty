@@ -110,6 +110,10 @@ pub enum Command {
     FindNext(SearchDirection),
     /// Enter or leave copy mode.
     CopyMode,
+    /// Start or stop quick select.
+    QuickSelect,
+    /// Open the focused pane's scrollback in the pager, in a new tab.
+    OpenScrollback,
     /// Show or close the paste history.
     PasteHistory,
     /// Forget the paste history.
@@ -239,6 +243,8 @@ pub fn command(action: &Action) -> Command {
         Action::FindPrevious => C::FindNext(SearchDirection::Forward),
         Action::FindInAllPanes => C::App(Request::FindInAllPanes),
         Action::CopyMode => C::CopyMode,
+        Action::QuickSelect => C::QuickSelect,
+        Action::OpenScrollback => C::OpenScrollback,
         Action::PasteHistory => C::PasteHistory,
         Action::ClearPasteHistory => C::ClearPasteHistory,
         Action::RenameTab => C::RenameTab,
@@ -271,6 +277,8 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::Find => window.find(),
         Command::FindNext(direction) => window.find_next(direction),
         Command::CopyMode => window.copy_mode(),
+        Command::QuickSelect => window.quick_select(shared),
+        Command::OpenScrollback => window.open_scrollback(shared),
         Command::PasteHistory => window.paste_history(shared),
         Command::ClearPasteHistory => window.clear_paste_history(shared),
         Command::RenameTab => window.rename_tab(),
@@ -400,6 +408,8 @@ mod tests {
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
             (Action::CopyMode, Command::CopyMode),
+            (Action::QuickSelect, Command::QuickSelect),
+            (Action::OpenScrollback, Command::OpenScrollback),
             (Action::PasteHistory, Command::PasteHistory),
             (Action::ClearPasteHistory, Command::ClearPasteHistory),
             (Action::RenameTab, Command::RenameTab),

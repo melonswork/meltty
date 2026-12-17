@@ -10,8 +10,8 @@
 //!   (copy, save, open), the command block (copy its command and output,
 //!   select the output, run it again in a split), the selection (copy,
 //!   with colours, search the web);
-//! - always: paste (and the paste history), the pane (splits, zoom,
-//!   broadcast, close) and Terminal State;
+//! - always: paste (and the paste history), quick select, the pane
+//!   (splits, zoom, broadcast, close) and Terminal State;
 //! - the menus of the menu bar, where nothing else opens them (Linux
 //!   without the unified title row's menu button).
 //!
@@ -270,9 +270,19 @@ pub fn hash_at(term: &Terminal, point: Point) -> Option<String> {
         return None;
     }
     let hash: String = cells[start..end].iter().map(|c| c.c).collect();
-    let digits = hash.bytes().any(|b| b.is_ascii_digit());
-    let letters = hash.bytes().any(|b| b.is_ascii_alphabetic());
-    ((7..=40).contains(&hash.len()) && digits && letters).then(|| hash.to_ascii_lowercase())
+    is_commit_hash(&hash).then(|| hash.to_ascii_lowercase())
+}
+
+/// Whether `word`, a word of its own, looks like a git commit hash: 7
+/// to 40 hex digits with a digit in it (and a letter, so numbers are
+/// not hashes).
+pub fn is_commit_hash(word: &str) -> bool {
+    let digits = word.bytes().any(|b| b.is_ascii_digit());
+    let letters = word.bytes().any(|b| b.is_ascii_alphabetic());
+    (7..=40).contains(&word.len())
+        && word.bytes().all(|b| b.is_ascii_hexdigit())
+        && digits
+        && letters
 }
 
 /// Whether `dir` is inside a git work tree: a `.git` (directory, or file
@@ -491,6 +501,7 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
             role: None,
         }));
     }
+    clipboard.push(env.keys.item(Action::QuickSelect));
     menu.section(clipboard);
     let mut pane = vec![
         env.keys.item(Action::SplitRight),
@@ -832,8 +843,9 @@ mod tests {
     }
 
     /// The items every menu ends with.
-    const ALWAYS: [&str; 7] = [
+    const ALWAYS: [&str; 8] = [
         "Paste",
+        "Quick Select",
         "---",
         "Split Pane Right",
         "Split Pane Down",
@@ -1087,6 +1099,7 @@ mod tests {
                 "---",
                 "Paste",
                 "Paste from History ▸",
+                "Quick Select",
                 "---",
                 "Split Pane Right",
                 "Split Pane Down",
@@ -1260,6 +1273,27 @@ mod tests {
             detect(&mut t, s, Some(elsewhere.path()), None, |_| true).path,
             None
         );
+    }
+
+    #[test]
+    fn what_looks_like_a_commit_hash() {
+        for hash in [
+            "cb1e517",
+            "CB1E517",
+            "0123456789abcdef0123456789abcdef01234567",
+        ] {
+            assert!(is_commit_hash(hash), "{hash}");
+        }
+        for word in [
+            "1234567",
+            "abcdefa",
+            "cb1e51",
+            "cb1e517x",
+            "0123456789abcdef0123456789abcdef012345678",
+            "",
+        ] {
+            assert!(!is_commit_hash(word), "{word}");
+        }
     }
 
     #[test]

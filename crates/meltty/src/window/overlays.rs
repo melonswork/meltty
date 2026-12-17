@@ -1,8 +1,8 @@
 //! Modes that take the keyboard from a pane's program: find in all panes,
 //! the command palette and the jump-to-session picker (over the whole
-//! window, one at a time), the password manager, the paste history picker,
-//! the search bar and copy mode, in that order (copy mode searches with the
-//! search bar).
+//! window, one at a time), quick select, the password manager, the paste
+//! history picker, the search bar and copy mode, in that order (copy mode
+//! searches with the search bar).
 //!
 //! [`Overlays`] holds their state; keys, input method text and pastes
 //! reach them before the keybindings and the program, and every frame
@@ -15,6 +15,7 @@ use super::find::Find;
 use super::find_all::FindAllOverlay;
 use super::history::History;
 use super::passwords::Passwords;
+use super::quick_select::QuickSelectMode;
 use super::sessions::Sessions;
 use crate::app::Shared;
 use crate::input::keyboard::Keystroke;
@@ -28,6 +29,8 @@ pub(super) struct Overlays {
     pub last_query: String,
     /// Copy mode, on one pane.
     pub copy: Option<Copy>,
+    /// Quick select, on one pane.
+    pub quick_select: Option<QuickSelectMode>,
     /// The paste history picker, on one pane.
     pub history: Option<History>,
     /// The password manager, on one pane.
@@ -69,6 +72,9 @@ impl TermWindow {
         if self.sessions_has_keyboard() {
             return self.sessions_key(stroke, shared);
         }
+        if self.quick_select_has_keyboard() {
+            return self.quick_select_key(stroke, shared);
+        }
         if self.passwords_has_keyboard() {
             return self.passwords_key(stroke, shared);
         }
@@ -86,7 +92,12 @@ impl TermWindow {
 
     /// Offer text an input method committed (`Some`) or is composing to
     /// the overlay of the focused pane. Returns whether it took it.
-    pub(super) fn overlay_ime(&mut self, commit: Option<&str>, preedit: Option<&str>) -> bool {
+    pub(super) fn overlay_ime(
+        &mut self,
+        commit: Option<&str>,
+        preedit: Option<&str>,
+        shared: &mut Shared,
+    ) -> bool {
         if self.menu_has_keyboard() {
             // A menu takes no text.
             return true;
@@ -101,6 +112,12 @@ impl TermWindow {
         }
         if self.sessions_has_keyboard() {
             self.sessions_ime(commit, preedit);
+            return true;
+        }
+        if self.quick_select_has_keyboard() {
+            if let Some(text) = commit {
+                self.quick_select_text(text, shared);
+            }
             return true;
         }
         if self.passwords_has_keyboard() {
@@ -122,9 +139,12 @@ impl TermWindow {
 
     /// Offer pasted text to the overlay of the focused pane. Returns
     /// whether it took it. A paste closes the paste history and leaves
-    /// copy mode, and goes to the program.
+    /// quick select and copy mode, and goes to the program.
     pub(super) fn overlay_paste(&mut self, text: &str) -> bool {
         self.close_menu();
+        if self.quick_select_has_keyboard() {
+            self.exit_quick_select();
+        }
         if self.find_all_has_keyboard() {
             self.find_all_paste(text);
             return true;
@@ -160,6 +180,7 @@ impl TermWindow {
         self.update_find_all();
         self.update_find();
         self.update_copy();
+        self.update_quick_select();
         self.update_history();
         self.update_passwords();
     }

@@ -265,6 +265,7 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("ctrl+shift+a", SelectAll),
         ("shift+insert", PasteSelection),
         ("ctrl+shift+k", ClearScrollback),
+        ("ctrl+alt+shift+o", OpenScrollback),
         ("ctrl+shift+home", ScrollToTop),
         ("ctrl+shift+end", ScrollToBottom),
         ("alt+shift+up", JumpToPreviousPrompt),
@@ -272,6 +273,7 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("alt+shift+a", SelectLastCommandOutput),
         ("alt+shift+m", SetMark),
         ("ctrl+shift+space", CopyMode),
+        ("ctrl+shift+j", QuickSelect),
         ("ctrl+shift+h", PasteHistory),
         ("ctrl+shift+d", ToggleTimestamps),
         // Not ctrl+alt+letter: programs get those as ESC ^letter
@@ -356,6 +358,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+shift+g", FindPrevious),
         ("cmd+shift+f", FindInAllPanes),
         ("cmd+k", ClearScrollback),
+        ("cmd+shift+o", OpenScrollback),
         ("cmd+up", ScrollLineUp),
         ("cmd+down", ScrollLineDown),
         ("cmd+home", ScrollToTop),
@@ -369,6 +372,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+shift+a", SelectLastCommandOutput),
         ("cmd+shift+m", SetMark),
         ("cmd+shift+c", CopyMode),
+        ("cmd+shift+j", QuickSelect),
         ("cmd+shift+h", PasteHistory),
         ("cmd+shift+e", ToggleTimestamps),
         ("cmd+z", UndoClose),
@@ -484,6 +488,7 @@ mod tests {
             ("ctrl+shift+a", SelectAll),
             ("shift+insert", PasteSelection),
             ("ctrl+shift+k", ClearScrollback),
+            ("ctrl+alt+shift+o", OpenScrollback),
             ("ctrl+shift+home", ScrollToTop),
             ("ctrl+shift+end", ScrollToBottom),
             ("alt+shift+up", JumpToPreviousPrompt),
@@ -491,6 +496,7 @@ mod tests {
             ("alt+shift+a", SelectLastCommandOutput),
             ("alt+shift+m", SetMark),
             ("ctrl+shift+space", CopyMode),
+            ("ctrl+shift+j", QuickSelect),
             ("ctrl+shift+h", PasteHistory),
             ("ctrl+shift+d", ToggleTimestamps),
             ("ctrl+alt+shift+z", UndoClose),
@@ -509,7 +515,7 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 71);
+        assert_eq!(t.len(), 73);
         // Super is left to the desktop but for Terminator's broadcast
         // toggle, the palette and jumping to a session, Super standing in
         // for macOS's Command (GNOME and KDE Plasma take super+p, KDE and
@@ -609,6 +615,7 @@ mod tests {
             ("cmd+shift+g", FindPrevious),
             ("cmd+shift+f", FindInAllPanes),
             ("cmd+k", ClearScrollback),
+            ("cmd+shift+o", OpenScrollback),
             ("cmd+up", ScrollLineUp),
             ("cmd+down", ScrollLineDown),
             ("cmd+home", ScrollToTop),
@@ -622,6 +629,7 @@ mod tests {
             ("cmd+shift+a", SelectLastCommandOutput),
             ("cmd+shift+m", SetMark),
             ("cmd+shift+c", CopyMode),
+            ("cmd+shift+j", QuickSelect),
             ("cmd+shift+h", PasteHistory),
             ("cmd+shift+e", ToggleTimestamps),
             ("cmd+z", UndoClose),
@@ -649,7 +657,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 75);
+        assert_eq!(t.len(), 32 + 77);
     }
 
     #[test]

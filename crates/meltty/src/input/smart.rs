@@ -151,19 +151,53 @@ fn path(text: &str, at: usize) -> Option<Range<usize>> {
     valid.then_some(range)
 }
 
+/// Whether `c` can be part of a path: no spaces, quotes or brackets.
+fn is_path_char(c: char) -> bool {
+    !c.is_whitespace() && !c.is_control() && !"\"'`()[]{}<>|;&,=".contains(c)
+}
+
+/// Punctuation that ends a sentence rather than a path.
+const PATH_TRAILERS: [char; 5] = ['.', ':', ';', '!', '?'];
+
 /// The run of path characters (no spaces, quotes or brackets) around
 /// byte `at`, trailing punctuation dropped, if it still contains `at`.
 fn path_token(text: &str, at: usize) -> Option<Range<usize>> {
-    let is_path =
-        |c: char| !c.is_whitespace() && !c.is_control() && !"\"'`()[]{}<>|;&,=".contains(c);
-    let range = trim_end(text, run(text, at, is_path), &['.', ':', ';', '!', '?']);
+    let range = trim_end(text, run(text, at, is_path_char), &PATH_TRAILERS);
     range.contains(&at).then_some(range)
 }
 
-/// Text under `point` that may name a file (a run of path characters
-/// with a `/` or a `.` in it, such as `src/main.rs:12` or `Cargo.toml`),
-/// with its first and last cell. Whether the file exists is for the
-/// caller to find out ([`crate::links::path_target`]).
+/// The byte ranges of the text in `text` that may name a file: runs of
+/// path characters, trailing punctuation dropped, with a `/` or a `.`
+/// in them (`src/main.rs:12`, `Cargo.toml`), in order. Whether the
+/// files exist is for the caller to find out
+/// ([`crate::links::path_target`]).
+pub fn file_names(text: &str) -> impl Iterator<Item = Range<usize>> {
+    let mut rest = 0;
+    std::iter::from_fn(move || {
+        while rest < text.len() {
+            let tail = &text[rest..];
+            let start = rest + tail.find(is_path_char)?;
+            let end = text[start..]
+                .find(|c: char| !is_path_char(c))
+                .map_or(text.len(), |i| start + i);
+            rest = end;
+            let range = trim_end(text, start..end, &PATH_TRAILERS);
+            if names_a_file(&text[range.clone()]) {
+                return Some(range);
+            }
+        }
+        None
+    })
+}
+
+/// Whether a run of path characters may name a file: it has a `/` or a
+/// `.` and a letter or digit.
+fn names_a_file(token: &str) -> bool {
+    token.contains(['/', '.']) && token.chars().any(char::is_alphanumeric)
+}
+
+/// Text under `point` that may name a file (one of its
+/// [`file_names`]), with its first and last cell.
 pub fn path_at(term: &Terminal, point: Point) -> Option<(Point, Point, String)> {
     let grid = term.grid();
     let line = LineText::around(grid, point.line);
@@ -171,21 +205,18 @@ pub fn path_at(term: &Terminal, point: Point) -> Option<(Point, Point, String)> 
     if at >= line.text.len() || !line.text.is_char_boundary(at) {
         return None;
     }
-    let range = path_token(&line.text, at)?;
-    let token = &line.text[range.clone()];
-    let named = token.contains(['/', '.']) && token.chars().any(char::is_alphanumeric);
-    if !named {
-        return None;
-    }
-    let text = token.to_owned();
+    let range = file_names(&line.text).find(|r| r.contains(&at))?;
+    let text = line.text[range.clone()].to_owned();
     let (start, end) = line.points(grid, range)?;
     Some((start, end, text))
 }
 
-/// The text of a logical line and the cells it came from.
+/// The text of rows of a grid and the cells it came from: soft-wrapped
+/// rows joined, a line break after the others.
 #[derive(Debug, Default)]
-struct LineText {
-    text: String,
+pub(crate) struct LineText {
+    /// The text.
+    pub text: String,
     /// `(byte offset, cell)` of each character, ascending.
     cells: Vec<(usize, Point)>,
 }
@@ -203,44 +234,89 @@ impl LineText {
             last += 1;
         }
         let mut out = LineText::default();
+        out.fill(grid, first, last);
+        out
+    }
+
+    /// Hold the text of lines `first..=last` of `grid` (reusing the
+    /// buffers): wide spacers skipped, a line break after every row that
+    /// does not wrap and after the last.
+    pub fn fill(&mut self, grid: &Grid, first: u64, last: u64) {
+        self.fill_rows(grid, first, last, false);
+    }
+
+    /// [`fill`](Self::fill), without the blanks at the end of the rows
+    /// that do not wrap (as a selection copies them).
+    pub fn fill_trimmed(&mut self, grid: &Grid, first: u64, last: u64) {
+        self.fill_rows(grid, first, last, true);
+    }
+
+    fn fill_rows(&mut self, grid: &Grid, first: u64, last: u64, trim: bool) {
+        self.text.clear();
+        self.cells.clear();
         for l in first..=last {
             let Some(row) = grid.line(l) else {
                 continue;
             };
-            for (col, cell) in row.cells().iter().enumerate() {
+            let cells = row.cells();
+            let len = if trim && !row.is_wrapped() {
+                cells
+                    .iter()
+                    .rposition(|c| c.c != ' ' || !c.grapheme_tail().is_empty())
+                    .map_or(0, |i| i + 1)
+            } else {
+                cells.len()
+            };
+            for (col, cell) in cells[..len].iter().enumerate() {
                 if cell
                     .flags
                     .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)
                 {
                     continue;
                 }
-                out.cells.push((out.text.len(), Point::new(l, col)));
-                cell.push_text(&mut out.text);
+                self.cells.push((self.text.len(), Point::new(l, col)));
+                cell.push_text(&mut self.text);
             }
             if !row.is_wrapped() || l == last {
                 // Keeps strings from running into the next line.
-                out.text.push('\n');
+                self.text.push('\n');
             }
         }
-        out
     }
 
     /// The byte offset of the text of the cell at `p` (or of the wide
     /// character it is the spacer of).
-    fn offset_of(&self, p: Point) -> Option<usize> {
+    pub fn offset_of(&self, p: Point) -> Option<usize> {
         let i = self.cells.partition_point(|&(_, q)| q <= p);
         self.cells.get(i.checked_sub(1)?).map(|&(o, _)| o)
     }
 
-    /// The first and last cell of the byte range `range`, the last one
-    /// widened to cover a wide character.
-    fn points(&self, grid: &Grid, range: Range<usize>) -> Option<(Point, Point)> {
+    /// The first and last cell of the byte range `range` (the last one
+    /// the wide character's own cell, not its spacer).
+    pub fn cells_of(&self, range: Range<usize>) -> Option<(Point, Point)> {
         let cell = |offset: usize| {
             let i = self.cells.partition_point(|&(o, _)| o <= offset);
             self.cells.get(i.checked_sub(1)?).map(|&(_, p)| p)
         };
-        let start = cell(range.start)?;
-        let mut end = cell(range.end.checked_sub(1)?)?;
+        Some((cell(range.start)?, cell(range.end.checked_sub(1)?)?))
+    }
+
+    /// The bytes of the text of the cells from `start` to `end`; `None`
+    /// when they have none (blanks trimmed off).
+    pub fn byte_range(&self, start: Point, end: Point) -> Option<Range<usize>> {
+        let first = self.cells.partition_point(|&(_, q)| q < start);
+        let from = self.cells.get(first)?.0;
+        let after = self.cells.partition_point(|&(_, q)| q <= end);
+        let to = self.cells.get(after).map_or(self.text.len(), |&(o, _)| o);
+        // Not the line breaks after the row (and the blank rows after it).
+        let to = self.text[..to].trim_end_matches('\n').len();
+        (from < to).then_some(from..to)
+    }
+
+    /// The first and last cell of the byte range `range`, the last one
+    /// widened to cover a wide character.
+    pub fn points(&self, grid: &Grid, range: Range<usize>) -> Option<(Point, Point)> {
+        let (start, mut end) = self.cells_of(range)?;
         let wide = grid
             .line(end.line)
             .and_then(|row| row.cells().get(end.col))
@@ -335,6 +411,18 @@ mod tests {
     }
 
     #[test]
+    fn every_file_name_of_a_text() {
+        let text = "see Cargo.toml, src/a.rs:3 or (x) at ~/n.txt. / .. e.g.";
+        let names: Vec<&str> = file_names(text).map(|r| &text[r]).collect();
+        assert_eq!(names, ["Cargo.toml", "src/a.rs:3", "~/n.txt", "e.g"]);
+        assert_eq!(file_names("").count(), 0);
+        assert_eq!(file_names("   ").count(), 0);
+        let wide = "(日本/語.txt)";
+        let names: Vec<&str> = file_names(wide).map(|r| &wide[r]).collect();
+        assert_eq!(names, ["日本/語.txt"]);
+    }
+
+    #[test]
     fn clicks_off_the_text_find_nothing() {
         assert_eq!(text_unit("abc", 3), None);
         assert_eq!(text_unit("abc", 99), None);
@@ -396,6 +484,42 @@ mod tests {
         let unit = unit_at(&t, Point::new(top + 1, 2)).expect("a path");
         assert_eq!(unit, (Point::new(top, 4), Point::new(top + 2, 4)));
         assert_eq!(t.text_between(unit.0, unit.1), "/usr/share/dict/words");
+    }
+
+    #[test]
+    fn trimmed_text_leaves_out_the_blanks_at_the_ends_of_rows() {
+        // Row 0 wraps onto row 1, row 2 is blank.
+        let t = term(10, "abcdefghij kl  \r\n\r\nmn ");
+        let grid = t.grid();
+        let top = grid.screen_top_line();
+        let mut line = LineText::default();
+        line.fill(grid, top, top + 3);
+        assert_eq!(line.text, "abcdefghij kl       \n          \nmn        \n");
+        line.fill_trimmed(grid, top, top + 3);
+        assert_eq!(line.text, "abcdefghij kl\n\nmn\n");
+        let p = |row: u64, col| Point::new(top + row, col);
+        let text = |range: Option<Range<usize>>| range.map(|r| line.text[r].to_owned());
+        assert_eq!(
+            text(line.byte_range(p(0, 8), p(1, 1))).as_deref(),
+            Some("ij k")
+        );
+        assert_eq!(
+            text(line.byte_range(p(1, 1), p(1, 9))).as_deref(),
+            Some("kl"),
+            "not the blanks nor the line break"
+        );
+        assert_eq!(line.byte_range(p(1, 5), p(1, 9)), None, "only blanks");
+        assert_eq!(line.byte_range(p(2, 0), p(2, 9)), None, "a blank row");
+        assert_eq!(
+            text(line.byte_range(p(1, 1), p(2, 9))).as_deref(),
+            Some("kl"),
+            "not the blank row after it"
+        );
+        assert_eq!(
+            text(line.byte_range(p(1, 5), p(3, 1))).as_deref(),
+            Some("mn")
+        );
+        assert_eq!(line.cells_of(15..17), Some((p(3, 0), p(3, 1))));
     }
 
     #[test]

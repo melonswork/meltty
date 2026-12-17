@@ -277,6 +277,23 @@ impl Frame {
     }
 }
 
+/// `tree` without the panes `keep` turns down: a split left with one
+/// part is that part; `None` when no pane is left.
+pub fn prune<P>(tree: SplitTree<P>, keep: &mut dyn FnMut(&P) -> bool) -> Option<SplitTree<P>> {
+    match tree {
+        SplitTree::Pane(pane) => keep(&pane).then_some(SplitTree::Pane(pane)),
+        SplitTree::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } => match (prune(*first, keep), prune(*second, keep)) {
+            (Some(first), Some(second)) => Some(SplitTree::split(axis, ratio, first, second)),
+            (one, None) | (None, one) => one,
+        },
+    }
+}
+
 /// What the session keeps of a pane.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SavedPane {
@@ -809,6 +826,39 @@ mod tests {
         });
         assert_eq!(relative, pane(None));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pruned_trees_close_up_around_the_panes_left_out() {
+        use meltty_mux::Axis;
+        let tree = SplitTree::split(
+            Axis::Horizontal,
+            0.3,
+            SplitTree::Pane(1),
+            SplitTree::split(Axis::Vertical, 0.6, SplitTree::Pane(2), SplitTree::Pane(3)),
+        );
+        let without = |out: &[i32]| prune(tree.clone(), &mut |p| !out.contains(p));
+        assert_eq!(without(&[]), Some(tree.clone()));
+        assert_eq!(
+            without(&[2]),
+            Some(SplitTree::split(
+                Axis::Horizontal,
+                0.3,
+                SplitTree::Pane(1),
+                SplitTree::Pane(3)
+            ))
+        );
+        assert_eq!(
+            without(&[1]),
+            Some(SplitTree::split(
+                Axis::Vertical,
+                0.6,
+                SplitTree::Pane(2),
+                SplitTree::Pane(3)
+            ))
+        );
+        assert_eq!(without(&[1, 3]), Some(SplitTree::Pane(2)));
+        assert_eq!(without(&[1, 2, 3]), None);
     }
 
     #[test]

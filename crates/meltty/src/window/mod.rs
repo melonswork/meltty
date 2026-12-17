@@ -77,7 +77,9 @@ mod panes;
 mod passwords;
 mod pointer;
 mod progress;
+mod quick_select;
 mod reconfigure;
+mod scrollback;
 mod select;
 mod session;
 mod sessions;
@@ -890,7 +892,7 @@ impl TermWindow {
                 if let Ime::Commit(_) = ime {
                     self.hide_pointer_while_typing(shared);
                 }
-                self.ime(ime);
+                self.ime(ime, shared);
             }
             WindowEvent::CursorMoved { position, .. } => self.pointer_moved(position, shared),
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
@@ -964,12 +966,14 @@ impl TermWindow {
         }
         let palette = self.palette_has_keyboard()
             || self.sessions_has_keyboard()
-            || self.find_all_has_keyboard();
+            || self.find_all_has_keyboard()
+            || self.quick_select_has_keyboard();
         match self.overlay_key(stroke, shared) {
             OverlayKey::Handled(request) => {
-                // The palette, the session picker or find in all panes
-                // may close on this key (Enter, Escape): its release must
-                // not reach the program either.
+                // The palette, the session picker, find in all panes or
+                // quick select may close on this key (Enter, Escape, a
+                // hint's last letter): its release must not reach the
+                // program either.
                 if palette
                     && stroke.key.state != KeyState::Release
                     && let Some(physical) = physical
@@ -1016,15 +1020,15 @@ impl TermWindow {
 
     /// Simulated typing from `MELTTY_DEBUG_ACTIONS`, as an input method
     /// would commit it.
-    pub fn simulate_text(&mut self, text: String) {
-        self.ime(Ime::Commit(text));
+    pub fn simulate_text(&mut self, text: String, shared: &mut Shared) {
+        self.ime(Ime::Commit(text), shared);
     }
 
     fn send_key(&mut self, key: &KeyEvent) {
         self.write_typed(Typed::Key(key));
     }
 
-    fn ime(&mut self, ime: Ime) {
+    fn ime(&mut self, ime: Ime, shared: &mut Shared) {
         if self.question_takes_text() {
             // Composing text is not shown in the bar; the result is.
             if let Ime::Commit(text) = &ime {
@@ -1033,8 +1037,8 @@ impl TermWindow {
             return;
         }
         let taken = match &ime {
-            Ime::Preedit(text, _) => self.overlay_ime(None, Some(text)),
-            Ime::Commit(text) => self.overlay_ime(Some(text), None),
+            Ime::Preedit(text, _) => self.overlay_ime(None, Some(text), shared),
+            Ime::Commit(text) => self.overlay_ime(Some(text), None, shared),
             Ime::Enabled | Ime::Disabled => false,
         };
         if taken {

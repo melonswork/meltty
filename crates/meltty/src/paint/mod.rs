@@ -21,6 +21,7 @@ pub mod cursor;
 pub mod decor;
 pub mod fonts;
 pub mod highlight;
+pub mod hints;
 pub mod images;
 pub mod menu;
 pub mod overlay;
@@ -65,6 +66,8 @@ pub struct PaneRender {
     pub overlay: Option<Overlay>,
     /// Copy mode's cursor.
     pub copy_cursor: Option<CopyCursor>,
+    /// Quick select's hints.
+    pub quick_select: Option<hints::HintsView>,
 }
 
 /// Copy what changed in `term` into `render`'s snapshot. While an
@@ -318,6 +321,19 @@ impl Painter {
                     &mut layer,
                     &mut painter,
                     cursor,
+                    snapshot,
+                    (x, y),
+                    pane.tile,
+                    &pane.render.highlights.colors,
+                    &mut self.glyphs,
+                )?;
+            }
+            if let Some(view) = &pane.render.quick_select {
+                hints::paint_hints(
+                    &mut self.scene,
+                    clip,
+                    &mut painter,
+                    view,
                     snapshot,
                     (x, y),
                     pane.tile,

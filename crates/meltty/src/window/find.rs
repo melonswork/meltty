@@ -44,8 +44,10 @@ impl TermWindow {
 
     /// Open the search bar on the focused pane (`find`), or select its
     /// query if it is open. It starts with the selected text if that is
-    /// one short line, else the last query.
+    /// one short line, else the last query. It ends quick select, which
+    /// would take its keys.
     pub fn find(&mut self) {
+        self.exit_quick_select();
         let pane = self.mux.focused_pane();
         if let Some(find) = &mut self.overlays.find
             && find.pane == pane

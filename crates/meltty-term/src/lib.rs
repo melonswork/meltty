@@ -49,7 +49,7 @@ pub use event::{
 };
 pub use grid::{Grid, MulticellBlock, Scroll};
 pub use hyperlink::Hyperlink;
-pub use links::{Link, UrlMatch};
+pub use links::{Link, UrlMatch, find_urls};
 pub use modes::{ColorScheme, TermModes};
 pub use notification::{Notification, NotificationTimeout, NotifyWhen, Urgency};
 pub use point::Point;

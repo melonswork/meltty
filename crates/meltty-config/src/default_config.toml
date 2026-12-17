@@ -310,6 +310,13 @@
 # Lines of scrollback per pane, 0 to 1000000.
 # scrollback_lines = 10000
 
+# The program open_scrollback shows the scrollback and screen in, in a
+# new tab, with its arguments: "{file}" in one is the file they are
+# written to, else the file goes last. Colours are kept for less with -R
+# (or -r); other programs get plain text. $PAGER is not used.
+# scrollback_pager = ["less", "-R", "+G"]
+# e.g. scrollback_pager = ["nvim", "+", "{file}"]
+
 # Treat grapheme clusters (emoji sequences, combining marks) as one
 # character.
 # grapheme_clustering = true
@@ -398,6 +405,22 @@
 # tables at the end of the file (see docs/CONFIG.md), or inline here.
 # actions = []
 # e.g. actions = [{ title = "Blame", on = "file", run = ["tig", "blame", "{path}"] }]
+
+
+# Picking text on the screen by keyboard (quick_select): every URL, file,
+# git hash, IP address, UUID and number of 4+ digits gets a hint; type it
+# to copy that text, type it with Shift to open it (a link or a file) or
+# paste it into the pane.
+# [quick_select]
+
+# Letters of the hints (2 to 26 different ones, a to z), the first ones
+# for the matches nearest the cursor.
+# alphabet = "asdfghjklqwertyuiopzxcvbnm"
+
+# More things to pick, at most 32 regular expressions; with a capture
+# group, its first group is what is picked.
+# patterns = []
+# e.g. patterns = ['[A-Z]+-\d+', 'sha256:([0-9a-f]{64})']
 
 
 # Options that only apply on macOS.

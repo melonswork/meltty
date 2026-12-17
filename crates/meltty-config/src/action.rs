@@ -187,6 +187,8 @@ actions! {
         => "Find in All Panes" ["search", "global", "everywhere", "tabs"],
     ClearScrollback = "clear_scrollback": "Clear the scrollback and the screen above the cursor line"
         => "Clear Scrollback" ["clear screen", "history", "cls"],
+    OpenScrollback = "open_scrollback": "Open the scrollback and screen of the pane in terminal.scrollback_pager (less) in a new tab, at the end"
+        => "Open Scrollback in Pager" ["less", "pager", "editor", "history", "output", "show scrollback"],
     ResetTerminal = "reset_terminal": "Reset terminal state (modes, colours, charsets), keep the text"
         => "Reset Terminal",
     ResetAndClear = "reset_and_clear": "Reset terminal state and clear the screen and scrollback"
@@ -213,6 +215,8 @@ actions! {
         => "Select Last Command Output" ["copy"],
     CopyMode = "copy_mode": "Select text with the keyboard, vi style (y copies, Escape leaves)"
         => "Toggle Copy Mode" ["vi", "keyboard selection", "visual"],
+    QuickSelect = "quick_select": "Put a hint on every URL, file, hash, address and number on the screen: type one to copy it, with Shift to open or paste it"
+        => "Quick Select" ["hints", "labels", "copy", "url", "link", "path", "hash", "keyboard"],
     IncreaseFontSize = "increase_font_size": "Make the font bigger in this window"
         => "Increase Font Size" ["zoom in", "bigger", "larger"],
     DecreaseFontSize = "decrease_font_size": "Make the font smaller in this window"

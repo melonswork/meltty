@@ -58,6 +58,22 @@ impl TermWindow {
         launch: Option<PaneLaunch>,
         shared: &mut Shared,
     ) -> (Option<Request>, Option<PaneId>) {
+        let (request, spawned) = self.try_run_layout_with(command, launch, shared);
+        let spawned = spawned.unwrap_or_else(|e| {
+            log::error!("{e:#}");
+            None
+        });
+        (request, spawned)
+    }
+
+    /// [`run_layout_with`](Self::run_layout_with), with why the new
+    /// pane's program did not start (the pane is taken out again).
+    pub(super) fn try_run_layout_with(
+        &mut self,
+        command: LayoutCommand,
+        launch: Option<PaneLaunch>,
+        shared: &mut Shared,
+    ) -> (Option<Request>, anyhow::Result<Option<PaneId>>) {
         let config = &shared.settings.config;
         let params = self.layout_params(config);
         // Looked up before the command moves the focus to the new pane.
@@ -72,14 +88,13 @@ impl TermWindow {
             Outcome::Changed => self.relayout(),
             Outcome::Spawn(pane) => {
                 let spawned = match self.spawn_pane(pane, &launch, shared) {
-                    Ok(()) => Some(pane),
+                    Ok(()) => Ok(Some(pane)),
                     Err(e) => {
-                        log::error!("{e:#}");
                         // The model has a pane without a program: take it out.
                         if self.close_pane(pane) {
-                            return (Some(Request::CloseWindow), None);
+                            return (Some(Request::CloseWindow), Err(e));
                         }
-                        None
+                        Err(e)
                     }
                 };
                 self.relayout();
@@ -87,11 +102,11 @@ impl TermWindow {
             }
             Outcome::Close(panes) => {
                 if self.close_by_user(panes, &shared.settings.config) {
-                    return (Some(Request::CloseWindow), None);
+                    return (Some(Request::CloseWindow), Ok(None));
                 }
             }
         }
-        (None, None)
+        (None, Ok(None))
     }
 
     /// Remove `pane` (its PTY is hung up now, see also

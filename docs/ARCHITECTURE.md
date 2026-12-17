@@ -84,9 +84,13 @@ main thread ── winit event loop (App)
   │     each buffer wiped once written or dropped unwritten: input can be
   │     a password)
   ├── per pane: child waiter (reports exit → PaneExited)
-  └── password store thread, once the password manager opens: runs the
-        store's calls (which can wait for an unlock or access prompt) and
-        sends the replies to the main thread via EventLoopProxy
+  ├── password store thread, once the password manager opens: runs the
+  │     store's calls (which can wait for an unlock or access prompt) and
+  │     sends the replies to the main thread via EventLoopProxy
+  └── meltty-scrollback, for each open_scrollback: reads a pane's lines
+        newest first, 2000 rows per lock of its Terminal, writes them to
+        a private temporary file and sends UserEvent::Scrollback (the
+        file, or why not) to the main thread via EventLoopProxy
 ```
 
 - `Terminal` lives in `Arc<FairMutex<Terminal>>`. The reader parses in bounded
@@ -312,14 +316,19 @@ icon.
   command palette over the whole window (`command_palette.rs`: builds
   its entries, runs the chosen one through `perform` on the pane it
   opened on, takes the mouse over its box), the jump-to-session picker
-  over the whole window (`sessions.rs`), the password manager
-  (`passwords.rs`), the paste history picker (`history.rs`), the search
-  bar (`find.rs`) and copy mode (`copy.rs`). `events.rs` handles the
-  terminal events beyond the basics: clipboard access (`osc52.rs`, as
-  `terminal.osc52` allows) and desktop notifications
+  over the whole window (`sessions.rs`), quick select
+  (`quick_select.rs`: starts on the focused pane's view, copies, opens
+  or pastes the chosen hint's text, ends when the pane loses the focus,
+  its lines change or one of the modes after it opens), the password
+  manager (`passwords.rs`), the paste history picker (`history.rs`),
+  the search bar (`find.rs`) and copy mode (`copy.rs`). `events.rs`
+  handles the terminal events beyond the basics: clipboard access
+  (`osc52.rs`, as `terminal.osc52` allows) and desktop notifications
   (`notifications.rs`); `shell.rs` what the OSC 133
   marks drive (copying the last output, notifying about long commands);
-  `bell.rs` the bell; `appearance.rs` the dark or light appearance: the
+  `bell.rs` the bell; `scrollback.rs` starts `open_scrollback`'s thread
+  and opens the pager's tab when the file is written (the pane keeps
+  the file); `appearance.rs` the dark or light appearance: the
   system's, which a theme with `mode = "system"` follows (the app keeps
   it and re-applies the config when it changes), and the background's,
   which programs ask for (`CSI ? 996 n`, mode 2031).
@@ -328,14 +337,25 @@ icon.
   where it is (`platform::state_dir`, `MELTTY_SESSION_FILE`), when it is
   written (`SessionFile`: a second after a change, every 30 s, on quit,
   atomically) and `WindowSetup`, what a new or restored window opens
-  with. `window/session.rs` captures a window; `app.rs` saves and, at
-  launch, restores. `state_file.rs` reads and writes such state files:
+  with. `window/session.rs` captures a window (without the scrollback
+  pager's panes, `session::prune`); `app.rs` saves and, at launch,
+  restores. `state_file.rs` reads and writes such state files:
   only regular files, never waiting on one, written atomically through a
   temporary file, readable by the user only.
 - `find.rs`, `copy_mode.rs`, `paste_history.rs`: the pure state of the
   search bar (query editing, incremental search and match counting with
   a time budget per frame), vi-style copy mode (motions on the grid) and
   the paste history; the window glue only applies what they decide.
+- `quick_select.rs`: quick select's pure state. `Screen::read` copies
+  the view's text under the terminal's lock (soft wraps joined, blanks
+  at row ends left out, each OSC 8 target once, nearest first, within a
+  byte budget); `Screen::hints` finds the matches once, without the
+  lock: links, files (looked up on disk nearest the cursor first, at
+  most 256), hashes as the context menu finds them (`smart.rs`,
+  `menu/context.rs`), UUIDs, IP addresses, numbers and
+  `quick_select.patterns`, every kind capped; then it gives the nearest
+  ones prefix-free labels, the shortest nearest the cursor.
+  `QuickSelect` follows the letters typed.
 - `command_palette/`: the command palette's pure state (`mod.rs`: the
   entries, filtering and ranking, keys, the mouse, what to draw; the
   theme list's Light and Dark headers, its theme in effect, never
@@ -387,6 +407,11 @@ icon.
   `platform/macos_menu.rs` makes `NSMenu`s of the model.
 - `links.rs`: which link-opening requests are allowed (URL schemes, local
   `file:` URLs, paths relative to the pane's cwd) and opening them.
+- `scrollback.rs`: the scrollback in a pager: the dump of a pane's main
+  screen (plain text, or SGR colours for `less -R`; at most 64 MiB, the
+  newest lines), the private file it goes to (mode 600, created anew,
+  removed when its `TempFile` drops: with the pager's pane or at quit)
+  and the pager's command line (`{file}`).
 - `layout.rs`: pure window geometry (padding, the title bar over the
   content or the unified title row, tab bar, cell-snapped tiles, the
   size of a new window) and `LayoutCommand`s (split, focus, resize,
@@ -480,7 +505,8 @@ icon.
   and draws them by z-index; `decor.rs` prompt marks, trigger
   highlights, the visual bell and the banner of questions and notices
   (with the start of a paste above it, `crate::paste_preview`);
-  `contrast.rs` `colors.minimum_contrast`.
+  `contrast.rs` `colors.minimum_contrast`; `hints.rs` quick select's
+  letters over its matches, the rest of the pane dimmed.
 - `settings/`: the settings window (ADR 0006), a page of controls for
   every option that edits `meltty.toml` in place. `view.rs` is an
   immediate-mode view (layout, hit testing, focus, scrolling, popups,
