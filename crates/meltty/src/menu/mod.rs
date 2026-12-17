@@ -69,6 +69,36 @@ pub enum MenuCommand {
     Standard(Standard),
 }
 
+impl MenuCommand {
+    /// Whether the command concerns the application rather than a pane,
+    /// its tab or its window: it may still run when the pane a context
+    /// menu was opened on is gone (a native menu stays open while its
+    /// pane's program exits).
+    pub fn is_app_level(&self) -> bool {
+        match self {
+            MenuCommand::Action(action) => is_app_action(action),
+            MenuCommand::KeyboardShortcuts | MenuCommand::Standard(_) => true,
+            MenuCommand::Mode(_) | MenuCommand::Context(_) => false,
+        }
+    }
+}
+
+/// Whether `action` is the application's own, which does the same
+/// whatever window or pane is in front (or none).
+pub fn is_app_action(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Quit
+            | Action::Hide
+            | Action::HideOthers
+            | Action::OpenSettings
+            | Action::OpenConfigFile
+            | Action::ReloadConfig
+            | Action::ToggleSecureInput
+            | Action::NewWindow
+    )
+}
+
 /// An item chosen in a native menu (macOS), on its way to the event
 /// loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -474,6 +504,33 @@ mod tests {
             platform: Platform::Linux,
         };
         assert_eq!(keys.entry(Action::SplitRight).keys, ["Ctrl", "Shift", "E"]);
+    }
+
+    #[test]
+    fn only_application_commands_outlive_their_pane() {
+        use context::ContextCommand as C;
+        for action in [Action::Quit, Action::NewWindow, Action::OpenSettings] {
+            assert!(MenuCommand::Action(action).is_app_level());
+        }
+        assert!(MenuCommand::KeyboardShortcuts.is_app_level());
+        assert!(MenuCommand::Standard(Standard::About).is_app_level());
+        for action in [
+            Action::ClosePane,
+            Action::Paste,
+            Action::ResetAndClear,
+            Action::NewTab,
+            Action::CloseWindow,
+            Action::SplitRight,
+        ] {
+            assert!(
+                !MenuCommand::Action(action.clone()).is_app_level(),
+                "{action}"
+            );
+        }
+        let mode = MenuCommand::Mode(modes::ModeToggle::BracketedPaste);
+        assert!(!mode.is_app_level());
+        let paste = MenuCommand::Context(C::Paste("ls\n".into()));
+        assert!(!paste.is_app_level(), "a history entry goes to its pane");
     }
 
     #[test]

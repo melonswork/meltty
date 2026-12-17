@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use meltty_config::{Action, Platform};
 
 use super::modes::{TermState, terminal_state_menu};
-use super::{Entry, Item, Keys, Menu, MenuCommand, Role, Standard, Submenu};
+use super::{Entry, Item, Keys, Menu, MenuCommand, Role, Standard, Submenu, is_app_action};
 use crate::command_palette::{Situation, is_useful};
 
 /// A node of the menu bar's tree.
@@ -284,17 +284,7 @@ impl BarState {
     fn enabled(&self, action: &Action) -> bool {
         match (action, &self.situation) {
             // The application's own, with or without a window.
-            (
-                A::Quit
-                | A::Hide
-                | A::HideOthers
-                | A::OpenSettings
-                | A::OpenConfigFile
-                | A::ReloadConfig
-                | A::ToggleSecureInput
-                | A::NewWindow,
-                _,
-            ) => true,
+            (action, _) if is_app_action(action) => true,
             // The palette opens even though it lists nothing about
             // itself.
             (A::CommandPalette, Some(_)) => true,

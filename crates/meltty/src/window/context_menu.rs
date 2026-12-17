@@ -383,19 +383,25 @@ impl TermWindow {
         }
     }
 
-    /// Carry out `command` of a menu about `pane` (focused first).
+    /// Carry out `command` of a menu about `pane` (focused first). With
+    /// `pane` gone (its program exited while a native menu was open),
+    /// only what concerns the application runs: the rest would act on
+    /// whatever pane has the focus now.
     pub fn run_menu_command(
         &mut self,
         pane: Option<PaneId>,
         command: MenuCommand,
         shared: &mut Shared,
     ) -> Option<Request> {
-        if let Some(pane) = pane
-            && pane != self.mux.focused_pane()
-            && self.panes.contains_key(&pane)
-            && self.mux.focus_pane(pane).is_ok()
-        {
-            self.relayout();
+        if let Some(pane) = pane {
+            if !self.panes.contains_key(&pane) {
+                if !command.is_app_level() {
+                    log::info!("menu: {pane} is gone, not running {command:?}");
+                    return None;
+                }
+            } else if pane != self.mux.focused_pane() && self.mux.focus_pane(pane).is_ok() {
+                self.relayout();
+            }
         }
         log::debug!("menu → {command:?}");
         match command {
