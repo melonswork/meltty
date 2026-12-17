@@ -639,13 +639,25 @@ fn place_beside(
     let overlap = g.px(2.0);
     let (win_w, win_h) = g.size;
     let right = parent.right() - overlap;
-    let x = if right + width <= win_w - margin {
-        right
-    } else if parent.x + overlap - width >= margin {
-        parent.x + overlap - width
+    let room_right = win_w - margin - right;
+    let room_left = parent.x + overlap - margin;
+    let min_width = g.px(MIN_WIDTH_PT);
+    let (x, width) = if width <= room_right {
+        (right, width)
+    } else if width <= room_left {
+        (parent.x + overlap - width, width)
+    } else if room_right.max(room_left) >= min_width {
+        // Neither side has room for the whole box: a narrower one on the
+        // side with more room, its long titles cut, keeps the parent
+        // visible.
+        if room_right >= room_left {
+            (right, room_right.floor())
+        } else {
+            (margin, room_left.floor())
+        }
     } else {
-        // Neither side has room: over the parent, at the window's edge.
-        win_w - margin - width
+        // No room at all: over the parent, at the window's edge.
+        (win_w - margin - width, width)
     };
     let y = row.y - g.px(LIST_PAD_PT);
     let x = x
@@ -805,6 +817,26 @@ mod tests {
             child.right() <= parent.x + 2.0,
             "{child:?} left of {parent:?}"
         );
+    }
+
+    #[test]
+    fn a_wide_submenu_gets_narrower_instead_of_covering_its_parent() {
+        let long = "x".repeat(150);
+        let menu = Menu {
+            items: vec![
+                sub("Paste from History", vec![entry(&long)]),
+                entry("Quick"),
+            ],
+        };
+        let mut m = DrawnMenu::open(menu, Anchor::Point(330.0, 0.0), g()).unwrap();
+        m.key(MenuKey::Down);
+        m.key(MenuKey::Right);
+        let (parent, child) = (m.levels()[0].rect, m.levels()[1].rect);
+        assert!(
+            child.x >= parent.right() - 2.0 || child.right() <= parent.x + 2.0,
+            "{child:?} beside {parent:?}"
+        );
+        assert!(child.right() <= 1000.0 && child.x >= 0.0);
     }
 
     #[test]
