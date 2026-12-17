@@ -1195,8 +1195,9 @@ impl ApplicationHandler<UserEvent> for App {
             if self.gpu_retry.is_some_and(|t| t <= now) {
                 self.recover_gpu(event_loop);
             }
+            let shared = &mut self.shared;
             for window in self.windows.values_mut() {
-                window.on_timer(now);
+                window.on_timer(now, shared);
             }
             self.run_script(event_loop, now);
         }

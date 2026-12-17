@@ -763,6 +763,7 @@ the values a reset returns to.
 | `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound (on Linux with `canberra-gtk-play` when it is installed), or nothing. Unless `none`, a bell in a window without focus also asks for attention (the Dock icon bounces once, or the taskbar entry flashes). |
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux, where a click focuses the pane and raises the window on X11 (Wayland does not let meltty raise it: the compositor is asked for attention instead). At most 5 per pane in 10 seconds. |
 | `notify_command_after_ms` | integer, 0–86400000 | `0` | Send a desktop notification when a command that ran at least this many milliseconds finishes in a pane without focus (a background tab, another window, or meltty in the background), with its exit status and how long it took. Needs the shell's OSC 133 marks (see `shell_integration`) and `notifications`. `0` turns it off. |
+| `silence_seconds` | integer, 1–86400 | `30` | How long a pane watched for silence (`watch_silence`, see [Watching panes](#watching-panes)) must print nothing, after it printed, before a desktop notification says so. |
 | `image_memory_limit_mb` | integer, 0–65536 | `320` | Memory for images per pane (kitty graphics protocol, iTerm2 inline images, sixel), in MB of decoded pixels and of image data still being received: images are evicted to make room before data arrives or is decoded, and an image that does not fit next to the transfers in progress is refused. Least recently used images that are not on screen are evicted first. `0` turns images off. The same amount is also the budget of image textures on the GPU, shared by all panes and windows: images drawn recently stay there, others are uploaded again when they are drawn. So images can take up to the limit once per pane plus once more on the GPU. |
 | `timestamps_format` | string | unset | How `toggle_timestamps` writes the time each line was last written to, as for `strftime` (`%H` hours, `%M` minutes, `%S` seconds, `%d` day, `%b` month name, `%Y` year …), at most 32 bytes. Unset: `%H:%M:%S`, with the date (`%b %d %H:%M:%S`) for lines written on another day. Times are local; lines nothing was written to (blank lines, cleared screens) have none. |
 
@@ -782,6 +783,16 @@ in the title bar and on its tab shows that a pane is watched; choosing
 the item again stops. Output in the second after the pane itself was
 resized (its program redrawing, as shells redraw their prompt) does not
 count; a pane whose size did not change is not quiet.
+
+Watch for Silence (`watch_silence`, in the same places) watches the
+focused pane for the end of its output, as Terminator's "watch for
+silence" and tmux's `monitor-silence` do: once it has printed and then
+printed nothing for `silence_seconds` (30 by default), a desktop
+notification says so, whether you look at it or not (a build or a
+download that finished or stalled); its next output starts the wait
+again. Watching starts with the next output, and the pane gets the same
+ring; a pane can be watched for both. Its redraw after it was resized
+neither starts a wait nor ends one.
 
 What is watched belongs to the pane: it stays when the pane moves to
 another tab or window, and goes with it. It is not saved in the session
@@ -940,7 +951,7 @@ FILE:LINE` for VS Code). Without either variable the item is not there.
 Every menu ends with Paste and Paste from History (the last ten
 entries), the pane (Split Pane Right, Split Pane Down, Zoom Pane and
 Broadcast Input with check marks when there are other panes, Watch for
-Activity with its check mark, Close Pane)
+Activity and Watch for Silence with their check marks, Close Pane)
 and Terminal State, which lists the modes a program turned on and may
 have left on after it crashed: mouse reporting (with its mode and
 encoding), focus reporting, bracketed paste, application cursor keys and
@@ -1013,14 +1024,15 @@ one tree with the context menu (ADR 0008):
 | Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close, Open Layout…, Save Layout As… |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Select Theme…, Scroll ▸ |
-| Pane | Broadcast Input, Watch for Activity, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
+| Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
 
 Items act on the window in front and its focused pane. Check marks show
-Zoom Pane, Broadcast Input, Watch for Activity, Timestamps, Full Screen,
-Copy Mode and Secure Keyboard Entry; items that could do nothing now (Undo Close with
-nothing closed, Copy without a selection) are disabled.
+Zoom Pane, Broadcast Input, Watch for Activity and for Silence,
+Timestamps, Full Screen, Copy Mode and Secure Keyboard Entry; items that
+could do nothing now (Undo Close with nothing closed, Copy without a
+selection) are disabled.
 
 On macOS this is the menu bar, and the Help menu has macOS's search
 field, which finds any item by name and points at it in its menu. The
@@ -1403,6 +1415,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
 | `watch_activity` | Watch the focused pane for activity: when it prints while you look elsewhere, mark its tab and title bar and notify once until you look at it; or stop (no default keys), see [Watching panes](#watching-panes) |
+| `watch_silence` | Watch the focused pane for silence: notify once when it printed and then printed nothing for terminal.silence_seconds; or stop (no default keys), see [Watching panes](#watching-panes) |
 | `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the meltty menu's Secure Keyboard Entry item |
 | `toggle_timestamps` | Show or hide when each line was written, at the right of the panes (in this window, like iTerm2's Show Timestamps) |
 | `reload_config` | Re-read the config file now |

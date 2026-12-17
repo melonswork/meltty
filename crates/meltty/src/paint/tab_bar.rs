@@ -101,7 +101,8 @@ pub struct TitleBarPaint<'a> {
     /// watched and printed since it was last looked at: a dot of this
     /// colour before the title.
     pub bell: Option<Rgb>,
-    /// It is watched (`watch_activity`): a ring after the title.
+    /// It is watched (`watch_activity`, `watch_silence`): a ring after
+    /// the title.
     pub watched: bool,
 }
 
@@ -426,7 +427,7 @@ fn paint_button_icon(layer: &mut Layer<'_>, button: RowButton, square: Rect, ink
 }
 
 /// A small ring centred at `x` in `rect` (a tab or a title bar), in
-/// `color`: the pane is watched (`watch_activity`).
+/// `color`: the pane is watched (`watch_activity`, `watch_silence`).
 fn paint_ring(layer: &mut Layer<'_>, x: f32, rect: Rect, ch: f32, color: Rgb) {
     let size = (ch * 0.35).round().max(5.0);
     let ring = Rect::new(

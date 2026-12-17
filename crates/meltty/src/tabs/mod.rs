@@ -59,7 +59,8 @@ pub struct PaneChrome {
     /// The bell rang while it was not the focused pane of its tab: its
     /// title bar marks it until it gets the focus.
     pub title_bell: bool,
-    /// What is watched in it (`watch_activity`) and what was seen.
+    /// What is watched in it (`watch_activity`, `watch_silence`) and
+    /// what was seen.
     pub watch: Watch,
 }
 
@@ -240,8 +241,8 @@ pub struct TabView<'a> {
     /// Activity or bell in its panes since it was last active, or
     /// activity in a watched one not looked at yet.
     pub mark: Option<Mark>,
-    /// A pane of it is watched (`watch_activity`): a ring after the
-    /// title.
+    /// A pane of it is watched (`watch_activity`, `watch_silence`): a
+    /// ring after the title.
     pub watched: bool,
     /// The key combo that goes to it (`tabs.show_shortcuts`), drawn
     /// dimmed at its right where there is room.

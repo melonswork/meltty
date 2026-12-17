@@ -14,7 +14,7 @@ use crate::pane::PaneId;
 use crate::prompts;
 
 /// `2h 5m`, `3m 12s`, `42s`.
-fn human(duration: Duration) -> String {
+pub(super) fn human(duration: Duration) -> String {
     let s = duration.as_secs();
     match (s / 3600, s / 60 % 60, s % 60) {
         (0, 0, s) => format!("{s}s"),

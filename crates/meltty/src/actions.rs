@@ -134,6 +134,8 @@ pub enum Command {
     PaneColor,
     /// Watch the focused pane for activity, or stop.
     WatchActivity,
+    /// Watch the focused pane for silence, or stop.
+    WatchSilence,
     /// Scroll the focused pane's view.
     Scroll(Scroll),
     /// Scroll the focused pane's view to a shell prompt (OSC 133 marks).
@@ -266,6 +268,7 @@ pub fn command(action: &Action) -> Command {
         Action::RenamePane => C::RenamePane,
         Action::PaneColor => C::PaneColor,
         Action::WatchActivity => C::WatchActivity,
+        Action::WatchSilence => C::WatchSilence,
     }
 }
 
@@ -299,6 +302,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         Command::RenamePane => window.rename_pane(),
         Command::PaneColor => window.pane_color(shared),
         Command::WatchActivity => window.toggle_watch_activity(),
+        Command::WatchSilence => window.toggle_watch_silence(),
         Command::Scroll(scroll) => window.scroll(scroll),
         Command::JumpToPrompt(jump) => window.jump_to_prompt(jump),
         Command::SetMark => window.update_focused(shared, |term| term.set_mark()),
@@ -433,6 +437,7 @@ mod tests {
             (Action::RenamePane, Command::RenamePane),
             (Action::PaneColor, Command::PaneColor),
             (Action::WatchActivity, Command::WatchActivity),
+            (Action::WatchSilence, Command::WatchSilence),
             (Action::MovePaneToNewWindow, Command::MovePaneToNewWindow),
             (
                 Action::FindNext,

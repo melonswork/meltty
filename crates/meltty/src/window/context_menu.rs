@@ -183,6 +183,7 @@ impl TermWindow {
             zoomed: tab.zoomed().is_some(),
             broadcasting: tab.is_broadcasting(),
             watch_activity: p.chrome.watch.watches_activity(),
+            watch_silence: p.chrome.watch.watches_silence(),
             history: shared
                 .clipboard
                 .history()

@@ -231,6 +231,8 @@ actions! {
         => "Toggle Broadcast Input" ["all panes", "group", "synchronize"],
     WatchActivity = "watch_activity": "Watch the focused pane for activity: when it prints while you look elsewhere, mark its tab and title bar and notify once until you look at it; or stop"
         => "Toggle Watch for Activity" ["monitor", "alert", "notify", "output", "activitywatch"],
+    WatchSilence = "watch_silence": "Watch the focused pane for silence: notify once when it printed and then printed nothing for terminal.silence_seconds; or stop"
+        => "Toggle Watch for Silence" ["monitor", "quiet", "idle", "finished", "notify", "activitywatch"],
     ToggleSecureInput = "toggle_secure_input": "Turn secure keyboard entry on or off (macOS)"
         => "Toggle Secure Keyboard Entry" ["password", "keylogger"],
     ToggleTimestamps = "toggle_timestamps": "Show or hide when each line was written, at the right of the panes"

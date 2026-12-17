@@ -1267,6 +1267,7 @@ impl TermWindow {
         next = earliest(next, self.progress_deadline(now));
         next = earliest(next, self.autoscroll_deadline());
         next = earliest(next, self.closed.deadline());
+        next = earliest(next, self.watch_deadline());
         if self.cursor_blinks() && now.duration_since(self.blink.last_input) < BLINK_IDLE_STOP {
             let interval = self.blink.interval?;
             let blink = *self.blink.next.get_or_insert(now + interval);
@@ -1290,7 +1291,7 @@ impl TermWindow {
     }
 
     /// Run timers that are due.
-    pub fn on_timer(&mut self, now: Instant) {
+    pub fn on_timer(&mut self, now: Instant, shared: &mut Shared) {
         if self.title_check.due.is_some_and(|d| d <= now) {
             self.update_title();
         }
@@ -1308,6 +1309,7 @@ impl TermWindow {
             self.window.request_redraw();
         }
         self.notice_timer(now);
+        self.watch_timer(now, shared);
         if let (Some(next), Some(interval)) = (self.blink.next, self.blink.interval)
             && next <= now
         {

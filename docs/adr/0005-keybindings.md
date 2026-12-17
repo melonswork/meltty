@@ -94,8 +94,8 @@ ctrl+alt+a is Terminator's and stays. Picking a pane's colour
 (`pane_color`) has no key on either platform: it is rare, and the
 command palette has it; so do opening and saving a named layout
 (`open_layout`, `save_layout`), which the Shell menu has too, and
-watching a pane for activity (`watch_activity`), also in the Pane menu
-and the context menu. Prompt jumps sit on alt+shift+arrows,
+watching a pane for activity or silence (`watch_activity`,
+`watch_silence`), also in the Pane menu and the context menu. Prompt jumps sit on alt+shift+arrows,
 next to the alt+arrows pane focus, because Terminator's ctrl+shift+arrows
 resize panes.
 

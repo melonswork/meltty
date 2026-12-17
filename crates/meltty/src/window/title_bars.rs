@@ -35,7 +35,7 @@ pub(super) struct BarText {
     bell: bool,
     /// It is watched and printed since it was last looked at.
     alert: bool,
-    /// It is watched (`watch_activity`).
+    /// It is watched (`watch_activity`, `watch_silence`).
     watched: bool,
 }
 
@@ -243,7 +243,12 @@ mod tests {
         watch.set_activity(true);
         assert_eq!(marks(&chromes), (true, None), "a ring while watched");
         let watch = &mut chromes.get_mut(&right).unwrap().watch;
-        assert!(watch.output(std::time::Instant::now(), false).is_some());
+        let quiet = std::time::Duration::from_secs(30);
+        assert!(
+            watch
+                .output(std::time::Instant::now(), 1, false, quiet)
+                .is_some()
+        );
         assert_eq!(marks(&chromes), (true, Some(alert)), "and a dot");
         // The bell's dot comes first.
         chromes.get_mut(&right).unwrap().title_bell = true;

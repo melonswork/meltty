@@ -687,6 +687,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("terminal.bell", Notifications, "Bell", "Bell", "What the bell (BEL) does.", Pick(BELLS)),
     row("terminal.notifications", Notifications, "Notifications", "Desktop notifications", "Show the notifications programs ask for (OSC 9, 99, 777).", Bool),
     row("terminal.notify_command_after_ms", Notifications, "Notifications", "Long commands", "Notify when a command that ran this many milliseconds ends in the background; 0 is off.", int(0, 86_400_000, 1000)),
+    row("terminal.silence_seconds", Notifications, "Notifications", "Silence after", "Seconds without output after which a pane watched for silence (Watch for Silence) notifies.", int(1, 86_400, 5)),
     // Shell integration
     row("terminal.shell_integration", ShellIntegration, "Shell integration", "Shell integration", "Load meltty's integration into zsh, bash and fish: prompt marks, exit status, directory.", Bool),
     row("terminal.prompt_marks", ShellIntegration, "Shell integration", "Prompt marks", "Mark prompts in the left padding, red after a failed command.", Bool),

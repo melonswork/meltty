@@ -398,6 +398,8 @@ pub struct Env<'a> {
     pub broadcasting: bool,
     /// The pane is watched for activity.
     pub watch_activity: bool,
+    /// The pane is watched for silence.
+    pub watch_silence: bool,
     /// The paste history, newest first.
     pub history: Vec<Arc<str>>,
     /// The pane's modes.
@@ -512,6 +514,11 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
         env.keys
             .entry(Action::WatchActivity)
             .checked(env.watch_activity),
+    ));
+    pane.push(Item::Entry(
+        env.keys
+            .entry(Action::WatchSilence)
+            .checked(env.watch_silence),
     ));
     pane.push(env.keys.item(Action::ClosePane));
     menu.section(pane);
@@ -825,6 +832,7 @@ mod tests {
             zoomed: false,
             broadcasting: false,
             watch_activity: false,
+            watch_silence: false,
             history: Vec::new(),
             terminal: TermState::default(),
             search_url: "https://www.google.com/search?q={query}",
@@ -840,12 +848,13 @@ mod tests {
     }
 
     /// The items every menu ends with.
-    const ALWAYS: [&str; 8] = [
+    const ALWAYS: [&str; 9] = [
         "Paste",
         "---",
         "Split Pane Right",
         "Split Pane Down",
         "Watch for Activity",
+        "Watch for Silence",
         "Close Pane",
         "---",
         "Terminal State ▸",
@@ -1103,6 +1112,7 @@ mod tests {
                 "✓ Zoom Pane",
                 "Broadcast Input",
                 "✓ Watch for Activity",
+                "Watch for Silence",
                 "Close Pane",
                 "---",
                 "Terminal State ▸",
