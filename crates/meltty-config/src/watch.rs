@@ -15,7 +15,10 @@
 //! Theme files count too: the `themes` directory next to the config file
 //! and the directories of the theme files the config named are watched,
 //! and a change there re-reads the config, delivered when the result
-//! differs (a theme edited, or a missing theme file created).
+//! differs (a theme edited, or a missing theme file created). A directory
+//! watched only after a read (that of a theme file the config just named,
+//! a `themes` directory moved in) is read again once watched, since what
+//! changed in it before had no event.
 
 use std::fs;
 use std::io;
@@ -198,11 +201,20 @@ fn run<F: FnMut(ConfigUpdate)>(
     rx: Receiver<Msg>,
     mut on_change: F,
 ) {
+    let mut unseen = false;
     loop {
         let mut touched = Touched::default();
-        match rx.recv() {
-            Ok(Msg::Event(paths)) => touched.add(paths),
-            Ok(Msg::Stop) | Err(_) => return,
+        if unseen {
+            // A directory was watched only after the last read: what
+            // changed in it in between has no event, so look at
+            // everything, after the usual quiet time (a write in progress
+            // is then read whole).
+            touched.add(None);
+        } else {
+            match rx.recv() {
+                Ok(Msg::Event(paths)) => touched.add(paths),
+                Ok(Msg::Stop) | Err(_) => return,
+            }
         }
         let first = Instant::now();
         let mut deadline = first + DEBOUNCE;
@@ -221,13 +233,19 @@ fn run<F: FnMut(ConfigUpdate)>(
             }
         }
         // Re-arm before reading, so a file created between the directory
-        // appearing and the new watch is still seen.
-        state.rearm(&mut watcher);
+        // appearing and the new watch is still seen; that goes for theme
+        // files too (a `themes` directory moved in whole), so a newly
+        // watched directory counts as changed throughout.
+        if state.rearm(&mut watcher) {
+            touched.add(None);
+        }
         if let Some(update) = state.check(&touched) {
             on_change(update);
         }
-        // The theme files of the new config are watched from now on.
-        state.rearm(&mut watcher);
+        // The theme files of the new config are watched from now on. An
+        // edit between the read above and a new watch has no event: look
+        // again (above).
+        unseen = state.rearm(&mut watcher);
     }
 }
 
@@ -302,8 +320,9 @@ struct State {
 
 impl State {
     /// Watch exactly the directories [`dirs_to_watch`] names now, and the
-    /// theme directories.
-    fn rearm(&mut self, watcher: &mut RecommendedWatcher) {
+    /// theme directories. Whether a directory was added: changes made in
+    /// it before its watch existed had no event.
+    fn rearm(&mut self, watcher: &mut RecommendedWatcher) -> bool {
         self.theme_dirs = theme_dirs(&self.path, self.loaded.as_ref());
         let mut wanted = dirs_to_watch(&self.path);
         for dir in &self.theme_dirs {
@@ -319,23 +338,30 @@ impl State {
             let _ = watcher.unwatch(dir);
             false
         });
+        let mut added = false;
         for dir in wanted {
             if self.watched.contains(&dir) {
                 continue;
             }
             match watcher.watch(&dir, RecursiveMode::NonRecursive) {
-                Ok(()) => self.watched.push(dir),
+                Ok(()) => {
+                    self.watched.push(dir);
+                    added = true;
+                }
                 Err(e) => log::warn!("config watcher: cannot watch {}: {e}", dir.display()),
             }
         }
+        added
     }
 
     /// Parse the config as last read, without delivering it, to know its
     /// theme files and what a theme change is compared with.
     fn prime(&mut self) {
-        if let Snapshot::Contents(src) = &self.last {
-            self.loaded = parse_at(src, self.platform, &self.path).ok();
-        }
+        self.loaded = match &self.last {
+            Snapshot::Missing => Some(LoadedConfig::defaults(self.platform)),
+            Snapshot::Contents(src) => parse_at(src, self.platform, &self.path).ok(),
+            Snapshot::Unreadable(_) => None,
+        };
     }
 
     /// Re-read the file; the update to deliver if its contents changed,
@@ -440,7 +466,17 @@ mod tests {
         }
 
         fn watch(dir: tempfile::TempDir, path: PathBuf) -> Harness {
-            Harness::watch_late(dir, path, || {})
+            Harness::watch_with(dir, path, |_| {})
+        }
+
+        /// [`Harness::watch`], calling `hook` with each update on the
+        /// watcher thread before passing it on.
+        fn watch_with(
+            dir: tempfile::TempDir,
+            path: PathBuf,
+            hook: impl FnMut(&ConfigUpdate) + Send + 'static,
+        ) -> Harness {
+            Harness::start(dir, path, || {}, hook)
         }
 
         /// [`Harness::watch`], the watcher thread running `first` before
@@ -450,8 +486,18 @@ mod tests {
             path: PathBuf,
             first: impl FnOnce() + Send + 'static,
         ) -> Harness {
+            Harness::start(dir, path, first, |_| {})
+        }
+
+        fn start(
+            dir: tempfile::TempDir,
+            path: PathBuf,
+            first: impl FnOnce() + Send + 'static,
+            mut hook: impl FnMut(&ConfigUpdate) + Send + 'static,
+        ) -> Harness {
             let (tx, updates) = mpsc::channel();
             let on_change = move |update| {
+                hook(&update);
                 let _ = tx.send(update);
             };
             let watcher =
@@ -659,6 +705,30 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_edited_before_its_directory_is_watched_is_reloaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let other = elsewhere.join("other.conf");
+        fs::write(&other, kitty_theme("#303030")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "").unwrap();
+        // The callback runs after the config naming the theme was read
+        // and before the theme's directory is watched: an edit made there
+        // has no event, whatever the timing.
+        let edit = other.clone();
+        let h = Harness::watch_with(dir, path, move |update| {
+            if update.as_ref().is_ok_and(|l| background(l) == "#303030") {
+                fs::write(&edit, kitty_theme("#313131")).unwrap();
+            }
+        });
+        fs::write(&h.path, format!("theme = \"{}\"\n", other.display())).unwrap();
+        assert_eq!(background(&h.next()), "#303030");
+        assert_eq!(background(&h.next()), "#313131");
+        h.quiet();
+    }
+
+    #[test]
     fn a_theme_edited_before_the_watcher_thread_runs_is_delivered() {
         let dir = tempfile::tempdir().unwrap();
         let elsewhere = dir.path().join("elsewhere");
@@ -676,6 +746,24 @@ mod tests {
             fs::write(&edit, kitty_theme("#313131")).unwrap();
         });
         assert_eq!(background(&h.next()), "#313131");
+        h.quiet();
+    }
+
+    #[test]
+    fn a_themes_directory_moved_in_whole_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        // Made in a directory that is not watched, then moved next to the
+        // config in one rename: the theme file in it has no event.
+        let staging = dir.path().join("staging");
+        fs::create_dir_all(staging.join("themes")).unwrap();
+        fs::write(staging.join("themes/Mine.conf"), kitty_theme("#505050")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "theme = \"mine\"\n").unwrap();
+        let h = Harness::watch(dir, path);
+        fs::rename(staging.join("themes"), h.dir.path().join("themes")).unwrap();
+        let loaded = h.next();
+        assert!(!loaded.has_errors(), "{:?}", loaded.diagnostics);
+        assert_eq!(background(&loaded), "#505050");
         h.quiet();
     }
 
