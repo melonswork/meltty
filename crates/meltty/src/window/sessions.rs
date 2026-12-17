@@ -236,7 +236,8 @@ impl TermWindow {
                 let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
                 match binding.map(|b| &b.action) {
                     // Nothing typed in the picker reaches a program.
-                    None | Some(Action::SendText(_)) => {}
+                    None => {}
+                    Some(action) if action.writes_to_pane() => {}
                     // Its own key closes it.
                     Some(Action::JumpToSession) => self.close_sessions(),
                     // Into the query.

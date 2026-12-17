@@ -206,7 +206,8 @@ impl TermWindow {
                 let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
                 match binding.map(|b| &b.action) {
                     // Nothing typed here reaches a program.
-                    None | Some(Action::SendText(_)) => {}
+                    None => {}
+                    Some(action) if action.writes_to_pane() => {}
                     // Into the query, or closing it.
                     Some(Action::Paste | Action::PasteSelection | Action::FindInAllPanes) => {
                         return OverlayKey::BindingsOnly;

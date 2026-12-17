@@ -285,6 +285,14 @@ impl Action {
         SIMPLE_ACTIONS.iter().map(|(_, a, _)| a)
     }
 
+    /// Whether the action writes to the focused pane as if typed
+    /// (`send_text`). Overlays that have the keyboard (the search bar,
+    /// copy mode, the lists) swallow the keys bound to such actions, so
+    /// nothing typed there reaches a program.
+    pub fn writes_to_pane(&self) -> bool {
+        matches!(self, Action::SendText(_))
+    }
+
     /// Every config name, including `goto_tab` and `send_text`.
     pub fn all_names() -> impl Iterator<Item = &'static str> {
         SIMPLE_ACTIONS

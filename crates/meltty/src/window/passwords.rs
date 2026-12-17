@@ -16,7 +16,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use meltty_config::Action;
 use meltty_term::Scroll;
 use zeroize::Zeroizing;
 
@@ -131,7 +130,7 @@ impl TermWindow {
             PickerKey::Bindings => {
                 // Text sent by a binding would go to the program.
                 let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
-                if binding.is_some_and(|b| matches!(b.action, Action::SendText(_))) {
+                if binding.is_some_and(|b| b.action.writes_to_pane()) {
                     return OverlayKey::Handled(None);
                 }
                 OverlayKey::BindingsOnly

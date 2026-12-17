@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 
-use meltty_config::Action;
 use meltty_term::{Direction, Match, Point, RegexSearch, Scroll, SelectionType, Side, Terminal};
 
 use super::TermWindow;
@@ -109,7 +108,7 @@ impl TermWindow {
             CopyKey::Swallowed => {}
             CopyKey::NotMine => {
                 let binding = shared.settings.config.keybindings.lookup(&stroke.bind);
-                if binding.is_some_and(|b| matches!(b.action, Action::SendText(_))) {
+                if binding.is_some_and(|b| b.action.writes_to_pane()) {
                     return OverlayKey::Handled(None);
                 }
                 return OverlayKey::BindingsOnly;
