@@ -1,5 +1,6 @@
-//! Menus: one model for the context menu (`context.rs`), the macOS menu
-//! bar and the Linux menu button (`bar.rs`), ADR 0008.
+//! Menus: one model for the context menu (`context.rs`), a tab's menu
+//! (`tab.rs`), the macOS menu bar and the Linux menu button (`bar.rs`),
+//! ADR 0008.
 //!
 //! A [`Menu`] is a list of [`Item`]s: entries that run something (an
 //! action, with its title from the command palette and its keys from the
@@ -17,6 +18,7 @@ pub mod bar;
 pub mod context;
 pub mod drawn;
 pub mod modes;
+pub mod tab;
 
 /// The longest title an item shows, in characters; longer ones end in
 /// "…" (a header naming a long URL, a paste history entry).

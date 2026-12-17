@@ -356,14 +356,18 @@ narrower than 10 cells, the bar shows as many as fit around the active
 tab. Its colours are `[colors.tab_bar]`. Click a tab to go to it,
 middle-click it to close it with its panes (while programs run in it,
 the tab is shown and asks first, see `window.confirm_close`), drag it to
-move it. `close_other_tabs` (Shell ▸ Close Other Tabs, no default keys)
-closes every tab but the current one, asking first the same way; each is
-kept for `undo_close` as if closed on its own. `move_tab_to_new_window`
-(Window ▸ Move Tab to New Window) moves the current tab into a window of
-its own, with its splits, name, focus and running programs. A dot before
-the title of a background tab says something happened there since it was
-last active: new output (in the title colour) or the bell (in
-`colors.progress.paused`).
+move it. A right click on a tab (a Control-click on macOS too) goes to
+it and opens its menu: New Tab, Rename Tab…, Move Tab Left and Right (as
+far as it can go), Move Tab to New Window and Close Other Tabs (with
+other tabs), Close Tab, and on Linux without the menu button Menus ▸, as
+the context menu has. `close_other_tabs` (Shell ▸ Close Other Tabs, no
+default keys) closes every tab but the current one, asking first the
+same way; each is kept for `undo_close` as if closed on its own.
+`move_tab_to_new_window` (Window ▸ Move Tab to New Window) moves the
+current tab into a window of its own, with its splits, name, focus and
+running programs. A dot before the title of a background tab says
+something happened there since it was last active: new output (in the
+title colour) or the bell (in `colors.progress.paused`).
 
 Programs can colour their tab like in iTerm2, with `OSC 6 ; 1 ; bg ;
 red|green|blue ; brightness ; N ST` (one component at a time, `* ;

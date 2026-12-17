@@ -85,7 +85,7 @@ session, as the user chose; the Edit menu, the context menu and the
 palette have it. Close Other Tabs (`close_other_tabs`) has none
 either, as `close_tab` has none on macOS: it is in the Shell menu;
 nor has Move Tab to New Window (`move_tab_to_new_window`), in the
-Window menu.
+Window menu; a tab's own menu (a right click on it) has both.
 Programs get ctrl+alt+letter as ESC
 and the control character (Emacs's C-M-f is forward-sexp in `emacs
 -nw`), so new keys do not take them: undo close and the password

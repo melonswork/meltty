@@ -237,7 +237,7 @@ impl TermWindow {
     /// the window has no menu bar (macOS) and no menu button to open them:
     /// on Linux with the window manager's title bar (`window.decorations
     /// = "full"`, the default), unless `window.menu_button` is off.
-    fn menus_without_button(&self, shared: &Shared) -> Option<Menu> {
+    pub(super) fn menus_without_button(&self, shared: &Shared) -> Option<Menu> {
         let config = &shared.settings.config;
         let button = self
             .row_layout(config)
@@ -248,7 +248,7 @@ impl TermWindow {
 
     /// Show `menu` about `pane` at `at` (window pixels): the system's
     /// menu on macOS, else one meltty draws.
-    fn show_menu(&mut self, pane: PaneId, menu: Menu, at: (f32, f32)) {
+    pub(super) fn show_menu(&mut self, pane: PaneId, menu: Menu, at: (f32, f32)) {
         if platform::native_menus() {
             self.close_palette();
             platform::popup_menu(&self.window, &menu, at, pane);

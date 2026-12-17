@@ -78,5 +78,8 @@ taking on GTK or Qt.
   close) and the pane itself (name, colour, watches), so it grows with
   what a pane can do without becoming the menu bar again; a right click
   on a pane's title bar shows just that part, the pane itself first.
+- A tab has a menu too, on a right click (macOS's Control-click): the
+  actions on the current tab, which the click makes it, with their keys;
+  it ends with Menus ▸ where the context menu does.
 - The drawn menus have no accessibility tree, like the rest of meltty
   on Linux.

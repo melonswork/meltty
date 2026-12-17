@@ -415,7 +415,8 @@ icon.
   `context.rs` the context menu: what is under the pointer (a link, an
   existing file or directory, a git hash, an image, a command block, the
   selection), the items for it and the user's own actions with their
-  placeholders, `modes.rs` Terminal State (the modes a program left on
+  placeholders, and a pane's title bar menu, `tab.rs` a tab's menu,
+  `modes.rs` Terminal State (the modes a program left on
   and the sequences that turn them off), `drawn.rs` the menus meltty
   draws (layout, submenus, keys, pointer), painted by `paint/menu.rs`.
   `window/context_menu.rs` opens a context menu and carries out what is

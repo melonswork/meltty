@@ -21,8 +21,11 @@ use winit::event::{ElementState, MouseButton};
 use super::TermWindow;
 use crate::actions::Request;
 use crate::app::Shared;
+use crate::input::mouse::{self, is_menu_click};
 use crate::layout::{self, ChromeLayout, TopChrome};
+use crate::menu::Keys;
 use crate::menu::drawn::Anchor;
+use crate::menu::tab::{TabEnv, tab_menu};
 use crate::pane::{Pane, PaneId};
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::title::tab_title;
@@ -333,8 +336,9 @@ impl TermWindow {
     /// A mouse button on the tab bar: a left press activates the tab
     /// under the pointer and may start dragging it, a middle press closes
     /// it with its panes (asking first while programs run in it, see
-    /// `window.confirm_close`); a right press beside the tabs opens the
-    /// menus where meltty draws them (Linux).
+    /// `window.confirm_close`), a right press (or a Control-click on
+    /// macOS) activates it and opens its menu; a right press beside the
+    /// tabs opens the menus where meltty draws them (Linux).
     pub(super) fn tab_bar_button(
         &mut self,
         state: ElementState,
@@ -363,6 +367,15 @@ impl TermWindow {
             }
             return BarInput::Handled(None);
         };
+        let control_click = crate::platform::CONTROL_CLICK_OPENS_MENU;
+        if mouse::button(button).is_some_and(|b| is_menu_click(self.mouse_mods(), b, control_click))
+        {
+            if index != self.mux.active() && self.mux.select(index).is_ok() {
+                self.relayout();
+            }
+            self.open_tab_menu((point.x as f32, point.y as f32), shared);
+            return BarInput::Handled(None);
+        }
         match button {
             MouseButton::Left => {
                 if index != self.mux.active() && self.mux.select(index).is_ok() {
@@ -382,6 +395,24 @@ impl TermWindow {
             }
             _ => BarInput::Handled(None),
         }
+    }
+
+    /// The menu of the active tab, at `at` (window pixels).
+    fn open_tab_menu(&mut self, at: (f32, f32), shared: &Shared) {
+        let index = self.mux.active();
+        let titles = self.tab_bar.current_titles(&self.mux, &self.panes);
+        let env = TabEnv {
+            keys: Keys {
+                keybindings: &shared.settings.config.keybindings,
+                platform: Platform::current(),
+            },
+            title: titles.get(index).map_or("", String::as_str),
+            index,
+            tabs: self.mux.len(),
+            menus: self.menus_without_button(shared),
+        };
+        let menu = tab_menu(&env);
+        self.show_menu(self.mux.focused_pane(), menu, at);
     }
 
     /// The pointer moved: a tab being dragged takes the place of the tab
