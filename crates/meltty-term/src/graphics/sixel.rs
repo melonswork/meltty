@@ -283,7 +283,11 @@ impl Canvas {
         }
         pixels.truncate(rows * row);
         pixels.resize(h * row, 0);
-        pixels.shrink_to_fit();
+        // A few rows to spare (the last band of a declared size) are not
+        // worth a copy of the whole image.
+        if pixels.capacity() - pixels.len() > pixels.len() / 8 {
+            pixels.shrink_to_fit();
+        }
         pixels
     }
 
@@ -491,8 +495,14 @@ impl Decoder {
         if self.canvas.fits(w, h) {
             self.declared = (w, h);
             if !self.started {
-                // Allocate once for the whole image.
-                self.canvas.reserve(w, h, true, room);
+                // Allocate once for the whole image, down to the end of
+                // the band the last declared row is in: sixels fill
+                // whole bands, and growing the canvas for the last one
+                // would reallocate (and copy) the whole image.
+                let band = 6 * self.aspect;
+                let rows = h.div_ceil(band).saturating_mul(band).min(MAX_SIZE);
+                let rows = if self.canvas.fits(w, rows) { rows } else { h };
+                self.canvas.reserve(w, rows, true, room);
             }
         }
     }
@@ -896,6 +906,25 @@ mod tests {
         let img = d.finish(&mut any).unwrap();
         assert_eq!((img.width, img.height), (100, 60));
         assert_eq!(img.rgba.as_ptr(), canvas);
+    }
+
+    /// A declared height that is not a whole number of bands takes one
+    /// allocation all the same, whichever rows the last band sets.
+    #[test]
+    fn a_declared_size_allocates_once() {
+        for (last, height) in [(b'~', 66), (b'@', 62)] {
+            let mut d = Decoder::new(0, &Settings::default(), 64 << 20);
+            d.feed(b"\"1;1;100;62#1", &mut any);
+            let canvas = d.canvas.pixels.as_ptr();
+            for _ in 0..10 {
+                d.feed(b"!100~-", &mut any);
+            }
+            d.feed(&[b'!', b'1', b'0', b'0', last], &mut any);
+            assert_eq!(d.canvas.pixels.as_ptr(), canvas, "grown for the last band");
+            let img = d.finish(&mut any).unwrap();
+            assert_eq!((img.width, img.height), (100, height));
+            assert_eq!(img.rgba.as_ptr(), canvas, "copied when finished");
+        }
     }
 
     #[test]
