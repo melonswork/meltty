@@ -1695,7 +1695,8 @@ to each command in `[keybindings]` show at the right. With nothing
 typed, the commands run last come first, then the rest
 alphabetically. Commands that could do nothing right now are left out:
 moving between panes or tabs with only one, Undo Close with nothing to
-bring back, Copy with nothing selected, font sizes already reached, the
+bring back, Clear Paste History with nothing in it, Copy with nothing
+selected, font sizes already reached, the
 active tab's "Go to Tab", and what the platform does not have (Hide on
 Linux, the primary selection on macOS).
 

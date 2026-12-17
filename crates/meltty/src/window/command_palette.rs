@@ -238,6 +238,7 @@ impl TermWindow {
             windows: shared.windows,
             active_tab: self.mux.active(),
             can_undo_close: !self.closed.is_empty(),
+            has_paste_history: !shared.clipboard.history().is_empty(),
             has_selection,
             font_size: self.fonts.system().size(),
             configured_font_size: super::font_size(shared.settings.config.font.size),

@@ -315,6 +315,8 @@ pub struct Situation {
     pub active_tab: usize,
     /// A pane or tab closed recently can come back (`undo_close`).
     pub can_undo_close: bool,
+    /// The paste history has texts to forget (`clear_paste_history`).
+    pub has_paste_history: bool,
     /// The focused pane has a selection to copy.
     pub has_selection: bool,
     /// The window's font size, points.
@@ -365,6 +367,7 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         A::MoveTabRight => tabs && s.active_tab + 1 < s.tabs,
         A::GotoTab(n) => tabs && usize::from(*n) != s.active_tab + 1,
         A::UndoClose => s.can_undo_close,
+        A::ClearPasteHistory => s.has_paste_history,
         A::Copy | A::CopyWithColors | A::UseSelectionForFind => s.has_selection,
         A::IncreaseFontSize => s.font_size < s.font_sizes.1 - 0.01,
         A::DecreaseFontSize => s.font_size > s.font_sizes.0 + 0.01,
@@ -1514,6 +1517,7 @@ mod tests {
             windows: 1,
             active_tab: 0,
             can_undo_close: false,
+            has_paste_history: false,
             has_selection: false,
             font_size: 13.0,
             configured_font_size: 13.0,
@@ -1534,6 +1538,7 @@ mod tests {
             Action::MoveTabLeft,
             Action::GotoTab(1),
             Action::UndoClose,
+            Action::ClearPasteHistory,
             Action::Copy,
             Action::ResetFontSize,
             Action::PasteSelection,
@@ -1571,6 +1576,7 @@ mod tests {
             tabs: 3,
             active_tab: 1,
             can_undo_close: true,
+            has_paste_history: true,
             has_selection: true,
             font_size: 15.0,
             ..alone
@@ -1583,6 +1589,7 @@ mod tests {
             Action::MoveTabRight,
             Action::GotoTab(3),
             Action::UndoClose,
+            Action::ClearPasteHistory,
             Action::Copy,
             Action::UseSelectionForFind,
             Action::ResetFontSize,

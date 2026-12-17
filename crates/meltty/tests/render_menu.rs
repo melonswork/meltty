@@ -89,6 +89,7 @@ fn bar_sample() -> Menu {
             windows: 1,
             active_tab: 0,
             can_undo_close: false,
+            has_paste_history: false,
             has_selection: false,
             font_size: 13.0,
             configured_font_size: 13.0,
