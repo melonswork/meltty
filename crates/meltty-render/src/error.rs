@@ -3,8 +3,9 @@
 /// Errors from creating GPU resources or rendering.
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
-    /// No GPU adapter (not even a software one) is available. Headless tests
-    /// treat this as "skip".
+    /// No GPU adapter (not even a software one) is available, or none that
+    /// can draw to the window: the reasons, per graphics API. Headless
+    /// tests treat this as "skip".
     #[error("no suitable GPU adapter ({0})")]
     NoAdapter(String),
     /// The adapter refused to create a device.
