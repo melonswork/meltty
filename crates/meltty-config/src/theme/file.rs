@@ -24,7 +24,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize as _;
 use toml::{Table, Value};
 
-use super::{Palette, same_name};
+use super::{Appearance, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, Palette, same_name};
+use crate::color::Rgb;
 use crate::path::{expand_tilde, home_dir};
 use crate::schema::Colors;
 
@@ -301,6 +302,39 @@ struct Parts {
 }
 
 impl Parts {
+    /// Whether no colour at all was read.
+    fn is_empty(&self) -> bool {
+        self.foreground.is_none()
+            && self.background.is_none()
+            && self.ansi.iter().all(Option::is_none)
+    }
+
+    /// The foreground, background and ANSI colours not given, from the
+    /// default dark theme, or the light one for a light background.
+    fn fill_from_default(&mut self) {
+        let light = self
+            .background
+            .is_some_and(|bg| Appearance::of_background(Rgb::from_hex(bg)) == Appearance::Light);
+        let name = if light {
+            DEFAULT_LIGHT_THEME
+        } else {
+            DEFAULT_DARK_THEME
+        };
+        let Some(base) = crate::theme::builtin_theme(name) else {
+            return;
+        };
+        self.foreground.get_or_insert(base.foreground.to_hex());
+        self.background.get_or_insert(base.background.to_hex());
+        let ansi = base
+            .normal
+            .to_array()
+            .into_iter()
+            .chain(base.bright.to_array());
+        for (slot, color) in self.ansi.iter_mut().zip(ansi) {
+            slot.get_or_insert(color.to_hex());
+        }
+    }
+
     /// The palette, or which required colours are missing (named as
     /// `name(i)` names ANSI colour `i`).
     fn palette(&self, name: impl Fn(usize) -> String) -> Result<Palette, String> {
@@ -559,6 +593,12 @@ fn from_plist(text: &str) -> Result<Colors, String> {
     for (i, c) in parts.ansi.iter_mut().enumerate() {
         *c = find(&format!("Ansi {i} Color"))?;
     }
+    // A preset may leave colours out: they keep meltty's own, of the dark
+    // or light default by the background, as iTerm2 keeps its own.
+    if parts.is_empty() {
+        return Err("no colours in it".to_owned());
+    }
+    parts.fill_from_default();
     Ok(parts.palette(|i| format!("Ansi {i} Color"))?.colors())
 }
 
@@ -814,6 +854,30 @@ active_tab_foreground   #282a36
         check_dracula(&parse(&iterm_file("", "sRGB"), "Dracula").unwrap());
         // iTerm2 3.5's light and dark variants.
         check_dracula(&parse(&iterm_file(" (Dark)", "sRGB"), "d.itermcolors").unwrap());
+    }
+
+    #[test]
+    fn itermcolors_keeps_the_colours_it_leaves_out() {
+        // Only the foreground, the background and two ANSI colours.
+        let mut entries = String::new();
+        for (key, c) in [
+            ("Foreground Color", 0xf8f8f2),
+            ("Background Color", 0x282a36),
+            ("Ansi 1 Color", 0xff5555),
+            ("Ansi 9 Color", 0xff6e6e),
+        ] {
+            entries.push_str(&iterm_entry(key, c, "sRGB"));
+        }
+        let colors = parse(&ITERM.replace("@ENTRIES@", &entries), "p.itermcolors").unwrap();
+        assert_eq!(colors.foreground, rgb(0xf8f8f2));
+        assert_eq!(colors.normal.red, rgb(0xff5555));
+        assert_eq!(colors.bright.red, rgb(0xff6e6e));
+        let dark = crate::theme::builtin_theme(DEFAULT_DARK_THEME).unwrap();
+        assert_eq!(colors.normal.green, dark.normal.green);
+        assert_eq!(colors.bright.white, dark.bright.white);
+        // Nothing in it is no preset.
+        let empty = parse(&ITERM.replace("@ENTRIES@", ""), "p.itermcolors");
+        assert!(empty.unwrap_err().contains("no colours"));
     }
 
     /// Calibrated colours, and colours without a colour space, are

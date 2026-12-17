@@ -311,7 +311,7 @@ impl TermWindow {
         let tile = layout::tile_rect(layout.pane(pane)?.rect, area, bounds);
         let cell = self.cell_size();
         let tab = self.mux.active_tab();
-        let state = TitleState::of(pane == tab.focused(), tab.is_broadcasting());
+        let state = TitleState::of(pane == tab.focused(), self.mux.is_receiving(tab));
         let color = self.panes.get(&pane).and_then(|p| p.chrome.tab_color);
         let (background, foreground) = TitleColors::new(config).tinted(state, color);
         let hot = self

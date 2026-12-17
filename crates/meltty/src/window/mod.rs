@@ -1035,8 +1035,23 @@ impl TermWindow {
         None
     }
 
-    /// A simulated key press from `MELTTY_DEBUG_ACTIONS`.
+    /// A simulated key press from `MELTTY_DEBUG_ACTIONS`: like a real
+    /// one, it answers an inline question that shows.
     pub fn simulate_key(&mut self, key: &KeyEvent, shared: &mut Shared) -> Option<Request> {
+        self.drop_stale_question();
+        if self.has_question() {
+            if key.state == KeyState::Release {
+                return None;
+            }
+            let mut buf = [0; 4];
+            let question_key = confirm::QuestionKey {
+                key: confirm::Pressed::from_input(&key.key, &mut buf),
+                text: key.text.as_deref(),
+                repeat: key.state == KeyState::Repeat,
+                shortcut: confirm::QuestionKey::is_shortcut(key.mods),
+            };
+            return self.answer_question(question_key, shared);
+        }
         self.dispatch_key(&Keystroke::same(key.clone()), None, shared)
     }
 
@@ -1140,7 +1155,7 @@ impl TermWindow {
         let mut wrote = false;
         let mut scrolled = false;
         let now = Instant::now();
-        for id in self.mux.active_tab().input_panes() {
+        for id in self.mux.input_panes() {
             let Some(pane) = self.panes.get_mut(&id) else {
                 continue;
             };
@@ -1558,7 +1573,7 @@ impl TermWindow {
             dividers: &dividers,
             divider_color: config::term_rgb(config.colors.divider),
             ligatures: config.font.ligatures,
-            broadcast: (tab.is_broadcasting() && !single)
+            broadcast: (self.mux.is_receiving(tab) && !single)
                 .then(|| config::term_rgb(config.colors.progress.paused)),
             chrome: Some(&chrome),
             decor: DecorParams::new(config),

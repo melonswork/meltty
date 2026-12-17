@@ -269,9 +269,14 @@ impl Painter {
                     (x, y),
                     (cw, ch),
                 );
-                if params.decor.prompt_marks {
-                    decor::paint_prompt_marks(&mut layer, snapshot, pane.tile, (x, y), ch);
-                }
+                decor::paint_prompt_marks(
+                    &mut layer,
+                    snapshot,
+                    pane.tile,
+                    (x, y),
+                    ch,
+                    params.decor.prompt_marks,
+                );
                 self.stats.rows += snapshot.rows.len();
                 let images = &mut pane.render.images;
                 images::paint_images(&mut layer, painter.renderer, images, (x, y));

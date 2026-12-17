@@ -320,6 +320,7 @@ fn menu_bar(mtm: objc2::MainThreadMarker) {
         configured_font_size: 13.0,
         font_sizes: (4.0, 256.0),
         mac: true,
+        ..Situation::default()
     };
     let state = BarState {
         situation: Some(situation),

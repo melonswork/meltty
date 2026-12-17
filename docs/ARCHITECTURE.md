@@ -626,6 +626,11 @@ own binary (links resolved) to the `PATH` of every program it runs, after
 the user's directories, and nothing when there is none (a plain `cargo
 build`). A package should keep these paths relative to the binary.
 
+Help opens the README, `docs/CONFIG.md` and `docs/FEATURES.md` from
+`Contents/Resources/doc` (the bundle), `PREFIX/share/doc/meltty` (Linux)
+or the checkout, found relative to the binary the same way
+(`crates/meltty/src/docs.rs`).
+
 On Linux meltty loads these libraries when it starts (desktop installs
 have them): libxkbcommon; libX11, libXcursor, libXrandr, libXi and
 libxkbcommon-x11 on X11; libwayland-client and libwayland-egl on

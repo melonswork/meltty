@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use meltty_config::{Action, Platform};
 
 use super::modes::{TermState, terminal_state_menu};
-use super::{Entry, Item, Keys, Menu, MenuCommand, Role, Standard, Submenu};
+use super::{Entry, Item, Keys, Menu, MenuCommand, Role, Standard, Submenu, is_app_action};
 use crate::command_palette::{Situation, is_useful};
 
 /// A node of the menu bar's tree.
@@ -145,6 +145,7 @@ pub const SCROLL: &[Node] = &[
 /// Pane: the focused pane.
 pub const PANE: &[Node] = &[
     N(A::ToggleBroadcastInput),
+    N(A::ToggleBroadcastInputAllTabs),
     N(A::WatchActivity),
     N(A::WatchSilence),
     S,
@@ -215,11 +216,15 @@ pub const WINDOW: &[Node] = &[
     Std(Standard::BringAllToFront),
 ];
 
-/// Help (macOS adds its search field, which finds any item).
+/// Help: the documents that ship with meltty, shown in the pager in a new
+/// tab, and the keyboard shortcuts (macOS adds its search field, which
+/// finds any item).
 pub const HELP: &[Node] = &[
+    N(A::OpenReadme),
+    N(A::OpenConfigReference),
+    N(A::OpenFeatures),
+    S,
     Node::KeyboardShortcuts,
-    Node::Named("Settings Reference", A::OpenSettings),
-    N(A::OpenConfigFile),
 ];
 
 /// The menus of the bar, left to right.
@@ -247,6 +252,8 @@ pub struct BarState {
     pub zoomed: bool,
     /// Typed input goes to every pane of the tab.
     pub broadcasting: bool,
+    /// Typed input goes to every pane of every tab.
+    pub broadcasting_all: bool,
     /// The focused pane is watched for activity.
     pub watch_activity: bool,
     /// The focused pane is watched for silence.
@@ -265,6 +272,10 @@ pub struct BarState {
     pub tabs: Vec<String>,
     /// The focused pane's terminal modes.
     pub terminal: Option<TermState>,
+    /// The settings window has the keyboard: Copy, Paste, Select All and
+    /// Find… act on its text fields (the rest on the terminal window in
+    /// front).
+    pub settings: bool,
 }
 
 impl BarState {
@@ -273,6 +284,7 @@ impl BarState {
         Some(match action {
             A::ToggleZoom => self.zoomed,
             A::ToggleBroadcastInput => self.broadcasting,
+            A::ToggleBroadcastInputAllTabs => self.broadcasting_all,
             A::WatchActivity => self.watch_activity,
             A::WatchSilence => self.watch_silence,
             A::ToggleTimestamps => self.timestamps,
@@ -288,17 +300,9 @@ impl BarState {
     fn enabled(&self, action: &Action) -> bool {
         match (action, &self.situation) {
             // The application's own, with or without a window.
-            (
-                A::Quit
-                | A::Hide
-                | A::HideOthers
-                | A::OpenSettings
-                | A::OpenConfigFile
-                | A::ReloadConfig
-                | A::ToggleSecureInput
-                | A::NewWindow,
-                _,
-            ) => true,
+            (action, _) if is_app_action(action) => true,
+            // The settings window's text fields.
+            (A::Copy | A::Paste | A::SelectAll | A::Find, _) if self.settings => true,
             // The palette opens even though it lists nothing about
             // itself.
             (A::CommandPalette, Some(_)) => true,
@@ -463,7 +467,7 @@ fn build_with(nodes: &[Node], keys: &Keys<'_>, state: &BarState, standard: bool)
                 let menu = state
                     .terminal
                     .as_ref()
-                    .map(terminal_state_menu)
+                    .map(|terminal| terminal_state_menu(terminal, keys))
                     .unwrap_or_default();
                 group.push(Item::Submenu(Submenu {
                     title: "Terminal State".to_owned(),
@@ -526,12 +530,11 @@ mod tests {
             tabs: 3,
             windows: 1,
             active_tab: 1,
-            can_undo_close: false,
-            has_selection: false,
             font_size: 13.0,
             configured_font_size: 13.0,
             font_sizes: (4.0, 256.0),
             mac: true,
+            ..Situation::default()
         }
     }
 
@@ -574,6 +577,125 @@ mod tests {
             for n in 1..=3 {
                 let goto = MenuCommand::Action(Action::GotoTab(n));
                 assert!(entries.iter().any(|e| e.command == goto), "tab {n}");
+            }
+        }
+    }
+
+    /// A new window: one pane in one tab, nothing selected, copied,
+    /// searched for or closed yet, no shell integration marks.
+    fn fresh() -> BarState {
+        BarState {
+            situation: Some(Situation {
+                panes: 1,
+                tabs: 1,
+                windows: 1,
+                ..situation()
+            }),
+            tabs: vec!["zsh".into()],
+            ..BarState::default()
+        }
+    }
+
+    #[test]
+    fn items_that_could_do_nothing_are_disabled() {
+        let table = Keybindings::defaults(Platform::MacOs);
+        let keys = Keys {
+            keybindings: &table,
+            platform: Platform::MacOs,
+        };
+        let bar = menu_bar(&keys, &fresh());
+        let enabled = |title: &str| {
+            let found: Vec<bool> = bar
+                .entries()
+                .into_iter()
+                .filter(|e| e.title == title)
+                .map(|e| e.enabled)
+                .collect();
+            assert!(!found.is_empty(), "no {title}");
+            found.iter().any(|&on| on)
+        };
+        for title in [
+            "Copy",
+            "Copy with Colours",
+            "Paste from History",
+            "Clear Paste History",
+            "Select Last Command Output",
+            "Find Next",
+            "Find Previous",
+            "Use Selection for Find",
+            "Undo Close",
+            "Jump to Previous Prompt",
+            "Jump to Next Prompt",
+            "Zoom Pane",
+            "Broadcast Input",
+            "Next Tab",
+            "Close Other Tabs",
+        ] {
+            assert!(!enabled(title), "{title} could do nothing");
+        }
+        for title in [
+            "Paste",
+            "Find…",
+            "Select All",
+            "New Tab",
+            "Split Pane Right",
+            "Set Mark",
+            "Clear Scrollback",
+        ] {
+            assert!(enabled(title), "{title}");
+        }
+        // The settings window's text fields take Copy and Paste.
+        let settings = BarState {
+            settings: true,
+            ..fresh()
+        };
+        let bar = menu_bar(&keys, &settings);
+        for title in ["Copy", "Paste", "Select All", "Find…"] {
+            let entry = bar.entries().into_iter().find(|e| e.title == title);
+            assert!(entry.is_some_and(|e| e.enabled), "{title}");
+        }
+        // Once there is something to do.
+        let mut busy = fresh();
+        if let Some(s) = &mut busy.situation {
+            s.paste_history = true;
+            s.search = true;
+            s.prompt_above = true;
+            s.last_output = true;
+        }
+        let bar = menu_bar(&keys, &busy);
+        for title in [
+            "Paste from History",
+            "Clear Paste History",
+            "Find Next",
+            "Jump to Previous Prompt",
+            "Select Last Command Output",
+        ] {
+            let entry = bar.entries().into_iter().find(|e| e.title == title);
+            assert!(entry.is_some_and(|e| e.enabled), "{title}");
+        }
+    }
+
+    #[test]
+    fn every_item_of_the_menu_bar_runs_something() {
+        for platform in Platform::ALL {
+            let table = Keybindings::defaults(platform);
+            let keys = Keys {
+                keybindings: &table,
+                platform,
+            };
+            let bar = match platform {
+                Platform::MacOs => menu_bar(&keys, &state()),
+                Platform::Linux => linux_menu(&keys, &state()),
+            };
+            for entry in bar.entries() {
+                if let MenuCommand::Action(action) = &entry.command {
+                    let command = crate::actions::command(action);
+                    assert!(
+                        !matches!(command, crate::actions::Command::Unavailable(_)),
+                        "{platform}: {} runs {command:?}",
+                        entry.title
+                    );
+                }
             }
         }
     }
@@ -634,9 +756,11 @@ mod tests {
         assert_eq!(
             help.outline(),
             [
+                "Open README",
+                "Open Configuration Reference",
+                "Open Feature List",
+                "---",
                 "Keyboard Shortcuts",
-                "Settings Reference",
-                "Open Config File"
             ]
         );
         // Live keys and states.

@@ -184,6 +184,28 @@ fn the_strip_is_dimmed_and_the_times_are_dim() {
 }
 
 #[test]
+fn the_strip_hides_the_text_under_it() {
+    // A line as long as the pane: its end is under the strip, whose
+    // padding (left of the time, over the last column of text) must be
+    // a plain fill, not the text showing through.
+    let Some(shot) = Shot::new(&b"W".repeat(30), 30, 1, Some(TimeFormat::default())) else {
+        return;
+    };
+    let (cw, ch) = shot.cell;
+    let x0 = shot.origin.0 + 21 * cw;
+    let fill = shot.px(x0 + cw - 1, shot.origin.1);
+    for y in shot.origin.1..shot.origin.1 + ch {
+        for x in x0 + cw / 2 + 1..x0 + cw {
+            assert_eq!(
+                shot.px(x, y),
+                fill,
+                "pixel ({x}, {y}) of the strip's padding"
+            );
+        }
+    }
+}
+
+#[test]
 fn hidden_timestamps_draw_nothing() {
     let Some(shot) = Shot::new(b"hello", 30, 3, None) else {
         return;

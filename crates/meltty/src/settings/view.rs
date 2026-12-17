@@ -819,18 +819,7 @@ impl SettingsView {
         };
         match &binding.action {
             Action::ClosePane | Action::CloseTab | Action::CloseWindow => out.push(Effect::Close),
-            Action::Find => {
-                let target = if self.page == Page::Keybindings {
-                    Target::KeymapSearch
-                } else {
-                    Target::Search
-                };
-                let now = Instant::now();
-                self.set_focus(Some(target), now, out);
-                if let Some(field) = self.field_mut(target) {
-                    field.select_all();
-                }
-            }
+            Action::Find => self.focus_search(Instant::now(), out),
             Action::OpenConfigFile => out.push(Effect::OpenConfigFile),
             Action::NewWindow
             | Action::Quit
@@ -842,6 +831,72 @@ impl SettingsView {
             | Action::ToggleSecureInput => out.push(Effect::Perform(binding.action.clone())),
             _ => return false,
         }
+        true
+    }
+
+    /// `find`: the page's search field gets the keyboard, its text
+    /// selected.
+    fn focus_search(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        let target = if self.page == Page::Keybindings {
+            Target::KeymapSearch
+        } else {
+            Target::Search
+        };
+        self.set_focus(Some(target), now, out);
+        if let Some(field) = self.field_mut(target) {
+            field.select_all();
+        }
+    }
+
+    /// Edit ▸ Copy, Paste, Select All or Find… chosen in the menu bar
+    /// while the window has the keyboard: what their keys do in it. Copy,
+    /// Paste and Select All act on the text field with the keyboard (none:
+    /// nothing happens); Find… goes to the search field. Returns whether
+    /// `action` is one of them.
+    pub fn edit_action(
+        &mut self,
+        action: &Action,
+        clipboard: &mut dyn ClipboardAccess,
+        now: Instant,
+        out: &mut Vec<Effect>,
+    ) -> bool {
+        if *action == Action::Find {
+            self.focus_search(now, out);
+            self.dirty = true;
+            return true;
+        }
+        if !matches!(action, Action::Copy | Action::Paste | Action::SelectAll) {
+            return false;
+        }
+        let Some(target) = self.focus.filter(|t| t.is_text()) else {
+            return true;
+        };
+        let Some(field) = self.field_mut(target) else {
+            return true;
+        };
+        let edited = match action {
+            Action::Copy => {
+                if let Some(selected) = field.selection() {
+                    clipboard.set(&field.text()[selected]);
+                }
+                false
+            }
+            Action::Paste => match clipboard.get() {
+                Some(text) => {
+                    field.insert(&text);
+                    true
+                }
+                None => false,
+            },
+            _ => {
+                field.select_all();
+                false
+            }
+        };
+        if edited {
+            self.edited(target);
+        }
+        self.dirty = true;
         true
     }
 

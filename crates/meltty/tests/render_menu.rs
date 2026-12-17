@@ -94,6 +94,7 @@ fn bar_sample() -> Menu {
             configured_font_size: 13.0,
             font_sizes: (4.0, 256.0),
             mac: false,
+            ..Situation::default()
         }),
         timestamps: true,
         tabs: vec!["bash".into(), "htop".into()],
@@ -414,6 +415,7 @@ fn pane_menu_of(build: fn(&meltty_app::menu::context::Env<'_>) -> Menu) -> Menu 
         editor: None,
         actions: &[],
         menus: None,
+        copy_mode: None,
     };
     build(&env)
 }

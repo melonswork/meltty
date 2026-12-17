@@ -182,7 +182,8 @@ mise run install                      # PREFIX=~/.local by default
 ```
 
 This installs `bin/meltty`, the `icat` and `imgcat` links to it in
-`lib/meltty/bin`, the desktop entry and the icons under `PREFIX`
+`lib/meltty/bin`, the desktop entry, the icons and the documentation
+(`share/doc/meltty`, which Help opens) under `PREFIX`
 (`DESTDIR` is honoured for packaging). At run time meltty needs
 libxkbcommon, X11 (libX11, libXcursor, libXrandr, libXi,
 libxkbcommon-x11) or Wayland (libwayland-client, libwayland-egl), a

@@ -121,15 +121,18 @@ impl DecorParams {
 }
 
 /// Draw a short rounded bar in the left padding next to every prompt row
-/// (red when the command run from it failed). `tile` is the pane's tile,
-/// `origin` where its cells start: without room between them (a pane
-/// that is not at the window's left edge) nothing is drawn.
+/// when `prompts` (red when the command run from it failed), and a yellow
+/// one next to every row marked with Set Mark, where the jumps stop.
+/// `tile` is the pane's tile, `origin` where its cells start: without
+/// room between them (a pane that is not at the window's left edge)
+/// nothing is drawn.
 pub fn paint_prompt_marks(
     layer: &mut Layer<'_>,
     snapshot: &PaneSnapshot,
     tile: Rect,
     origin: (f32, f32),
     cell_height: f32,
+    prompts: bool,
 ) {
     let gap = origin.0 - tile.x;
     if gap < 3.0 || cell_height < 4.0 {
@@ -141,10 +144,11 @@ pub fn paint_prompt_marks(
     let colors = &snapshot.colors;
     let muted = colors.foreground.mix(colors.background, MARK_FADE);
     for (i, row) in snapshot.rows.iter().enumerate() {
-        if !row.flags.contains(RowFlags::PROMPT) {
+        let color = if row.flags.contains(RowFlags::MARK) {
+            colors.yellow
+        } else if !prompts || !row.flags.contains(RowFlags::PROMPT) {
             continue;
-        }
-        let color = if row.flags.contains(RowFlags::FAILED) {
+        } else if row.flags.contains(RowFlags::FAILED) {
             colors.red
         } else {
             muted
@@ -162,6 +166,37 @@ pub fn paint_flash(layer: &mut Layer<'_>, snapshot: &PaneSnapshot, tile: Rect, l
     if opacity > 0.0 {
         layer.overlay(tile, rgb(snapshot.colors.foreground).with_opacity(opacity));
     }
+}
+
+/// `text` as the banner of a pane `cols` wide shows it. A question ends
+/// in the keys that answer it (`  Enter: yes  Esc: no`); in a pane too
+/// narrow for all of it the question is cut (`…`) and the keys stay.
+/// Other text that does not fit is cut at the end.
+pub fn fit_banner(text: &str, cols: usize) -> std::borrow::Cow<'_, str> {
+    // The bar starts at column 1 and leaves the last column free.
+    let room = cols.saturating_sub(2);
+    if text.width() <= room {
+        return text.into();
+    }
+    let keys = text.rfind("  Enter: ").unwrap_or(text.len());
+    let (question, keys) = text.split_at(keys);
+    let left = room.saturating_sub(keys.width() + 1);
+    if keys.is_empty() || left == 0 {
+        return text.into();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for g in question.graphemes(true) {
+        let w = g.width();
+        if used + w > left {
+            break;
+        }
+        out.push_str(g);
+        used += w;
+    }
+    out.push('…');
+    out.push_str(keys);
+    out.into()
 }
 
 /// Draw `text` on an inverted bar over the last row of the pane, to the
@@ -187,6 +222,7 @@ pub fn paint_banner(
     layer.background(Rect::new(tile.x, y, tile.width, bottom - y), rgb(bar));
     glyphs.clear();
     let mut col = 1;
+    let text = fit_banner(text, snapshot.cols);
     for grapheme in text.graphemes(true) {
         let width = grapheme.width().clamp(1, 2);
         if col + width > snapshot.cols {
@@ -346,11 +382,11 @@ mod tests {
         let s = snapshot(TWO_COMMANDS);
         let mut scene = Scene::new();
         let tile = Rect::new(0.0, 0.0, 200.0, 80.0);
-        paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0);
+        paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0, true);
         assert_eq!(scene.quad_count(), 2, "one per prompt");
 
         let mut scene = Scene::new();
-        paint_prompt_marks(&mut scene.layer(None), &s, tile, (1.0, 8.0), 20.0);
+        paint_prompt_marks(&mut scene.layer(None), &s, tile, (1.0, 8.0), 20.0, true);
         assert_eq!(scene.quad_count(), 0, "no room");
     }
 
@@ -382,11 +418,37 @@ mod tests {
     }
 
     #[test]
+    fn marked_rows_get_a_mark_even_without_prompt_marks() {
+        let s = snapshot(b"one\x1b]1337;SetMark\x07\r\ntwo");
+        let mut scene = Scene::new();
+        let tile = Rect::new(0.0, 0.0, 200.0, 80.0);
+        paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0, false);
+        assert_eq!(scene.quad_count(), 1, "the marked row only");
+    }
+
+    #[test]
+    fn a_question_keeps_its_keys_in_a_narrow_pane() {
+        let ask = "Quit meltty? sleep is still running.  Enter: yes  Esc: no";
+        assert_eq!(fit_banner(ask, 80), ask);
+        let narrow = fit_banner(ask, 40);
+        assert!(narrow.ends_with("  Enter: yes  Esc: no"), "{narrow}");
+        assert!(narrow.contains('…'));
+        assert!(narrow.width() <= 38, "{narrow}");
+        // No keys to keep: cut where the pane ends, as before.
+        assert_eq!(
+            fit_banner("a long notice about it", 10),
+            "a long notice about it"
+        );
+        // Too narrow even for the keys.
+        assert_eq!(fit_banner(ask, 10), ask);
+    }
+
+    #[test]
     fn rows_without_prompts_get_none() {
         let s = snapshot(b"plain\r\ntext");
         let mut scene = Scene::new();
         let tile = Rect::new(0.0, 0.0, 200.0, 80.0);
-        paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0);
+        paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0, true);
         assert_eq!(scene.quad_count(), 0);
     }
 }

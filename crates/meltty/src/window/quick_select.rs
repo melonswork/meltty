@@ -4,16 +4,17 @@
 //! paste history, the search bar and copy mode end it as they open).
 //! The hints themselves are [`crate::quick_select`]'s.
 
-use super::context_menu::{editor, editor_launch};
+use std::path::{Path, PathBuf};
+
 use super::overlays::OverlayKey;
 use super::{Remember, TermWindow};
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::clipboard::Selection;
+use crate::editor::{Edit, Editor};
 use crate::input::keyboard::Keystroke;
 use crate::links::{self, Target};
 use crate::menu::context::line_suffix;
-use crate::pane::PaneLaunch;
 use crate::pane::{PaneId, is_local_host};
 use crate::quick_select::{QuickKey, QuickSelect, ScanEnv, Screen};
 
@@ -159,9 +160,10 @@ impl TermWindow {
                 shared.clipboard.set_text(Selection::Primary, &hint.text);
             }
             (true, Some(target)) => {
-                if let Some(launch) = editor_at_line(editor().as_deref(), &hint.text, target) {
+                let editor = Editor::of(&shared.settings.config);
+                if let Some((edit, dir)) = editor_at_line(editor.as_ref(), &hint.text, target) {
                     log::debug!("quick select edits {target:?}");
-                    return self.split_with(launch, shared).0;
+                    return self.run_edit(edit, dir, shared);
                 }
                 log::debug!("quick select opens {target:?}");
                 if let Err(e) = links::open(target) {
@@ -202,35 +204,40 @@ impl TermWindow {
 }
 
 /// `editor` opening the file `target` at the line (and column) that
-/// `text`, the hint's text, ends in (`src/main.rs:12:5`): `None` for
-/// links, files without a line or without an editor.
-fn editor_at_line(editor: Option<&str>, text: &str, target: &Target) -> Option<PaneLaunch> {
+/// `text`, the hint's text, ends in (`src/main.rs:12:5`), and the
+/// directory to run it in: `None` for links, files without a line or
+/// without an editor.
+fn editor_at_line(
+    editor: Option<&Editor>,
+    text: &str,
+    target: &Target,
+) -> Option<(Edit, Option<PathBuf>)> {
     let Target::Open(path) = target else {
         return None;
     };
     let (Some(line), column) = line_suffix(text) else {
         return None;
     };
-    editor_launch(editor?, path, Some(line), column)
+    let edit = editor?.open(path, Some(line), column);
+    Some((edit, path.parent().map(Path::to_path_buf)))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     #[test]
     fn shift_on_a_file_with_a_line_opens_the_editor_there() {
         let file = Target::Open(PathBuf::from("/src/main.rs"));
-        let launch = editor_at_line(Some("nvim"), "src/main.rs:12:5", &file).unwrap();
-        let argv: Vec<_> = launch.command.unwrap();
-        assert_eq!(argv, ["nvim", "+12", "/src/main.rs"]);
-        assert_eq!(launch.cwd, Some(PathBuf::from("/src")));
+        let nvim = Editor::from_command_line("nvim");
+        let (edit, dir) = editor_at_line(nvim.as_ref(), "src/main.rs:12:5", &file).unwrap();
+        assert_eq!(edit.argv, ["nvim", "+12", "/src/main.rs"]);
+        assert!(!edit.windowed);
+        assert_eq!(dir, Some(PathBuf::from("/src")));
         // No line, no editor, not a file: opened as before.
-        assert!(editor_at_line(Some("nvim"), "src/main.rs", &file).is_none());
+        assert!(editor_at_line(nvim.as_ref(), "src/main.rs", &file).is_none());
         assert!(editor_at_line(None, "src/main.rs:12", &file).is_none());
         let url = Target::Url("https://example.com:8080".into());
-        assert!(editor_at_line(Some("nvim"), "https://example.com:8080", &url).is_none());
+        assert!(editor_at_line(nvim.as_ref(), "https://example.com:8080", &url).is_none());
     }
 }

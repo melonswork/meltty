@@ -68,10 +68,12 @@ pub(super) fn paints<'a>(
 /// The title bars of the panes in `layout`, the layout of `tab` with the
 /// panes' area `area` in `bounds`. `pane` says what a pane shows: its
 /// title and its chrome (the colour its program or `pane_color` gave it,
-/// the bell, what is watched in it).
+/// the bell, what is watched in it). `receiving`: the window broadcasts
+/// to every pane of every tab.
 pub(super) fn bar_texts<'a>(
     layout: &Layout<PaneId>,
     tab: &Tab<PaneId>,
+    receiving: bool,
     area: Rect,
     bounds: Rect,
     pane: impl Fn(PaneId) -> Option<(Cow<'a, str>, &'a PaneChrome)>,
@@ -87,7 +89,7 @@ pub(super) fn bar_texts<'a>(
                 rect: layout::tile_rect(bar, area, bounds),
                 bar,
                 title: title.into_owned(),
-                state: TitleState::of(focused, tab.is_broadcasting()),
+                state: TitleState::of(focused, receiving || tab.is_broadcasting()),
                 color: chrome.tab_color,
                 bell: chrome.title_bell && !focused,
                 alert: chrome.watch.noticed(),
@@ -106,10 +108,17 @@ impl TermWindow {
         area: Rect,
         bounds: Rect,
     ) -> Vec<BarText> {
-        bar_texts(layout, self.mux.active_tab(), area, bounds, |id| {
-            let pane = self.panes.get(&id)?;
-            Some((self.pane_bar_title(pane), &pane.chrome))
-        })
+        bar_texts(
+            layout,
+            self.mux.active_tab(),
+            self.mux.is_broadcasting_all(),
+            area,
+            bounds,
+            |id| {
+                let pane = self.panes.get(&id)?;
+                Some((self.pane_bar_title(pane), &pane.chrome))
+            },
+        )
     }
 
     /// The pane whose title bar is at `point`.
@@ -157,7 +166,7 @@ mod tests {
             ..LayoutParams::new(area)
         };
         let layout = tab.layout(&params);
-        let texts = bar_texts(&layout, tab, area, area, |id| {
+        let texts = bar_texts(&layout, tab, false, area, area, |id| {
             Some((Cow::Borrowed("sh"), chromes.get(&id)?))
         });
         let paints = paints(&texts, colors, Rgb::new(1, 2, 3), Rgb::new(4, 5, 6));
@@ -231,7 +240,7 @@ mod tests {
                 ..LayoutParams::new(area)
             };
             let layout = tab.layout(&params);
-            let texts = bar_texts(&layout, &tab, area, area, |id| {
+            let texts = bar_texts(&layout, &tab, false, area, area, |id| {
                 Some((Cow::Borrowed("sh"), chromes.get(&id)?))
             });
             let paints = paints(&texts, &colors, bell, alert);

@@ -20,6 +20,7 @@ use super::{Remember, TermWindow};
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::clipboard::Selection;
+use crate::editor::{Edit, Editor};
 use crate::find_all::Choices;
 use crate::image_out;
 use crate::input::keyboard::Keystroke;
@@ -108,8 +109,8 @@ impl TermWindow {
             return;
         };
         let terminal = TermState::of(&p.term().lock());
-        let editor = editor();
-        let env = self.menu_env(p, terminal, editor.as_deref(), shared);
+        let editor = Editor::of(&shared.settings.config);
+        let env = self.menu_env(p, terminal, editor, shared);
         let menu = context::pane_menu(&self.pane_bar_title(p), &env);
         self.show_menu(pane, menu, at);
     }
@@ -185,8 +186,8 @@ impl TermWindow {
             let target = context::detect(&mut term, spot, cwd.as_deref(), home.as_deref(), local);
             (target, TermState::of(&term))
         };
-        let editor = editor();
-        let env = self.menu_env(p, terminal, editor.as_deref(), shared);
+        let editor = Editor::of(&shared.settings.config);
+        let env = self.menu_env(p, terminal, editor, shared);
         Some(context::context_menu(&target, &env))
     }
 
@@ -196,7 +197,7 @@ impl TermWindow {
         &self,
         p: &Pane,
         terminal: TermState,
-        editor: Option<&'a str>,
+        editor: Option<Editor>,
         shared: &'a Shared,
     ) -> Env<'a> {
         let config = &shared.settings.config;
@@ -230,6 +231,7 @@ impl TermWindow {
             editor,
             actions: &config.context_menu.actions,
             menus: self.menus_without_button(shared),
+            copy_mode: self.copy_mode_of(p.id()),
         }
     }
 
@@ -383,19 +385,25 @@ impl TermWindow {
         }
     }
 
-    /// Carry out `command` of a menu about `pane` (focused first).
+    /// Carry out `command` of a menu about `pane` (focused first). With
+    /// `pane` gone (its program exited while a native menu was open),
+    /// only what concerns the application runs: the rest would act on
+    /// whatever pane has the focus now.
     pub fn run_menu_command(
         &mut self,
         pane: Option<PaneId>,
         command: MenuCommand,
         shared: &mut Shared,
     ) -> Option<Request> {
-        if let Some(pane) = pane
-            && pane != self.mux.focused_pane()
-            && self.panes.contains_key(&pane)
-            && self.mux.focus_pane(pane).is_ok()
-        {
-            self.relayout();
+        if let Some(pane) = pane {
+            if !self.panes.contains_key(&pane) {
+                if !command.is_app_level() {
+                    log::info!("menu: {pane} is gone, not running {command:?}");
+                    return None;
+                }
+            } else if pane != self.mux.focused_pane() && self.mux.focus_pane(pane).is_ok() {
+                self.relayout();
+            }
         }
         log::debug!("menu → {command:?}");
         match command {
@@ -534,6 +542,7 @@ impl TermWindow {
                 let pane = self.mux.focused_pane();
                 self.set_pane_color(pane, color.map(crate::config::term_rgb));
             }
+            C::CopyModeYank => self.yank(shared),
         }
         None
     }
@@ -547,6 +556,25 @@ impl TermWindow {
     ) -> (Option<Request>, Option<PaneId>) {
         let direction = meltty_mux::Direction::Right;
         self.run_layout_with(LayoutCommand::Split(direction), Some(launch), shared)
+    }
+
+    /// Run `edit` (an editor opening a file): in the background if the
+    /// editor has a window, else in a split, in `dir`.
+    pub(super) fn run_edit(
+        &mut self,
+        edit: Edit,
+        dir: Option<PathBuf>,
+        shared: &mut Shared,
+    ) -> Option<Request> {
+        if edit.windowed {
+            run_in_background(&edit.argv, dir.as_deref());
+            return None;
+        }
+        let launch = PaneLaunch {
+            command: Some(edit.argv),
+            cwd: dir,
+        };
+        self.split_with(launch, shared).0
     }
 
     /// The focused pane's image `key`, and as PNG.
@@ -594,33 +622,9 @@ fn shell_in(cwd: Option<PathBuf>) -> PaneLaunch {
     PaneLaunch { command: None, cwd }
 }
 
-/// `editor` opening `path` at `line` (and `column`), in `path`'s
-/// directory, as Open in Editor runs it in a split: `None` for an empty
-/// `editor`.
-pub(super) fn editor_launch(
-    editor: &str,
-    path: &Path,
-    line: Option<u32>,
-    column: Option<u32>,
-) -> Option<PaneLaunch> {
-    let argv = context::editor_argv(editor, path, line, column)?;
-    Some(PaneLaunch {
-        command: Some(argv),
-        cwd: path.parent().map(Path::to_path_buf),
-    })
-}
-
-/// `$VISUAL`, else `$EDITOR`, when set.
-pub(super) fn editor() -> Option<String> {
-    ["VISUAL", "EDITOR"]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .find(|v| !v.trim().is_empty())
-}
-
 /// Run `argv` without a terminal in `cwd`, its output dropped, never
 /// through a shell.
-fn run_in_background(argv: &[OsString], cwd: Option<&Path>) {
+pub(super) fn run_in_background(argv: &[OsString], cwd: Option<&Path>) {
     let Some((program, args)) = argv.split_first() else {
         return;
     };

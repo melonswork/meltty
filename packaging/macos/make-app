@@ -27,6 +27,12 @@ mkdir -p "$app/Contents/Resources/bin"
 for name in icat imgcat; do
   ln -s ../../MacOS/meltty "$app/Contents/Resources/bin/$name"
 done
+# The documentation Help opens (docs.rs looks in Resources/doc).
+doc="$app/Contents/Resources/doc"
+mkdir -p "$doc/docs"
+root=$(cd "$here/../.." && pwd)
+cp "$root/README.md" "$doc/README.md"
+cp "$root/docs/CONFIG.md" "$root/docs/FEATURES.md" "$root/docs/THEMES.md" "$doc/docs/"
 if [[ -f $here/meltty.icns ]]; then
   cp "$here/meltty.icns" "$app/Contents/Resources/meltty.icns"
 fi

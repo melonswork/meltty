@@ -1,5 +1,5 @@
 //! The timestamps strip (`toggle_timestamps`): the time each visible row
-//! was last written, right-aligned in a dimmed strip over the right edge
+//! was last written, right-aligned in a dimmed, opaque strip over the right edge
 //! of the pane, like iTerm2's Show Timestamps. Rows nothing was written
 //! to have no time; the strip is as wide as the widest time shown.
 
@@ -23,8 +23,6 @@ pub struct Timestamps<'a> {
 
 /// How much the strip is mixed from the background towards the text.
 const STRIP_TINT: f32 = 0.08;
-/// Opacity of the strip over the text below it.
-const STRIP_OPACITY: f32 = 0.92;
 /// How much the times are mixed from the background towards the text.
 const TEXT_TINT: f32 = 0.6;
 /// The strip needs at least this many columns of the pane besides the
@@ -76,7 +74,7 @@ pub fn paint_timestamps(
     let (fg, bg) = (snap.colors.foreground, snap.colors.background);
     layer.background_quad(Quad::new(
         Rect::new(left, tile.y, right - left, tile.height),
-        rgb(mix(bg, fg, STRIP_TINT)).with_opacity(STRIP_OPACITY),
+        rgb(mix(bg, fg, STRIP_TINT)),
     ));
     let color = mix(bg, fg, TEXT_TINT);
     for (i, label) in labels.iter().enumerate() {

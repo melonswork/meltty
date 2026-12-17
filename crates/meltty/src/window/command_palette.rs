@@ -46,6 +46,7 @@ use crate::named_layouts;
 use crate::paint::command_palette::{PaletteColors, PalettePaint};
 use crate::pane::PaneId;
 use crate::pane_title;
+use crate::prompts::{self, Jump};
 use crate::settings::themes;
 use crate::settings::window::SystemClipboard;
 
@@ -70,6 +71,16 @@ impl Palette {
             colors,
         })
     }
+}
+
+/// What the commands that could do nothing need to know of the focused
+/// pane.
+#[derive(Debug, Default)]
+struct PaneSituation {
+    has_selection: bool,
+    prompt_above: bool,
+    prompt_below: bool,
+    last_output: bool,
 }
 
 impl TermWindow {
@@ -230,15 +241,31 @@ impl TermWindow {
     }
 
     /// What the window is like now, for leaving out commands that could
-    /// do nothing (the focused pane has a selection: `has_selection`).
-    pub(super) fn situation(&self, has_selection: bool, shared: &Shared) -> Situation {
+    /// do nothing.
+    pub(super) fn situation(&self, shared: &Shared) -> Situation {
+        let mut pane = PaneSituation::default();
+        if let Some(p) = self.focused_pane() {
+            let term = p.term().lock();
+            let grid = term.grid();
+            pane = PaneSituation {
+                has_selection: term.selection_range().is_some(),
+                prompt_above: prompts::prompt_scroll(grid, Jump::Previous).is_some(),
+                prompt_below: prompts::prompt_scroll(grid, Jump::Next).is_some(),
+                last_output: term.last_command_output().is_some(),
+            };
+        }
         Situation {
             panes: self.mux.active_tab().len(),
             tabs: self.mux.len(),
             windows: shared.windows,
             active_tab: self.mux.active(),
             can_undo_close: !self.closed.is_empty(),
-            has_selection,
+            has_selection: pane.has_selection,
+            paste_history: !shared.clipboard.history().is_empty(),
+            search: self.find_has_keyboard() || !self.overlays.last_query.is_empty(),
+            prompt_above: pane.prompt_above,
+            prompt_below: pane.prompt_below,
+            last_output: pane.last_output,
             font_size: self.fonts.system().size(),
             configured_font_size: super::font_size(shared.settings.config.font.size),
             font_sizes: (MIN_FONT_SIZE, MAX_FONT_SIZE),
@@ -252,10 +279,7 @@ impl TermWindow {
     fn palette_entries(&mut self, shared: &Shared) -> Vec<Entry> {
         let config = &shared.settings.config;
         let platform = Platform::current();
-        let has_selection = self
-            .focused_pane()
-            .is_some_and(|p| p.term().lock().selection_range().is_some());
-        let situation = self.situation(has_selection, shared);
+        let situation = self.situation(shared);
         let chips = |action: &Action| shortcut_chips(&config.keybindings, action, platform);
         let mut entries: Vec<Entry> = Action::simple()
             .filter(|action| is_useful(action, &situation))

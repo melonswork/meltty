@@ -717,8 +717,10 @@ like one marked `Calibrated`: macOS's Generic RGB, which shows lighter
 than the same numbers in sRGB (`#1e1e1e` is `#282828`), and so it does
 in meltty.
 
-Every theme file needs the foreground, the background and the 16 ANSI
-colours; the cursor, cursor text and selection colours are taken when
+Every theme file but an iTerm2 one needs the foreground, the background
+and the 16 ANSI colours; an `.itermcolors` preset may leave colours out
+(iTerm2 keeps its own) and gets meltty Dark's, or meltty Light's for a
+light background; the cursor, cursor text and selection colours are taken when
 the file has them, and everything else (tab bar, search, progress) is
 derived as for the built-in themes. meltty's own format is the
 `[colors]` table on its own (or in a `[colors]` table), so a theme file
@@ -774,8 +776,8 @@ the values a reset returns to.
 | `term` | string | `"xterm-256color"` | Value of `TERM`. `COLORTERM=truecolor`, `TERM_PROGRAM=meltty` and `TERM_PROGRAM_VERSION` are always set. No spaces or control characters. |
 | `env` | table of strings | `{}` | Extra environment variables for the shell: `env = { EDITOR = "nvim" }`. Names must be non-empty without `=`; neither may contain NUL. meltty then appends the directory of its `icat` and `imgcat` links to `PATH` (also to a `PATH` set here), so programs of your own with those names, earlier in `PATH`, still win, and the shell integration appends it again after startup files that set `PATH`; see [Viewing images](../README.md#viewing-images). |
 | `shell_integration` | bool | `true` | Load meltty's shell integration when the shell (not `-e` or a `shell` with `shell_args`) is zsh, bash or fish: it marks prompts, commands and their output with the exit status (OSC 133) and reports the working directory (OSC 7). Your own startup files are still read. It also appends the directory of `icat` and `imgcat` to `PATH` again after them, in case one set `PATH` outright (Debian's `/etc/profile` does in login shells); that is all it does in sh. See [Shell integration](#shell-integration). |
-| `prompt_marks` | bool | `true` | Mark prompts (OSC 133, see `shell_integration`) with a short bar in the left padding of panes at the window's left edge; red when the command run from that prompt failed. |
-| `working_directory` | string | unset | Directory the first shell of a window starts in. Unset: the home directory. A leading `~` is expanded. |
+| `prompt_marks` | bool | `true` | Mark prompts (OSC 133, see `shell_integration`) with a short bar in the left padding of panes at the window's left edge; red when the command run from that prompt failed. A row marked with `set_mark` (or OSC 1337 `SetMark`) gets a yellow bar there too, whatever this says. |
+| `working_directory` | string | unset | Directory the first shell of a window starts in. Unset: the directory meltty was started in (as a shell would), also with `meltty --working-directory DIR` or `-e`; the home directory when that is the root directory, as when started from the Dock, Finder or a launcher. A leading `~` is expanded. |
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. A narrower pane keeps the same lines in more rows (until it is wider again). |
 | `scrollback_pager` | array of strings | `["less", "-R", "+G"]` | The program `open_scrollback` shows the pane's scrollback and screen in, and its arguments, run in a new tab without a shell; see [Scrollback in a pager](#scrollback-in-a-pager). |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
@@ -878,7 +880,7 @@ To use the integration elsewhere (over ssh, or with `-e`), source
 | --- | --- | --- | --- |
 | `hide_while_typing` | bool | `true` | Hide the mouse pointer while typing; it comes back when moved. |
 | `copy_on_select` | bool | `true` (macOS), `false` (Linux) | Copy selected text to the clipboard as soon as it is selected, with the mouse or `select_all`. On Linux the primary selection is always set (paste it with a middle click or `paste_selection`). |
-| `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks, detected URLs and names of files that exist) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
+| `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks, detected URLs and names of files that exist, `path:line` in the editor of `[links]`) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
 | `move_pane_modifiers` | modifiers | `"cmd+alt+shift"` (macOS), `"ctrl+alt+shift"` (Linux) | Modifiers to hold while dragging anywhere in a pane to move it (see [Moving panes](#moving-panes)): names joined by `+`, or `"none"` to turn that off. |
 | `word_separators` | string | ``",│`\|:\"'()[]{}<>"`` | Characters that end a word for double-click selection, besides whitespace. |
 | `scroll_multiplier` | float, 0.01–100 | `1.0` | Multiplier for mouse wheel and trackpad scrolling. |
@@ -953,6 +955,14 @@ panes](#find-in-all-panes)).
 | --- | --- | --- | --- |
 | `copy_on_find` | bool | `true` | Copy the match you choose in a search to the clipboard and the paste history, like iTerm2: in the search bar the match `enter` takes or goes to (and `up`, `down`, `find_next`, `find_previous`), as `tab` grows it; in [find in all panes](#find-in-all-panes) the match `enter` goes to. Never as you type, and never on `escape`, which only closes. A search leaves one entry in the paste history, its last match; on Linux the primary selection is set too. |
 
+## `[links]`
+
+Opening files and links.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `editor` | array of strings | `[]` | The editor that opens a file at a line: the program and its arguments, run when you click `path:line` with the link modifier (`mouse.url_modifier`) and for the context menu's Open in Editor. `{file}`, `{line}` and `{column}` in an argument are filled in (`"{line}"` and `"{column}"` become `1` where the text has none). Without a placeholder the line goes the way the editor takes it: `+LINE FILE` for vi, vim, nvim, nano, emacs, micro and kak, `FILE:LINE:COLUMN` for hx, zed, subl and (after `-g`) code. Empty: `$VISUAL`, then `$EDITOR` (from `terminal.env`, meltty's own environment, then your login shell, which an app started from the Dock or Finder needs), else the first of VS Code (`code`), Zed, Sublime Text and `nvim`, `vim`, `vi` that is found (also in the usual install places, as the Dock's `PATH` is short). VS Code, Zed and Sublime Text run in the background; any other editor runs in a new split. Without a line a click on a file opens it with its application, as before. |
+
 ## `[context_menu]`
 
 | Key | Type | Default | Description |
@@ -983,11 +993,13 @@ group of items for each thing found:
 | an image (kitty graphics, iTerm2, sixel) | Copy Image, Save Image As…, Open in Default Viewer |
 | a command block (shell integration) | Copy Command, Copy Output, Copy Command and Output, Select Output, Run Again in New Split (typed into a new split's shell in the same directory, which stays open after; only when the screen shows the command line where it was typed, every character of it visible: the command line a shell sends with its output mark is shown nowhere, and any program can print a command block) |
 | a selection | Copy, Copy with Colours, Search the Web, Use Selection for Find, Find in All Panes (its first line, as text, not a regular expression) |
+| a pane in [copy mode](#copy-mode) (first) | Copy Line (the cursor's line, as `y` without a selection), Exit Copy Mode; with a selection, its Copy copies it and leaves copy mode, as `y` does |
 
-Open in Editor runs `$VISUAL` (else `$EDITOR`) in a new split, at the
-line when the text had one (`src/main.rs:12`): `+LINE FILE` for vi, vim,
-nvim, nano, emacs and micro, `FILE:LINE` for hx, zed and subl (`-g
-FILE:LINE` for VS Code). Without either variable the item is not there.
+Open in Editor runs the editor of [`[links]`](#links) (`links.editor`,
+else `$VISUAL`, `$EDITOR`, or an editor found on the machine), at the
+line when the text had one (`src/main.rs:12`); VS Code, Zed and Sublime
+Text open in their own window, any other editor in a new split. A click
+on such a `path:line` with `url_modifier` held opens it the same way.
 
 A right click on a pane's title bar (`panes.handles = "title_bars"`; a
 Control-click on macOS too) opens a menu with the pane's title as its
@@ -1098,13 +1110,19 @@ one tree with the context menu (ADR 0008):
 | View | Command Palette, Jump to Session…, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
 | Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane…, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸ (by direction, and Swap Pane With…), Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Move Pane To…, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Move Tab to New Window, Rename Tab…, Go to Tab ▸ (the tabs by title), Bring All to Front (macOS), then the windows (macOS) |
-| Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
+| Help | Open README, Open Configuration Reference and Open Feature List (the documents that ship with meltty, read in `terminal.scrollback_pager` in a new tab: `Contents/Resources/doc` of the app bundle, `share/doc/meltty` of a Linux install, the checkout of a source build), Keyboard Shortcuts (the settings window's Keybindings page) |
 
-Items act on the window in front and its focused pane. Check marks show
+Items act on the window in front and its focused pane. With the
+settings window in front, Copy, Paste, Select All and Find… act on its
+text fields and Close and Minimize on it; the rest run in the terminal
+window used last, which comes to the front. Check marks show
 Zoom Pane, Broadcast Input, Watch for Activity and for Silence,
 Timestamps, Full Screen, Copy Mode, Quick Select and Secure Keyboard
-Entry; items that could do nothing now (Undo Close with nothing closed,
-Copy without a selection) are disabled.
+Entry; items that could do nothing now are disabled, as the command
+palette leaves them out (Undo Close with nothing closed, Copy without a
+selection, Paste from History with nothing copied or pasted yet, Find
+Next without a search, the prompt jumps and Select Last Command Output
+without shell integration's marks).
 
 On macOS this is the menu bar, and the Help menu has macOS's search
 field, which finds any item by name and points at it in its menu. The
@@ -1527,6 +1545,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `toggle_fullscreen` | Enter or leave fullscreen |
 | `minimize` | Minimize the window to the Dock or task bar |
 | `toggle_broadcast_input` | Send typed input to every pane in the tab, or stop |
+| `toggle_broadcast_input_all_tabs` | Send typed input to every pane of every tab in the window, or stop (no default key) |
 | `watch_activity` | Watch the focused pane for activity: when it prints while you look elsewhere, mark its tab and title bar and notify once until you look at it; or stop (no default keys), see [Watching panes](#watching-panes) |
 | `watch_silence` | Watch the focused pane for silence: notify once when it printed and then printed nothing for terminal.silence_seconds; or stop (no default keys), see [Watching panes](#watching-panes) |
 | `toggle_secure_input` | Turn secure keyboard entry on or off (macOS); also the meltty menu's Secure Keyboard Entry item |
@@ -1534,6 +1553,9 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `reload_config` | Re-read the config file now |
 | `open_settings` | Open the settings window, or bring it to the front (see [The settings window](#the-settings-window)) |
 | `open_config_file` | Open the config file in the default editor (created if missing) |
+| `open_readme` | Show the README in a new tab, in the scrollback pager (Help ▸ Open README) |
+| `open_config_reference` | Show the configuration reference in a new tab, in the scrollback pager |
+| `open_features` | Show the list of features, and of those left out, in a new tab, in the scrollback pager |
 | `goto_tab` | `{ goto_tab = N }`: go to tab N, counting from 1 |
 | `send_text` | `{ send_text = "…" }`: write text to the focused pane as if typed, on either screen (`{ send_text = "\u0001" }` on `cmd+left` sends Ctrl-A to vim too) |
 
@@ -1651,7 +1673,9 @@ shows at the bottom right of the pane. The view follows the cursor.
 | `escape`, `q`, `ctrl+c` | leave |
 
 Other key combos work as usual (text they would send to the program is
-dropped); pasting leaves copy mode.
+dropped); pasting leaves copy mode. Copy (`cmd+c`, Edit ▸ Copy, the
+context menu's Copy) with a selection is `y`. A right click opens the
+context menu with Copy Line and Exit Copy Mode on top.
 
 ### Quick select
 
@@ -1685,7 +1709,7 @@ get one, the nearest first.
 | Key | Does |
 | --- | --- |
 | a hint's letters | copy what it marks to the clipboard (and the paste history, and the primary selection on Linux) and leave |
-| a hint's letters with `shift` (`A`, or `aS`) | open it, as a click with `mouse.url_modifier` does, if it is a link or a file, a file with a `:line` in your editor (`$VISUAL`, else `$EDITOR`) at that line in a split, as the context menu's Open in Editor does; anything else is pasted into the pane (as `paste` does, asking first when `terminal.confirm_paste` says so) |
+| a hint's letters with `shift` (`A`, or `aS`) | open it, as a click with `mouse.url_modifier` does, if it is a link or a file, a file with a `:line` in your editor ([`links.editor`](#links)) at that line, as the context menu's Open in Editor does; anything else is pasted into the pane (as `paste` does, asking first when `terminal.confirm_paste` says so) |
 | `backspace` | take back the last letter typed |
 | `escape`, `ctrl+c`, `ctrl+g`, the key again | leave |
 
@@ -1746,9 +1770,13 @@ to each command in `[keybindings]` show at the right. With nothing
 typed, the commands run last come first, then the rest
 alphabetically. Commands that could do nothing right now are left out:
 moving between panes or tabs with only one, Undo Close with nothing to
-bring back, Copy with nothing selected, font sizes already reached, the
-active tab's "Go to Tab", and what the platform does not have (Hide on
-Linux, the primary selection on macOS).
+bring back, Copy with nothing selected, Paste from History and Clear
+Paste History with an empty history, Find Next and Find Previous with
+neither a search nor a selection, the prompt jumps with no prompt or
+mark that way and Select Last Command Output without one (OSC 133),
+font sizes already reached, the active tab's "Go to Tab", and what the
+platform does not have (Hide on Linux, the primary selection on
+macOS).
 
 | Key | Does |
 | --- | --- |
