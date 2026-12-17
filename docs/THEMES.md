@@ -46,7 +46,11 @@ progress colours are always derived from the palette.
 
 ## Not built in
 
-Dracula PRO is a paid theme whose palettes are not published, so meltty
-does not ship it. Its owners can use the iTerm2, kitty or Alacritty files
-it comes with as [theme files](CONFIG.md#theme-files), and any other
-theme in those formats or Ghostty's the same way.
+Dracula PRO is a paid theme whose licence forbids sharing it, so meltty
+does not ship it, though it was asked for. Its owners copy the kitty
+`.conf` files it comes with (or its iTerm2 or Alacritty files) into the
+`themes` folder next to the config file and use them as [theme
+files](CONFIG.md#theme-files): `theme = "Dracula Pro"` for
+`themes/dracula-pro.conf`. A `theme` that names it before the files are
+there, and a search for it in the theme lists, say where they go. Any
+other theme in those formats or Ghostty's works the same way.

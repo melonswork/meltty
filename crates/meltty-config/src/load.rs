@@ -817,13 +817,24 @@ impl Loader<'_> {
             return Some((info.name.to_owned(), colors));
         }
         let Some(file) = theme::file::resolve(name, self.dir) else {
+            let themes_dir = self.dir.map(|dir| dir.join(theme::file::THEMES_DIR));
+            if theme::is_dracula_pro(name) {
+                let folder = themes_dir.map_or_else(
+                    || "the themes folder next to the config file".to_owned(),
+                    |dir| dir.display().to_string(),
+                );
+                self.invalid(
+                    path,
+                    format_args!(
+                        "unknown theme `{name}`; using {fallback} (Dracula PRO is not built in: \
+                         its licence forbids sharing it; put the kitty .conf theme files of your \
+                         copy in {folder} and name one by its file name)"
+                    ),
+                );
+                return None;
+            }
             let names = theme::builtin_themes().iter().map(|t| t.name);
-            let files = self.dir.map(|dir| {
-                format!(
-                    ", nor a file in {}",
-                    dir.join(theme::file::THEMES_DIR).display()
-                )
-            });
+            let files = themes_dir.map(|dir| format!(", nor a file in {}", dir.display()));
             self.invalid(
                 path,
                 format_args!(
@@ -952,6 +963,14 @@ impl Loader<'_> {
                 .collect();
             if let [only] = elsewhere.as_slice() {
                 hint = format!(" (did you mean `{only}`?)");
+            } else if !parent.is_empty()
+                && keys::keys_of("").is_some_and(|top| top.contains(&name.as_str()))
+            {
+                // A top-level key (`theme`, a table of its own) written
+                // after a [section] header belongs to that section.
+                hint = format!(
+                    " (`{name}` is a top-level key: put it above the first [section] header)"
+                );
             }
         }
         let span = locate(self.doc, path, true);
@@ -1578,6 +1597,21 @@ mod tests {
     }
 
     #[test]
+    fn a_top_level_key_after_a_section_header_says_where_it_goes() {
+        let loaded =
+            parse("[mouse]\ntheme = \"Nord\"\nkeybindings_inherit_defaults = false\n").unwrap();
+        let m: Vec<String> = loaded.diagnostics.iter().map(|d| d.to_string()).collect();
+        assert!(
+            m[0].contains("unknown key `mouse.theme`, ignored (`theme` is a top-level key"),
+            "{m:?}"
+        );
+        assert!(
+            m[1].contains("did you mean `keybindings_inherit_defaults`"),
+            "{m:?}"
+        );
+    }
+
+    #[test]
     fn syntax_error_fails_with_a_location() {
         let err = parse_for("[font]\nsize = = 3\n", Platform::Linux).unwrap_err();
         let ConfigError::Syntax { path, diagnostic } = &err else {
@@ -1767,6 +1801,41 @@ mod tests {
             "{m}"
         );
         assert!(ok("theme = 3\n").has_errors());
+    }
+
+    #[test]
+    fn dracula_pro_says_where_a_bought_copy_goes() {
+        for name in [
+            "Dracula Pro",
+            "dracula-pro",
+            "Dracula PRO Blade",
+            "DraculaPro",
+        ] {
+            let loaded = ok(&format!("theme = \"{name}\"\n"));
+            assert_eq!(loaded.config.theme, ThemeSetting::default());
+            let m = &messages(&loaded)[0];
+            assert!(m.contains(&format!("unknown theme `{name}`")), "{m}");
+            assert!(m.contains("Dracula PRO is not built in"), "{m}");
+            assert!(m.contains("kitty .conf"), "{m}");
+            assert!(!m.contains("did you mean"), "{m}");
+        }
+        // Found in the themes directory, it is just a theme file.
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join(theme::file::THEMES_DIR);
+        std::fs::create_dir(&themes).unwrap();
+        let mut kitty = String::from("foreground #F8F8F2\nbackground #22212C\n");
+        for i in 0..16 {
+            kitty.push_str(&format!("color{i} #{:06X}\n", 0x0f0f0f * (i + 1)));
+        }
+        std::fs::write(themes.join("dracula-pro.conf"), kitty).unwrap();
+        let path = dir.path().join("meltty.toml");
+        let loaded = parse_at("theme = \"Dracula Pro\"\n", Platform::Linux, &path).unwrap();
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+        assert_eq!(loaded.config.colors.background, Rgb::new(0x22, 0x21, 0x2c));
+        // A folder named in the message when there is one.
+        let loaded = parse_at("theme = \"Dracula Pro Blade\"\n", Platform::Linux, &path).unwrap();
+        let m = loaded.diagnostics[0].message.clone();
+        assert!(m.contains(&themes.display().to_string()), "{m}");
     }
 
     #[test]

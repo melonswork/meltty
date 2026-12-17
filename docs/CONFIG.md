@@ -25,12 +25,15 @@ meltty never refuses to start because of its configuration.
 | --- | --- |
 | Unreadable file, invalid UTF-8, TOML syntax error | The whole file is ignored and the error (with line and column) is shown. At startup meltty runs with the defaults; on a live reload it keeps the configuration it is running with. |
 | Invalid value (wrong type, out of range, unknown name, bad colour, bad key combo) | An error with line and column. Only that value falls back to its default (the selected theme's colour for colours); everything else in the file still applies. An invalid element rejects its whole array (`font.features`); an invalid keybinding entry is skipped, so the default binding of that combo, if any, stays. |
-| Unknown key | A warning with line and column, often with a suggestion (`unknown key font.sise, ignored (did you mean size?)`). The key is ignored. |
+| Unknown key | A warning with line and column, often with a suggestion (`unknown key font.sise, ignored (did you mean size?)`; a top-level key such as `theme` written below a `[section]` header is told to go above the first header). The key is ignored. |
 
 Every problem is logged (stderr). The first one (the first error, else
 the first warning) and how many there are also show in a bar at the bottom
-of the focused pane of the active window, until the next key press or for
-15 seconds; a reload without problems takes it down.
+of the focused pane of the active window (a text that does not fit ends in
+an ellipsis), until the next key press or for 15 seconds; a reload without
+problems takes it down. `meltty --check-config` (with `--config PATH` for
+another file) prints all of them, one per line, and exits with 1 when there
+are any.
 
 Messages look like this:
 
@@ -133,7 +136,12 @@ The theme is set as in Zed: a mode (follow the system, always light,
 always dark) and a light and a dark theme. Each theme list has a search
 field, which finds themes by name, family, variant and the other names
 they are known by, spelled as in the file (`rose` finds the Rosé Pine
-themes, `night owl light` finds Light Owl). The list starts with the
+themes, `night owl light` finds Light Owl), fuzzily and ranked as the
+command palette's theme list ranks them: an exact name first, then
+names that start with the search, then the rest, so `nord` and Enter
+take Nord, not Nordfox (the family with the best match comes first, the
+best match first in it, and a section only goes before the list's own
+appearance's with a better match). The list starts with the
 theme files of the `themes` directory (see [Theme files](#theme-files)),
 then has a section of its own appearance's built-in themes and one of
 the others, a family's themes grouped under its name and each theme's
@@ -172,10 +180,10 @@ a dotfiles repository or synchronized between machines:
   show stay as written. A value set back to its default
   is removed instead of written, so the file only holds what differs
   from the defaults.
-- Seven options have a default of their own on each platform:
-  `font.family`, `font.size`, `window.decorations`,
-  `tabs.show_shortcuts`, `mouse.copy_on_select`, `mouse.url_modifier`
-  and `mouse.move_pane_modifiers`. Once the file sets one, it stays written even
+- Six options have a default of their own on each platform:
+  `font.family`, `font.size`, `tabs.show_shortcuts`,
+  `mouse.copy_on_select`, `mouse.url_modifier` and
+  `mouse.move_pane_modifiers`. Once the file sets one, it stays written even
   at this platform's default, which is not the other platform's; its ↺
   button removes it.
 - Keybindings go to the table of this platform (`[keybindings.macos]` or
@@ -751,9 +759,15 @@ other invalid value, and the default theme is used in its place. Editing
 a theme file, or adding the one `theme` names, reloads the config like
 editing the config file does.
 
-Dracula PRO is a paid theme, so it is not built in: it comes with
-iTerm2, kitty and Alacritty versions, any of which works copied into
-`themes/` (`theme = "Dracula Pro Blade"` for `Dracula Pro Blade.itermcolors`).
+Dracula PRO is a paid theme whose licence forbids sharing it, so
+meltty cannot build it in. A bought copy works as theme files: copy the
+kitty `.conf` files that come with it (the same keys as Dracula's free
+kitty theme, which meltty reads; its iTerm2 and Alacritty files work
+too) into `themes/` and name one by its file name (`theme = "Dracula
+Pro"` for `dracula-pro.conf`, matched like any name); the settings
+window's theme lists and Select Theme… then list them under Theme
+files. A `theme` naming Dracula PRO that is not there yet, or a search
+for it in those lists, says so and where the files go.
 
 ## `[cursor]`
 
@@ -1760,8 +1774,10 @@ action that takes no argument, by its title, and "Go to Tab" for each
 tab of the window, in a box at the top of the window. Typing filters
 the list: the letters of the query must appear in the title in that
 order ("spr" finds Split Pane Right, "nt" New Tab), and the best
-matches come first, word starts and letters next to each other
-counting most; an action's config name (`split_right`) and a few search
+matches come first: a title (or config name) typed out whole before
+the rest ("copy" finds Copy before Toggle Copy Mode), then word starts
+and letters next to each other counting most; spaces at the ends of
+the query do not count; an action's config name (`split_right`) and a few search
 words (Split Pane Right is also "vertical") match too, each on its own
 (a match never takes letters from two of them), and the words of a
 query of several may each be found in a different one ("split
@@ -1820,8 +1836,11 @@ yellow, blue, magenta and cyan), the theme in effect chosen, however
 the config file names it (`"ember"` or a path for `themes/Ember`); a
 theme file from elsewhere is listed first under its appearance, by the
 path the file gives. Typing
-filters it as it filters commands, a theme's family and "light" or
-"dark" matching too; the header of the best match comes first. Every window shows the chosen theme while you move
+filters it as it filters commands, a theme's family, variant, other
+names (`night owl light`), its name spelled without accents (`rose`) and
+"light" or "dark" matching too, an exact name before the names it
+starts (`nord` chooses Nord, then Nordfox), as the settings window's
+theme lists rank them; the header of the best match comes first. Every window shows the chosen theme while you move
 through the list, with the rest of the config file (`[colors]`
 overrides included) as it is. `enter` or a click writes it to the
 config file (on the theme in effect they only close the list),
@@ -1963,6 +1982,7 @@ have no store at all.
 | --- | --- | --- |
 | `font.family` | `"Menlo"` | `"monospace"` |
 | `font.size` | `13.0` | `11.0` |
+| `tabs.show_shortcuts` | `true` | `false` |
 | `mouse.copy_on_select` | `true` | `false` (the primary selection is always set) |
 | `mouse.url_modifier` | `"cmd"` | `"ctrl"` |
 | `mouse.move_pane_modifiers` | `"cmd+alt+shift"` | `"ctrl+alt+shift"` |

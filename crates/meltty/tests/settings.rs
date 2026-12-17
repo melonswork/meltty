@@ -594,17 +594,7 @@ fn the_theme_search_finds_aliases_variants_and_other_spellings() {
     let labels =
         |h: &Harness| -> Vec<String> { h.view.popup_rows().into_iter().map(|(l, _)| l).collect() };
     for (typed, rows) in [
-        (
-            "rose",
-            &[
-                "Dark",
-                "Rosé Pine",
-                "Main",
-                "Moon",
-                "Light",
-                "Rosé Pine Dawn",
-            ][..],
-        ),
+        ("rose", &["Dark", "Rosé Pine", "Rosé Pine", "Moon"][..]),
         ("frappe", &["Dark", "Catppuccin Frappé"]),
         ("main", &["Dark", "Rosé Pine"]),
         ("catppuccin-mocha", &["Dark", "Catppuccin Mocha"]),
@@ -613,7 +603,9 @@ fn the_theme_search_finds_aliases_variants_and_other_spellings() {
         h.key(&format!("{}+a", primary()));
         h.key("backspace");
         h.type_text(typed);
-        assert_eq!(labels(&h), rows, "{typed}");
+        // The best matches first; looser ones may follow.
+        let found = labels(&h);
+        assert_eq!(found[..rows.len().min(found.len())], *rows, "{typed}");
     }
     // Enter takes the first theme found.
     h.key("enter");
@@ -621,6 +613,20 @@ fn the_theme_search_finds_aliases_variants_and_other_spellings() {
         h.file(),
         format!("{HEADER}theme = {{ dark = \"Light Owl\" }}\n")
     );
+}
+
+#[test]
+fn a_theme_search_takes_the_exact_name_first() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    // Nightfox's family comes before Nord's, Nordfox in it.
+    h.click(Target::Control(row("theme.dark")));
+    h.type_text("nord");
+    let found: Vec<String> = h.view.popup_rows().into_iter().map(|(l, _)| l).collect();
+    assert_eq!(found[..3], ["Dark", "Nord", "Nordfox"], "{found:?}");
+    h.key("enter");
+    assert_eq!(h.file(), format!("{HEADER}theme = {{ dark = \"Nord\" }}\n"));
 }
 
 #[test]
@@ -644,6 +650,51 @@ fn a_theme_search_that_finds_nothing_says_so() {
     assert!(h.view.popup_rows().is_empty());
     let (top, bottom, left, right) = below(&h);
     assert!(h.ink(top, bottom, left, right) > 50, "a note");
+}
+
+#[test]
+fn a_search_for_dracula_pro_says_where_a_bought_copy_goes() {
+    let Some(mut h) = Harness::new(None, Page::Appearance) else {
+        return;
+    };
+    h.click(Target::Control(row("theme.dark")));
+    h.type_text("zzz");
+    assert_eq!(h.view.popup_note().as_deref(), Some("No theme matches"));
+    let popup = h.view.target_rect(Target::Popup).expect("open");
+    h.key(&format!("{}+a", primary()));
+    h.type_text("dracula pro");
+    assert!(h.view.popup_rows().is_empty());
+    let note = h.view.popup_note().expect("a note");
+    let themes = h.path.parent().unwrap().join("themes");
+    assert!(note.starts_with("Dracula PRO is not built in"), "{note}");
+    assert!(
+        note.contains(&config::shown_path(&themes)),
+        "the folder: {note}"
+    );
+    // Several lines, in a taller popup.
+    let taller = h.view.target_rect(Target::Popup).expect("open");
+    assert!(taller.height > popup.height, "{taller:?} {popup:?}");
+    let search = h.view.target_rect(Target::PopupSearch).unwrap();
+    let line = 2.0 * 14.0;
+    let lower = (search.bottom() + 2.0 * line, taller.bottom() - 2.0);
+    assert!(
+        h.ink(lower.0, lower.1, search.x, search.right()) > 50,
+        "a second line"
+    );
+    // Its kitty files, once there, are listed.
+    fs::create_dir(&themes).unwrap();
+    let mut kitty = String::from("foreground #f8f8f2\nbackground #22212c\n");
+    for i in 0..16 {
+        kitty.push_str(&format!("color{i} #{:06x}\n", 0x0f0f0f * (i + 1)));
+    }
+    fs::write(themes.join("dracula-pro.conf"), kitty).unwrap();
+    h.key("escape");
+    h.click(Target::Control(row("theme.dark")));
+    h.type_text("dracula pro");
+    let rows = h.view.popup_rows();
+    assert_eq!(rows.first().map(|r| r.0.as_str()), Some("Theme files"));
+    assert_eq!(rows.get(1).map(|r| r.0.as_str()), Some("dracula-pro"));
+    assert_eq!(h.view.popup_note(), None);
 }
 
 #[test]

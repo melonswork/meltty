@@ -1826,7 +1826,7 @@ fn the_theme_list_shows_headers_and_each_themes_colours() {
             } else {
                 Section::Light
             };
-            Entry::theme(&c.name, &c.family, section, c.strip)
+            Entry::theme(&c.name, c.keywords(), section, c.strip)
         })
         .collect();
     let mut palette = CommandPalette::themes(entries, Some("meltty Light"), true);

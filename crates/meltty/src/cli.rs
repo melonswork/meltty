@@ -38,6 +38,9 @@ Options:
       --no-restore                 Open a new window instead of the windows
                                    open when meltty last quit
       --print-default-config       Print the default configuration and exit
+      --check-config               Print every problem in the configuration
+                                   file (see --config) and exit; fails when
+                                   there are any
   -V, --version                    Print the version and exit
   -h, --help                       Print this help and exit
 
@@ -89,6 +92,8 @@ pub struct Cli {
     pub layout: Option<String>,
     /// `--print-default-config`.
     pub print_default_config: bool,
+    /// `--check-config`.
+    pub check_config: bool,
     /// `--version`.
     pub version: bool,
     /// `--help`.
@@ -233,6 +238,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, CliError> 
                 cli.layout = Some(layout);
             }
             "--print-default-config" => cli.print_default_config = true,
+            "--check-config" => cli.check_config = true,
             "--no-restore" => cli.no_restore = true,
             "-V" | "--version" => cli.version = true,
             "-h" | "--help" => cli.help = true,
@@ -449,8 +455,8 @@ mod tests {
 
     #[test]
     fn flags() {
-        let cli = args(&["--version", "--print-default-config", "--config=/x.toml"]).unwrap();
-        assert!(cli.version && cli.print_default_config);
+        let cli = args(&["--version", "--check-config", "--config=/x.toml"]).unwrap();
+        assert!(cli.version && cli.check_config);
         assert!(!cli.no_restore);
         assert!(args(&["--no-restore"]).unwrap().no_restore);
         assert_eq!(cli.config, Some(PathBuf::from("/x.toml")));

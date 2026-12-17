@@ -25,6 +25,7 @@ use super::rows::{self, Item};
 use super::text_field::{ClipboardAccess, FieldKey, TextField};
 use super::themes::{self, ThemeChoice};
 use super::widgets::{CONTROL_H, FieldLayout, Painter, RADIUS, State, wrap};
+use crate::command_palette::query::Query;
 use crate::config;
 use crate::tabs::title::shortcut_label;
 
@@ -54,6 +55,8 @@ const MAX_DESCRIPTION_LINES: usize = 3;
 const POPUP_ROWS: usize = 10;
 /// Most lines of the broken-file banner's message.
 const BANNER_LINES: usize = 3;
+/// Most lines of the note a popup shows instead of its list.
+const NOTE_LINES: usize = 4;
 
 /// What the window glue must do after an input.
 #[derive(Debug)]
@@ -1439,15 +1442,12 @@ impl SettingsView {
                     )
                 })
                 .collect(),
-            (PopupKind::Theme, OptionKind::Theme(appearance)) => {
-                let query = themes::query(popup.search.text());
-                theme_entries(
-                    &query,
-                    current.and_then(toml::Value::as_str),
-                    appearance,
-                    &self.theme_files,
-                )
-            }
+            (PopupKind::Theme, OptionKind::Theme(appearance)) => theme_entries(
+                popup.search.text(),
+                current.and_then(toml::Value::as_str),
+                appearance,
+                &self.theme_files,
+            ),
             (PopupKind::Font, OptionKind::FontFamily { optional }) => {
                 let query = popup.search.text().trim().to_lowercase();
                 let mut out = Vec::new();
@@ -2556,6 +2556,51 @@ impl SettingsView {
         Ok(bottom)
     }
 
+    /// What the open popup shows instead of its list, if anything (for
+    /// tests and logs).
+    pub fn popup_note(&self) -> Option<String> {
+        let popup = self.popup.as_ref()?;
+        self.note(popup, &self.entries(popup))
+    }
+
+    /// What `popup`, offering `entries`, shows instead of its list: a
+    /// line, or a few.
+    fn note(&self, popup: &Popup, entries: &[Entry]) -> Option<String> {
+        if !popup.kind.searchable() {
+            None
+        } else if popup.kind == PopupKind::Font && self.families.is_none() {
+            Some("Looking for fonts…".to_owned())
+        } else if entries.is_empty() {
+            Some(match popup.kind {
+                PopupKind::Theme => self.no_theme_note(popup.search.text()),
+                _ => "No font matches".to_owned(),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// What the theme list says when the search `text` finds nothing:
+    /// for Dracula PRO, which meltty cannot ship, where a bought copy's
+    /// theme files go.
+    fn no_theme_note(&self, text: &str) -> String {
+        if !meltty_config::is_dracula_pro(text) {
+            return "No theme matches".to_owned();
+        }
+        let folder = self
+            .model
+            .path()
+            .and_then(|path| meltty_config::themes_dir(path))
+            .map_or_else(
+                || "the themes folder next to the config file".to_owned(),
+                |dir| config::shown_path(&dir),
+            );
+        format!(
+            "Dracula PRO is not built in: its licence forbids sharing it. Put the kitty .conf \
+             files of your copy in {folder} and they show up here."
+        )
+    }
+
     fn popup(&mut self, p: &mut Painter<'_>, w: f32, h: f32) -> Result<(), AtlasReset> {
         let pal = p.pal;
         let Some(popup) = self.popup.clone() else {
@@ -2585,7 +2630,6 @@ impl SettingsView {
             (1, item_h)
         };
         let rows_total = entries.len().div_ceil(cols);
-        let visible_rows = rows_total.clamp(1, POPUP_ROWS);
         let width = match popup.kind {
             PopupKind::Color => cols as f32 * (cell + p.px(4.0)) + 2.0 * pad,
             PopupKind::Theme => anchor.width.max(p.px(360.0)),
@@ -2593,6 +2637,14 @@ impl SettingsView {
             PopupKind::Font => anchor.width.max(p.px(320.0)),
             PopupKind::Choice => anchor.width.max(p.px(220.0)),
         };
+        let note = self.note(&popup, &entries);
+        let note_w = width - 2.0 * pad;
+        let note_lines = note
+            .as_deref()
+            .map(|note| wrap(p.font, note, TextStyle::Small, note_w, NOTE_LINES))
+            .unwrap_or_default();
+        let note_h = note_lines.len() as f32 * p.line(TextStyle::Small) + 2.0 * pad;
+        let visible_rows = rows_total.clamp(1, POPUP_ROWS);
         let list_h = visible_rows as f32 * cell
             + if cols > 1 {
                 (visible_rows as f32) * p.px(4.0)
@@ -2604,7 +2656,7 @@ impl SettingsView {
         } else {
             0.0
         };
-        let height = list_h + search_h + 2.0 * pad + extra;
+        let height = list_h.max(note_h) + search_h + 2.0 * pad + extra;
         let below = anchor.bottom() + p.px(4.0);
         let y = if below + height <= h - p.px(8.0) {
             below
@@ -2647,22 +2699,13 @@ impl SettingsView {
             self.fields.push((Target::PopupSearch, layout));
             self.hit_add(Target::PopupSearch, field);
             top += search_h;
-            let note = if popup.kind == PopupKind::Font && self.families.is_none() {
-                Some("Looking for fonts…")
-            } else if entries.is_empty() {
-                Some(match popup.kind {
-                    PopupKind::Theme => "No theme matches",
-                    _ => "No font matches",
-                })
-            } else {
-                None
-            };
-            if let Some(note) = note {
+            let line_h = p.line(TextStyle::Small);
+            for (i, line) in note_lines.iter().enumerate() {
                 p.text(
                     field.x,
-                    top + pad,
-                    note,
-                    TextOpts::new(TextStyle::Small, pal.dim),
+                    top + pad + i as f32 * line_h,
+                    line,
+                    TextOpts::new(TextStyle::Small, pal.dim).max_width(note_w),
                 )?;
             }
         }
@@ -2768,12 +2811,17 @@ impl SettingsView {
 }
 
 /// The theme picker's entries for the theme of `appearance`: a section
-/// of that appearance's themes `query` ([`themes::query`]) finds, then
-/// one of the others, a family's themes under its name (a family of one
-/// is listed by the theme's name), `current` ticked. A theme set in the
-/// file but not built in (a theme file) heads the list.
+/// of the theme files the search `text` finds, one of that appearance's
+/// themes, then one of the others, a family's themes under its name (a
+/// family of one is listed by the theme's name), `current` ticked. A
+/// theme set in the file but not offered (a theme file elsewhere) heads
+/// the list. A search ranks as the command palette does
+/// ([`themes::Rank`]): the best match first in each family, the family
+/// with the best match first in each section, and a section whose best
+/// match scores more than the others' first, so Enter takes the theme
+/// the palette would.
 fn theme_entries(
-    query: &str,
+    text: &str,
     current: Option<&str>,
     appearance: Appearance,
     files: &[ThemeChoice],
@@ -2786,11 +2834,16 @@ fn theme_entries(
         style,
         strip: Some(choice.strip.map(color)),
     };
+    let mut query = Query::new();
+    query.set(text);
+    let searching = !query.is_empty();
     let choices = themes::choices();
     let mut out = Vec::new();
     if let Some(name) = current
         && !choices.iter().chain(files).any(|c| c.name == name)
-        && themes::finds(&themes::query(name), query)
+        && query
+            .score(name, std::iter::empty(), "", &mut Vec::new())
+            .is_some()
     {
         out.push(Entry {
             label: name.to_owned(),
@@ -2801,47 +2854,73 @@ fn theme_entries(
             strip: None,
         });
     }
-    let files: Vec<&ThemeChoice> = files.iter().filter(|c| c.matches(query)).collect();
-    if !files.is_empty() {
-        out.push(Entry::header("Theme files", EntryStyle::Section));
-        for file in files {
-            out.push(item(&file.name, file, EntryStyle::Item));
-        }
+    // Each section with the score of its best theme.
+    let mut sections: Vec<(i32, Vec<Entry>)> = Vec::new();
+    let mut found = themes::search(files, &mut query);
+    if searching {
+        found.sort_by_key(|&(_, rank)| rank);
     }
-    let sections = match appearance {
+    if let Some(&(_, best)) = found.first() {
+        let mut section = vec![Entry::header("Theme files", EntryStyle::Section)];
+        for (file, _) in found {
+            section.push(item(&file.name, file, EntryStyle::Item));
+        }
+        sections.push((best.score(), section));
+    }
+    let order = match appearance {
         Appearance::Light => [(false, "Light"), (true, "Dark")],
         Appearance::Dark => [(true, "Dark"), (false, "Light")],
     };
-    for (dark, title) in sections {
-        let section: Vec<&ThemeChoice> = choices
-            .iter()
-            .filter(|c| c.dark == dark && c.matches(query))
-            .collect();
-        if section.is_empty() {
-            continue;
+    let found = themes::search(choices, &mut query);
+    for (dark, title) in order {
+        // The section's families, each in the order offered.
+        let mut families: Vec<Vec<(&ThemeChoice, themes::Rank)>> = Vec::new();
+        for &(choice, rank) in found.iter().filter(|(c, _)| c.dark == dark) {
+            match families.last_mut() {
+                Some(family) if family[0].0.family == choice.family => family.push((choice, rank)),
+                _ => families.push(vec![(choice, rank)]),
+            }
         }
-        out.push(Entry::header(title, EntryStyle::Section));
-        let mut rest = section.as_slice();
-        while let Some(first) = rest.first() {
-            let len = rest.iter().take_while(|c| c.family == first.family).count();
-            let (family, tail) = rest.split_at(len);
-            rest = tail;
-            if let [only] = family {
-                out.push(item(&only.name, only, EntryStyle::Item));
+        if searching {
+            for family in &mut families {
+                family.sort_by_key(|&(_, rank)| rank);
+            }
+            families.sort_by_key(|family| family[0].1);
+        }
+        let Some(best) = families.first().map(|family| family[0].1) else {
+            continue;
+        };
+        let mut section = vec![Entry::header(title, EntryStyle::Section)];
+        for family in families {
+            if let [(only, _)] = family.as_slice() {
+                section.push(item(&only.name, only, EntryStyle::Item));
                 continue;
             }
-            out.push(Entry::header(&first.family, EntryStyle::Group));
-            for choice in family {
-                let label = if choice.variant.is_empty() {
-                    &choice.name
-                } else {
-                    &choice.variant
-                };
-                out.push(item(label, choice, EntryStyle::Variant));
+            section.push(Entry::header(&family[0].0.family, EntryStyle::Group));
+            for (choice, _) in family {
+                section.push(item(variant_label(choice), choice, EntryStyle::Variant));
             }
         }
+        sections.push((best.score(), section));
     }
+    if searching {
+        // Stable: equals keep files, this appearance, the other.
+        sections.sort_by_key(|&(best, _)| std::cmp::Reverse(best));
+    }
+    out.extend(sections.into_iter().flat_map(|(_, entries)| entries));
     out
+}
+
+/// What a theme is listed as under its family's name: its variant
+/// (`Mocha` under Catppuccin), or its name when it has no variant of its
+/// own or is named as its family (`Tokyo Night`, not `Night`, under Tokyo
+/// Night).
+fn variant_label(choice: &ThemeChoice) -> &str {
+    if choice.variant.is_empty() || choice.name == choice.family {
+        &choice.name
+    } else {
+        &choice.variant
+    }
 }
 
 /// Draw a theme's swatch strip at the right of `row`: its background
@@ -2905,6 +2984,103 @@ fn fit_path(path: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command_palette::{CommandPalette, Entry as PaletteEntry, Section};
+
+    /// The theme Enter takes in the theme picker for `appearance` after
+    /// typing `text`.
+    fn picked(text: &str, appearance: Appearance) -> Option<String> {
+        let entries = theme_entries(text, None, appearance, &[]);
+        let first = entries.into_iter().find(Entry::selectable)?;
+        Some(first.value?.as_str()?.to_owned())
+    }
+
+    #[test]
+    fn a_theme_named_as_its_family_is_listed_by_its_name() {
+        let label = |name: &str| {
+            let choice = crate::settings::themes::choices()
+                .iter()
+                .find(|c| c.name == name)
+                .expect("a built-in theme");
+            variant_label(choice).to_owned()
+        };
+        assert_eq!(label("Tokyo Night"), "Tokyo Night");
+        assert_eq!(label("Tokyo Night Day"), "Day");
+    }
+
+    #[test]
+    fn a_theme_search_ranks_exact_names_first() {
+        use Appearance::{Dark, Light};
+        assert_eq!(picked("nord", Dark).as_deref(), Some("Nord"));
+        assert_eq!(picked("nord", Light).as_deref(), Some("Nord"));
+        assert_eq!(picked("dracula", Dark).as_deref(), Some("Dracula"));
+        assert_eq!(picked("tokyo night", Dark).as_deref(), Some("Tokyo Night"));
+        // Equals in the two sections: the list's own appearance first.
+        assert_eq!(picked("solar", Dark).as_deref(), Some("Solarized Dark"));
+        assert_eq!(picked("solar", Light).as_deref(), Some("Solarized Light"));
+        // A better match in the other section comes first.
+        assert_eq!(
+            picked("night owl light", Dark).as_deref(),
+            Some("Light Owl")
+        );
+        // The family with the best match first, its best match first.
+        let labels: Vec<String> = theme_entries("nord", None, Appearance::Dark, &[])
+            .into_iter()
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(labels[..3], ["Dark", "Nord", "Nordfox"], "{labels:?}");
+        let labels: Vec<String> = theme_entries("tokyo", None, Appearance::Dark, &[])
+            .into_iter()
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(
+            labels[..3],
+            ["Dark", "Tokyo Night", "Tokyo Night"],
+            "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn the_theme_picker_and_the_palette_pick_the_same_theme() {
+        let entries = || {
+            themes::choices()
+                .iter()
+                .map(|c| {
+                    let section = if c.dark {
+                        Section::Dark
+                    } else {
+                        Section::Light
+                    };
+                    PaletteEntry::theme(&c.name, c.keywords(), section, c.strip)
+                })
+                .collect::<Vec<_>>()
+        };
+        for text in [
+            "nord",
+            "dracula",
+            "solar",
+            "rose",
+            "rose moon",
+            "night",
+            "one dark",
+            "tokyo",
+            "gruvbox",
+            "mocha",
+            "github dark",
+            "frappe",
+            "light",
+            "dark",
+            "everforest soft",
+            "kanagawa",
+            "material",
+            "zen",
+        ] {
+            let mut palette = CommandPalette::themes(entries(), None, true);
+            palette.insert(text);
+            let chosen = palette.selected().map(|e| e.title.clone());
+            // The palette lists light themes first, as the light list does.
+            assert_eq!(picked(text, Appearance::Light), chosen, "{text}");
+        }
+    }
 
     #[test]
     fn paths_are_shortened_a_directory_at_a_time() {

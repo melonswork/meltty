@@ -43,6 +43,6 @@ pub use theme::file::{ThemeFile, ThemeFileError, load_theme_file, theme_files, t
 pub use theme::{
     Appearance, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, ThemeColors, ThemeInfo, ThemeMode,
     ThemeSetting, builtin_theme, builtin_theme_aliases, builtin_theme_info, builtin_themes,
-    fold_theme_name, theme_colors_by_name,
+    fold_theme_name, is_dracula_pro, theme_colors_by_name,
 };
 pub use watch::{ConfigUpdate, ConfigWatcher, WatchError};

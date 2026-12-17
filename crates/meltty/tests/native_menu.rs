@@ -21,6 +21,9 @@ fn main() {
     println!("native_menu: ok");
 }
 
+#[cfg(not(target_os = "macos"))]
+fn main() {}
+
 /// A key event for `key` with `mods`.
 #[cfg(target_os = "macos")]
 fn key_event(
@@ -395,6 +398,3 @@ fn menu_bar(mtm: objc2::MainThreadMarker) {
         ]
     );
 }
-
-#[cfg(not(target_os = "macos"))]
-fn main() {}

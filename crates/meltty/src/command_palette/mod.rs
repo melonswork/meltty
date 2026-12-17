@@ -39,10 +39,11 @@ use meltty_mux::TabId;
 
 use crate::settings::text_field::{ClipboardAccess, FieldKey, TextField};
 use crate::tabs::title::{key_name, modifier_names};
-use fuzzy::Matcher;
+use query::Query;
 
 pub mod fuzzy;
 pub mod layout;
+pub mod query;
 pub mod recent;
 
 /// Longest tab title in a "Go to Tab" entry, in characters.
@@ -59,6 +60,12 @@ pub const THEME_PLACEHOLDER: &str = "Select a theme…";
 
 /// Shown instead of themes when none matches.
 pub const NO_THEMES: &str = "No matching themes";
+
+/// Shown instead of themes when a search for Dracula PRO finds none
+/// ([`meltty_config::is_dracula_pro`]): where a bought copy goes. Short
+/// enough for the palette's one line at its usual width.
+pub const NO_DRACULA_PRO: &str =
+    "Dracula PRO is not built in: put its kitty .conf files in themes/";
 
 /// The query field's placeholder while picking a pane's colour.
 pub const COLOR_PLACEHOLDER: &str = "Pick a colour for the pane, or type #rrggbb…";
@@ -84,15 +91,6 @@ pub const REPLACE_LAYOUT: &str = "Enter again to replace it";
 /// Shown instead of rows while the name is empty and there are no
 /// layouts to replace.
 pub const NO_LAYOUT_NAME: &str = "Type a name for the layout";
-
-/// How much less a match in an entry's keywords scores than one in its
-/// title, and one in its config name.
-const KEYWORD_PENALTY: i32 = 20;
-const NAME_PENALTY: i32 = 8;
-
-/// Most words of a query matched one by one; a query of more words only
-/// matches as a whole.
-const MAX_WORDS: usize = 8;
 
 /// What an entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,10 +189,17 @@ impl Entry {
         }
     }
 
-    /// The theme `name` of `family` (empty for theme files), under
-    /// `section`, in `colors` (see [`Entry::swatch`]).
-    pub fn theme(name: &str, family: &str, section: Section, colors: [Rgb; 8]) -> Entry {
-        let keywords = [family, section.title()]
+    /// The theme `name`, also found by the search words `keywords` (its
+    /// family, appearance and other spellings:
+    /// [`ThemeChoice::keywords`](crate::settings::themes::ThemeChoice::keywords)),
+    /// under `section`, in `colors` (see [`Entry::swatch`]).
+    pub fn theme<'k>(
+        name: &str,
+        keywords: impl IntoIterator<Item = &'k str>,
+        section: Section,
+        colors: [Rgb; 8],
+    ) -> Entry {
+        let keywords = keywords
             .into_iter()
             .filter(|word| !word.is_empty())
             .map(str::to_owned)
@@ -528,17 +533,12 @@ pub struct CommandPalette {
     /// recently.
     recency: Vec<usize>,
     query: TextField,
-    /// The whole query.
-    matcher: Matcher,
-    /// Each word of a query of several (up to [`MAX_WORDS`]), else none.
-    words: Vec<Matcher>,
+    /// The query, as matched.
+    matcher: Query,
     /// The entries the query matches, best first.
     matches: Vec<Match>,
     /// The marked characters of all matches.
     marks: Vec<usize>,
-    scratch: Vec<usize>,
-    /// The title characters the words of the query matched.
-    word_marks: Vec<usize>,
     /// The list: the matches in order, with headers between sections.
     lines: Vec<Line>,
     /// The chosen line (a match, unless there is none).
@@ -642,12 +642,9 @@ impl CommandPalette {
             sort_keys,
             recency,
             query: TextField::default(),
-            matcher: Matcher::new(),
-            words: Vec::new(),
+            matcher: Query::new(),
             matches: Vec::new(),
             marks: Vec::new(),
-            scratch: Vec::new(),
-            word_marks: Vec::new(),
             lines: Vec::new(),
             selected: 0,
             first: 0,
@@ -771,20 +768,16 @@ impl CommandPalette {
 
     /// Match the entries against the query again and choose the best.
     fn refilter(&mut self) {
-        let query = self.query.text();
-        self.matcher.set_query(query);
-        let words = query.split_whitespace().count();
-        let several = (2..=MAX_WORDS).contains(&words);
-        self.words
-            .resize_with(if several { words } else { 0 }, Matcher::new);
-        for (matcher, word) in self.words.iter_mut().zip(query.split_whitespace()) {
-            matcher.set_query(word);
-        }
+        self.matcher.set(self.query.text());
         self.matches.clear();
         self.marks.clear();
-        for i in 0..self.entries.len() {
+        for (i, entry) in self.entries.iter().enumerate() {
             let start = self.marks.len();
-            if let Some(score) = self.score(i) {
+            let keywords = entry.keywords.iter().map(String::as_str);
+            let score = self
+                .matcher
+                .score(&entry.title, keywords, entry.name, &mut self.marks);
+            if let Some(score) = score {
                 self.matches.push(Match {
                     entry: i,
                     score,
@@ -891,67 +884,6 @@ impl CommandPalette {
         self.hovered = None;
         self.selected = self.item_from(0, true).unwrap_or(0);
         self.keep_in_view();
-    }
-
-    /// The best score of entry `i`, with the title characters to mark
-    /// appended to `marks`. The query is matched against the title, each
-    /// keyword and the name on its own, so its letters never run from one
-    /// into the next; a match outside the title scores less. A query of
-    /// several words also matches word by word, each word in the field
-    /// that suits it best ("split vertical": the title, then a keyword).
-    /// The marks are those of the whole query in the title, else those of
-    /// the words found there.
-    fn score(&mut self, i: usize) -> Option<i32> {
-        let entry = &self.entries[i];
-        let mut best = self.matcher.score(&entry.title, &mut self.scratch);
-        let title_matched = best.is_some();
-        if title_matched {
-            self.marks.extend_from_slice(&self.scratch);
-        }
-        // The keywords as if they followed the title, the name alone.
-        let others = entry
-            .keywords
-            .iter()
-            .map(|k| (k.as_str(), true, KEYWORD_PENALTY))
-            .chain((!entry.name.is_empty()).then_some((entry.name, false, NAME_PENALTY)));
-        let field_score = |m: &mut Matcher, field: &str, inner: bool, scratch: &mut Vec<usize>| {
-            if inner {
-                m.score_inner(field, scratch)
-            } else {
-                m.score(field, scratch)
-            }
-        };
-        for (field, inner, penalty) in others.clone() {
-            if let Some(s) = field_score(&mut self.matcher, field, inner, &mut self.scratch) {
-                best = best.max(Some(s - penalty));
-            }
-        }
-        if self.words.is_empty() {
-            return best;
-        }
-        self.word_marks.clear();
-        let mut total = Some(0);
-        for word in &mut self.words {
-            let mut word_best = word.score(&entry.title, &mut self.scratch);
-            if word_best.is_some() {
-                self.word_marks.extend_from_slice(&self.scratch);
-            }
-            for (field, inner, penalty) in others.clone() {
-                if let Some(s) = field_score(word, field, inner, &mut self.scratch) {
-                    word_best = word_best.max(Some(s - penalty));
-                }
-            }
-            total = total.zip(word_best).map(|(t, w)| t + w);
-            if total.is_none() {
-                break;
-            }
-        }
-        if total.is_some() && !title_matched {
-            self.word_marks.sort_unstable();
-            self.word_marks.dedup();
-            self.marks.extend_from_slice(&self.word_marks);
-        }
-        best.max(total)
     }
 
     /// Handle a key; `raw` are the modifiers held. Copying, cutting and
@@ -1165,6 +1097,10 @@ impl CommandPalette {
         };
         let (placeholder, no_matches) = match self.mode {
             Mode::Commands => (PLACEHOLDER, NO_MATCHES),
+            // Where a bought copy goes, for someone looking for it.
+            Mode::Themes if meltty_config::is_dracula_pro(self.query.text()) => {
+                (THEME_PLACEHOLDER, NO_DRACULA_PRO)
+            }
             Mode::Themes => (THEME_PLACEHOLDER, NO_THEMES),
             Mode::Colors => (COLOR_PLACEHOLDER, NO_COLORS),
             Mode::Layouts if self.entries.is_empty() => (LAYOUT_PLACEHOLDER, NO_LAYOUTS_AT_ALL),
@@ -1759,7 +1695,9 @@ mod tests {
     /// Themes in the order of the real list: light ones, then dark ones.
     fn themes(current: Option<&str>) -> CommandPalette {
         let strip = [Rgb::new(1, 2, 3); 8];
-        let theme = |name, family, section| Entry::theme(name, family, section, strip);
+        let theme = |name, family: &'static str, section: Section| {
+            Entry::theme(name, [family, section.title()], section, strip)
+        };
         let entries = vec![
             theme("One Light", "One", Section::Light),
             theme("Solarized Light", "Solarized", Section::Light),
@@ -1934,7 +1872,12 @@ mod tests {
         let mut entries = Vec::new();
         for i in 0..40 {
             let name: &'static str = Box::leak(format!("Theme {i:02}").into_boxed_str());
-            entries.push(Entry::theme(name, "T", Section::Dark, [Rgb::default(); 8]));
+            entries.push(Entry::theme(
+                name,
+                ["T"],
+                Section::Dark,
+                [Rgb::default(); 8],
+            ));
         }
         let p = CommandPalette::themes(entries, Some("Theme 20"), true);
         let view = p.view();
@@ -2001,8 +1944,8 @@ mod tests {
         // The first of equal titles is the one in effect.
         let strip = [Rgb::default(); 8];
         let twice = vec![
-            Entry::theme("Ember", "", Section::Dark, strip),
-            Entry::theme("Ember", "", Section::Dark, strip),
+            Entry::theme("Ember", [], Section::Dark, strip),
+            Entry::theme("Ember", [], Section::Dark, strip),
         ];
         let mut p = CommandPalette::themes(twice, Some("Ember"), true);
         assert_eq!(p.chosen_theme(), None);
@@ -2037,6 +1980,11 @@ mod tests {
         p.insert("xyzzy");
         assert!(rows(&p).is_empty());
         assert_eq!(p.view().no_matches, NO_THEMES);
+        // Dracula PRO cannot be built in: where a bought copy goes.
+        let mut p = themes(None);
+        p.insert("dracula pro");
+        assert!(rows(&p).is_empty());
+        assert_eq!(p.view().no_matches, NO_DRACULA_PRO);
         assert_eq!(
             press(&mut p, &named(NamedKey::Enter), NONE),
             PaletteKey::Swallowed
@@ -2053,7 +2001,7 @@ mod tests {
                 } else {
                     Section::Light
                 };
-                Entry::theme(&c.name, &c.family, section, c.strip)
+                Entry::theme(&c.name, c.keywords(), section, c.strip)
             })
             .collect();
         let mut p = CommandPalette::themes(entries, None, true);

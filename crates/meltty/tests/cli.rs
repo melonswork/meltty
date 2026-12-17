@@ -46,6 +46,27 @@ fn print_default_config_parses() {
     assert!(text.contains("[font]"));
 }
 
+#[test]
+fn check_config_lists_every_problem() {
+    let dir = std::env::temp_dir().join(format!("meltty-check-config-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let file = dir.join("meltty.toml");
+    std::fs::write(&file, "[font]\nsise = 14\n[window]\nopacity = 1.5\n").expect("write");
+    let out = meltty(&["--check-config", "--config", file.to_str().expect("UTF-8")]);
+    let text = String::from_utf8(out.stdout).expect("UTF-8");
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains("unknown key `font.sise`"), "{text}");
+    assert!(
+        text.contains("window.opacity: 1.5 is out of range"),
+        "{text}"
+    );
+    std::fs::write(&file, "[font]\nsize = 14\n").expect("write");
+    let out = meltty(&["--check-config", "--config", file.to_str().expect("UTF-8")]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("no problems"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// Decode a PNG: (width, height, RGBA pixels).
 fn read_png(path: &PathBuf) -> (u32, u32, Vec<u8>) {
     let decoder = png::Decoder::new(std::io::BufReader::new(File::open(path).expect("png")));
