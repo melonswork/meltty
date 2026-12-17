@@ -298,7 +298,7 @@ pub fn shortcut_chips(
 
 /// What the window is like when the palette opens: enough to leave out
 /// the commands that could do nothing.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Situation {
     /// Panes in the active tab.
     pub panes: usize,
@@ -312,6 +312,20 @@ pub struct Situation {
     pub can_undo_close: bool,
     /// The focused pane has a selection to copy.
     pub has_selection: bool,
+    /// The paste history has something in it.
+    pub paste_history: bool,
+    /// There is a search to go on with: the focused pane's search bar is
+    /// open, or a query was searched for before (`find_next` opens the
+    /// bar with it).
+    pub search: bool,
+    /// A shell prompt (or a mark) above the top of the focused pane's
+    /// view, for `jump_to_previous_prompt`.
+    pub prompt_above: bool,
+    /// One below it, for `jump_to_next_prompt`.
+    pub prompt_below: bool,
+    /// The focused pane's last command has output to select (OSC 133
+    /// marks).
+    pub last_output: bool,
     /// The window's font size, points.
     pub font_size: f32,
     /// The configured font size, points.
@@ -325,8 +339,10 @@ pub struct Situation {
 
 /// Whether `action` could do anything in `s`: false for moving between
 /// panes or tabs when there is one, undo close with nothing closed, copy
-/// with nothing selected, font sizes already reached, the palette itself
-/// and what the platform does not have.
+/// with nothing selected, the paste history when it is empty, find next
+/// with nothing to search for, prompt jumps without prompts that way,
+/// font sizes already reached, the palette itself and what the platform
+/// does not have.
 pub fn is_useful(action: &Action, s: &Situation) -> bool {
     use Action as A;
     let panes = s.panes > 1;
@@ -361,6 +377,12 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         A::GotoTab(n) => tabs && usize::from(*n) != s.active_tab + 1,
         A::UndoClose => s.can_undo_close,
         A::Copy | A::CopyWithColors | A::UseSelectionForFind => s.has_selection,
+        A::PasteHistory | A::ClearPasteHistory => s.paste_history,
+        // With a selection, find_next searches for it.
+        A::FindNext | A::FindPrevious => s.search || s.has_selection,
+        A::JumpToPreviousPrompt => s.prompt_above,
+        A::JumpToNextPrompt => s.prompt_below,
+        A::SelectLastCommandOutput => s.last_output,
         A::IncreaseFontSize => s.font_size < s.font_sizes.1 - 0.01,
         A::DecreaseFontSize => s.font_size > s.font_sizes.0 + 0.01,
         A::ResetFontSize => !near(s.font_size, s.configured_font_size),
@@ -1577,12 +1599,11 @@ mod tests {
             tabs: 1,
             windows: 1,
             active_tab: 0,
-            can_undo_close: false,
-            has_selection: false,
             font_size: 13.0,
             configured_font_size: 13.0,
             font_sizes: (4.0, 200.0),
             mac: true,
+            ..Situation::default()
         };
         let useful = |a: Action, s: &Situation| is_useful(&a, s);
         for action in [
@@ -1607,6 +1628,15 @@ mod tests {
             Action::UseSelectionForFind,
             Action::CloseOtherTabs,
             Action::MoveTabToNewWindow,
+            // Nothing copied or pasted yet, nothing searched for, no
+            // shell integration marks.
+            Action::PasteHistory,
+            Action::ClearPasteHistory,
+            Action::FindNext,
+            Action::FindPrevious,
+            Action::JumpToPreviousPrompt,
+            Action::JumpToNextPrompt,
+            Action::SelectLastCommandOutput,
         ] {
             assert!(!useful(action.clone(), &alone), "{action}");
         }
@@ -1636,6 +1666,9 @@ mod tests {
             active_tab: 1,
             can_undo_close: true,
             has_selection: true,
+            paste_history: true,
+            prompt_above: true,
+            last_output: true,
             font_size: 15.0,
             ..alone
         };
@@ -1650,9 +1683,22 @@ mod tests {
             Action::Copy,
             Action::UseSelectionForFind,
             Action::ResetFontSize,
+            Action::PasteHistory,
+            Action::ClearPasteHistory,
+            Action::FindNext,
+            Action::JumpToPreviousPrompt,
+            Action::SelectLastCommandOutput,
         ] {
             assert!(useful(action.clone(), &busy), "{action}");
         }
+        assert!(!useful(Action::JumpToNextPrompt, &busy), "at the bottom");
+        // A search to go on with, nothing selected.
+        let searched = Situation {
+            search: true,
+            ..alone
+        };
+        assert!(useful(Action::FindNext, &searched));
+        assert!(useful(Action::FindPrevious, &searched));
         assert!(!useful(Action::GotoTab(2), &busy), "the active tab");
         let last = Situation {
             active_tab: 2,

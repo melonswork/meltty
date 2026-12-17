@@ -512,12 +512,11 @@ mod tests {
             tabs: 3,
             windows: 1,
             active_tab: 1,
-            can_undo_close: false,
-            has_selection: false,
             font_size: 13.0,
             configured_font_size: 13.0,
             font_sizes: (4.0, 256.0),
             mac: true,
+            ..Situation::default()
         }
     }
 
@@ -560,6 +559,115 @@ mod tests {
             for n in 1..=3 {
                 let goto = MenuCommand::Action(Action::GotoTab(n));
                 assert!(entries.iter().any(|e| e.command == goto), "tab {n}");
+            }
+        }
+    }
+
+    /// A new window: one pane in one tab, nothing selected, copied,
+    /// searched for or closed yet, no shell integration marks.
+    fn fresh() -> BarState {
+        BarState {
+            situation: Some(Situation {
+                panes: 1,
+                tabs: 1,
+                windows: 1,
+                ..situation()
+            }),
+            tabs: vec!["zsh".into()],
+            ..BarState::default()
+        }
+    }
+
+    #[test]
+    fn items_that_could_do_nothing_are_disabled() {
+        let table = Keybindings::defaults(Platform::MacOs);
+        let keys = Keys {
+            keybindings: &table,
+            platform: Platform::MacOs,
+        };
+        let bar = menu_bar(&keys, &fresh());
+        let enabled = |title: &str| {
+            let found: Vec<bool> = bar
+                .entries()
+                .into_iter()
+                .filter(|e| e.title == title)
+                .map(|e| e.enabled)
+                .collect();
+            assert!(!found.is_empty(), "no {title}");
+            found.iter().any(|&on| on)
+        };
+        for title in [
+            "Copy",
+            "Copy with Colours",
+            "Paste from History",
+            "Clear Paste History",
+            "Select Last Command Output",
+            "Find Next",
+            "Find Previous",
+            "Use Selection for Find",
+            "Undo Close",
+            "Jump to Previous Prompt",
+            "Jump to Next Prompt",
+            "Zoom Pane",
+            "Broadcast Input",
+            "Next Tab",
+            "Close Other Tabs",
+        ] {
+            assert!(!enabled(title), "{title} could do nothing");
+        }
+        for title in [
+            "Paste",
+            "Find…",
+            "Select All",
+            "New Tab",
+            "Split Pane Right",
+            "Set Mark",
+            "Clear Scrollback",
+        ] {
+            assert!(enabled(title), "{title}");
+        }
+        // Once there is something to do.
+        let mut busy = fresh();
+        if let Some(s) = &mut busy.situation {
+            s.paste_history = true;
+            s.search = true;
+            s.prompt_above = true;
+            s.last_output = true;
+        }
+        let bar = menu_bar(&keys, &busy);
+        for title in [
+            "Paste from History",
+            "Clear Paste History",
+            "Find Next",
+            "Jump to Previous Prompt",
+            "Select Last Command Output",
+        ] {
+            let entry = bar.entries().into_iter().find(|e| e.title == title);
+            assert!(entry.is_some_and(|e| e.enabled), "{title}");
+        }
+    }
+
+    #[test]
+    fn every_item_of_the_menu_bar_runs_something() {
+        for platform in Platform::ALL {
+            let table = Keybindings::defaults(platform);
+            let keys = Keys {
+                keybindings: &table,
+                platform,
+            };
+            let bar = match platform {
+                Platform::MacOs => menu_bar(&keys, &state()),
+                Platform::Linux => linux_menu(&keys, &state()),
+            };
+            for entry in bar.entries() {
+                if let MenuCommand::Action(action) = &entry.command {
+                    let command = crate::actions::command(action);
+                    assert!(
+                        !matches!(command, crate::actions::Command::Unavailable(_)),
+                        "{platform}: {} runs {command:?}",
+                        entry.title
+                    );
+                }
             }
         }
     }

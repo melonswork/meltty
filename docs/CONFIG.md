@@ -1080,8 +1080,11 @@ one tree with the context menu (ADR 0008):
 Items act on the window in front and its focused pane. Check marks show
 Zoom Pane, Broadcast Input, Watch for Activity and for Silence,
 Timestamps, Full Screen, Copy Mode, Quick Select and Secure Keyboard
-Entry; items that could do nothing now (Undo Close with nothing closed,
-Copy without a selection) are disabled.
+Entry; items that could do nothing now are disabled, as the command
+palette leaves them out (Undo Close with nothing closed, Copy without a
+selection, Paste from History with nothing copied or pasted yet, Find
+Next without a search, the prompt jumps and Select Last Command Output
+without shell integration's marks).
 
 On macOS this is the menu bar, and the Help menu has macOS's search
 field, which finds any item by name and points at it in its menu. The
@@ -1679,9 +1682,13 @@ to each command in `[keybindings]` show at the right. With nothing
 typed, the commands run last come first, then the rest
 alphabetically. Commands that could do nothing right now are left out:
 moving between panes or tabs with only one, Undo Close with nothing to
-bring back, Copy with nothing selected, font sizes already reached, the
-active tab's "Go to Tab", and what the platform does not have (Hide on
-Linux, the primary selection on macOS).
+bring back, Copy with nothing selected, Paste from History and Clear
+Paste History with an empty history, Find Next and Find Previous with
+neither a search nor a selection, the prompt jumps with no prompt or
+mark that way and Select Last Command Output without one (OSC 133),
+font sizes already reached, the active tab's "Go to Tab", and what the
+platform does not have (Hide on Linux, the primary selection on
+macOS).
 
 | Key | Does |
 | --- | --- |

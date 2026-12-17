@@ -17,16 +17,12 @@ impl TermWindow {
     /// items can do something, which are on, the tabs and the focused
     /// pane's terminal modes.
     pub fn bar_state(&self, shared: &Shared) -> BarState {
-        let (has_selection, terminal) = match self.focused_pane() {
-            Some(pane) => {
-                let term = pane.term().lock();
-                (term.selection_range().is_some(), Some(TermState::of(&term)))
-            }
-            None => (false, None),
-        };
+        let terminal = self
+            .focused_pane()
+            .map(|pane| TermState::of(&pane.term().lock()));
         let tab = self.mux.active_tab();
         BarState {
-            situation: Some(self.situation(has_selection, shared)),
+            situation: Some(self.situation(shared)),
             zoomed: tab.zoomed().is_some(),
             broadcasting: tab.is_broadcasting(),
             watch_activity: self.watching_activity(),

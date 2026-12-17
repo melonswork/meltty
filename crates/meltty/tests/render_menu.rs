@@ -94,6 +94,7 @@ fn bar_sample() -> Menu {
             configured_font_size: 13.0,
             font_sizes: (4.0, 256.0),
             mac: false,
+            ..Situation::default()
         }),
         timestamps: true,
         tabs: vec!["bash".into(), "htop".into()],
