@@ -22,8 +22,111 @@ use crate::platform::ButtonsExtent;
 /// The application id (Wayland) and WM_CLASS (X11).
 const APP_ID: &str = "meltty";
 
-/// Event loop settings (nothing to set on Linux).
-pub fn event_loop<T>(_builder: &mut EventLoopBuilder<T>, _background: bool) {}
+/// Set in the environment of a meltty started again under XWayland by
+/// [`restart_if_no_gpu`]: its event loop uses X11.
+pub const XWAYLAND_ENV: &str = "MELTTY_XWAYLAND";
+
+/// Event loop settings: X11 when started again under XWayland.
+pub fn event_loop<T>(builder: &mut EventLoopBuilder<T>, _background: bool) {
+    if std::env::var_os(XWAYLAND_ENV).is_some() {
+        log::warn!("running under XWayland: no graphics API could draw on Wayland");
+        winit::platform::x11::EventLoopBuilderExtX11::with_x11(builder);
+    }
+}
+
+/// When `error` is that no graphics API can draw to a window and meltty
+/// runs on Wayland, start it again under X11 through XWayland, where
+/// OpenGL can: without a Vulkan driver nothing draws on Wayland, as
+/// wgpu's OpenGL asks EGL for configs with pbuffers, which Mesa's Wayland
+/// platform has none of. Returns when meltty does not start again (not
+/// that error, not on Wayland, no XWayland, started again already, or the
+/// start failed); no window, so no program, was open yet.
+pub fn restart_if_no_gpu(error: &anyhow::Error) {
+    use std::os::unix::process::CommandExt;
+    let var = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
+    let restarted = std::env::var_os(XWAYLAND_ENV).is_some();
+    let display = var("DISPLAY");
+    let (no_gpu, wayland) = (no_gpu(error), var("WAYLAND_DISPLAY").is_some());
+    if no_gpu && wayland && display.is_none() {
+        log::warn!(
+            "OpenGL cannot draw on Wayland and there is no XWayland (DISPLAY) to fall back \
+             to: install a Vulkan driver (mesa-vulkan-drivers, vulkan-radeon, vulkan-intel, \
+             nvidia-utils)"
+        );
+    }
+    if !restart_under_xwayland(no_gpu, wayland, display.is_some(), restarted) {
+        return;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            log::warn!("cannot start meltty again under XWayland: {e}");
+            return;
+        }
+    };
+    log::warn!(
+        "no graphics API can draw on this Wayland display (no Vulkan driver, and OpenGL \
+         finds no EGL config there): starting again under XWayland (DISPLAY={})",
+        display.unwrap_or_default()
+    );
+    let mut args = std::env::args_os();
+    let mut command = Command::new(exe);
+    if let Some(arg0) = args.next() {
+        command.arg0(arg0);
+    }
+    let e = command.args(args).env(XWAYLAND_ENV, "1").exec();
+    log::warn!("cannot start meltty again under XWayland: {e}");
+}
+
+/// Whether `error` says that no graphics API can draw to a window.
+fn no_gpu(error: &anyhow::Error) -> bool {
+    use meltty_render::RenderError;
+    error.chain().any(|e| {
+        matches!(
+            e.downcast_ref::<RenderError>(),
+            Some(RenderError::NoAdapter(_))
+        )
+    })
+}
+
+/// Whether meltty starts again under XWayland: no graphics API could
+/// draw (`no_gpu`) on Wayland, XWayland is there (`x11`, `DISPLAY` is
+/// set), and this is not that restart already.
+fn restart_under_xwayland(no_gpu: bool, wayland: bool, x11: bool, restarted: bool) -> bool {
+    no_gpu && wayland && x11 && !restarted
+}
+
+/// The error to report when the event loop cannot start, mostly for want
+/// of a display (over ssh, in a console, with a stale `DISPLAY`): which
+/// display meltty tried and winit's reason, without the source file and
+/// line winit puts in front of it.
+pub fn event_loop_error(error: winit::error::EventLoopError) -> anyhow::Error {
+    let var = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
+    let wayland = var("WAYLAND_DISPLAY").or_else(|| var("WAYLAND_SOCKET"));
+    anyhow::anyhow!(display_error(
+        &error.to_string(),
+        wayland.as_deref(),
+        var("DISPLAY").as_deref()
+    ))
+}
+
+/// The message for [`event_loop_error`]: `message` is winit's, `wayland`
+/// and `x11` the displays the environment names (winit tries Wayland
+/// first).
+fn display_error(message: &str, wayland: Option<&str>, x11: Option<&str>) -> String {
+    let reason = message
+        .strip_prefix("os error at ")
+        .and_then(|rest| rest.split_once(": "))
+        .map_or(message, |(_, reason)| reason)
+        .trim_end_matches('.');
+    match (wayland, x11) {
+        (None, None) => "no display to open a window on: neither WAYLAND_DISPLAY nor DISPLAY \
+             is set (start meltty in a Wayland or X11 session)"
+            .to_owned(),
+        (Some(display), _) => format!("cannot connect to the Wayland display {display}: {reason}"),
+        (None, Some(display)) => format!("cannot connect to the X server {display}: {reason}"),
+    }
+}
 
 /// Window attributes for the configuration.
 pub fn window_attributes(attributes: WindowAttributes, _config: &Config) -> WindowAttributes {
@@ -65,7 +168,8 @@ pub fn startup_token(
 /// taskbar when it is minimized (on X11). Wayland lets an
 /// app activate a window only with a token from the input that asked for
 /// it, which meltty does not have for notification clicks (notify-rust
-/// does not pass the notification server's token on), so there the
+/// does not pass the notification server's `ActivationToken` on, and
+/// winit 0.30 activates only new windows with a token), so there the
 /// compositor is asked for attention instead: it highlights the window or
 /// says that it is ready, as it sees fit.
 pub fn focus_window(window: &Window) {
@@ -380,18 +484,21 @@ pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
         .ok()
 }
 
-/// The macOS Dock tile's progress bar: Linux has no portable equivalent.
-#[derive(Debug, Default)]
-pub struct Dock;
+/// What to tell the user when the clipboard cannot be opened (the log
+/// has the error): on Wayland that is a compositor without the
+/// data-control protocol and without XWayland, which arboard falls back
+/// to. Short enough for one line of a narrow window.
+pub fn no_clipboard_notice() -> String {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty());
+    clipboard_notice(wayland).to_owned()
+}
 
-impl Dock {
-    /// No tile.
-    pub fn new() -> Dock {
-        Dock
+fn clipboard_notice(wayland: bool) -> &'static str {
+    if wayland {
+        "Copy and paste stay within meltty: no data-control protocol, no XWayland"
+    } else {
+        "Copy and paste stay within meltty: no system clipboard"
     }
-
-    /// Nothing to show.
-    pub fn show(&mut self, _bar: Option<crate::tabs::progress::BarShape>) {}
 }
 
 /// The system has no secure keyboard entry.
@@ -402,7 +509,8 @@ pub const HAS_SECURE_INPUT: bool = false;
 pub fn set_secure_input(_on: bool) {}
 
 /// Global hotkeys can be registered: on X11, not on Wayland (the
-/// compositor owns the keyboard).
+/// compositor owns the keyboard and offers shortcuts only through the
+/// GlobalShortcuts portal, which meltty does not use).
 pub fn global_hotkeys(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
     use winit::platform::wayland::ActiveEventLoopExtWayland;
     !event_loop.is_wayland()
@@ -414,7 +522,7 @@ pub fn global_hotkeys(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
 /// window (FocusOut with mode NotifyGrab, a focus loss to winit), and the
 /// press reaches the app 10-50 ms later (the `global-hotkey` thread
 /// polls). Nobody switches to another app and presses the hotkey within
-/// this time. Wayland has no hotkey.
+/// this time. On Wayland meltty has no hotkey.
 pub const HOTKEY_FOCUS_GRACE: Duration = Duration::from_millis(300);
 
 /// Files dropped on a window arrive: on X11, not on Wayland (winit 0.30
@@ -434,3 +542,70 @@ pub fn hide_other_applications() {}
 
 /// Nothing app-wide to unhide.
 pub fn show_application() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_display_is_named_without_winits_source_location() {
+        let winit = "os error at /usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/\
+                     winit-0.30.13/src/platform_impl/linux/mod.rs:765: neither WAYLAND_DISPLAY \
+                     nor WAYLAND_SOCKET nor DISPLAY is set.";
+        let message = display_error(winit, None, None);
+        assert!(
+            message.starts_with("no display to open a window on"),
+            "{message}"
+        );
+        assert!(!message.contains("cargo"), "{message}");
+        let winit = "os error at /usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/\
+                     winit-0.30.13/src/platform_impl/linux/mod.rs:788: Failed to open \
+                     connection to X server";
+        assert_eq!(
+            display_error(winit, None, Some(":42")),
+            "cannot connect to the X server :42: Failed to open connection to X server"
+        );
+        assert_eq!(
+            display_error(
+                "os error at a.rs:1: no compositor.",
+                Some("wayland-9"),
+                Some(":0")
+            ),
+            "cannot connect to the Wayland display wayland-9: no compositor"
+        );
+        assert_eq!(
+            display_error("not supported", None, Some(":0")),
+            "cannot connect to the X server :0: not supported"
+        );
+    }
+
+    #[test]
+    fn the_clipboard_notice_names_what_wayland_lacks() {
+        let wayland = clipboard_notice(true);
+        assert!(wayland.contains("data-control"), "{wayland}");
+        assert!(wayland.len() <= 80, "fits a narrow window: {wayland}");
+        assert!(clipboard_notice(false).contains("no system clipboard"));
+    }
+
+    #[test]
+    fn only_a_wayland_meltty_without_a_gpu_api_starts_again_under_xwayland() {
+        assert!(restart_under_xwayland(true, true, true, false));
+        assert!(!restart_under_xwayland(false, true, true, false), "drew");
+        assert!(!restart_under_xwayland(true, false, true, false), "X11");
+        assert!(
+            !restart_under_xwayland(true, true, false, false),
+            "no XWayland"
+        );
+        assert!(!restart_under_xwayland(true, true, true, true), "restarted");
+    }
+
+    #[test]
+    fn a_window_without_a_gpu_api_is_told_from_other_failures() {
+        use meltty_render::RenderError;
+        let window = anyhow::Error::new(RenderError::NoAdapter("Backends(GL): no config".into()))
+            .context("opening the window");
+        assert!(no_gpu(&window));
+        assert!(!no_gpu(&anyhow::Error::new(RenderError::DeviceLost)));
+        assert!(!no_gpu(&anyhow::anyhow!("loading fonts")));
+    }
+}

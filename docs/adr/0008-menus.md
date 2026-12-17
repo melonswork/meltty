@@ -70,7 +70,7 @@ taking on GTK or Qt.
   tested on the main thread in its own test binary, and scripted runs
   close it after a few seconds.
 - With the window manager's title bar on Linux (`window.decorations =
-  "full"`, the default) there is no menu button, so the context menu
+  "full"`) there is no menu button, so the context menu
   ends with Menus ▸ there: one item, last, rather than a menu about
   everything, and the menus can still be found without a key to learn.
 - The pane's part of the context menu keeps to what is used most

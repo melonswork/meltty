@@ -48,7 +48,8 @@ reports an error. Made with `meltty --snapshot` by
 - **Text sizing**: kitty's OSC 66 (scaled, wide, fractional and aligned
   text), as presenterm uses for large headings.
 - **Progress bars** from OSC 9;4 on the tab, on the pane when the tab bar
-  is hidden, and on the Dock icon on macOS.
+  is hidden, and on the app icon (the Dock on macOS, launchers such as
+  KDE's task manager and Dash to Dock on Linux).
 - **iTerm2's everyday features**: regex search with highlights, vi-style
   copy mode, smart double-click selection, block selection, Option-click to
   move the cursor, a context menu about what was right-clicked, copy on
@@ -181,8 +182,9 @@ This installs `bin/meltty`, the `icat` and `imgcat` links to it in
 (`DESTDIR` is honoured for packaging). At run time meltty needs
 libxkbcommon, X11 (libX11, libXcursor, libXrandr, libXi,
 libxkbcommon-x11) or Wayland (libwayland-client, libwayland-egl), a
-Vulkan driver or EGL/OpenGL (Mesa), a D-Bus notification service and
-fontconfig's fonts; desktop installs have all of them. The package names
+Vulkan driver or EGL/OpenGL (Mesa; on Wayland meltty uses OpenGL through
+XWayland), a D-Bus notification service and fontconfig's fonts; desktop
+installs have all of them. The package names
 per distribution are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#building-and-installing).
 
@@ -454,7 +456,8 @@ printf '\e]9;4;0\a'
 ```
 
 The bar runs under the tab's title, or along the top of the pane while
-the tab bar is hidden, and on macOS over the Dock icon. A tab with
+the tab bar is hidden, and on the app icon: over the Dock icon on macOS,
+in launchers that show progress on Linux. A tab with
 several busy panes shows the most urgent state.
 
 ## Limitations
@@ -462,11 +465,13 @@ several busy panes shows the most urgent state.
 - No accessibility tree: VoiceOver and screen readers cannot read the
   terminal.
 - On Wayland: dropped files are not accepted (winit 0.30 has no drag and
-  drop there), there is no global hotkey, and a notification click cannot
-  raise the window. The clipboard needs the compositor's data-control
+  drop there), there is no global hotkey (meltty does not use the
+  desktop's GlobalShortcuts portal yet), and a notification click asks
+  for attention instead of raising the window (meltty does not take the
+  notification server's activation token yet). The clipboard needs the compositor's data-control
   protocol (wlroots compositors, KDE) or XWayland.
-- Window blur is macOS only, and only macOS shows progress outside the
-  window (on the Dock icon).
+- Window blur is macOS only. On Linux only launchers that show progress
+  (KDE Plasma, Ubuntu Dock, Dash to Dock, Plank) show it on the icon.
 - No profiles within one config file (one file per profile, each its
   own meltty process), tmux control mode integration, badges or status
   bar.

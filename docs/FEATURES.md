@@ -90,8 +90,9 @@ not done (with the reason).
    - [x] every key rebindable, the menu bar's too (the keys inside
      copy mode, the search bar and the lists are fixed)
 9. **Progress bar on tab like iTerm2** (OSC 9;4)
-   - [x] in the tab bar, on the pane when the tab bar is hidden, macOS dock
-     (Linux launchers show no progress)
+   - [x] in the tab bar, on the pane when the tab bar is hidden, macOS dock,
+     Linux launchers (KDE Plasma, Ubuntu Dock, Dash to Dock, Plank: the
+     `com.canonical.Unity.LauncherEntry` D-Bus signal)
 10. **TOML config** at `~/.config/meltty/meltty.toml`
    - [x] defaults, validation, unknown-key warnings, live reload; problems
      show in the window, not only on stderr
@@ -133,7 +134,7 @@ not done (with the reason).
 | Copy on find (the match a search ends on) | [x] `find.copy_on_find`, on by default |
 | Copy with Styles (the selection in its colours) | [x] `copy_with_colors`: HTML and RTF on macOS, HTML on Linux, with the plain text |
 | Context menu (right click) | [x] about what was clicked, not everything: a header naming it (an OSC 8 link's real target, a URL, a file, a git commit, an image, the command block with its exit status and time), then Open/Copy Link; Open, Reveal, Open in Editor (in a split) and Copy Path for files; New Split/Tab Here for directories; Copy Hash and `git show` in a split; Copy, Save and Open an image; Copy Command/Output, Select Output and Run Again in New Split for a command block; Copy, Copy with Colours, Search the Web (`context_menu.search_url`), Use Selection for Find and Find in All Panes for the selection; Paste, Paste from History (and Clear History), Quick Select; the pane (splits, zoom, broadcast, Move Pane ▸: to a new tab or window, swap with or move beside a pane picked from a list, close) with the rest of it in Pane ▸ to keep the menu short (Rename Pane…, Pane Colour ▸ with its own checked, the watches, rotate, Open Scrollback in Pager); Terminal State (the modes a program left on, unchecked to turn them off); items of your own (`[[context_menu.actions]]`: a program run on the link, file, hash, selection or command, never through a shell); Shift+right click while a program reports the mouse, `context_menu` (Menu key, Shift+F10 on Linux) at the cursor |
-| Menus (every action findable, Help search) | [x] the macOS menu bar lists every action, unbound ones too, with the keys bound to it (shown, never taken from the keybinding table) and check marks (Zoom Pane, Broadcast Input, Watch for Activity, Watch for Silence, Timestamps, Full Screen, Copy Mode, Quick Select, Secure Keyboard Entry); Help has macOS's search field, Keyboard Shortcuts, Settings Reference and Open Config File; Window lists the tabs and the windows. Linux has no menu bar: the unified title row's menu button (`window.menu_button`) and a right click on its empty part open the same menus, drawn by meltty; with the window manager's title bar (the default) the context menu's last item, Menus ▸, holds them |
+| Menus (every action findable, Help search) | [x] the macOS menu bar lists every action, unbound ones too, with the keys bound to it (shown, never taken from the keybinding table) and check marks (Zoom Pane, Broadcast Input, Watch for Activity, Watch for Silence, Timestamps, Full Screen, Copy Mode, Quick Select, Secure Keyboard Entry); Help has macOS's search field, Keyboard Shortcuts, Settings Reference and Open Config File; Window lists the tabs and the windows. Linux has no menu bar: the unified title row's menu button (`window.menu_button`) and a right click on its empty part open the same menus, drawn by meltty; with the window manager's title bar (`window.decorations = "full"`) the context menu's last item, Menus ▸, holds them |
 | Warn before pasting line breaks or control characters | [x] `terminal.confirm_paste`: `"always"` (the default, as in iTerm2) before any line break, `"auto"` only where the program has no bracketed paste, or `"never"`; shows the first lines with control characters made visible |
 | cmd+click URLs and file paths | [x] |
 | OSC 8 hyperlinks | [x] |
@@ -141,7 +142,7 @@ not done (with the reason).
 | Set Mark, jump between marks (they are stops for the prompt jumps) | [x] |
 | Alert on next mark | [-] `notify_command_after_ms` notifies when a long command ends |
 | Alert on activity / silence (Terminator ActivityWatch, tmux monitor-activity / monitor-silence) | [x] `watch_activity` and `watch_silence` (palette, Pane menu, context menu): a pane watched for activity that prints out of sight marks its tab and title bar and notifies once until looked at; one watched for silence notifies once when it printed and then nothing for `terminal.silence_seconds` (default 30), its next output arming it again; a ring marks watched panes; the watch moves with the pane (not saved in the session or layouts) |
-| Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it cannot raise the window |
+| Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it asks the compositor for attention instead of raising the window (meltty does not take the notification server's activation token yet) |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [x] |
 | Tab colors (OSC 6 tab color escape) | [x] (per pane: its title bar or handle too) |
@@ -156,7 +157,7 @@ not done (with the reason).
 | Fullscreen | [x] |
 | Drag and drop files → quoted path | [x] macOS and X11 (also XWayland); not on Wayland, which winit 0.30 has no drag and drop for |
 | Secure keyboard entry (macOS) | [x] `toggle_secure_input` and the meltty menu's item; off while meltty is in the background |
-| Hotkey window (global show/hide) | [x] shows and hides meltty's windows (no separate drop-down window); macOS and X11, not Wayland, which gives apps no global hotkeys |
+| Hotkey window (global show/hide) | [x] shows and hides meltty's windows (no separate drop-down window); macOS and X11; not on Wayland, where apps get global shortcuts only through the desktop's GlobalShortcuts portal (KDE Plasma 5.27+, GNOME 48+, Hyprland), which meltty does not use yet |
 | Triggers (regex on output → highlight / notify / bell) | [x] |
 | Minimum contrast | [x] |
 | Color presets | [x] 96 built-in themes in 24 families, light and dark (sources in `docs/THEMES.md`) |
@@ -184,6 +185,11 @@ on Mesa's software Vulkan driver (lavapipe), driven by
 `MELTTY_DEBUG_ACTIONS` and by real X11 input (xdotool):
 
 - [x] the workspace tests, and clippy with warnings as errors
+- [x] without a Vulkan driver (`VK_ICD_FILENAMES` pointing nowhere)
+  windows open on OpenGL (llvmpipe) under X11, as `--snapshot` does; on
+  Wayland, where wgpu's OpenGL finds no EGL config on Mesa (it asks for
+  pbuffers, which Mesa's Wayland platform has none of), meltty starts
+  again under XWayland (weston with `--xwayland`)
 - [x] `--snapshot`: text, colours and styles, box drawing, CJK (Noto CJK),
   colour emoji from Noto Color Emoji both as bitmaps (CBDT, Debian) and
   as COLRv1 alone (Fedora 43), OSC 66 headings, kitty, sixel and iTerm2
@@ -208,7 +214,8 @@ on Mesa's software Vulkan driver (lavapipe), driven by
 
 On Wayland the clipboard needs the compositor's data-control protocol
 (wlroots compositors, KDE) or XWayland, which meltty falls back to; under
-weston without XWayland meltty has no clipboard. Not checked yet: GPU
+weston without XWayland meltty keeps copies in memory, so copy and paste
+work within meltty only, and the window says so once. Not checked yet: GPU
 drivers other than lavapipe, x86_64 (only linted by `mise run check`),
 and full desktops (GNOME, KDE).
 

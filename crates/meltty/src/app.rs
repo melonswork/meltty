@@ -303,7 +303,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
     let background = !script.is_empty();
     let mut builder = EventLoop::<UserEvent>::with_user_event();
     platform::event_loop(&mut builder, background);
-    let event_loop = builder.build()?;
+    let event_loop = builder.build().map_err(platform::event_loop_error)?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let path = meltty_config::config_path(cli.config.as_deref());
     let watcher = path.as_ref().and_then(|path| {
@@ -677,6 +677,22 @@ impl App {
         self.dock.show(bar);
     }
 
+    /// Tell the user in the active window, once, that copy and paste only
+    /// work within meltty (the system clipboard could not be opened).
+    fn show_clipboard_notice(&mut self) {
+        let Some(notice) = self.shared.clipboard.take_notice() else {
+            return;
+        };
+        let active = self
+            .active_window
+            .filter(|id| self.windows.contains_key(id))
+            .or_else(|| self.windows.keys().next().copied());
+        match active.and_then(|id| self.windows.get_mut(&id)) {
+            Some(window) => window.show_notice(notice),
+            None => log::info!("{notice}"),
+        }
+    }
+
     /// Ask in `window` before `request` ends programs running in it (or,
     /// for `all`, in any window). Returns whether it asked.
     fn ask_before(&mut self, window: WindowId, request: Request, all: bool) -> bool {
@@ -702,7 +718,9 @@ impl App {
     fn sync_hotkey(&mut self) {
         let combo = &self.shared.settings.config.hotkey;
         if !combo.is_empty() && !self.hotkeys_supported {
-            log::warn!("hotkey {combo}: Wayland has no global hotkeys for apps; not registered");
+            log::warn!(
+                "hotkey {combo}: not registered on Wayland (no key grabs; meltty does not use the GlobalShortcuts portal)"
+            );
             return;
         }
         if self.hotkey.is_none() && !combo.is_empty() {
@@ -1417,6 +1435,7 @@ impl ApplicationHandler<UserEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_palette_theme();
         self.update_dock();
+        self.show_clipboard_notice();
         let now = Instant::now();
         if platform::MENU_BAR && self.bar_refresh.due(now) {
             platform::update_menu_bar(|| self.bar_state());

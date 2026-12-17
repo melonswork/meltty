@@ -47,6 +47,9 @@ pub const SCRUBBED_VARS: &[&str] = &[
     // must not consume them.
     "DESKTOP_STARTUP_ID",
     "XDG_ACTIVATION_TOKEN",
+    // meltty started again under XWayland (Linux, no graphics API on
+    // Wayland): programs keep Wayland.
+    "MELTTY_XWAYLAND",
 ];
 
 /// Prefixes of inherited variables removed from the child's environment,

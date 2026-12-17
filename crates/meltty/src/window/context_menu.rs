@@ -236,7 +236,7 @@ impl TermWindow {
     /// The menu button's menus, for the end of the context menu, where
     /// the window has no menu bar (macOS) and no menu button to open them:
     /// on Linux with the window manager's title bar (`window.decorations
-    /// = "full"`, the default), unless `window.menu_button` is off.
+    /// = "full"`), unless `window.menu_button` is off.
     pub(super) fn menus_without_button(&self, shared: &Shared) -> Option<Menu> {
         let config = &shared.settings.config;
         let button = self

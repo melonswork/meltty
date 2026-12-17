@@ -10,6 +10,8 @@ mod appearance_linux;
 #[cfg(target_os = "linux")]
 mod clipboard_linux;
 #[cfg(target_os = "linux")]
+mod launcher_linux;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -28,6 +30,8 @@ mod secure_input_macos;
 pub use appearance_linux::AppearanceWatcher;
 #[cfg(target_os = "linux")]
 pub use clipboard_linux::clipboard_is_secret;
+#[cfg(target_os = "linux")]
+pub use launcher_linux::Dock;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 #[cfg(target_os = "macos")]

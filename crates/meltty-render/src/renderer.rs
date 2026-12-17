@@ -31,8 +31,9 @@ pub struct RendererOptions {
     /// Which GPU to prefer.
     pub gpu: GpuPreference,
     /// Graphics APIs to try. `None`: the platform's primary API (Metal on
-    /// macOS, Vulkan on Linux) with a fallback to OpenGL ES if it finds no
-    /// adapter. The `WGPU_BACKEND` environment variable overrides both.
+    /// macOS, Vulkan on Linux) with a fallback to OpenGL ES if it cannot
+    /// draw to the window or finds no adapter. The `WGPU_BACKEND`
+    /// environment variable overrides both.
     pub backends: Option<wgpu::Backends>,
     /// Glyph atlas size limits.
     pub atlas: AtlasOptions,
@@ -164,7 +165,9 @@ impl Renderer {
 
     /// Creates the instance, lets `make_surface` create a surface from it
     /// (so the adapter can be chosen to present to it), then the adapter
-    /// and device. Retries with OpenGL if the primary API has no adapter.
+    /// and device. Retries with OpenGL if the primary API cannot make the
+    /// surface (no Vulkan driver: its instance has no backend at all) or
+    /// has no adapter.
     pub(crate) fn create(
         options: &RendererOptions,
         mut make_surface: impl FnMut(
@@ -192,7 +195,14 @@ impl Renderer {
                 desc = hook(desc);
             }
             let instance = wgpu::Instance::new(desc);
-            let surface = make_surface(&instance)?;
+            let surface = match make_surface(&instance) {
+                Ok(surface) => surface,
+                Err(e) => {
+                    log::info!("no window surface for {backends:?}: {e}");
+                    failures.push(format!("{backends:?}: {e}"));
+                    continue;
+                }
+            };
             let adapter =
                 pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                     power_preference: match options.gpu {
@@ -512,5 +522,47 @@ impl Renderer {
             keeps_alpha: true,
         };
         self.draw(frame, &target, OffscreenTarget::FORMAT, scene)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The graphics APIs `create` tries with default options, as it
+    /// decides them.
+    fn enabled_attempts() -> usize {
+        match wgpu::Backends::from_env() {
+            Some(backends) => {
+                usize::from(!(backends & wgpu::Instance::enabled_backend_features()).is_empty())
+            }
+            None => [wgpu::Backends::PRIMARY, wgpu::Backends::GL]
+                .into_iter()
+                .filter(|b| !(*b & wgpu::Instance::enabled_backend_features()).is_empty())
+                .count(),
+        }
+    }
+
+    #[test]
+    fn a_graphics_api_without_a_window_surface_falls_through_to_the_next() {
+        // Without a Vulkan driver the Vulkan instance cannot make the
+        // window's surface: OpenGL must still be tried after it.
+        let mut tried = 0;
+        let result = Renderer::create(&RendererOptions::default(), |_| {
+            tried += 1;
+            Err(RenderError::SurfaceUnsupported)
+        });
+        match result {
+            Err(RenderError::NoAdapter(reason)) => {
+                assert_eq!(tried, enabled_attempts(), "{reason}");
+                assert_eq!(
+                    reason.matches("cannot present").count(),
+                    tried,
+                    "every attempt's failure is reported: {reason}"
+                );
+            }
+            Err(e) => panic!("the first surface failure ended the search: {e}"),
+            Ok(_) => panic!("a renderer without a surface"),
+        }
     }
 }
