@@ -15,8 +15,11 @@ use std::time::Duration;
 use meltty_config::schema::{Decorations, OptionAsAlt as ConfigOptionAsAlt};
 use meltty_config::{Appearance, Config};
 use objc2::MainThreadMarker;
+use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSWindow, NSWindowStyleMask};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSUserDefaults, ns_string};
+use objc2_foundation::{
+    NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString, NSUserDefaults, ns_string,
+};
 use winit::event::Modifiers;
 use winit::event_loop::EventLoopBuilder;
 use winit::keyboard::{ModifiersKeyState, ModifiersState};
@@ -28,9 +31,39 @@ use winit::window::{Window, WindowAttributes};
 use crate::input::keyboard::RawKey;
 use crate::layout::TitleBar;
 
-/// Event loop settings. `background`: do not activate the app when it
-/// starts (scripted debug runs leave the keyboard focus where it is).
+/// The user default that makes holding a letter key show the accent
+/// menu instead of repeating the key.
+const PRESS_AND_HOLD: &str = "ApplePressAndHoldEnabled";
+
+/// Defaults for this process, set before the event loop starts: press and
+/// hold off, so a held key repeats (vim's `j`, less's `e`) instead of
+/// showing the accent menu, as in kitty and iTerm2. winit hands every
+/// key down to the input method, repeats included, and with press and
+/// hold on the input method keeps the repeats to itself.
+///
+/// They go to the registration domain, which only this process sees and
+/// which is forgotten when it ends; nothing is written to the user's
+/// defaults, and the user's own setting wins
+/// (`defaults write dev.meltty.meltty ApplePressAndHoldEnabled -bool
+/// true` brings the accent menu back). Option's characters, dead keys
+/// and input methods do not depend on it.
+fn register_defaults() {
+    let off = NSNumber::new_bool(false);
+    let off: &AnyObject = &off;
+    let defaults = NSDictionary::<NSString, AnyObject>::from_slices(
+        &[&*NSString::from_str(PRESS_AND_HOLD)],
+        &[off],
+    );
+    // SAFETY: the dictionary maps strings to property list objects (a
+    // number), which is what registerDefaults: takes.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
+}
+
+/// Event loop settings, and this process's defaults
+/// (`register_defaults`). `background`: do not activate the app when
+/// it starts (scripted debug runs leave the keyboard focus where it is).
 pub fn event_loop<T>(builder: &mut EventLoopBuilder<T>, background: bool) {
+    register_defaults();
     if background {
         builder.with_activate_ignoring_other_apps(false);
     }
@@ -439,7 +472,24 @@ pub fn primary_selection(clipboard: &mut arboard::Clipboard) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use objc2_foundation::NSRegistrationDomain;
+
     use super::*;
+
+    #[test]
+    fn press_and_hold_is_off_in_the_registration_domain() {
+        let defaults = NSUserDefaults::standardUserDefaults();
+        let key = NSString::from_str(PRESS_AND_HOLD);
+        register_defaults();
+        // SAFETY: a constant NSString of Foundation's.
+        let registration = unsafe { NSRegistrationDomain };
+        let registered = defaults
+            .volatileDomainForName(registration)
+            .objectForKey(&key)
+            .and_then(|value| value.downcast::<NSNumber>().ok())
+            .map(|number| number.as_bool());
+        assert_eq!(registered, Some(false));
+    }
 
     #[test]
     fn title_double_clicks_follow_the_system_setting() {

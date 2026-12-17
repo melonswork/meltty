@@ -1111,6 +1111,12 @@ Escape, Left and Right (submenus) and first letters move through them.
 
 Options that only have an effect on macOS.
 
+A held key repeats, as in kitty and iTerm2: meltty turns off macOS's
+press and hold (the accent menu) for itself only, without touching your
+settings. Option and dead keys still type accented letters. To have
+the accent menu back, `defaults write dev.meltty.meltty
+ApplePressAndHoldEnabled -bool true`.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt (programs get Esc-prefixed keys, as with Alt on Linux) instead of typing special characters. Keep `"none"` for keyboard layouts that type letters with Option, such as Polish Pro. Keybindings see Option either way: the default `alt+left`/`alt+right`/`alt+backspace`/`alt+delete` text navigation and `cmd+alt+…` bindings work with any setting, and an `alt+…` binding of your own takes the key before Option types its character. Option types nothing with named keys (arrows, Backspace, Delete, Enter, function keys …) or with Ctrl or Cmd held, so there programs get it as Alt too. |

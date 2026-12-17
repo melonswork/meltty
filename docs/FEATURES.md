@@ -22,6 +22,9 @@ not done (with the reason).
      full-screen programs on the alternate screen (`line_start`,
      `line_end`), so vim's insert mode does not insert the last text
      on `^A`
+   - [x] a held key repeats (vim's `hjkl`, less): macOS's press and hold
+     accent menu is off for meltty only, as in kitty and iTerm2; Option
+     characters, dead keys and input methods work as before
    - [x] alt+backspace, cmd+backspace, alt+delete word/line deletion (zsh's
      Ctrl-U is rebound to delete to the line start by the shell integration)
 4. **Graphics protocol** — ADR 0003

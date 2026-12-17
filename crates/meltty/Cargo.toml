@@ -63,8 +63,8 @@ tempfile = "3.27.0"
 # The password manager's store: Keychain generic passwords.
 security-framework = "3.7.0"
 # objc2 crates at the versions arboard already uses: the Dock tile's progress
-# bar, notifications, the bell, the application menu, Caps Lock and the
-# title bar.
+# bar, notifications, the bell, the application menu, Caps Lock, the
+# title bar and press-and-hold.
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
@@ -72,12 +72,14 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSArray",
     "NSBundle",
     "NSData",
+    "NSDictionary",
     "NSError",
     "NSGeometry",
     "NSObject",
     "NSString",
     "NSURL",
     "NSUserDefaults",
+    "NSValue",
 ] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
     "std",
