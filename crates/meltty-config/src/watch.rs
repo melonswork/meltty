@@ -17,8 +17,8 @@
 //! and a change there re-reads the config, delivered when the result
 //! differs (a theme edited, or a missing theme file created). A directory
 //! watched only after a read (that of a theme file the config just named,
-//! a `themes` directory moved in) is read again once watched, since what
-//! changed in it before had no event.
+//! a `themes` directory moved in, or swapped for another) is read again
+//! once watched, since what changed in it before had no event.
 
 use std::fs;
 use std::io;
@@ -308,8 +308,9 @@ impl Touched {
 struct State {
     path: PathBuf,
     platform: Platform,
-    /// Directories currently watched (canonical).
-    watched: Vec<PathBuf>,
+    /// Directories currently watched (canonical), and which directory
+    /// each path named when its watch was added.
+    watched: Vec<(PathBuf, Option<DirId>)>,
     last: Snapshot,
     /// The last config read, to tell whether a theme change changed it.
     loaded: Option<LoadedConfig>,
@@ -321,7 +322,9 @@ struct State {
 impl State {
     /// Watch exactly the directories [`dirs_to_watch`] names now, and the
     /// theme directories. Whether a directory was added: changes made in
-    /// it before its watch existed had no event.
+    /// it before its watch existed had no event. That includes another
+    /// directory put in the place of a watched one (two renames swap a
+    /// `themes` directory), whose watch follows the old one (inotify).
     fn rearm(&mut self, watcher: &mut RecommendedWatcher) -> bool {
         self.theme_dirs = theme_dirs(&self.path, self.loaded.as_ref());
         let mut wanted = dirs_to_watch(&self.path);
@@ -330,8 +333,8 @@ impl State {
                 wanted.push(dir.clone());
             }
         }
-        self.watched.retain(|dir| {
-            if wanted.contains(dir) {
+        self.watched.retain(|(dir, id)| {
+            if wanted.contains(dir) && dir_id(dir) == *id {
                 return true;
             }
             // Fails when the directory is gone, which removed the watch.
@@ -340,12 +343,15 @@ impl State {
         });
         let mut added = false;
         for dir in wanted {
-            if self.watched.contains(&dir) {
+            if self.watched.iter().any(|(watched, _)| *watched == dir) {
                 continue;
             }
+            // Before the watch: a directory swapped in between is then
+            // told apart at the next re-arm, rather than never.
+            let id = dir_id(&dir);
             match watcher.watch(&dir, RecursiveMode::NonRecursive) {
                 Ok(()) => {
-                    self.watched.push(dir);
+                    self.watched.push((dir, id));
                     added = true;
                 }
                 Err(e) => log::warn!("config watcher: cannot watch {}: {e}", dir.display()),
@@ -413,6 +419,15 @@ fn theme_dirs(file: &Path, loaded: Option<&LoadedConfig>) -> Vec<PathBuf> {
         }
     }
     dirs
+}
+
+/// What tells a directory from another one put in its place under the
+/// same path.
+type DirId = (u64, u64);
+
+fn dir_id(dir: &Path) -> Option<DirId> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(dir).ok().map(|m| (m.dev(), m.ino()))
 }
 
 /// The directories whose changes can affect `file`: its directory (or the
@@ -764,6 +779,30 @@ mod tests {
         let loaded = h.next();
         assert!(!loaded.has_errors(), "{:?}", loaded.diagnostics);
         assert_eq!(background(&loaded), "#505050");
+        h.quiet();
+    }
+
+    #[test]
+    fn a_themes_directory_swapped_for_another_is_read_and_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        fs::create_dir(&themes).unwrap();
+        fs::write(themes.join("Mine.conf"), kitty_theme("#101010")).unwrap();
+        // The replacement, made in a directory that is not watched.
+        let staging = dir.path().join("staging");
+        fs::create_dir_all(staging.join("themes")).unwrap();
+        fs::write(staging.join("themes/Mine.conf"), kitty_theme("#606060")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "theme = \"mine\"\n").unwrap();
+        let h = Harness::watch(dir, path);
+        // Swapped in two renames: the theme in the new directory has no
+        // event, and (inotify) the watch on `themes/` follows the old one.
+        fs::rename(&themes, h.dir.path().join("themes.old")).unwrap();
+        fs::rename(staging.join("themes"), &themes).unwrap();
+        assert_eq!(background(&h.next()), "#606060");
+        // The new directory is the one watched from now on.
+        fs::write(themes.join("Mine.conf"), kitty_theme("#616161")).unwrap();
+        assert_eq!(background(&h.next()), "#616161");
         h.quiet();
     }
 
