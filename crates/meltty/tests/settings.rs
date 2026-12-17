@@ -19,7 +19,10 @@ use meltty_config::edit::NEW_FILE_HEADER as HEADER;
 use meltty_config::options::{Page, options};
 use meltty_config::{Action, Appearance, Config, Platform};
 use meltty_input::KeyCombo;
-use meltty_render::{Color, RenderError, Renderer, RendererOptions, Scene};
+use meltty_render::{Color, Scene};
+
+mod common;
+use common::Gpu;
 
 const SCALE: f32 = 2.0;
 const WIDTH: u32 = 1960;
@@ -29,7 +32,7 @@ const HEIGHT: u32 = 1360;
 struct Harness {
     view: SettingsView,
     font: UiFont,
-    renderer: Renderer,
+    renderer: Gpu,
     canvas: Canvas,
     scene: Scene,
     clipboard: MemoryClipboard,
@@ -45,14 +48,8 @@ impl Harness {
     /// The window on `page`, the file holding `src` (`None`: no file),
     /// or `None` without a GPU.
     fn new(src: Option<&str>, page: Page) -> Option<Harness> {
-        let renderer = match Renderer::new_headless(RendererOptions::default()) {
-            Ok(r) => r,
-            Err(RenderError::NoAdapter(e)) => {
-                eprintln!("skipping: no GPU adapter ({e})");
-                return None;
-            }
-            Err(e) => panic!("creating the renderer failed: {e}"),
-        };
+        // One test at a time on the GPU (see common::gpu).
+        let renderer = common::gpu()?;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("meltty.toml");
         if let Some(src) = src {
