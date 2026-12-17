@@ -59,9 +59,32 @@ impl App {
         target: PaneId,
     ) {
         let focused = self.windows.get(&window).and_then(|w| w.focused_pane());
-        let Some(pane) = focused.map(crate::pane::Pane::id) else {
-            return;
-        };
+        if let Some(pane) = focused.map(crate::pane::Pane::id) {
+            self.move_pane_beside_of(event_loop, window, pane, target);
+        }
+    }
+
+    /// The pane of another window than `from` under `screen` (a place on
+    /// the desktop), where a pane dropped goes beside.
+    pub(super) fn pane_at_other_window(
+        &self,
+        from: WindowId,
+        screen: (i32, i32),
+    ) -> Option<PaneId> {
+        self.windows
+            .iter()
+            .filter(|(id, _)| **id != from)
+            .find_map(|(_, w)| w.pane_at_screen(screen, &self.shared))
+    }
+
+    /// Move `pane` of `window` beside `target`, as `move_pane_beside`.
+    pub(super) fn move_pane_beside_of(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window: WindowId,
+        pane: PaneId,
+        target: PaneId,
+    ) {
         let Some(there) = self.window_with(target).filter(|_| pane != target) else {
             log::debug!("move: {target} is gone");
             return;

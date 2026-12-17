@@ -919,7 +919,8 @@ shows where it lands:
 | Another tab in the tab bar or title row | into that tab, right of its focused pane |
 | Its own tab | into a tab of its own, right of it |
 | "+", or the tab bar or title row where it has no tab (all of the title row while it shows the window title) | into a tab of its own, at the end |
-| Outside the window | into a window of its own, where it was dropped |
+| Another meltty window | into that window, beside the pane under the pointer (on its long side; the focused pane where the pointer is on the title row, tab bar or padding), and that window gets the focus |
+| Outside every window | into a window of its own, where it was dropped (on Wayland, where a program cannot tell the desktop position, and so cannot tell another window from the desktop, the compositor places it) |
 
 The window padding counts as the edge of the pane next to it; a divider
 or the pane itself takes nothing. Dragging a zoomed pane ends the zoom,

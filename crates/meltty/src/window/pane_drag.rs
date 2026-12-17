@@ -486,6 +486,11 @@ impl TermWindow {
                     .then(|| Request::MovePaneToNewWindow {
                         pane,
                         at: self.screen_position(at),
+                        pointer: self
+                            .window
+                            .inner_position()
+                            .ok()
+                            .map(|o| (o.x.saturating_add(at.x), o.y.saturating_add(at.y))),
                     });
             }
         };
