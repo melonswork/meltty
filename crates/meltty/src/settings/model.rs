@@ -192,10 +192,13 @@ impl Model {
 
     /// Whether the option differs from its default, or is one the file
     /// keeps although it is this platform's default (see
-    /// [`default_differs_by_platform`]): either way ↺ removes it.
+    /// [`default_differs_by_platform`]), or has a value in the file the
+    /// loader rejected (it shows the default, but the file is not
+    /// right): in each case ↺ removes it.
     pub fn is_modified(&self, option: &OptionInfo) -> bool {
         !same_value(self.value(option.path), self.default(option.path))
             || self.kept.contains(option.write_path())
+            || self.file_problem_of(option).is_some()
     }
 
     /// What is wrong with the option's value: an edit that was not
@@ -204,6 +207,11 @@ impl Model {
         if let Some(message) = self.rejected.get(option.write_path()) {
             return Some(message);
         }
+        self.file_problem_of(option)
+    }
+
+    /// What the loader found wrong with the option in the file.
+    fn file_problem_of(&self, option: &OptionInfo) -> Option<&str> {
         self.problems
             .iter()
             .find(|(key, _)| {
@@ -507,6 +515,15 @@ mod tests {
             path,
             value: Some(value),
         }
+    }
+
+    #[test]
+    fn an_invalid_value_in_the_file_counts_as_modified() {
+        let (_dir, model) = model(Some("[window]\nopacity = 1.5\n"));
+        let opacity = option("window.opacity").unwrap();
+        assert!(model.problem(opacity).is_some());
+        assert!(model.is_modified(opacity));
+        assert!(!model.is_modified(option("window.columns").unwrap()));
     }
 
     #[test]
