@@ -65,6 +65,9 @@ fn main() -> ExitCode {
     match app::run(&cli, started) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
+            // On Wayland without a graphics API that draws there: again
+            // under XWayland (does not return then).
+            platform::restart_if_no_gpu(&e);
             log::error!("{e:#}");
             ExitCode::FAILURE
         }

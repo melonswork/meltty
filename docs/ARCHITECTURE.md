@@ -622,7 +622,11 @@ build`). A package should keep these paths relative to the binary.
 On Linux meltty loads these libraries when it starts (desktop installs
 have them): libxkbcommon; libX11, libXcursor, libXrandr, libXi and
 libxkbcommon-x11 on X11; libwayland-client and libwayland-egl on
-Wayland; a Vulkan loader and driver, or EGL and OpenGL (Mesa). It also
+Wayland; a Vulkan loader and driver, or EGL and OpenGL (Mesa). wgpu's
+OpenGL finds no EGL config on Mesa's Wayland platform (it asks for
+pbuffers, which that platform has none of): on Wayland without a Vulkan
+driver meltty starts again under XWayland, where OpenGL works
+(`platform::restart_if_no_gpu`). It also
 needs a D-Bus notification service for notifications, and fonts, found
 through fontconfig's configuration. Optional: `xdg-open` (opening links
 and files) and `canberra-gtk-play` (the audible bell).

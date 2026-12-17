@@ -178,7 +178,10 @@ on Mesa's software Vulkan driver (lavapipe), driven by
 
 - [x] the workspace tests, and clippy with warnings as errors
 - [x] without a Vulkan driver (`VK_ICD_FILENAMES` pointing nowhere)
-  windows open on OpenGL (llvmpipe) under X11, as `--snapshot` does
+  windows open on OpenGL (llvmpipe) under X11, as `--snapshot` does; on
+  Wayland, where wgpu's OpenGL finds no EGL config on Mesa (it asks for
+  pbuffers, which Mesa's Wayland platform has none of), meltty starts
+  again under XWayland (weston with `--xwayland`)
 - [x] `--snapshot`: text, colours and styles, box drawing, CJK (Noto CJK),
   colour emoji from Noto Color Emoji both as bitmaps (CBDT, Debian) and
   as COLRv1 alone (Fedora 43), OSC 66 headings, kitty, sixel and iTerm2

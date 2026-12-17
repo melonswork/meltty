@@ -41,6 +41,9 @@ pub fn event_loop_error(error: winit::error::EventLoopError) -> anyhow::Error {
     error.into()
 }
 
+/// Metal always draws: nothing to start again (see Linux's).
+pub fn restart_if_no_gpu(_error: &anyhow::Error) {}
+
 /// Window attributes for the configuration.
 pub fn window_attributes(attributes: WindowAttributes, config: &Config) -> WindowAttributes {
     let attributes = attributes.with_option_as_alt(option_as_alt(config));

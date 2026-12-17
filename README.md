@@ -180,8 +180,9 @@ This installs `bin/meltty`, the `icat` and `imgcat` links to it in
 (`DESTDIR` is honoured for packaging). At run time meltty needs
 libxkbcommon, X11 (libX11, libXcursor, libXrandr, libXi,
 libxkbcommon-x11) or Wayland (libwayland-client, libwayland-egl), a
-Vulkan driver or EGL/OpenGL (Mesa), a D-Bus notification service and
-fontconfig's fonts; desktop installs have all of them. The package names
+Vulkan driver or EGL/OpenGL (Mesa; on Wayland meltty uses OpenGL through
+XWayland), a D-Bus notification service and fontconfig's fonts; desktop
+installs have all of them. The package names
 per distribution are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#building-and-installing).
 

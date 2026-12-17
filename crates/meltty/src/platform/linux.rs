@@ -22,8 +22,79 @@ use crate::platform::ButtonsExtent;
 /// The application id (Wayland) and WM_CLASS (X11).
 const APP_ID: &str = "meltty";
 
-/// Event loop settings (nothing to set on Linux).
-pub fn event_loop<T>(_builder: &mut EventLoopBuilder<T>, _background: bool) {}
+/// Set in the environment of a meltty started again under XWayland by
+/// [`restart_if_no_gpu`]: its event loop uses X11.
+pub const XWAYLAND_ENV: &str = "MELTTY_XWAYLAND";
+
+/// Event loop settings: X11 when started again under XWayland.
+pub fn event_loop<T>(builder: &mut EventLoopBuilder<T>, _background: bool) {
+    if std::env::var_os(XWAYLAND_ENV).is_some() {
+        log::warn!("running under XWayland: no graphics API could draw on Wayland");
+        winit::platform::x11::EventLoopBuilderExtX11::with_x11(builder);
+    }
+}
+
+/// When `error` is that no graphics API can draw to a window and meltty
+/// runs on Wayland, start it again under X11 through XWayland, where
+/// OpenGL can: without a Vulkan driver nothing draws on Wayland, as
+/// wgpu's OpenGL asks EGL for configs with pbuffers, which Mesa's Wayland
+/// platform has none of. Returns when meltty does not start again (not
+/// that error, not on Wayland, no XWayland, started again already, or the
+/// start failed); no window, so no program, was open yet.
+pub fn restart_if_no_gpu(error: &anyhow::Error) {
+    use std::os::unix::process::CommandExt;
+    let var = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
+    let restarted = std::env::var_os(XWAYLAND_ENV).is_some();
+    let display = var("DISPLAY");
+    let (no_gpu, wayland) = (no_gpu(error), var("WAYLAND_DISPLAY").is_some());
+    if no_gpu && wayland && display.is_none() {
+        log::warn!(
+            "OpenGL cannot draw on Wayland and there is no XWayland (DISPLAY) to fall back \
+             to: install a Vulkan driver (mesa-vulkan-drivers, vulkan-radeon, vulkan-intel, \
+             nvidia-utils)"
+        );
+    }
+    if !restart_under_xwayland(no_gpu, wayland, display.is_some(), restarted) {
+        return;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            log::warn!("cannot start meltty again under XWayland: {e}");
+            return;
+        }
+    };
+    log::warn!(
+        "no graphics API can draw on this Wayland display (no Vulkan driver, and OpenGL \
+         finds no EGL config there): starting again under XWayland (DISPLAY={})",
+        display.unwrap_or_default()
+    );
+    let mut args = std::env::args_os();
+    let mut command = Command::new(exe);
+    if let Some(arg0) = args.next() {
+        command.arg0(arg0);
+    }
+    let e = command.args(args).env(XWAYLAND_ENV, "1").exec();
+    log::warn!("cannot start meltty again under XWayland: {e}");
+}
+
+/// Whether `error` says that no graphics API can draw to a window.
+fn no_gpu(error: &anyhow::Error) -> bool {
+    use meltty_render::RenderError;
+    error.chain().any(|e| {
+        matches!(
+            e.downcast_ref::<RenderError>(),
+            Some(RenderError::NoAdapter(_))
+        )
+    })
+}
+
+/// Whether meltty starts again under XWayland: no graphics API could
+/// draw (`no_gpu`) on Wayland, XWayland is there (`x11`, `DISPLAY` is
+/// set), and this is not that restart already.
+fn restart_under_xwayland(no_gpu: bool, wayland: bool, x11: bool, restarted: bool) -> bool {
+    no_gpu && wayland && x11 && !restarted
+}
 
 /// The error to report when the event loop cannot start, mostly for want
 /// of a display (over ssh, in a console, with a stale `DISPLAY`): which
@@ -501,5 +572,27 @@ mod tests {
             display_error("not supported", None, Some(":0")),
             "cannot connect to the X server :0: not supported"
         );
+    }
+
+    #[test]
+    fn only_a_wayland_meltty_without_a_gpu_api_starts_again_under_xwayland() {
+        assert!(restart_under_xwayland(true, true, true, false));
+        assert!(!restart_under_xwayland(false, true, true, false), "drew");
+        assert!(!restart_under_xwayland(true, false, true, false), "X11");
+        assert!(
+            !restart_under_xwayland(true, true, false, false),
+            "no XWayland"
+        );
+        assert!(!restart_under_xwayland(true, true, true, true), "restarted");
+    }
+
+    #[test]
+    fn a_window_without_a_gpu_api_is_told_from_other_failures() {
+        use meltty_render::RenderError;
+        let window = anyhow::Error::new(RenderError::NoAdapter("Backends(GL): no config".into()))
+            .context("opening the window");
+        assert!(no_gpu(&window));
+        assert!(!no_gpu(&anyhow::Error::new(RenderError::DeviceLost)));
+        assert!(!no_gpu(&anyhow::anyhow!("loading fonts")));
     }
 }
