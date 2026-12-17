@@ -17,8 +17,9 @@
 //! and a change there re-reads the config, delivered when the result
 //! differs (a theme edited, or a missing theme file created). A directory
 //! watched only after a read (that of a theme file the config just named,
-//! a `themes` directory moved in, or swapped for another) is read again
-//! once watched, since what changed in it before had no event.
+//! a `themes` directory moved in, swapped for another, or deleted and made
+//! again) is read again once watched, since what changed in it before had
+//! no event.
 
 use std::fs;
 use std::io;
@@ -324,7 +325,9 @@ impl State {
     /// theme directories. Whether a directory was added: changes made in
     /// it before its watch existed had no event. That includes another
     /// directory put in the place of a watched one (two renames swap a
-    /// `themes` directory), whose watch follows the old one (inotify).
+    /// `themes` directory), whose watch follows the old one (inotify),
+    /// and one deleted and made again, whose watch went with the old one
+    /// (inotify again) though it may have the old one's inode number.
     fn rearm(&mut self, watcher: &mut RecommendedWatcher) -> bool {
         self.theme_dirs = theme_dirs(&self.path, self.loaded.as_ref());
         let mut wanted = dirs_to_watch(&self.path);
@@ -333,8 +336,14 @@ impl State {
                 wanted.push(dir.clone());
             }
         }
+        // What the backend still watches: it drops the watch of a deleted
+        // directory. Where it cannot tell, every watch is taken as kept.
+        let kept = watcher.watched_paths().ok();
         self.watched.retain(|(dir, id)| {
-            if wanted.contains(dir) && dir_id(dir) == *id {
+            let alive = kept
+                .as_ref()
+                .is_none_or(|kept| kept.iter().any(|w| w.path == *dir));
+            if alive && wanted.contains(dir) && dir_id(dir) == *id {
                 return true;
             }
             // Fails when the directory is gone, which removed the watch.
@@ -804,6 +813,83 @@ mod tests {
         fs::write(themes.join("Mine.conf"), kitty_theme("#616161")).unwrap();
         assert_eq!(background(&h.next()), "#616161");
         h.quiet();
+    }
+
+    #[test]
+    fn a_themes_directory_deleted_and_made_again_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        fs::create_dir(&themes).unwrap();
+        fs::write(themes.join("Mine.conf"), kitty_theme("#101010")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "theme = \"mine\"\n").unwrap();
+        // Replaced as a dotfile sync does (`rm -r themes; cp -r … themes`)
+        // before the thread looks, so all in one debounce. On Linux the new
+        // directory often gets the old one's inode number back, while the
+        // inotify watch went with the old one. (Only then does this show
+        // the watch lost; `a_watch_the_backend_dropped_is_added_again`
+        // stands for it every time.)
+        let replaced = themes.clone();
+        let h = Harness::watch_late(dir, path, move || {
+            fs::remove_dir_all(&replaced).unwrap();
+            fs::create_dir(&replaced).unwrap();
+            fs::write(replaced.join("Mine.conf"), kitty_theme("#707070")).unwrap();
+        });
+        assert_eq!(background(&h.next()), "#707070");
+        // The new directory is the one watched from now on.
+        fs::write(themes.join("Mine.conf"), kitty_theme("#717171")).unwrap();
+        assert_eq!(background(&h.next()), "#717171");
+        h.quiet();
+    }
+
+    #[test]
+    fn the_config_directory_deleted_and_made_again_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("meltty");
+        fs::create_dir(&config).unwrap();
+        let path = config.join("meltty.toml");
+        fs::write(&path, "[font]\nsize = 12\n").unwrap();
+        // As above, with the only watched directory: nothing else would
+        // ever tell the watcher again.
+        let h = Harness::watch_late(dir, path, move || {
+            fs::remove_dir_all(&config).unwrap();
+            fs::create_dir(&config).unwrap();
+            fs::write(config.join("meltty.toml"), "[font]\nsize = 15\n").unwrap();
+        });
+        assert_eq!(size(&h.next()), 15.0);
+        fs::write(&h.path, "[font]\nsize = 16\n").unwrap();
+        assert_eq!(size(&h.next()), 16.0);
+        h.quiet();
+    }
+
+    #[test]
+    fn a_watch_the_backend_dropped_is_added_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        fs::create_dir(&themes).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "").unwrap();
+        let mut watcher = RecommendedWatcher::new(|_| {}, notify::Config::default()).unwrap();
+        let mut state = State {
+            last: Snapshot::read(&path),
+            path,
+            platform: Platform::Linux,
+            watched: Vec::new(),
+            loaded: None,
+            theme_dirs: Vec::new(),
+        };
+        state.prime();
+        assert!(state.rearm(&mut watcher));
+        // Whether the directory under the watched path is still the one
+        // watched cannot always be told from it (a new one can get the
+        // old one's inode number), but the backend knows when it dropped
+        // the watch. Here it is dropped behind the watcher's back.
+        let themes = fs::canonicalize(themes).unwrap();
+        watcher.unwatch(&themes).unwrap();
+        assert!(state.rearm(&mut watcher), "the dropped watch was not added");
+        let watched = watcher.watched_paths().unwrap();
+        assert!(watched.iter().any(|w| w.path == themes), "{watched:?}");
+        assert!(!state.rearm(&mut watcher));
     }
 
     #[test]
