@@ -798,8 +798,10 @@ handle while that shows; that ring is filled with the dot's colour while
 the pane is marked. A pane alone in its tab leaves its ring to the tab
 bar or title row when there is one. Choosing the item again stops.
 Output in the second after the pane itself was resized (its program
-redrawing, as shells redraw their prompt) does not count; a pane whose
-size did not change is not quiet.
+redrawing, as shells redraw their prompt) does not count, nor does
+output in the second after keys were typed or pasted into it (their
+echo, or what they ran answering at once, as `ls` does; broadcast input
+too); a pane whose size did not change is not quiet.
 
 Watch for Silence (`watch_silence`, in the same places) watches the
 focused pane for the end of its output, as Terminator's "watch for
@@ -809,8 +811,10 @@ notification says so, whether you look at it or not (a build or a
 download that finished or stalled), and when you did not, the pane and
 its tab are marked as for activity until you look at it; its next
 output starts the wait again. Watching starts with the next output, and
-the pane gets the same ring; a pane can be watched for both. Its redraw
-after it was resized neither starts a wait nor ends one.
+the pane gets the same ring; a pane can be watched for both. Silence
+is about the program's own output: its redraw after it was resized and
+the echo of what you type into it neither start a wait nor end one, so
+typing a command and pausing does not notify.
 
 What is watched belongs to the pane: it stays when the pane moves to
 another tab or window, and goes with it. It is not saved in the session

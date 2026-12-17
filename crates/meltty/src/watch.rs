@@ -15,8 +15,11 @@
 //! pane without a title bar (`window/watch.rs`).
 //!
 //! Output in the second after the pane was resized is its program
-//! redrawing, which is neither activity nor output that ends or starts a
-//! silence.
+//! redrawing, and output in the second after keys were typed into it is
+//! their echo (or what they ran answering at once, as `ls` does): that
+//! is neither activity nor output that ends or starts a silence, so
+//! silence measures the program's own output and a pane that gets
+//! broadcast input is not active for echoing it.
 //!
 //! Pure, with the time passed in: the window says when the pane printed,
 //! how many reads of output it has had (output that came without a
@@ -32,6 +35,11 @@ use std::time::{Duration, Instant};
 /// How long after a pane is resized its output is the program redrawing
 /// for the new size, not activity.
 pub const REDRAW_TIME: Duration = Duration::from_secs(1);
+
+/// How long after keys are typed into a pane its output is their echo
+/// (or what they ran answering at once), not the program's own output;
+/// over ssh the echo takes a round trip.
+pub const ECHO_TIME: Duration = Duration::from_secs(1);
 
 /// What watching a pane noticed, for its notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +69,8 @@ pub struct Watch {
     reads: u64,
     /// Until when the pane's output is its redraw after a resize.
     redraw_until: Option<Instant>,
+    /// Until when the pane's output is the echo of keys typed into it.
+    echo_until: Option<Instant>,
 }
 
 impl Watch {
@@ -100,9 +110,17 @@ impl Watch {
         self.redraw_until = now.checked_add(REDRAW_TIME);
     }
 
-    /// Whether output at `now` is the pane redrawing after a resize.
-    fn redrawing(&self, now: Instant) -> bool {
-        self.redraw_until.is_some_and(|until| now < until)
+    /// Keys were typed into the pane at `now` (also pasted, or broadcast
+    /// to it): its output for a moment is their echo ([`ECHO_TIME`]).
+    pub fn typed(&mut self, now: Instant) {
+        self.echo_until = now.checked_add(ECHO_TIME);
+    }
+
+    /// Whether output at `now` is not the program's own: the pane
+    /// redrawing after a resize, or echoing what was typed.
+    fn echoing(&self, now: Instant) -> bool {
+        let before = |until: Option<Instant>| until.is_some_and(|until| now < until);
+        before(self.redraw_until) || before(self.echo_until)
     }
 
     /// The pane printed at `now` (its reads of output now `reads`);
@@ -110,7 +128,8 @@ impl Watch {
     /// how long silence takes. The first output not looked at is an
     /// activity alert; more is not until the pane has been looked at.
     /// Silence is due `quiet` after the last output. Its redraw after a
-    /// resize is neither activity nor the end or start of a silence.
+    /// resize and the echo of what was typed are neither activity nor
+    /// the end or start of a silence.
     pub fn output(
         &mut self,
         now: Instant,
@@ -118,16 +137,16 @@ impl Watch {
         looked_at: bool,
         quiet: Duration,
     ) -> Option<Alert> {
-        let redraw = self.redrawing(now);
+        let echo = self.echoing(now);
         if self.silence {
-            if !redraw {
+            if !echo {
                 self.arm(now, reads, quiet);
             } else if self.due.is_some() {
                 // The silence goes on: its reads are not output.
                 self.reads = reads;
             }
         }
-        if !self.activity || looked_at || self.noticed || redraw {
+        if !self.activity || looked_at || self.noticed || echo {
             return None;
         }
         self.noticed = true;
@@ -170,8 +189,12 @@ impl Watch {
             return None;
         }
         if reads != self.reads {
-            self.arm(now, reads, quiet);
-            return None;
+            if !self.echoing(now) {
+                self.arm(now, reads, quiet);
+                return None;
+            }
+            // Echo read since: the silence goes on.
+            self.reads = reads;
         }
         self.due = None;
         self.quiet_noticed |= !looked_at;
@@ -380,6 +403,58 @@ mod tests {
         let mut other = Watch::default();
         other.set_activity(true);
         assert_eq!(print(&mut other, t(0) + ms(50), 1), Some(Alert::Activity));
+    }
+
+    #[test]
+    fn the_echo_of_typing_neither_starts_nor_ends_a_silence() {
+        let t = clock();
+        let ms = Duration::from_millis;
+        let mut watch = Watch::default();
+        watch.set_silence(true);
+        // Typing at a quiet prompt: its echo is no output to fall
+        // silent after.
+        watch.typed(t(0));
+        assert_eq!(watch.output(t(0) + ms(5), 1, true, QUIET), None);
+        watch.typed(t(1));
+        assert_eq!(watch.output(t(1) + ms(5), 2, true, QUIET), None);
+        assert_eq!(watch.deadline(), None, "nothing to wait for");
+        assert_eq!(watch.tick(t(100), 2, true, QUIET), None);
+        // The program's own output, a while after the key that ran it.
+        assert_eq!(watch.output(t(10), 3, true, QUIET), None);
+        assert_eq!(watch.deadline(), Some(t(40)));
+        // Typing on the way neither moves the silence nor breaks it.
+        watch.typed(t(20));
+        assert_eq!(watch.output(t(20) + ms(5), 4, true, QUIET), None);
+        assert_eq!(watch.deadline(), Some(t(40)));
+        assert_eq!(
+            watch.tick(t(40), 4, true, QUIET),
+            Some(Alert::Silence(QUIET))
+        );
+        // Echo the window saw no wake-up for: read while echoing.
+        assert_eq!(watch.output(t(50), 5, true, QUIET), None);
+        watch.typed(t(79) + ms(500));
+        assert_eq!(
+            watch.tick(t(80), 6, true, QUIET),
+            Some(Alert::Silence(QUIET))
+        );
+        // After the echo, output is the program's again.
+        assert_eq!(watch.output(t(90), 7, true, QUIET), None);
+        assert_eq!(watch.deadline(), Some(t(120)));
+    }
+
+    #[test]
+    fn echoing_broadcast_input_is_no_activity() {
+        let t = clock();
+        let ms = Duration::from_millis;
+        let mut watch = Watch::default();
+        watch.set_activity(true);
+        watch.typed(t(0));
+        assert_eq!(print(&mut watch, t(0) + ms(20), 1), None);
+        assert!(!watch.noticed());
+        assert_eq!(
+            print(&mut watch, t(0) + ECHO_TIME, 2),
+            Some(Alert::Activity)
+        );
     }
 
     #[test]
