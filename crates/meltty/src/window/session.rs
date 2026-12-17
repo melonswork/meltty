@@ -65,19 +65,21 @@ impl TermWindow {
     /// their names, splits, sizes and focus, and each pane's directory,
     /// name, colour (by the theme's name for it, from `colors`) and the
     /// program it runs when that is not the shell: the job in its
-    /// foreground, else what it was started with.
+    /// foreground, else what it was started with. Panes showing a
+    /// temporary file (the scrollback pager's: the file is gone when the
+    /// layout opens) are left out, as from the session.
     pub fn as_layout(&self, colors: &Colors) -> layouts::Layout {
-        let tabs = self
-            .mux
-            .tabs()
-            .iter()
-            .map(|tab| {
-                let focused = tab
+        let shows_temp_file = |id: &_| self.panes.get(id).is_some_and(|p| p.temp_file.is_some());
+        let mut tabs = Vec::new();
+        let mut active = 0;
+        for (i, tab) in self.mux.tabs().iter().enumerate() {
+            if let Some(tree) = session::prune(tab.split_tree(), &mut |id| !shows_temp_file(id)) {
+                let focused = tree
                     .panes()
                     .iter()
-                    .position(|&p| p == tab.focused())
+                    .position(|&&p| p == tab.focused())
                     .unwrap_or(0);
-                let root = named_layouts::node_from_tree(tab.split_tree(), &mut |id| {
+                let root = named_layouts::node_from_tree(tree, &mut |id| {
                     let Some(pane) = self.panes.get(&id) else {
                         return LayoutPane::default();
                     };
@@ -93,18 +95,19 @@ impl TermWindow {
                         color,
                     }
                 });
-                LayoutTab {
+                tabs.push(LayoutTab {
                     name: self.tab_bar.name(tab.id()).map(str::to_owned),
                     root,
                     focused,
-                }
-            })
-            .collect();
+                });
+            }
+            if i == self.mux.active() {
+                // A tab left out is active: the one before it is.
+                active = tabs.len().saturating_sub(1);
+            }
+        }
         layouts::Layout {
-            windows: vec![LayoutWindow {
-                tabs,
-                active: self.mux.active(),
-            }],
+            windows: vec![LayoutWindow { tabs, active }],
         }
     }
 

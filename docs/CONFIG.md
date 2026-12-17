@@ -1613,8 +1613,9 @@ runs, it is what the shell showed before it.
   `window.undo_close_seconds` are over) or meltty quits. It holds at
   most 64 MiB, the newest lines: older ones are left out, with a note at
   the top. A resize of the pane while it is written stops it: try again.
-- A restored session leaves the pager's pane out (its tab too, when
-  nothing else is in it): the file is gone by then.
+- A restored session, and a layout saved with Save Layout As…, leave
+  the pager's pane out (its tab too, when nothing else is in it): the
+  file is gone by then.
 
 ### Command palette
 
