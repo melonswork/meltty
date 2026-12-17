@@ -91,8 +91,10 @@ impl ConfigWatcher {
     /// Start watching `path` (made absolute). `on_change` runs on the
     /// watcher thread each time the file's contents change, including when
     /// it is created (delivering the parsed file) or deleted (delivering
-    /// the defaults). The current contents at the time of the call are the
-    /// baseline and are not delivered.
+    /// the defaults). The current contents at the time of the call, those
+    /// of the theme files the config names included, are the baseline and
+    /// are not delivered; reading them means reading and parsing the
+    /// config once here.
     ///
     /// To not miss an edit made during startup, spawn the watcher before
     /// loading the config the first time; at worst the same config is then
@@ -105,7 +107,21 @@ impl ConfigWatcher {
     where
         F: FnMut(ConfigUpdate) + Send + 'static,
     {
-        let path = path.into();
+        ConfigWatcher::spawn_after(path.into(), platform, || {}, on_change)
+    }
+
+    /// [`ConfigWatcher::spawn`], the thread running `first` before it does
+    /// anything else: the tests stand for a thread that starts late with
+    /// it.
+    fn spawn_after<F>(
+        path: PathBuf,
+        platform: Platform,
+        first: impl FnOnce() + Send + 'static,
+        on_change: F,
+    ) -> Result<ConfigWatcher, WatchError>
+    where
+        F: FnMut(ConfigUpdate) + Send + 'static,
+    {
         let path = std::path::absolute(&path).unwrap_or(path);
         let (tx, rx) = mpsc::channel();
         let event_tx = tx.clone();
@@ -133,13 +149,22 @@ impl ConfigWatcher {
             loaded: None,
             theme_dirs: Vec::new(),
         };
+        // The theme files the config names, watched too, and what a theme
+        // change is compared with. Read here rather than on the watcher
+        // thread, which may get to it only after an edit that the
+        // caller's own load, right after this call, did not see: that
+        // edit would be the baseline, never delivered.
+        state.prime();
         state.rearm(&mut watcher);
         if state.watched.is_empty() {
             return Err(WatchError::NoDirectory(path));
         }
         let thread = thread::Builder::new()
             .name("meltty-config-watcher".to_owned())
-            .spawn(move || run(watcher, state, rx, on_change))?;
+            .spawn(move || {
+                first();
+                run(watcher, state, rx, on_change);
+            })?;
         Ok(ConfigWatcher {
             path,
             tx,
@@ -173,10 +198,6 @@ fn run<F: FnMut(ConfigUpdate)>(
     rx: Receiver<Msg>,
     mut on_change: F,
 ) {
-    // Which theme files the config names, so they are watched too; read
-    // here, off the thread that loads the config at startup.
-    state.prime();
-    state.rearm(&mut watcher);
     loop {
         let mut touched = Touched::default();
         match rx.recv() {
@@ -309,11 +330,11 @@ impl State {
         }
     }
 
-    /// Read the config once, without delivering it, to know its theme
-    /// files.
+    /// Parse the config as last read, without delivering it, to know its
+    /// theme files and what a theme change is compared with.
     fn prime(&mut self) {
-        if let Ok(Some(src)) = read_config_file(&self.path) {
-            self.loaded = parse_at(&src, self.platform, &self.path).ok();
+        if let Snapshot::Contents(src) = &self.last {
+            self.loaded = parse_at(src, self.platform, &self.path).ok();
         }
     }
 
@@ -419,14 +440,25 @@ mod tests {
         }
 
         fn watch(dir: tempfile::TempDir, path: PathBuf) -> Harness {
+            Harness::watch_late(dir, path, || {})
+        }
+
+        /// [`Harness::watch`], the watcher thread running `first` before
+        /// it does anything else, as if it started late.
+        fn watch_late(
+            dir: tempfile::TempDir,
+            path: PathBuf,
+            first: impl FnOnce() + Send + 'static,
+        ) -> Harness {
             let (tx, updates) = mpsc::channel();
-            let watcher = ConfigWatcher::spawn(&path, Platform::Linux, move |update| {
+            let on_change = move |update| {
                 let _ = tx.send(update);
-            })
-            .unwrap();
-            // Let the backend settle so the test's first write is seen as
-            // a change rather than racing the watch setup.
-            thread::sleep(Duration::from_millis(50));
+            };
+            let watcher =
+                ConfigWatcher::spawn_after(path.clone(), Platform::Linux, first, on_change)
+                    .unwrap();
+            // No settling: the watches and the baseline are in place when
+            // `spawn` returns, so the test's first write is a change.
             Harness {
                 dir,
                 path,
@@ -624,6 +656,27 @@ mod tests {
         let loaded = h.next();
         assert!(!loaded.has_errors());
         assert_eq!(background(&loaded), "#404040");
+    }
+
+    #[test]
+    fn a_theme_edited_before_the_watcher_thread_runs_is_delivered() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let other = elsewhere.join("other.conf");
+        fs::write(&other, kitty_theme("#303030")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, format!("theme = \"{}\"\n", other.display())).unwrap();
+        // The thread starts late: the theme is edited after `spawn`
+        // returned (the caller's own load may have read the old one) and
+        // before the thread does anything. The baseline, and the watch on
+        // the theme's directory, must already be in place.
+        let edit = other.clone();
+        let h = Harness::watch_late(dir, path, move || {
+            fs::write(&edit, kitty_theme("#313131")).unwrap();
+        });
+        assert_eq!(background(&h.next()), "#313131");
+        h.quiet();
     }
 
     #[test]
