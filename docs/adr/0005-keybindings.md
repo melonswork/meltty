@@ -77,7 +77,8 @@ none, and GNOME takes the combos it would get (ctrl+alt+shift+arrows
 and super+shift+arrows move windows between workspaces); the command
 palette has it, and so does swapping it with a pane picked from a list
 (`swap_pane_with`, no key on either platform, also in Pane ▸ Swap) or
-moving it beside one (`move_pane_to`, also in the Pane menu).
+moving it beside one (`move_pane_to`, also in the Pane menu); the
+context menu's Move Pane ▸ has both.
 Making the selection the search's query (`use_selection_for_find`,
 iTerm2's cmd+e) has no key on either platform: cmd+e jumps to a
 session, as the user chose; the Edit menu, the context menu and the

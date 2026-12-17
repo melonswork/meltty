@@ -962,11 +962,16 @@ nvim, nano, emacs and micro, `FILE:LINE` for hx, zed and subl (`-g
 FILE:LINE` for VS Code). Without either variable the item is not there.
 
 Every menu ends with Paste, Paste from History (the last ten
-entries, then Clear History) and [Quick Select](#quick-select), the
-pane (Split Pane Right, Split Pane Down, Zoom Pane and Broadcast Input
-with check marks when there are other panes, Watch for Activity and
-Watch for Silence with their check marks, Close Pane)
-and Terminal State, which lists the modes a program turned on and may
+entries, then Clear History) and [Quick Select](#quick-select); the
+pane's place (Split Pane Right, Split Pane Down; Zoom Pane and
+Broadcast Input with check marks and Rotate Panes Clockwise when there
+are other panes; Move Pane ▸ with Move Pane to New Tab and to New
+Window, Swap Pane With… and Move Pane To…, those that can move it
+somewhere, see [Moving panes](#moving-panes); Close Pane); the pane
+itself (Rename Pane…, Pane Colour ▸ with the colours of `pane_color`,
+its own checked, Watch for Activity and Watch for Silence with their
+check marks); and its terminal: Open Scrollback in Pager and Terminal
+State, which lists the modes a program turned on and may
 have left on after it crashed: mouse reporting (with its mode and
 encoding), focus reporting, bracketed paste, application cursor keys and
 keypad, modifyOtherKeys, the kitty keyboard protocol (with its flags)

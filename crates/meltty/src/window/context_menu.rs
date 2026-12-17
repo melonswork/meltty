@@ -31,7 +31,7 @@ use crate::menu::modes::TermState;
 use crate::menu::{Keys, Menu, MenuCommand};
 use crate::paint::command_palette::PaletteColors;
 use crate::paint::menu::MenuPaint;
-use crate::pane::{PaneId, PaneLaunch, is_local_host};
+use crate::pane::{Pane, PaneId, PaneLaunch, is_local_host};
 use crate::platform;
 use crate::prompts;
 
@@ -171,19 +171,39 @@ impl TermWindow {
             let target = context::detect(&mut term, spot, cwd.as_deref(), home.as_deref(), local);
             (target, TermState::of(&term))
         };
-        let config = &shared.settings.config;
         let editor = editor();
+        let env = self.menu_env(p, terminal, editor.as_deref(), shared);
+        Some(context::context_menu(&target, &env))
+    }
+
+    /// What the context menu and the title bar's menu of `p` need besides
+    /// what was clicked.
+    fn menu_env<'a>(
+        &self,
+        p: &Pane,
+        terminal: TermState,
+        editor: Option<&'a str>,
+        shared: &'a Shared,
+    ) -> Env<'a> {
+        let config = &shared.settings.config;
         let tab = self.mux.active_tab();
-        let env = Env {
+        Env {
             keys: Keys {
                 keybindings: &config.keybindings,
                 platform: Platform::current(),
             },
             panes: tab.len(),
+            tabs: self.mux.len(),
+            windows: shared.windows,
             zoomed: tab.zoomed().is_some(),
             broadcasting: tab.is_broadcasting(),
             watch_activity: p.chrome.watch.watches_activity(),
             watch_silence: p.chrome.watch.watches_silence(),
+            colors: crate::pane_title::color_choices(&config.colors).to_vec(),
+            color: p
+                .chrome
+                .tab_color
+                .map(|c| meltty_config::Rgb::new(c.r, c.g, c.b)),
             history: shared
                 .clipboard
                 .history()
@@ -193,11 +213,10 @@ impl TermWindow {
                 .collect(),
             terminal,
             search_url: &config.context_menu.search_url,
-            editor: editor.as_deref(),
+            editor,
             actions: &config.context_menu.actions,
             menus: self.menus_without_button(shared),
-        };
-        Some(context::context_menu(&target, &env))
+        }
     }
 
     /// The menu button's menus, for the end of the context menu, where
@@ -499,6 +518,10 @@ impl TermWindow {
             C::Paste(text) => {
                 shared.clipboard.record_paste(&text);
                 self.paste_text(&text, shared);
+            }
+            C::PaneColor(color) => {
+                let pane = self.mux.focused_pane();
+                self.set_pane_color(pane, color.map(crate::config::term_rgb));
             }
         }
         None
