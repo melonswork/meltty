@@ -168,6 +168,37 @@ pub fn paint_flash(layer: &mut Layer<'_>, snapshot: &PaneSnapshot, tile: Rect, l
     }
 }
 
+/// `text` as the banner of a pane `cols` wide shows it. A question ends
+/// in the keys that answer it (`  Enter: yes  Esc: no`); in a pane too
+/// narrow for all of it the question is cut (`…`) and the keys stay.
+/// Other text that does not fit is cut at the end.
+pub fn fit_banner(text: &str, cols: usize) -> std::borrow::Cow<'_, str> {
+    // The bar starts at column 1 and leaves the last column free.
+    let room = cols.saturating_sub(2);
+    if text.width() <= room {
+        return text.into();
+    }
+    let keys = text.rfind("  Enter: ").unwrap_or(text.len());
+    let (question, keys) = text.split_at(keys);
+    let left = room.saturating_sub(keys.width() + 1);
+    if keys.is_empty() || left == 0 {
+        return text.into();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for g in question.graphemes(true) {
+        let w = g.width();
+        if used + w > left {
+            break;
+        }
+        out.push_str(g);
+        used += w;
+    }
+    out.push('…');
+    out.push_str(keys);
+    out.into()
+}
+
 /// Draw `text` on an inverted bar over the last row of the pane, to the
 /// bottom of its tile. Text that does not fit is cut.
 pub fn paint_banner(
@@ -191,6 +222,7 @@ pub fn paint_banner(
     layer.background(Rect::new(tile.x, y, tile.width, bottom - y), rgb(bar));
     glyphs.clear();
     let mut col = 1;
+    let text = fit_banner(text, snapshot.cols);
     for grapheme in text.graphemes(true) {
         let width = grapheme.width().clamp(1, 2);
         if col + width > snapshot.cols {
@@ -383,6 +415,23 @@ mod tests {
         let tile = Rect::new(0.0, 0.0, 200.0, 80.0);
         paint_prompt_marks(&mut scene.layer(None), &s, tile, (12.0, 8.0), 20.0, false);
         assert_eq!(scene.quad_count(), 1, "the marked row only");
+    }
+
+    #[test]
+    fn a_question_keeps_its_keys_in_a_narrow_pane() {
+        let ask = "Quit meltty? sleep is still running.  Enter: yes  Esc: no";
+        assert_eq!(fit_banner(ask, 80), ask);
+        let narrow = fit_banner(ask, 40);
+        assert!(narrow.ends_with("  Enter: yes  Esc: no"), "{narrow}");
+        assert!(narrow.contains('…'));
+        assert!(narrow.width() <= 38, "{narrow}");
+        // No keys to keep: cut where the pane ends, as before.
+        assert_eq!(
+            fit_banner("a long notice about it", 10),
+            "a long notice about it"
+        );
+        // Too narrow even for the keys.
+        assert_eq!(fit_banner(ask, 10), ask);
     }
 
     #[test]
