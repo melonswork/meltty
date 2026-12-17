@@ -20,8 +20,10 @@ The `meltty` binary is also the image viewer.
   too. `main` checks this first (`meltty_icat::multicall`) and returns
   before the logger, winit, AppKit or the GPU are touched: no window, no
   application object, no Dock icon, and the start costs what `meltty
-  --version` costs (about 6 ms). `icat` takes kitty's `icat` options,
-  `imgcat` iTerm2's `imgcat` ones, so habits and scripts carry over.
+  --version` costs (about 6 ms). `icat` takes every option of kitten
+  icat (`--engine` is accepted and changes nothing: there is one
+  decoder), `imgcat` iTerm2's `imgcat` ones, so habits and scripts carry
+  over.
 - **Links in a directory of meltty's own, appended to `PATH`.** The links
   live in `meltty.app/Contents/Resources/bin`, `PREFIX/lib/meltty/bin` or
   `target/*/meltty-bin`, and meltty appends that directory (found

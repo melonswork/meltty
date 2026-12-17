@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::fit::Dimension;
+use crate::tty::WinSize;
 
 /// Which command line is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +73,8 @@ Options:
   -n, --no-trailing-newline      Leave the cursor right of the image's
                                  last row
       --clear                    Remove the images on the screen and exit
+      --clear-all                Remove every image, also those in the
+                                 scrollback, and exit
       --stdin yes|no|detect      Read an image from standard input
                                  (default detect: when no FILE is given
                                  and it is not a terminal)
@@ -94,6 +97,13 @@ Options:
                                  print the transfer mode (memory, files or
                                  stream) and exit 0, or exit 1
       --print-window-size        Print the window size in pixels (WxH)
+      --use-window-size COLS,ROWS,WIDTH,HEIGHT
+                                 Take this window size (in cells and in
+                                 pixels) instead of the terminal's
+      --image-id N               Give the images the kitty graphics ids
+                                 N, N+1, … (default: ids unlikely to be
+                                 in use)
+      --hold                     Wait for a key press before exiting
   -h, --help                     Print this help and exit
 ";
 
@@ -267,6 +277,14 @@ pub struct Options {
     pub trailing_newline: bool,
     /// `--clear`.
     pub clear: bool,
+    /// `--clear-all`.
+    pub clear_all: bool,
+    /// `--use-window-size`.
+    pub window_size: Option<WinSize>,
+    /// `--image-id`: the first image's id, 0 for ids picked at random.
+    pub image_id: u32,
+    /// `--hold`.
+    pub hold: bool,
     /// `--stdin`.
     pub stdin: Stdin,
     /// `--transfer-mode`.
@@ -314,6 +332,10 @@ impl Options {
             loops: None,
             trailing_newline: true,
             clear: false,
+            clear_all: false,
+            window_size: None,
+            image_id: 0,
+            hold: false,
             stdin: Stdin::Detect,
             transfer: Transfer::Detect,
             passthrough: Passthrough::Detect,
@@ -477,6 +499,16 @@ impl Parser {
                 }
                 "-n" | "--no-trailing-newline" => self.options.trailing_newline = false,
                 "--clear" => self.options.clear = true,
+                "--clear-all" => self.options.clear_all = true,
+                "--hold" => self.options.hold = true,
+                "--image-id" => {
+                    let v = self.value(name, inline)?;
+                    self.options.image_id = number(name, &v)?;
+                }
+                "--use-window-size" => {
+                    let v = self.value(name, inline)?;
+                    self.options.window_size = Some(parse_window_size(&v)?);
+                }
                 "--stdin" => {
                     self.options.stdin = match self.value(name, inline)?.as_str() {
                         "detect" => Stdin::Detect,
@@ -651,6 +683,28 @@ fn parse_color(value: &str) -> Option<[u8; 3]> {
     })
 }
 
+/// `COLS,ROWS,WIDTH,HEIGHT`: cells, then pixels.
+fn parse_window_size(value: &str) -> Result<WinSize, UsageError> {
+    let err = || {
+        UsageError(format!(
+            "--use-window-size: expected COLS,ROWS,WIDTH,HEIGHT, got {value:?}"
+        ))
+    };
+    let n: Vec<u16> = value
+        .split(',')
+        .map(|n| n.trim().parse().map_err(|_| err()))
+        .collect::<Result<_, _>>()?;
+    match n[..] {
+        [cols, rows, width_px, height_px] if cols > 0 && rows > 0 => Ok(WinSize {
+            cols,
+            rows,
+            width_px,
+            height_px,
+        }),
+        _ => Err(err()),
+    }
+}
+
 /// `WxH@XxY`.
 fn parse_place(value: &str) -> Result<Place, UsageError> {
     let err = || UsageError(format!("--place: expected WxH@XxY in cells, got {value:?}"));
@@ -682,6 +736,35 @@ mod tests {
 
     fn file(path: &str) -> Source {
         Source::File(PathBuf::from(path))
+    }
+
+    #[test]
+    fn kitten_icat_options() {
+        let o = icat(&[
+            "--clear-all",
+            "--hold",
+            "--image-id=7",
+            "--use-window-size",
+            "100,30,1000,600",
+        ])
+        .unwrap();
+        assert!(o.clear_all && o.hold);
+        assert_eq!(o.image_id, 7);
+        let size = o.window_size.unwrap();
+        assert_eq!(
+            (size.cols, size.rows, size.width_px, size.height_px),
+            (100, 30, 1000, 600)
+        );
+        for bad in [
+            "100,30,1000",
+            "0,30,1000,600",
+            "a,b,c,d",
+            "1,2,3,4,5",
+            "99999,1,1,1",
+        ] {
+            assert!(icat(&["--use-window-size", bad]).is_err(), "{bad}");
+        }
+        assert!(icat(&["--image-id", "-1"]).is_err());
     }
 
     #[test]

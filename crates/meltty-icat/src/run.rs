@@ -45,7 +45,10 @@ pub fn run(flavor: Flavor, args: impl IntoIterator<Item = OsString>) -> u8 {
     for note in &options.notes {
         eprintln!("{note}");
     }
-    let needs_images = !(options.clear || options.detect_support || options.print_window_size);
+    let needs_images = !(options.clear
+        || options.clear_all
+        || options.detect_support
+        || options.print_window_size);
     let inputs = inputs(&options);
     if needs_images && inputs.is_empty() {
         eprintln!("{name}: no image given\n\n{}", flavor.usage());
@@ -68,7 +71,15 @@ pub fn run(flavor: Flavor, args: impl IntoIterator<Item = OsString>) -> u8 {
         terminal.wrap,
     );
     match show_all(&options, &inputs, &terminal, out) {
-        Ok(status) => status,
+        Ok(status) => {
+            if options.hold
+                && let Ok(tty) = Tty::open()
+            {
+                // Whatever happens, the images were shown.
+                let _ = tty.wait_key();
+            }
+            status
+        }
         // The reader went away (`icat … | head`): nothing to complain about.
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => 0,
         Err(e) => {
@@ -132,8 +143,10 @@ impl Terminal {
     ) -> Terminal {
         let tty = Tty::open().ok();
         let stdout = io::stdout();
-        let size = (stdout_tty.then(|| WinSize::of(stdout.as_fd())).flatten())
-            .or_else(|| tty.as_ref().and_then(|t| WinSize::of(t.fd())));
+        let size = options.window_size.or_else(|| {
+            (stdout_tty.then(|| WinSize::of(stdout.as_fd())).flatten())
+                .or_else(|| tty.as_ref().and_then(|t| WinSize::of(t.fd())))
+        });
         let wrap = match options.passthrough {
             Passthrough::Tmux => Wrap::Tmux,
             Passthrough::None => Wrap::None,
@@ -189,7 +202,7 @@ impl Terminal {
                 ..Support::default()
             },
         };
-        let size = size.unwrap_or(WinSize {
+        let size = options.window_size.or(size).unwrap_or(WinSize {
             cols: DEFAULT_WINDOW.0,
             rows: DEFAULT_WINDOW.1,
             width_px: 0,
@@ -309,8 +322,12 @@ fn show_all<W: Write>(
         eprintln!("{mode}");
         return Ok(0);
     }
-    if options.clear {
+    if options.clear_all {
+        kitty::delete_every_image(&mut out)?;
+    } else if options.clear {
         kitty::delete_all(&mut out)?;
+    }
+    if options.clear || options.clear_all {
         out.flush()?;
         return Ok(0);
     }
@@ -324,14 +341,21 @@ fn show_all<W: Write>(
         eprintln!("{name}: {warning}");
     }
     let mut status = 0;
+    let mut next_id = options.image_id;
     for input in inputs {
+        // kitten icat's ids from --image-id: one each, never 0.
+        let id = (next_id != 0).then(|| {
+            let id = next_id;
+            next_id = next_id.wrapping_add(1).max(1);
+            id
+        });
         let source = match &input.source {
             Source::File(path) => image::read_file(path),
             Source::Url(url) => image::read_url(url),
             Source::Stdin => image::read_stdin(),
         };
         let shown = source.and_then(|source| {
-            show(options, terminal, &mut out, input, &source)?;
+            show(options, terminal, &mut out, input, &source, id)?;
             Ok(source)
         });
         match shown {
@@ -356,6 +380,14 @@ fn show_all<W: Write>(
                 status = 1;
             }
         }
+    }
+    if options.hold {
+        // Then wait for a key (`run`), like kitten icat.
+        out.text(b"\r")?;
+        if options.place.is_some() {
+            out.text(b"\n")?;
+        }
+        out.flush()?;
     }
     Ok(status)
 }
@@ -401,6 +433,7 @@ fn show<W: Write>(
     out: &mut Out<W>,
     input: &Input,
     source: &image::Source,
+    id: Option<u32>,
 ) -> Result<(), Error> {
     let header = image::header(&source.data)?;
     let req = size_request(options, terminal, input);
@@ -419,6 +452,7 @@ fn show<W: Write>(
         align_left: options.align == Align::Left,
         place: options.place,
         trailing_newline: options.trailing_newline,
+        id,
     };
     match terminal.protocol {
         Protocol::Iterm => {
@@ -459,6 +493,8 @@ struct Layout {
     align_left: bool,
     place: Option<args::Place>,
     trailing_newline: bool,
+    /// The kitty graphics id asked for (`--image-id`).
+    id: Option<u32>,
 }
 
 impl Layout {
@@ -582,7 +618,7 @@ fn show_kitty<W: Write>(
             Pixels::Rgba(&still)
         }
     };
-    let id = image_id(terminal.placeholder);
+    let id = layout.id.unwrap_or_else(|| image_id(terminal.placeholder));
     let placement = Placement {
         cols: if terminal.placeholder { layout.cols } else { 0 },
         rows: if terminal.placeholder { layout.rows } else { 0 },
@@ -853,6 +889,30 @@ mod tests {
         let mut t = term(bytes);
         let key = draws(&mut t)[0].image;
         t.image_pixels(key).unwrap().rgba.to_vec()
+    }
+
+    #[test]
+    fn image_ids_window_size_and_hold() {
+        let a = scratch("ids-a.png", &png(600, 100));
+        let b = scratch("ids-b.png", &png(10, 10));
+        let args = [
+            "--image-id=7",
+            "--use-window-size=40,10,400,200",
+            "--hold",
+            &a,
+            &b,
+        ];
+        let out = icat(&args);
+        let out_text = text(&out);
+        assert!(
+            out_text.contains("i=7,") && out_text.contains("i=8,"),
+            "{out_text}"
+        );
+        assert!(out.ends_with(b"\r"), "held at the start of the line");
+        // Shrunk to the given window, 400 pixels wide.
+        let mut t = term(&out);
+        let d = draws(&mut t);
+        assert_eq!((d[0].dst.x, d[0].dst.width), (0.0, 400.0));
     }
 
     #[test]
@@ -1185,8 +1245,13 @@ mod tests {
         let (out, status) = run_with(Flavor::Icat, &["--clear"], kitty(false, false));
         assert_eq!(status, 0);
         assert_eq!(text(&out), "\x1b_Ga=d,d=A,q=2\x1b\\");
+        let (out, _) = run_with(Flavor::Icat, &["--clear-all"], kitty(false, false));
+        assert_eq!(text(&out), "\x1b_Ga=d,d=R,x=0,y=4294967295,q=2\x1b\\");
         let (out, _) = run_with(Flavor::Icat, &["--print-window-size"], kitty(false, false));
         assert_eq!(text(&out), "800x480");
+        let size = ["--print-window-size", "--use-window-size=40,10,400,200"];
+        let (out, _) = run_with(Flavor::Icat, &size, kitty(false, false));
+        assert_eq!(text(&out), "400x200");
         let (_, status) = run_with(Flavor::Icat, &["--detect-support"], kitty(true, false));
         assert_eq!(status, 0);
         let (_, status) = run_with(Flavor::Icat, &["--detect-support"], Support::default());
