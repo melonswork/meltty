@@ -1402,6 +1402,14 @@ impl TermWindow {
         let phase = self.progress_phase(Instant::now());
         let pane_drag = self.pane_drag_paint(&layout, params.area, bounds, config);
         let corner_handle = self.corner_handle_paint(&layout, params.area, bounds, config);
+        let badges = self.watch_badges(
+            &layout,
+            (params.area, bounds),
+            bar.is_some() || row.is_some(),
+            corner_handle.and(self.pointer.corner),
+            config,
+        );
+        let (tab_watched, tab_alert) = self.active_tab_watch();
         let bar_texts = self.title_bar_texts(&layout, params.area, bounds);
         self.tab_bar.pane_titles = !bar_texts.is_empty();
         let paused = config::term_rgb(config.colors.progress.paused);
@@ -1465,6 +1473,8 @@ impl TermWindow {
                 hover: self.title_row.hover,
                 pressed: row_pressed,
                 dim: !self.focused,
+                watched: tab_watched,
+                alert: tab_alert,
             }),
             tab_bar: bar.as_ref().map(|layout| TabBarPaint {
                 layout,
@@ -1472,6 +1482,7 @@ impl TermWindow {
                 above: chrome_layout.above.map(layout::rect),
             }),
             pane_bars: &pane_bars,
+            badges: &badges,
             colors: ChromeColors::new(config),
             phase,
         };

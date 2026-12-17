@@ -3,11 +3,16 @@
 //! `monitor-activity` and `monitor-silence` do:
 //!
 //! - activity: a pane that prints while it is not the focused pane of
-//!   the focused window marks its tab and title bar and sends one
-//!   notification, and stays marked until it is looked at;
+//!   the focused window is marked and sends one notification, and stays
+//!   marked until it is looked at;
 //! - silence: a pane that printed and then printed nothing for
 //!   `terminal.silence_seconds` sends one notification, looked at or
-//!   not; its next output arms it again.
+//!   not, and is marked until it is looked at unless it was; its next
+//!   output arms it again.
+//!
+//! The marks are on its tab, its title bar, the unified title row while
+//! that shows the window title, and the ring in the corner of a watched
+//! pane without a title bar (`window/watch.rs`).
 //!
 //! Output in the second after the pane was resized is its program
 //! redrawing, which is neither activity nor output that ends or starts a
@@ -45,6 +50,8 @@ pub struct Watch {
     activity: bool,
     /// Activity was seen that has not been looked at.
     noticed: bool,
+    /// A silence set in that has not been looked at.
+    quiet_noticed: bool,
     /// Watching for silence.
     silence: bool,
     /// When silence sets in, if the pane printed since the last alert.
@@ -73,10 +80,12 @@ impl Watch {
         self.activity || self.silence
     }
 
-    /// Watch for silence, or stop. It starts with the next output.
+    /// Watch for silence, or stop (a silence seen goes). It starts with
+    /// the next output.
     pub fn set_silence(&mut self, on: bool) {
         self.silence = on;
         self.due = None;
+        self.quiet_noticed &= on;
     }
 
     /// Watch for activity, or stop (what was seen goes).
@@ -128,13 +137,15 @@ impl Watch {
     /// The pane is looked at: what was seen has been. Returns whether a
     /// mark goes.
     pub fn looked_at(&mut self) -> bool {
-        std::mem::take(&mut self.noticed)
+        let activity = std::mem::take(&mut self.noticed);
+        let silence = std::mem::take(&mut self.quiet_noticed);
+        activity || silence
     }
 
-    /// Whether activity was seen that has not been looked at: its tab
-    /// and title bar are marked.
+    /// Whether activity or a silence was seen that has not been looked
+    /// at: the pane is marked.
     pub fn noticed(&self) -> bool {
-        self.noticed
+        self.noticed || self.quiet_noticed
     }
 
     /// When silence is due, if it is.
@@ -145,8 +156,15 @@ impl Watch {
     /// Time passed to `now`, the pane's reads of output now `reads`: once
     /// silence is due, a silence alert, unless the pane printed since
     /// (more reads than when it was armed), which arms it again for
-    /// `quiet` from now.
-    pub fn tick(&mut self, now: Instant, reads: u64, quiet: Duration) -> Option<Alert> {
+    /// `quiet` from now. A silence not `looked_at` marks the pane until
+    /// it is.
+    pub fn tick(
+        &mut self,
+        now: Instant,
+        reads: u64,
+        looked_at: bool,
+        quiet: Duration,
+    ) -> Option<Alert> {
         let due = self.due?;
         if now < due {
             return None;
@@ -156,6 +174,7 @@ impl Watch {
             return None;
         }
         self.due = None;
+        self.quiet_noticed |= !looked_at;
         Some(Alert::Silence(quiet))
     }
 
@@ -191,7 +210,7 @@ mod tests {
         assert_eq!(print(&mut watch, t(0), 1), None);
         assert!(!watch.noticed());
         assert_eq!(watch.deadline(), None);
-        assert_eq!(watch.tick(t(100), 1, QUIET), None);
+        assert_eq!(watch.tick(t(100), 1, false, QUIET), None);
     }
 
     #[test]
@@ -241,22 +260,58 @@ mod tests {
         assert!(watch.is_watched() && watch.watches_silence());
         // Nothing printed yet: no silence to wait for.
         assert_eq!(watch.deadline(), None);
-        assert_eq!(watch.tick(t(100), 0, QUIET), None);
+        assert_eq!(watch.tick(t(100), 0, false, QUIET), None);
         // Output, looked at or not, makes it due 30 s later.
         assert_eq!(watch.output(t(100), 1, true, QUIET), None);
         assert_eq!(watch.deadline(), Some(t(130)));
-        assert_eq!(watch.tick(t(129), 1, QUIET), None);
+        assert_eq!(watch.tick(t(129), 1, false, QUIET), None);
         // More output moves it.
         assert_eq!(print(&mut watch, t(120), 2), None);
-        assert_eq!(watch.tick(t(130), 2, QUIET), None);
+        assert_eq!(watch.tick(t(130), 2, false, QUIET), None);
         assert_eq!(watch.deadline(), Some(t(150)));
         // Quiet for 30 s: once.
-        assert_eq!(watch.tick(t(150), 2, QUIET), Some(Alert::Silence(QUIET)));
+        assert_eq!(
+            watch.tick(t(150), 2, false, QUIET),
+            Some(Alert::Silence(QUIET))
+        );
         assert_eq!(watch.deadline(), None);
-        assert_eq!(watch.tick(t(500), 2, QUIET), None, "once");
+        assert_eq!(watch.tick(t(500), 2, false, QUIET), None, "once");
         // The next output arms it again.
         assert_eq!(print(&mut watch, t(600), 3), None);
-        assert_eq!(watch.tick(t(630), 3, QUIET), Some(Alert::Silence(QUIET)));
+        assert_eq!(
+            watch.tick(t(630), 3, false, QUIET),
+            Some(Alert::Silence(QUIET))
+        );
+    }
+
+    #[test]
+    fn a_silence_not_looked_at_marks_the_pane_until_it_is() {
+        let t = clock();
+        let mut watch = Watch::default();
+        watch.set_silence(true);
+        assert_eq!(print(&mut watch, t(0), 1), None);
+        assert!(!watch.noticed(), "printing is no mark of silence");
+        assert_eq!(
+            watch.tick(t(30), 1, false, QUIET),
+            Some(Alert::Silence(QUIET))
+        );
+        assert!(watch.noticed(), "marked while out of sight");
+        assert!(watch.looked_at());
+        assert!(!watch.noticed());
+        // A silence that sets in while the pane is looked at leaves no
+        // mark: it was seen.
+        assert_eq!(print(&mut watch, t(40), 2), None);
+        assert_eq!(
+            watch.tick(t(70), 2, true, QUIET),
+            Some(Alert::Silence(QUIET))
+        );
+        assert!(!watch.noticed());
+        // Stopping takes the mark.
+        assert_eq!(print(&mut watch, t(80), 3), None);
+        assert!(watch.tick(t(110), 3, false, QUIET).is_some());
+        assert!(watch.noticed());
+        watch.set_silence(false);
+        assert!(!watch.noticed());
     }
 
     #[test]
@@ -267,9 +322,12 @@ mod tests {
         assert_eq!(print(&mut watch, t(0), 1), None);
         // Printing on in a window that does not draw: no wake-ups, but
         // the reads go up; due again 30 s from when that was seen.
-        assert_eq!(watch.tick(t(30), 7, QUIET), None);
+        assert_eq!(watch.tick(t(30), 7, false, QUIET), None);
         assert_eq!(watch.deadline(), Some(t(60)));
-        assert_eq!(watch.tick(t(60), 7, QUIET), Some(Alert::Silence(QUIET)));
+        assert_eq!(
+            watch.tick(t(60), 7, false, QUIET),
+            Some(Alert::Silence(QUIET))
+        );
     }
 
     #[test]
@@ -281,14 +339,17 @@ mod tests {
         watch.set_silence(false);
         assert_eq!(watch.deadline(), None);
         assert!(!watch.is_watched());
-        assert_eq!(watch.tick(t(100), 1, QUIET), None);
+        assert_eq!(watch.tick(t(100), 1, false, QUIET), None);
         assert_eq!(print(&mut watch, t(100), 2), None);
         assert_eq!(watch.deadline(), None, "not watched: nothing armed");
         // Both at once.
         watch.set_silence(true);
         watch.set_activity(true);
         assert_eq!(print(&mut watch, t(200), 3), Some(Alert::Activity));
-        assert_eq!(watch.tick(t(230), 3, QUIET), Some(Alert::Silence(QUIET)));
+        assert_eq!(
+            watch.tick(t(230), 3, false, QUIET),
+            Some(Alert::Silence(QUIET))
+        );
     }
 
     #[test]
@@ -337,12 +398,18 @@ mod tests {
         watch.resized(t(20));
         assert_eq!(print(&mut watch, t(20), 5), None);
         assert_eq!(watch.deadline(), Some(t(32)));
-        assert_eq!(watch.tick(t(32), 5, QUIET), Some(Alert::Silence(QUIET)));
+        assert_eq!(
+            watch.tick(t(32), 5, false, QUIET),
+            Some(Alert::Silence(QUIET))
+        );
         // After the alert, output after a redraw arms it again.
         watch.resized(t(40));
         assert_eq!(print(&mut watch, t(40), 6), None);
         assert_eq!(watch.deadline(), None);
         assert_eq!(print(&mut watch, t(42), 7), None);
-        assert_eq!(watch.tick(t(72), 7, QUIET), Some(Alert::Silence(QUIET)));
+        assert_eq!(
+            watch.tick(t(72), 7, false, QUIET),
+            Some(Alert::Silence(QUIET))
+        );
     }
 }

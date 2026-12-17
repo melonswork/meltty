@@ -7,7 +7,8 @@
 //!
 //! The window shows the corner handle while the pointer is near its
 //! corner (`window/pointer.rs`) and paints it on the UI layer
-//! (`paint/ui.rs`). Title bars are laid out by the mux
+//! (`paint/ui.rs`), as it paints the ring that marks a watched pane
+//! without a title bar in the same corner ([`watch_badge`]). Title bars are laid out by the mux
 //! ([`meltty_mux::LayoutParams::title_bar`], [`bar_height`] high: the
 //! terminal grid shrinks by as much) and painted with the chrome
 //! (`paint/tab_bar.rs`). Pressing either picks the pane up
@@ -163,6 +164,24 @@ pub fn corner_handle(tile: Rect, cell: Size) -> Rect {
     )
 }
 
+/// Where the ring of a watched pane without a title bar is, in a pane
+/// whose tile is `tile` (see [`corner_handle`]): in the handle's place,
+/// or left of it while the handle shows (`beside_handle`).
+pub fn watch_badge(tile: Rect, cell: Size, beside_handle: bool) -> Rect {
+    let handle = corner_handle(tile, cell);
+    if !beside_handle {
+        return handle;
+    }
+    let (_, inset) = handle_side(cell);
+    let step = to_i32(handle.width.saturating_add(inset));
+    Rect::new(
+        (handle.x - step).max(tile.x),
+        handle.y,
+        handle.width,
+        handle.height,
+    )
+}
+
 /// The corner of a pane whose tile is `tile` where the pointer shows its
 /// handle: a few handles wide and high around it.
 pub fn corner_zone(tile: Rect, cell: Size) -> Rect {
@@ -206,6 +225,19 @@ mod tests {
         assert_eq!(zone, Rect::new(500 - 76, 50, 76, 52));
         assert!(zone.contains(Point::new(handle.x, handle.y)));
         assert!(zone.contains(Point::new(handle.right() - 1, handle.bottom() - 1)));
+    }
+
+    #[test]
+    fn a_watched_panes_ring_makes_room_for_the_handle() {
+        let tile = Rect::new(100, 50, 400, 300);
+        let handle = corner_handle(tile, CELL);
+        assert_eq!(watch_badge(tile, CELL, false), handle);
+        let beside = watch_badge(tile, CELL, true);
+        assert_eq!(beside.y, handle.y);
+        assert_eq!(beside.right() + 4, handle.x, "left of it, a gap between");
+        // A pane too narrow for both keeps the ring inside.
+        let narrow = Rect::new(0, 0, 30, 300);
+        assert_eq!(watch_badge(narrow, CELL, true).x, 0);
     }
 
     #[test]

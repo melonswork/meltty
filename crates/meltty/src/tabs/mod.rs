@@ -72,8 +72,8 @@ pub enum Mark {
     Activity,
     /// The bell rang.
     Bell,
-    /// A pane watched for activity printed and has not been looked at
-    /// since; shown on the active tab too.
+    /// A watched pane printed (or fell silent) and has not been looked
+    /// at since; shown on the active tab too.
     Watched,
 }
 

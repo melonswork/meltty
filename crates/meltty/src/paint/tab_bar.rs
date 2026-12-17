@@ -19,7 +19,8 @@
 //!
 //! A unified title row is painted like the bar, with its tabs or, without
 //! them, the window title centred (on the active tab's colour, with its
-//! progress under it); then "+", the menu button and the window buttons
+//! progress under it, and the active tab's watch marks: a dot before it,
+//! a ring after it); then "+", the menu button and the window buttons
 //! meltty draws (on Linux) as thin strokes, on a round highlight while
 //! the pointer is on them. The titles of an inactive window's row fade.
 
@@ -28,6 +29,7 @@ use meltty_term::{Progress, Rgb};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::cells::{CellPainter, GlyphInst, rgb};
+use super::ui::{WatchBadgePaint, paint_watch_badge};
 use crate::layout;
 use crate::tabs::bar::{self, BarLayout};
 use crate::tabs::progress;
@@ -72,6 +74,12 @@ pub struct RowPaint<'a> {
     pub pressed: Option<RowButton>,
     /// The window is not the active one: the titles fade.
     pub dim: bool,
+    /// With the title: a pane of the active tab is watched
+    /// (`watch_activity`, `watch_silence`), a ring after it.
+    pub watched: bool,
+    /// With the title: a watched pane of the active tab printed or fell
+    /// silent and has not been looked at, a dot before it.
+    pub alert: bool,
 }
 
 /// A progress bar on a pane, drawn when the tab bar is hidden.
@@ -115,6 +123,8 @@ pub struct ChromePaint<'a> {
     pub tab_bar: Option<TabBarPaint<'a>>,
     /// Progress bars on panes.
     pub pane_bars: &'a [PaneBar],
+    /// The marks in the corners of watched panes without title bars.
+    pub badges: &'a [WatchBadgePaint],
     /// Its colours.
     pub colors: ChromeColors,
     /// Where indeterminate progress is in its animation, 0 to 1 (see
@@ -157,6 +167,9 @@ pub fn paint_chrome(
     }
     for pane in chrome.pane_bars {
         paint_progress(layer, pane.rect, pane.progress, chrome, None);
+    }
+    for badge in chrome.badges {
+        paint_watch_badge(layer, badge);
     }
     Ok(())
 }
@@ -313,16 +326,39 @@ fn paint_row(
         paint_tabs(layer, painter, tabs, row.tabs, &colors, chrome, scratch)?;
     } else {
         let room = layout::rect(row.layout.title);
+        let cells = ((room.width - 2.0 * cw) / cw).floor().max(0.0) as usize;
+        // A watched tab keeps two cells for its ring after the title.
+        let ring = row.watched && cells > 2;
         let cells = ellipsize(
             row.title,
-            ((room.width - 2.0 * cw) / cw).floor().max(0.0) as usize,
+            if ring { cells - 2 } else { cells },
             &mut scratch.title,
         );
-        let x = row.layout.title_x(cells as u32, m.cell_width) as f32;
+        // Centred with its ring.
+        let marked = if ring { cells + 2 } else { cells };
+        let x = row.layout.title_x(marked as u32, m.cell_width) as f32;
         let y = (rect.y + (rect.height - ch) / 2.0).round();
         title_glyphs(painter, &scratch.title, foreground, &mut scratch.glyphs)?;
         for g in &scratch.glyphs {
             layer.glyph(x + g.x, y + g.y, g.glyph, g.color);
+        }
+        if ring {
+            paint_ring(
+                layer,
+                x + cells as f32 * cw + 0.75 * cw,
+                rect,
+                ch,
+                foreground,
+            );
+        }
+        if row.alert {
+            paint_dot(
+                layer,
+                x - 0.75 * cw,
+                rect,
+                (ch * 0.25).round().max(4.0),
+                colors.normal,
+            );
         }
         if let Some(progress) = row.progress {
             // Under the title, a little wider than it.
@@ -425,8 +461,8 @@ fn paint_button_icon(layer: &mut Layer<'_>, button: RowButton, square: Rect, ink
     }
 }
 
-/// A dot `size` across centred at `x` in `rect` (a tab or a title bar),
-/// kept inside it: a mark before a title.
+/// A dot `size` across centred at `x` in `rect` (a tab, a title bar or
+/// the title row), kept inside it: a mark before a title.
 fn paint_dot(layer: &mut Layer<'_>, x: f32, rect: Rect, size: f32, color: Rgb) {
     let dot = Rect::new(
         (x - size / 2.0).round().max(rect.x + 1.0),

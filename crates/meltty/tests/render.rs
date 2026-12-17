@@ -825,6 +825,7 @@ fn render_tab_bar(
             above: None,
         }),
         pane_bars: &[],
+        badges: &[],
         colors: ChromeColors::new(&config),
         phase: 0.5,
     };
@@ -1176,6 +1177,8 @@ struct RowCase<'a> {
     dim: bool,
     window_buttons: bool,
     menu_button: bool,
+    watched: bool,
+    alert: bool,
 }
 
 /// A rendered unified title row.
@@ -1255,9 +1258,12 @@ fn render_row(case: &RowCase<'_>, cols: u32) -> Option<RowShot> {
             hover: case.hover,
             pressed: case.pressed,
             dim: case.dim,
+            watched: case.watched,
+            alert: case.alert,
         }),
         tab_bar: None,
         pane_bars: &[],
+        badges: &[],
         colors,
         phase: 0.5,
     };
@@ -1423,6 +1429,156 @@ fn the_unified_row_shows_the_title_without_tabs() {
     };
     assert_eq!(shot.px(3, 3), teal);
     assert_eq!(shot.px(rect.width as i32 - 3, 3), teal);
+}
+
+#[test]
+fn the_unified_row_marks_the_title_of_a_watched_tab() {
+    // An empty title leaves only the marks in the middle of the row.
+    let plain = RowCase::default();
+    let watched = RowCase {
+        watched: true,
+        ..RowCase::default()
+    };
+    let alert = RowCase {
+        watched: true,
+        alert: true,
+        ..RowCase::default()
+    };
+    let (Some(plain), Some(watched), Some(alert)) = (
+        render_row(&plain, 100),
+        render_row(&watched, 100),
+        render_row(&alert, 100),
+    ) else {
+        return;
+    };
+    let colors = plain.colors;
+    let title = plain.layout.title;
+    assert_eq!(plain.ink(title, colors.background), 0, "no marks");
+    let near = |shot: &RowShot, color| shot.pixels(title).any(|p| distance(p, color) < 40);
+    assert!(near(&watched, colors.active_foreground), "a ring");
+    assert!(
+        !near(&watched, colors.normal),
+        "no dot before anything happened"
+    );
+    assert!(near(&alert, colors.normal), "a dot once something did");
+
+    // With a title, the dot is before it and the ring after it.
+    let case = RowCase {
+        title: "make",
+        watched: true,
+        alert: true,
+        ..RowCase::default()
+    };
+    let Some(shot) = render_row(&case, 100) else {
+        return;
+    };
+    let shot = &shot;
+    let columns = |color| {
+        let xs = (title.y..title.bottom()).flat_map(|y| {
+            (title.x..title.right()).filter(move |&x| distance(shot.px(x, y), color) < 40)
+        });
+        let xs: Vec<i32> = xs.collect();
+        (xs.iter().min().copied(), xs.iter().max().copied())
+    };
+    let (Some(dot), _) = columns(colors.normal) else {
+        panic!("a dot");
+    };
+    let (Some(first), Some(last)) = columns(colors.active_foreground) else {
+        panic!("a title");
+    };
+    let cw = shot.metrics.cell_width as i32;
+    assert!(dot < first, "the dot before the title");
+    // "make" and its ring: about six cells, centred together.
+    let centre = (first + last) / 2;
+    let row = shot.layout.rect;
+    let middle = row.x + row.width as i32 / 2;
+    assert!((centre - middle).abs() <= cw, "{centre} vs {middle}");
+    assert!(last - first > 4 * cw, "the ring after \"make\"");
+}
+
+#[test]
+fn a_watched_pane_has_a_ring_in_its_corner_filled_after_output() {
+    use meltty_app::paint::tab_bar::ChromePaint;
+    use meltty_app::paint::ui::WatchBadgePaint;
+    use meltty_app::paint::{FrameParams, Painter};
+    use meltty_app::snapshot_mode::render_scene;
+    use meltty_app::tabs::ChromeColors;
+
+    let Some(mut renderer) = renderer_with_atlas(1024) else {
+        return;
+    };
+    let config = LoadedConfig::defaults(Platform::current()).config;
+    let mut fonts = Fonts::new(None, &config::font_spec(&config), SCALE).expect("fonts");
+    let m = *fonts.metrics();
+    let (width, height) = (10 * m.cell_width, 2 * m.cell_height);
+    let tile = meltty_mux::Rect::new(0, 0, width, height);
+    let cell = meltty_mux::Size::new(m.cell_width, m.cell_height);
+    let rect = meltty_app::pane_title::watch_badge(tile, cell, false);
+    let background = config::term_rgb(config.colors.background);
+    let (disc, ring) = (Rgb::new(90, 30, 40), Rgb::new(230, 230, 230));
+    let alert = config::term_rgb(config.colors.progress.normal);
+    let mut render = |alert: Option<Rgb>| {
+        let badges = [WatchBadgePaint {
+            rect: meltty_app::layout::rect(rect),
+            background: disc,
+            ring,
+            alert,
+        }];
+        let chrome = ChromePaint {
+            row: None,
+            tab_bar: None,
+            pane_bars: &[],
+            badges: &badges,
+            colors: ChromeColors::new(&config),
+            phase: 0.5,
+        };
+        let params = FrameParams {
+            background,
+            opacity: 1.0,
+            blink_on: true,
+            unfocused_cursor: config.cursor.unfocused,
+            dim_inactive: 0.0,
+            dividers: &[],
+            divider_color: background,
+            ligatures: false,
+            broadcast: None,
+            chrome: Some(&chrome),
+            decor: Default::default(),
+            timestamps: None,
+            palette: None,
+            title_bars: &[],
+            corner_handle: None,
+            pane_drag: None,
+            menu: None,
+        };
+        let mut painter = Painter::new();
+        painter.build(&mut renderer, &mut fonts, &mut [], &params);
+        render_scene(&mut renderer, painter.scene(), width, height).expect("render")
+    };
+    let px = |image: &meltty_render::RgbaImage, x: i32, y: i32| {
+        let [r, g, b, _] = image.pixel(x as u32, y as u32).expect("pixel");
+        Rgb::new(r, g, b)
+    };
+    let (cx, cy) = (
+        rect.x + rect.width as i32 / 2,
+        rect.y + rect.height as i32 / 2,
+    );
+    let hollow = render(None);
+    assert!(
+        distance(px(&hollow, cx, cy), disc) < 30,
+        "the disc shows through the ring"
+    );
+    let row: Vec<Rgb> = (rect.x..rect.right()).map(|x| px(&hollow, x, cy)).collect();
+    assert!(row.iter().any(|&p| distance(p, ring) < 60), "the ring");
+    assert_eq!(px(&hollow, 2, 2), background, "only the corner");
+    assert_eq!(px(&hollow, rect.x - 2, cy), background);
+    let filled = render(Some(alert));
+    assert_eq!(px(&filled, cx, cy), alert, "filled once something happened");
+    if let Some(dir) = std::env::var_os("MELTTY_TEST_PNG_DIR") {
+        let dir = std::path::Path::new(&dir);
+        meltty_app::snapshot_mode::write_png(&dir.join("badge-hollow.png"), &hollow).unwrap();
+        meltty_app::snapshot_mode::write_png(&dir.join("badge-filled.png"), &filled).unwrap();
+    }
 }
 
 #[test]

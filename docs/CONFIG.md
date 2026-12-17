@@ -537,7 +537,7 @@ program reports with OSC 9;4.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `normal` | `"#62a8f5"` | Normal and indeterminate progress. Also the mark of a pane watched for activity that printed out of sight (`watch_activity`). |
+| `normal` | `"#62a8f5"` | Normal and indeterminate progress. Also the mark of a watched pane that printed or fell silent out of sight (`watch_activity`, `watch_silence`). |
 | `error` | `"#ec6a72"` | Error state. |
 | `paused` | `"#e5c07b"` | Paused (warning) state. Also the outline around panes that receive broadcast input (`toggle_broadcast_input`) and the bell mark on background tabs. |
 
@@ -786,24 +786,31 @@ Terminator's ActivityWatch and tmux's `monitor-activity` do: when it
 prints while it is not the focused pane of the focused window (another
 pane, another tab, another window or another application in front), its
 tab gets a dot in the progress bars' `normal` colour, the active tab
-too, and so does its title bar (with title bars, see
-`[panes] handles`), and a desktop notification says so (with
-`notifications` on); then nothing more until you look at it (give it the
-focus in a focused window), when the marks go. A ring after its title
-in the title bar and on its tab shows that a pane is watched; choosing
-the item again stops. Output in the second after the pane itself was
-resized (its program redrawing, as shells redraw their prompt) does not
-count; a pane whose size did not change is not quiet.
+too (before the window title while the unified title row shows that
+instead of tabs), and so does the pane, and a desktop notification says
+so (with `notifications` on); then nothing more until you look at it
+(give it the focus in a focused window), when the marks go. A ring
+shows that a pane is watched: after its tab's title (or the window
+title), after its title in its title bar (`[panes] handles =
+"title_bars"`) and, on a pane without a title bar (any other `handles`,
+a zoomed or lone pane), in its top-right corner, left of the corner
+handle while that shows; that ring is filled with the dot's colour while
+the pane is marked. A pane alone in its tab leaves its ring to the tab
+bar or title row when there is one. Choosing the item again stops.
+Output in the second after the pane itself was resized (its program
+redrawing, as shells redraw their prompt) does not count; a pane whose
+size did not change is not quiet.
 
 Watch for Silence (`watch_silence`, in the same places) watches the
 focused pane for the end of its output, as Terminator's "watch for
 silence" and tmux's `monitor-silence` do: once it has printed and then
 printed nothing for `silence_seconds` (30 by default), a desktop
 notification says so, whether you look at it or not (a build or a
-download that finished or stalled); its next output starts the wait
-again. Watching starts with the next output, and the pane gets the same
-ring; a pane can be watched for both. Its redraw after it was resized
-neither starts a wait nor ends one.
+download that finished or stalled), and when you did not, the pane and
+its tab are marked as for activity until you look at it; its next
+output starts the wait again. Watching starts with the next output, and
+the pane gets the same ring; a pane can be watched for both. Its redraw
+after it was resized neither starts a wait nor ends one.
 
 What is watched belongs to the pane: it stays when the pane moves to
 another tab or window, and goes with it. It is not saved in the session
