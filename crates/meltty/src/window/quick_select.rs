@@ -5,11 +5,15 @@
 //! The hints themselves are [`crate::quick_select`]'s.
 
 use super::TermWindow;
+use super::context_menu::{editor, editor_launch};
 use super::overlays::OverlayKey;
+use crate::actions::Request;
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::input::keyboard::Keystroke;
-use crate::links;
+use crate::links::{self, Target};
+use crate::menu::context::line_suffix;
+use crate::pane::PaneLaunch;
 use crate::pane::{PaneId, is_local_host};
 use crate::quick_select::{QuickKey, QuickSelect, ScanEnv, Screen};
 
@@ -131,7 +135,9 @@ impl TermWindow {
                 }
                 self.window.request_redraw();
             }
-            QuickKey::Chosen { hint, shift } => self.choose_hint(hint, shift, shared),
+            QuickKey::Chosen { hint, shift } => {
+                return OverlayKey::Handled(self.choose_hint(hint, shift, shared));
+            }
             QuickKey::Exit => self.exit_quick_select(),
             QuickKey::Swallowed => {}
             QuickKey::NotMine => return OverlayKey::BindingsOnly,
@@ -140,14 +146,12 @@ impl TermWindow {
     }
 
     /// Hint `index` was typed: copy its text, or with `shift` open it (a
-    /// link, a file) or paste it into the pane. Quick select ends.
-    fn choose_hint(&mut self, index: usize, shift: bool, shared: &mut Shared) {
-        let Some(mode) = self.overlays.quick_select.as_ref() else {
-            return;
-        };
-        let Some(hint) = mode.select.hints().get(index).cloned() else {
-            return;
-        };
+    /// link, a file; a `file:line` in the editor at that line, in a
+    /// split, when there is one) or paste it into the pane. Quick select
+    /// ends.
+    fn choose_hint(&mut self, index: usize, shift: bool, shared: &mut Shared) -> Option<Request> {
+        let mode = self.overlays.quick_select.as_ref()?;
+        let hint = mode.select.hints().get(index).cloned()?;
         self.exit_quick_select();
         match (shift, &hint.opens) {
             (false, _) => {
@@ -155,6 +159,10 @@ impl TermWindow {
                 shared.clipboard.set_text(Selection::Primary, &hint.text);
             }
             (true, Some(target)) => {
+                if let Some(launch) = editor_at_line(editor().as_deref(), &hint.text, target) {
+                    log::debug!("quick select edits {target:?}");
+                    return self.split_with(launch, shared).0;
+                }
                 log::debug!("quick select opens {target:?}");
                 if let Err(e) = links::open(target) {
                     log::warn!("cannot open {target:?}: {e}");
@@ -165,6 +173,7 @@ impl TermWindow {
                 self.paste_text(&hint.text, shared);
             }
         }
+        None
     }
 
     /// Before a frame: end quick select when its pane lost the focus or
@@ -190,5 +199,39 @@ impl TermWindow {
         {
             p.render.quick_select = Some(mode.select.view());
         }
+    }
+}
+
+/// `editor` opening the file `target` at the line (and column) that
+/// `text`, the hint's text, ends in (`src/main.rs:12:5`): `None` for
+/// links, files without a line or without an editor.
+fn editor_at_line(editor: Option<&str>, text: &str, target: &Target) -> Option<PaneLaunch> {
+    let Target::Open(path) = target else {
+        return None;
+    };
+    let (Some(line), column) = line_suffix(text) else {
+        return None;
+    };
+    editor_launch(editor?, path, Some(line), column)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn shift_on_a_file_with_a_line_opens_the_editor_there() {
+        let file = Target::Open(PathBuf::from("/src/main.rs"));
+        let launch = editor_at_line(Some("nvim"), "src/main.rs:12:5", &file).unwrap();
+        let argv: Vec<_> = launch.command.unwrap();
+        assert_eq!(argv, ["nvim", "+12", "/src/main.rs"]);
+        assert_eq!(launch.cwd, Some(PathBuf::from("/src")));
+        // No line, no editor, not a file: opened as before.
+        assert!(editor_at_line(Some("nvim"), "src/main.rs", &file).is_none());
+        assert!(editor_at_line(None, "src/main.rs:12", &file).is_none());
+        let url = Target::Url("https://example.com:8080".into());
+        assert!(editor_at_line(Some("nvim"), "https://example.com:8080", &url).is_none());
     }
 }

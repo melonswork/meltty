@@ -1627,7 +1627,7 @@ get one, the nearest first.
 | Key | Does |
 | --- | --- |
 | a hint's letters | copy what it marks to the clipboard (and the paste history, and the primary selection on Linux) and leave |
-| a hint's letters with `shift` (`A`, or `aS`) | open it, as a click with `mouse.url_modifier` does, if it is a link or a file; anything else is pasted into the pane (as `paste` does, asking first when `terminal.confirm_paste` says so) |
+| a hint's letters with `shift` (`A`, or `aS`) | open it, as a click with `mouse.url_modifier` does, if it is a link or a file, a file with a `:line` in your editor (`$VISUAL`, else `$EDITOR`) at that line in a split, as the context menu's Open in Editor does; anything else is pasted into the pane (as `paste` does, asking first when `terminal.confirm_paste` says so) |
 | `backspace` | take back the last letter typed |
 | `escape`, `ctrl+c`, `ctrl+g`, the key again | leave |
 
