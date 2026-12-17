@@ -199,6 +199,9 @@ pub(crate) struct Graphics {
     sixel: Option<Box<sixel::Decoder>>,
     /// Sixel modes and the shared colour registers.
     sixel_settings: sixel::Settings,
+    /// Work the sixel data so far has paid for and images have not
+    /// spent ([`sixel::Decoder::credit`]).
+    sixel_credit: u64,
     /// The iTerm2 multipart file being received.
     upload: Option<Box<iterm::Upload>>,
 }
@@ -221,6 +224,7 @@ impl Graphics {
             resolver: Resolver::default(),
             sixel: None,
             sixel_settings: sixel::Settings::default(),
+            sixel_credit: sixel::MAX_CREDIT,
             upload: None,
         }
     }
@@ -321,14 +325,17 @@ impl Graphics {
     /// A sixel image starts, with background mode `p2`. Its canvas is
     /// charged to the quota as it grows.
     pub fn sixel_start(&mut self, p2: u16) {
-        self.sixel = None;
+        if let Some(decoder) = self.sixel.take() {
+            self.sixel_credit = decoder.credit();
+        }
         if !self.enabled() {
             return;
         }
         let max_bytes = self
             .limit
             .min(sixel::MAX_SIZE as usize * sixel::MAX_SIZE as usize * 4);
-        let decoder = sixel::Decoder::new(p2, &self.sixel_settings, max_bytes);
+        let decoder =
+            sixel::Decoder::new(p2, &self.sixel_settings, max_bytes).with_credit(self.sixel_credit);
         self.sixel = Some(Box::new(decoder));
     }
 
@@ -345,6 +352,7 @@ impl Graphics {
     pub fn sixel_finish(&mut self) -> Option<sixel::Image> {
         let mut decoder = self.sixel.take()?;
         let image = decoder.finish(&mut |held, more| self.make_room(more, held, None));
+        self.sixel_credit = decoder.credit();
         if !self.sixel_settings.private_registers {
             self.sixel_settings.shared = decoder.palette().clone();
         }

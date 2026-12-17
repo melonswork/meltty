@@ -42,6 +42,10 @@ the text.
   at its own pixel size (square pixels, like xterm). Text under it is kept;
   the cursor ends on its last row like xterm (modes 80, 1070 and 8452 are
   supported). DA1 advertises sixel (attribute 4) while images are enabled.
+  Its canvas counts toward the image memory quota as it grows, and the
+  pixels it allocates and writes are paid for by its data (about a
+  thousand per byte, beyond a reserve for the odd big image drawn in a
+  few bytes), so a few kilobytes of repeats cannot keep the terminal busy.
 - **Redrawing in place**: a new opaque image removes the older inline
   images it hides completely (an iTerm2 image, those inside its cells), so
   programs that redraw frames in place (video players, image viewers) do
