@@ -459,15 +459,30 @@ pub struct Trigger {
 impl Trigger {
     /// Compile [`regex`](Trigger::regex) with the limits meltty uses.
     pub fn compile(&self) -> Result<regex::Regex, regex::Error> {
-        if self.regex.len() > MAX_TRIGGER_REGEX {
-            return Err(regex::Error::Syntax(format!(
-                "longer than {MAX_TRIGGER_REGEX} bytes"
-            )));
-        }
-        regex::RegexBuilder::new(&self.regex)
-            .size_limit(TRIGGER_REGEX_SIZE_LIMIT)
-            .build()
+        compile_regex(&self.regex)
     }
+}
+
+/// Compile `pattern`, a regular expression from the config, with the
+/// limits meltty puts on them ([`MAX_TRIGGER_REGEX`] bytes,
+/// [`TRIGGER_REGEX_SIZE_LIMIT`] compiled).
+pub fn compile_regex(pattern: &str) -> Result<regex::Regex, regex::Error> {
+    if pattern.len() > MAX_TRIGGER_REGEX {
+        return Err(regex::Error::Syntax(format!(
+            "longer than {MAX_TRIGGER_REGEX} bytes"
+        )));
+    }
+    regex::RegexBuilder::new(pattern)
+        .size_limit(TRIGGER_REGEX_SIZE_LIMIT)
+        .build()
+}
+
+/// `invalid regex "…": why`, the last line of the regex crate's error
+/// (the others draw the pattern with a caret).
+fn regex_error(pattern: &str, e: &regex::Error) -> String {
+    let all = e.to_string();
+    let why = all.lines().last().unwrap_or_default().trim();
+    format!("invalid regex {pattern:?}: {why}")
 }
 
 /// What a trigger's match does.
@@ -493,12 +508,7 @@ fn triggers<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Trigger>, D::Error> {
     }
     for trigger in &triggers {
         if let Err(e) = trigger.compile() {
-            let first = e.to_string();
-            let first = first.lines().last().unwrap_or_default().trim().to_owned();
-            return Err(de::Error::custom(format_args!(
-                "invalid regex {:?}: {first}",
-                trigger.regex
-            )));
+            return Err(de::Error::custom(regex_error(&trigger.regex, &e)));
         }
     }
     Ok(triggers)
