@@ -25,7 +25,7 @@ meltty never refuses to start because of its configuration.
 | --- | --- |
 | Unreadable file, invalid UTF-8, TOML syntax error | The whole file is ignored and the error (with line and column) is shown. At startup meltty runs with the defaults; on a live reload it keeps the configuration it is running with. |
 | Invalid value (wrong type, out of range, unknown name, bad colour, bad key combo) | An error with line and column. Only that value falls back to its default (the selected theme's colour for colours); everything else in the file still applies. An invalid element rejects its whole array (`font.features`); an invalid keybinding entry is skipped, so the default binding of that combo, if any, stays. |
-| Unknown key | A warning with line and column, often with a suggestion (`unknown key font.sise, ignored (did you mean size?)`). The key is ignored. |
+| Unknown key | A warning with line and column, often with a suggestion (`unknown key font.sise, ignored (did you mean size?)`; a top-level key such as `theme` written below a `[section]` header is told to go above the first header). The key is ignored. |
 
 Every problem is logged (stderr). The first one (the first error, else
 the first warning) and how many there are also show in a bar at the bottom

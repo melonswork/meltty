@@ -963,6 +963,14 @@ impl Loader<'_> {
                 .collect();
             if let [only] = elsewhere.as_slice() {
                 hint = format!(" (did you mean `{only}`?)");
+            } else if !parent.is_empty()
+                && keys::keys_of("").is_some_and(|top| top.contains(&name.as_str()))
+            {
+                // A top-level key (`theme`, a table of its own) written
+                // after a [section] header belongs to that section.
+                hint = format!(
+                    " (`{name}` is a top-level key: put it above the first [section] header)"
+                );
             }
         }
         let span = locate(self.doc, path, true);
@@ -1563,6 +1571,21 @@ mod tests {
                 .diagnostics
                 .iter()
                 .all(|d| d.severity == Severity::Warning)
+        );
+    }
+
+    #[test]
+    fn a_top_level_key_after_a_section_header_says_where_it_goes() {
+        let loaded =
+            parse("[mouse]\ntheme = \"Nord\"\nkeybindings_inherit_defaults = false\n").unwrap();
+        let m: Vec<String> = loaded.diagnostics.iter().map(|d| d.to_string()).collect();
+        assert!(
+            m[0].contains("unknown key `mouse.theme`, ignored (`theme` is a top-level key"),
+            "{m:?}"
+        );
+        assert!(
+            m[1].contains("did you mean `keybindings_inherit_defaults`"),
+            "{m:?}"
         );
     }
 
