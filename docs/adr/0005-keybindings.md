@@ -84,7 +84,11 @@ Making the selection the search's query (`use_selection_for_find`,
 iTerm2's cmd+e) has no key on either platform: cmd+e jumps to a
 session, as the user chose; the Edit menu, the context menu and the
 palette have it. Close Other Tabs (`close_other_tabs`) has none
-either, as `close_tab` has none on macOS: it is in the Shell menu;
+either, as `close_tab` has none on macOS: cmd+w closes the pane
+(iTerm2's Close, which takes the tab with its last pane), cmd+shift+w
+is Close Window in every macOS app and cmd+alt+w is something else in
+each (Safari's Close Other Tabs, Finder's Close All Windows), so no key
+is unambiguous; it is in the Shell menu;
 nor has Move Tab to New Window (`move_tab_to_new_window`), in the
 Window menu; a tab's own menu (a right click on it) has both.
 Programs get ctrl+alt+letter as ESC
@@ -137,6 +141,7 @@ palette has it.
 | cmd+[ / cmd+] | previous / next pane |
 | cmd+shift+[ / cmd+shift+] | previous / next tab |
 | ctrl+tab / ctrl+shift+tab | next / previous tab (Terminal, iTerm2, Safari: every macOS app with tabs) |
+| cmd+shift+left / cmd+shift+right | move tab left / right (iTerm2; ctrl+shift+pageup/pagedown need fn on a MacBook) |
 | cmd+1 … cmd+9 | go to tab n |
 | cmd+shift+enter | toggle zoom |
 | cmd+ctrl+arrows | resize pane |

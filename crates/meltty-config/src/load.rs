@@ -1794,13 +1794,13 @@ mod tests {
         let loaded = mac(concat!(
             "[keybindings]\n",
             "\"cmd+d\" = \"split_down\"\n",
-            "\"cmd+shift+left\" = { send_text = \"\\u001b[1;2D\" }\n",
+            "\"cmd+shift+u\" = { send_text = \"\\u001b[1;2D\" }\n",
             "\"ctrl+1\" = { goto_tab = 1 }\n",
         ));
         assert!(loaded.diagnostics.is_empty(), "{:?}", messages(&loaded));
         assert_eq!(bound(&loaded, "cmd+d"), Some(Action::SplitDown));
         assert_eq!(
-            bound(&loaded, "cmd+shift+left"),
+            bound(&loaded, "cmd+shift+u"),
             Some(Action::SendText("\u{1b}[1;2D".into()))
         );
         assert_eq!(bound(&loaded, "ctrl+1"), Some(Action::GotoTab(1)));

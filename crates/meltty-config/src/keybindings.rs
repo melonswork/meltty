@@ -347,6 +347,9 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         // Like every macOS app with tabs (Terminal, iTerm2, Safari).
         ("ctrl+tab", NextTab),
         ("ctrl+shift+tab", PreviousTab),
+        // iTerm2's; a MacBook has PageUp and PageDown only with fn.
+        ("cmd+shift+left", MoveTabLeft),
+        ("cmd+shift+right", MoveTabRight),
         ("cmd+1", GotoTab(1)),
         ("cmd+2", GotoTab(2)),
         ("cmd+3", GotoTab(3)),
@@ -677,6 +680,8 @@ mod tests {
             ("cmd+shift+]", NextTab),
             ("ctrl+tab", NextTab),
             ("ctrl+shift+tab", PreviousTab),
+            ("cmd+shift+left", MoveTabLeft),
+            ("cmd+shift+right", MoveTabRight),
             ("cmd+shift+enter", ToggleZoom),
             ("cmd+ctrl+left", ResizePaneLeft),
             ("cmd+ctrl+right", ResizePaneRight),
@@ -733,7 +738,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 26 + 79);
+        assert_eq!(t.len(), 26 + 81);
     }
 
     #[test]

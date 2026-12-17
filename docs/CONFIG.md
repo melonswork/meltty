@@ -1322,6 +1322,11 @@ to `"none"` to give programs the key itself (`alt+left` is
 `CSI 1;3D`). The menu bar's items show the keys bound to their actions
 ([Menus](#menus)), so Hide, Hide Others and Quit can be rebound and
 unbound like the rest.
+`close_tab` has no key: `cmd+w` closes the pane, as iTerm2's Close does
+(the tab with it when it is the last), `cmd+shift+w` is Close Window in
+every macOS app, and `cmd+alt+w` means something else in each
+(Safari's Close Other Tabs, Finder's Close All Windows). Bind one in
+`[keybindings.macos]` if you want it.
 Without inherited defaults (`keybindings_inherit_defaults = false`)
 Settings…, Hide, Hide Others and Quit keep `cmd+,`, `cmd+h`, `cmd+alt+h`
 and `cmd+q` unless `[keybindings]` binds or unbinds them.
@@ -1353,6 +1358,8 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `cmd+shift+]` | `next_tab` | |
 | `ctrl+tab` | `next_tab` | Like every macOS app with tabs |
 | `ctrl+shift+tab` | `previous_tab` | |
+| `cmd+shift+left` | `move_tab_left` | iTerm2's (a MacBook has PageUp only with fn) |
+| `cmd+shift+right` | `move_tab_right` | |
 | `cmd+1` | `{ goto_tab = 1 }` | |
 | `cmd+2` | `{ goto_tab = 2 }` | |
 | `cmd+3` | `{ goto_tab = 3 }` | |
