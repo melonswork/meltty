@@ -1021,8 +1021,23 @@ impl TermWindow {
         None
     }
 
-    /// A simulated key press from `MELTTY_DEBUG_ACTIONS`.
+    /// A simulated key press from `MELTTY_DEBUG_ACTIONS`: like a real
+    /// one, it answers an inline question that shows.
     pub fn simulate_key(&mut self, key: &KeyEvent, shared: &mut Shared) -> Option<Request> {
+        self.drop_stale_question();
+        if self.has_question() {
+            if key.state == KeyState::Release {
+                return None;
+            }
+            let mut buf = [0; 4];
+            let question_key = confirm::QuestionKey {
+                key: confirm::Pressed::from_input(&key.key, &mut buf),
+                text: key.text.as_deref(),
+                repeat: key.state == KeyState::Repeat,
+                shortcut: confirm::QuestionKey::is_shortcut(key.mods),
+            };
+            return self.answer_question(question_key, shared);
+        }
         self.dispatch_key(&Keystroke::same(key.clone()), None, shared)
     }
 

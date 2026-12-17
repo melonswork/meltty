@@ -12,11 +12,10 @@
 //!   `press=left|middle|right`, `release=…`, `wheel=LINES` (positive is
 //!   up) and `pixels=PX` (a trackpad scroll);
 //! - simulated keys: `key=COMBO` presses a key as written in keybindings
-//!   (`key=enter`, `key=shift+n`, `key=ctrl+v`), going through the
-//!   keybindings and overlays like a real press (but not inline
-//!   questions such as "Quit meltty?": only real keys answer those, and a
-//!   scripted key goes past them to the pane), and `type=TEXT` types
-//!   text as an input method commits it (escapes as in `send_text`);
+//!   (`key=enter`, `key=shift+n`, `key=ctrl+v`), going through inline
+//!   questions ("Quit meltty?", Rename Tab's name), the keybindings and
+//!   the overlays like a real press, and `type=TEXT` types text as an
+//!   input method commits it (escapes as in `send_text`);
 //! - `mods=MODIFIERS` holds modifiers for the mouse steps that follow, as
 //!   if those keys were down (`mods=cmd+alt+shift`, `mods=none` lets go);
 //! - `drop=PATH` drops a file on the window, as from a file manager;

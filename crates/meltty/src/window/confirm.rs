@@ -10,7 +10,7 @@
 //! `rename_pane`): typing, input method text and pastes go into it,
 //! Backspace deletes, Enter sets the name and Escape keeps the old one.
 
-use meltty_input::PasteDanger;
+use meltty_input::{Modifiers, PasteDanger};
 use meltty_mux::TabId;
 use meltty_term::ClipboardRequest;
 use unicode_segmentation::UnicodeSegmentation;
@@ -74,6 +74,65 @@ impl OnYes {
     }
 }
 
+/// A key pressed while a question shows, as the question sees it: from
+/// the keyboard (winit's) or from a script (`key=` steps).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pressed<'a> {
+    /// Enter (yes, or set the name).
+    Enter,
+    /// Escape (no, or keep the old name).
+    Escape,
+    /// Backspace (delete the last character typed).
+    Backspace,
+    /// A key that types `text` (`y`, `n` or anything else).
+    Char(&'a str),
+    /// Any other key.
+    Other,
+}
+
+impl<'a> Pressed<'a> {
+    /// The key winit reports.
+    fn from_winit(key: &'a Key) -> Pressed<'a> {
+        match key {
+            Key::Named(NamedKey::Enter) => Pressed::Enter,
+            Key::Named(NamedKey::Escape) => Pressed::Escape,
+            Key::Named(NamedKey::Backspace) => Pressed::Backspace,
+            Key::Character(c) => Pressed::Char(c.as_str()),
+            _ => Pressed::Other,
+        }
+    }
+
+    /// The key of a simulated key event; `buf` holds its character.
+    pub(super) fn from_input(key: &meltty_input::Key, buf: &'a mut [u8; 4]) -> Pressed<'a> {
+        use meltty_input::{Key as K, NamedKey as N};
+        match key {
+            K::Named(N::Enter) => Pressed::Enter,
+            K::Named(N::Escape) => Pressed::Escape,
+            K::Named(N::Backspace) => Pressed::Backspace,
+            K::Char(c) => Pressed::Char(c.encode_utf8(buf)),
+            K::Named(_) => Pressed::Other,
+        }
+    }
+}
+
+/// A key press for a question: the key, the text it types, whether it
+/// repeats and whether Ctrl or Cmd (Super) is held (a shortcut, which
+/// types nothing).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct QuestionKey<'a> {
+    pub(super) key: Pressed<'a>,
+    pub(super) text: Option<&'a str>,
+    pub(super) repeat: bool,
+    pub(super) shortcut: bool,
+}
+
+impl QuestionKey<'_> {
+    /// Whether `mods` make a key a shortcut.
+    pub(super) fn is_shortcut(mods: Modifiers) -> bool {
+        mods.intersects(Modifiers::CTRL | Modifiers::SUPER)
+    }
+}
+
 /// What a key does while a question shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Answer {
@@ -84,12 +143,12 @@ enum Answer {
 }
 
 /// The answer a key gives.
-fn answer(key: &Key) -> Answer {
+fn answer(key: Pressed<'_>) -> Answer {
     match key {
-        Key::Named(NamedKey::Enter) => Answer::Yes,
-        Key::Named(NamedKey::Escape) => Answer::No,
-        Key::Character(c) if c.eq_ignore_ascii_case("y") => Answer::Yes,
-        Key::Character(c) if c.eq_ignore_ascii_case("n") => Answer::No,
+        Pressed::Enter => Answer::Yes,
+        Pressed::Escape => Answer::No,
+        Pressed::Char(c) if c.eq_ignore_ascii_case("y") => Answer::Yes,
+        Pressed::Char(c) if c.eq_ignore_ascii_case("n") => Answer::No,
         _ => Answer::Ignore,
     }
 }
@@ -112,11 +171,11 @@ enum Edit {
 
 /// Apply `key`, which types `text`, to `input`. A `shortcut` (Ctrl or
 /// Cmd held) types nothing.
-fn edit_input(input: &mut String, key: &Key, text: Option<&str>, shortcut: bool) -> Edit {
+fn edit_input(input: &mut String, key: Pressed<'_>, text: Option<&str>, shortcut: bool) -> Edit {
     match key {
-        Key::Named(NamedKey::Enter) => Edit::Done,
-        Key::Named(NamedKey::Escape) => Edit::Cancel,
-        Key::Named(NamedKey::Backspace) => match input.grapheme_indices(true).next_back() {
+        Pressed::Enter => Edit::Done,
+        Pressed::Escape => Edit::Cancel,
+        Pressed::Backspace => match input.grapheme_indices(true).next_back() {
             Some((at, _)) => {
                 input.truncate(at);
                 Edit::Edited
@@ -404,10 +463,31 @@ impl TermWindow {
         }
         self.swallowed.swallow(event.physical_key);
         let mods = self.modifiers.state();
-        let shortcut = mods.control_key() || mods.super_key();
+        let key = QuestionKey {
+            key: Pressed::from_winit(&event.logical_key),
+            text: event.text.as_deref(),
+            repeat: event.repeat,
+            shortcut: mods.control_key() || mods.super_key(),
+        };
+        self.answer_question(key, shared)
+    }
+
+    /// A key press for the question: answers it, edits the text typed,
+    /// or is swallowed.
+    pub(super) fn answer_question(
+        &mut self,
+        key: QuestionKey<'_>,
+        shared: &mut Shared,
+    ) -> Option<Request> {
+        let QuestionKey {
+            key,
+            text,
+            repeat,
+            shortcut,
+        } = key;
         let yes = if let Some(input) = self.question.as_mut().and_then(|q| q.input.as_mut()) {
-            match edit_input(input, &event.logical_key, event.text.as_deref(), shortcut) {
-                Edit::Done | Edit::Cancel if event.repeat => return None,
+            match edit_input(input, key, text, shortcut) {
+                Edit::Done | Edit::Cancel if repeat => return None,
                 Edit::Done => true,
                 Edit::Cancel => false,
                 Edit::Edited => {
@@ -417,10 +497,10 @@ impl TermWindow {
                 Edit::Ignored => return None,
             }
         } else {
-            if event.repeat {
+            if repeat {
                 return None;
             }
-            match answer(&event.logical_key) {
+            match answer(key) {
                 Answer::Ignore => return None,
                 Answer::Yes => true,
                 Answer::No => false,
@@ -510,56 +590,79 @@ mod tests {
 
     #[test]
     fn keys_answer_questions() {
-        assert_eq!(answer(&Key::Named(NamedKey::Enter)), Answer::Yes);
-        assert_eq!(answer(&Key::Character("y".into())), Answer::Yes);
-        assert_eq!(answer(&Key::Character("Y".into())), Answer::Yes);
-        assert_eq!(answer(&Key::Named(NamedKey::Escape)), Answer::No);
-        assert_eq!(answer(&Key::Character("n".into())), Answer::No);
-        assert_eq!(answer(&Key::Character("q".into())), Answer::Ignore);
-        assert_eq!(answer(&Key::Named(NamedKey::Space)), Answer::Ignore);
+        let key = |k: Key| answer(Pressed::from_winit(&k));
+        assert_eq!(key(Key::Named(NamedKey::Enter)), Answer::Yes);
+        assert_eq!(key(Key::Character("y".into())), Answer::Yes);
+        assert_eq!(key(Key::Character("Y".into())), Answer::Yes);
+        assert_eq!(key(Key::Named(NamedKey::Escape)), Answer::No);
+        assert_eq!(key(Key::Character("n".into())), Answer::No);
+        assert_eq!(key(Key::Character("q".into())), Answer::Ignore);
+        assert_eq!(key(Key::Named(NamedKey::Space)), Answer::Ignore);
+    }
+
+    #[test]
+    fn scripted_keys_answer_questions_as_real_ones() {
+        use meltty_input::{Key as K, NamedKey as N};
+        let mut buf = [0; 4];
+        let mut key = |k: K| answer(Pressed::from_input(&k, &mut buf));
+        assert_eq!(key(K::Named(N::Enter)), Answer::Yes);
+        assert_eq!(key(K::Char('y')), Answer::Yes);
+        assert_eq!(key(K::Named(N::Escape)), Answer::No);
+        assert_eq!(key(K::Char('n')), Answer::No);
+        assert_eq!(key(K::Named(N::Tab)), Answer::Ignore);
+        let mut input = String::from("ab");
+        let mut buf = [0; 4];
+        let backspace = Pressed::from_input(&K::Named(N::Backspace), &mut buf);
+        assert_eq!(edit_input(&mut input, backspace, None, false), Edit::Edited);
+        assert_eq!(input, "a");
+        let mut buf = [0; 4];
+        let enter = Pressed::from_input(&K::Named(N::Enter), &mut buf);
+        assert_eq!(edit_input(&mut input, enter, None, false), Edit::Done);
+        assert!(QuestionKey::is_shortcut(Modifiers::SUPER));
+        assert!(QuestionKey::is_shortcut(Modifiers::CTRL | Modifiers::SHIFT));
+        assert!(!QuestionKey::is_shortcut(Modifiers::SHIFT));
     }
 
     #[test]
     fn typing_a_tab_name() {
         let mut input = String::from("ab");
-        let typed = |c: &str| Key::Character(c.into());
-        let named = Key::Named;
+        let typed = |c: &'static str| Pressed::Char(c);
+        let named = |k: NamedKey| match k {
+            NamedKey::Enter => Pressed::Enter,
+            NamedKey::Escape => Pressed::Escape,
+            NamedKey::Backspace => Pressed::Backspace,
+            _ => Pressed::Other,
+        };
         assert_eq!(
-            edit_input(&mut input, &typed("é"), Some("é"), false),
+            edit_input(&mut input, typed("é"), Some("é"), false),
             Edit::Edited
         );
         assert_eq!(input, "abé");
         assert_eq!(
-            edit_input(&mut input, &typed("v"), Some("v"), true),
+            edit_input(&mut input, typed("v"), Some("v"), true),
             Edit::Ignored,
             "cmd+v types nothing"
         );
         let backspace = named(NamedKey::Backspace);
-        assert_eq!(
-            edit_input(&mut input, &backspace, None, false),
-            Edit::Edited
-        );
+        assert_eq!(edit_input(&mut input, backspace, None, false), Edit::Edited);
         assert_eq!(input, "ab");
         assert_eq!(
-            edit_input(&mut input, &named(NamedKey::Tab), Some("\t"), false),
+            edit_input(&mut input, named(NamedKey::Tab), Some("\t"), false),
             Edit::Ignored,
             "no control characters"
         );
         let enter = named(NamedKey::Enter);
-        assert_eq!(
-            edit_input(&mut input, &enter, Some("\r"), false),
-            Edit::Done
-        );
+        assert_eq!(edit_input(&mut input, enter, Some("\r"), false), Edit::Done);
         let escape = named(NamedKey::Escape);
-        assert_eq!(edit_input(&mut input, &escape, None, false), Edit::Cancel);
+        assert_eq!(edit_input(&mut input, escape, None, false), Edit::Cancel);
         let mut empty = String::new();
         assert_eq!(
-            edit_input(&mut empty, &backspace, None, false),
+            edit_input(&mut empty, backspace, None, false),
             Edit::Ignored
         );
         // A family emoji is one grapheme: one Backspace deletes it.
         let mut family = String::from("x\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}");
-        edit_input(&mut family, &backspace, None, false);
+        edit_input(&mut family, backspace, None, false);
         assert_eq!(family, "x");
     }
 
