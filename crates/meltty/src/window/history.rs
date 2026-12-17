@@ -10,8 +10,8 @@ use meltty_config::Platform;
 use meltty_input::KeyEvent;
 use meltty_render::Rect;
 
-use super::TermWindow;
 use super::overlays::OverlayKey;
+use super::{Remember, TermWindow};
 use crate::app::Shared;
 use crate::paint::overlay::{ListView, Overlay, list_box};
 use crate::pane::PaneId;
@@ -149,8 +149,7 @@ impl TermWindow {
             PickKey::Close => self.close_history(),
             PickKey::Paste(text) => {
                 self.close_history();
-                shared.clipboard.record_paste(&text);
-                self.paste_text(&text, shared);
+                self.paste_text(&text, shared, Remember::Yes);
             }
             PickKey::Delete(text) => {
                 shared.forget_paste(&text);

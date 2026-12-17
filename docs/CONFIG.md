@@ -1796,7 +1796,10 @@ manager; a window too short to show a row of it does not open it.
 ### Paste history
 
 meltty remembers the last 20 texts copied to the clipboard or pasted (in
-memory only, never written anywhere; texts over 1 MiB are skipped).
+memory only, never written anywhere; texts over 1 MiB are skipped). A
+paste goes in once it is pasted: one dropped at its
+[question](#terminal) (`terminal.confirm_paste`) is not remembered, nor
+is what is pasted into the password manager.
 `paste_history` lists them, newest first, in the middle of the focused
 pane: `up` and `down` (or `ctrl+p`, `ctrl+n`), `page_up`, `page_down`,
 `home` and `end` choose, `enter` or a click pastes (bracketed when the

@@ -4,8 +4,8 @@
 //! paste history, the search bar and copy mode end it as they open).
 //! The hints themselves are [`crate::quick_select`]'s.
 
-use super::TermWindow;
 use super::overlays::OverlayKey;
+use super::{Remember, TermWindow};
 use crate::app::Shared;
 use crate::clipboard::Selection;
 use crate::input::keyboard::Keystroke;
@@ -161,8 +161,7 @@ impl TermWindow {
                 }
             }
             (true, None) => {
-                shared.clipboard.record_paste(&hint.text);
-                self.paste_text(&hint.text, shared);
+                self.paste_text(&hint.text, shared, Remember::Yes);
             }
         }
     }

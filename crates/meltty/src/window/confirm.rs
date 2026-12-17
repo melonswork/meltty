@@ -56,8 +56,9 @@ enum OnYes {
     /// pane read it from now on (a no answers with nothing, and keeps
     /// answering so).
     ClipboardRead(ClipboardRequest),
-    /// Paste the text after all.
-    Paste(String),
+    /// Paste the text after all, and put it in the paste history if
+    /// `remember`.
+    Paste { text: String, remember: bool },
     /// Give the tab the typed name.
     NameTab(TabId),
     /// Give the pane the typed name.
@@ -312,10 +313,20 @@ impl TermWindow {
     }
 
     /// Ask in the focused pane before pasting `text`, which has `danger`,
-    /// into `to`.
-    pub(super) fn ask_before_paste(&mut self, text: &str, danger: PasteDanger, to: Receivers) {
+    /// into `to`. A yes puts it in the paste history if `remember`.
+    pub(super) fn ask_before_paste(
+        &mut self,
+        text: &str,
+        danger: PasteDanger,
+        to: Receivers,
+        remember: bool,
+    ) {
         let question = paste_question(text, danger, to);
-        self.ask(question, OnYes::Paste(text.to_owned()));
+        let on_yes = OnYes::Paste {
+            text: text.to_owned(),
+            remember,
+        };
+        self.ask(question, on_yes);
         let Some(question) = &self.question else {
             return;
         };
@@ -466,8 +477,8 @@ impl TermWindow {
             }
             _ if !yes => None,
             OnYes::Layout(command) => self.run_layout(command, shared),
-            OnYes::Paste(text) => {
-                self.paste_unasked(&text);
+            OnYes::Paste { text, remember } => {
+                self.paste_unasked(&text, remember, shared);
                 None
             }
             OnYes::NameTab(tab) => {
