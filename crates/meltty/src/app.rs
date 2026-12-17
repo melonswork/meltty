@@ -718,7 +718,9 @@ impl App {
     fn sync_hotkey(&mut self) {
         let combo = &self.shared.settings.config.hotkey;
         if !combo.is_empty() && !self.hotkeys_supported {
-            log::warn!("hotkey {combo}: Wayland has no global hotkeys for apps; not registered");
+            log::warn!(
+                "hotkey {combo}: not registered on Wayland (no key grabs; meltty does not use the GlobalShortcuts portal)"
+            );
             return;
         }
         if self.hotkey.is_none() && !combo.is_empty() {

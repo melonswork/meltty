@@ -168,7 +168,8 @@ pub fn startup_token(
 /// taskbar when it is minimized (on X11). Wayland lets an
 /// app activate a window only with a token from the input that asked for
 /// it, which meltty does not have for notification clicks (notify-rust
-/// does not pass the notification server's token on), so there the
+/// does not pass the notification server's `ActivationToken` on, and
+/// winit 0.30 activates only new windows with a token), so there the
 /// compositor is asked for attention instead: it highlights the window or
 /// says that it is ready, as it sees fit.
 pub fn focus_window(window: &Window) {
@@ -508,7 +509,8 @@ pub const HAS_SECURE_INPUT: bool = false;
 pub fn set_secure_input(_on: bool) {}
 
 /// Global hotkeys can be registered: on X11, not on Wayland (the
-/// compositor owns the keyboard).
+/// compositor owns the keyboard and offers shortcuts only through the
+/// GlobalShortcuts portal, which meltty does not use).
 pub fn global_hotkeys(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
     use winit::platform::wayland::ActiveEventLoopExtWayland;
     !event_loop.is_wayland()
@@ -520,7 +522,7 @@ pub fn global_hotkeys(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
 /// window (FocusOut with mode NotifyGrab, a focus loss to winit), and the
 /// press reaches the app 10-50 ms later (the `global-hotkey` thread
 /// polls). Nobody switches to another app and presses the hotkey within
-/// this time. Wayland has no hotkey.
+/// this time. On Wayland meltty has no hotkey.
 pub const HOTKEY_FOCUS_GRACE: Duration = Duration::from_millis(300);
 
 /// Files dropped on a window arrive: on X11, not on Wayland (winit 0.30

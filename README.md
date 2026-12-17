@@ -464,8 +464,10 @@ several busy panes shows the most urgent state.
 - No accessibility tree: VoiceOver and screen readers cannot read the
   terminal.
 - On Wayland: dropped files are not accepted (winit 0.30 has no drag and
-  drop there), there is no global hotkey, and a notification click cannot
-  raise the window. The clipboard needs the compositor's data-control
+  drop there), there is no global hotkey (meltty does not use the
+  desktop's GlobalShortcuts portal yet), and a notification click asks
+  for attention instead of raising the window (meltty does not take the
+  notification server's activation token yet). The clipboard needs the compositor's data-control
   protocol (wlroots compositors, KDE) or XWayland.
 - Window blur is macOS only. On Linux only launchers that show progress
   (KDE Plasma, Ubuntu Dock, Dash to Dock, Plank) show it on the icon.

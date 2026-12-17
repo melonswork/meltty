@@ -2,9 +2,10 @@
 //! from any app.
 //!
 //! Registered through the `global-hotkey` crate: Carbon hot keys on
-//! macOS, a key grab on the X11 root window on Linux. Wayland gives apps
-//! no global hotkeys (the compositor owns the keyboard), so it is not
-//! registered there. A press reaches the event loop as a user event; the
+//! macOS, a key grab on the X11 root window on Linux. Wayland has no key
+//! grabs (the compositor owns the keyboard; apps get global shortcuts
+//! only through the GlobalShortcuts portal, which meltty does not use),
+//! so it is not registered there. A press reaches the event loop as a user event; the
 //! app then brings its windows to the front, or hides them when meltty
 //! already has the focus.
 

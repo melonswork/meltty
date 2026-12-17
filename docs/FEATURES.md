@@ -135,7 +135,7 @@ not done (with the reason).
 | Set Mark, jump between marks (they are stops for the prompt jumps) | [x] |
 | Alert on next mark | [-] `notify_command_after_ms` notifies when a long command ends |
 | Alert on activity / silence (Terminator ActivityWatch, tmux monitor-activity / monitor-silence) | [x] `watch_activity` and `watch_silence` (palette, Pane menu, context menu): a pane watched for activity that prints out of sight marks its tab and title bar and notifies once until looked at; one watched for silence notifies once when it printed and then nothing for `terminal.silence_seconds` (default 30), its next output arming it again; a ring marks watched panes; the watch moves with the pane (not saved in the session or layouts) |
-| Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it cannot raise the window |
+| Notifications (OSC 9, OSC 777, kitty OSC 99), bell, dock bounce | [x] a click focuses the pane; on Wayland it asks the compositor for attention instead of raising the window (meltty does not take the notification server's activation token yet) |
 | Inline images (OSC 1337), sixel, plus kitty graphics | [x] |
 | Tab progress bars (OSC 9;4) | [x] |
 | Tab colors (OSC 6 tab color escape) | [x] (per pane: its title bar or handle too) |
@@ -150,7 +150,7 @@ not done (with the reason).
 | Fullscreen | [x] |
 | Drag and drop files → quoted path | [x] macOS and X11 (also XWayland); not on Wayland, which winit 0.30 has no drag and drop for |
 | Secure keyboard entry (macOS) | [x] `toggle_secure_input` and the meltty menu's item; off while meltty is in the background |
-| Hotkey window (global show/hide) | [x] shows and hides meltty's windows (no separate drop-down window); macOS and X11, not Wayland, which gives apps no global hotkeys |
+| Hotkey window (global show/hide) | [x] shows and hides meltty's windows (no separate drop-down window); macOS and X11; not on Wayland, where apps get global shortcuts only through the desktop's GlobalShortcuts portal (KDE Plasma 5.27+, GNOME 48+, Hyprland), which meltty does not use yet |
 | Triggers (regex on output → highlight / notify / bell) | [x] |
 | Minimum contrast | [x] |
 | Color presets | [x] 96 built-in themes in 24 families, light and dark (sources in `docs/THEMES.md`) |
