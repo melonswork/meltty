@@ -1530,10 +1530,12 @@ dropped while the bar is open.
 `ctrl+alt+shift+g` on Linux), like iTerm2's Find Globally, searches
 every pane of the current tab, or of every tab of every window, and
 lists the matches in a box at the top of the window: under a header for
-each pane (its tab, and its title or directory when the tab has several;
-the window's number when there are several), each match with a little of
-its line, newest first, the matched text in the accent colour. The count
-of matches is at the right of the query, with the toggles:
+each pane (where it is, as the session picker says it:
+`Window 2 › Tab 1: meltty`, the window only when there are several;
+then, when the tab has several panes, its title as its title bar shows
+it, the name given it first), each match with a little of its line,
+newest first, the matched text in the accent colour. The count of
+matches is at the right of the query, with the toggles:
 
 | Key | Does |
 | --- | --- |
@@ -1739,12 +1741,15 @@ lists every pane of every window in a box like the command palette's,
 two lines a pane:
 
 - the program in its foreground with its arguments (`nvim
-  src/main.rs`, `ssh prod-db`), else the shell, then the title the
-  program set and the command running or run last (when the shell marks
-  commands with OSC 133), each when it says something else (`zsh ·
-  cargo test`);
-- its directory (the home directory as `~`), its tab and, with more
-  than one window, its window (`~/src/meltty · meltty › window 2`);
+  src/main.rs`, `ssh prod-db`), else the shell, then the pane's name
+  (`rename_pane`) or else the title the program set, and the command
+  running or run last (when the shell marks commands with OSC 133),
+  each when it says something else (`zsh · cargo test`);
+- its directory (the home directory as `~`), then its tab, after its
+  window when there is more than one, as find in all panes says it
+  (`~/src/meltty · Window 2 › Tab 1: meltty`);
+- before them, a stripe in the pane's colour when it has one
+  (`pane_color` or its program's OSC 6);
 - at the right: its progress (OSC 9;4), the bell or new output while
   its tab was in the background, whether a program runs there (a pane
   started with a program that is not a shell, `meltty -e ssh host`,

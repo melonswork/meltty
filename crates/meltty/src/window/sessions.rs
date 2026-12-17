@@ -80,7 +80,7 @@ impl TermWindow {
         let views = self.tab_bar.views(self.mux.active());
         let mut sessions = Vec::new();
         let mut probes = Vec::new();
-        for (tab, view) in self.mux.tabs().iter().zip(&views) {
+        for (tab_index, (tab, view)) in self.mux.tabs().iter().zip(&views).enumerate() {
             for id in tab.panes() {
                 let Some(pane) = self.panes.get(&id) else {
                     continue;
@@ -109,7 +109,9 @@ impl TermWindow {
                     pane: id,
                     window,
                     tab: view.title.to_owned(),
-                    title: pane.title.clone(),
+                    tab_index,
+                    title: pane.named_title().map(str::to_owned),
+                    color: pane.chrome.tab_color,
                     process: pane
                         .process_name
                         .clone()

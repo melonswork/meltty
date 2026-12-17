@@ -147,8 +147,8 @@ fn matched_letters_are_marked_where_they_show() {
     let mut p = SessionPicker::new(four().0, None, 1, PickerMode::Jump, true);
     typed(&mut p, "servers");
     let row = p.view().rows[0];
-    assert_eq!(row.line2, "~ · servers");
-    assert_eq!(row.line2_marks, [4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(row.line2, "~ · Tab 1: servers");
+    assert_eq!(row.line2_marks, [11, 12, 13, 14, 15, 16, 17]);
     // The command after the program.
     let mut p = SessionPicker::new(four().0, None, 1, PickerMode::Jump, true);
     typed(&mut p, "workspace");
@@ -219,10 +219,27 @@ fn a_command_shows_on_one_line_and_cut() {
 fn the_window_shows_when_there_are_several() {
     let mut s = session("zsh", "~", "notes", 1);
     s.window = 2;
+    s.tab_index = 2;
     let p = SessionPicker::new(vec![s.clone()], None, 2, PickerMode::Jump, true);
-    assert_eq!(p.view().rows[0].line2, "~ · notes › window 2");
+    assert_eq!(p.view().rows[0].line2, "~ · Window 2 › Tab 3: notes");
     let p = SessionPicker::new(vec![s], None, 1, PickerMode::Jump, true);
-    assert_eq!(p.view().rows[0].line2, "~ · notes");
+    assert_eq!(p.view().rows[0].line2, "~ · Tab 3: notes");
+    // Find in all panes says it the same way.
+    assert_eq!(tab_label(Some(2), 2, "notes"), "Window 2 › Tab 3: notes");
+    assert_eq!(tab_label(None, 0, "x"), "Tab 1: x");
+}
+
+#[test]
+fn a_pane_s_colour_marks_its_row() {
+    let mut s = session("zsh", "~", "notes", 1);
+    let p = SessionPicker::new(vec![s.clone()], None, 1, PickerMode::Jump, true);
+    assert_eq!(p.view().rows[0].color, None);
+    s.color = Some(meltty_term::Rgb::new(204, 0, 0));
+    let p = SessionPicker::new(vec![s], None, 1, PickerMode::Jump, true);
+    assert_eq!(
+        p.view().rows[0].color,
+        Some(meltty_term::Rgb::new(204, 0, 0))
+    );
 }
 
 #[test]

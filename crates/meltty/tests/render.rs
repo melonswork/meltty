@@ -1807,6 +1807,7 @@ fn the_session_picker_shows_two_lines_a_pane_badges_and_a_preview() {
     build.progress = Some(42);
     build.branch = Some("feature/jump".into());
     let mut tests = session("zsh", "~/src/meltty", "tests", 2, 20);
+    tests.color = Some(Rgb::new(204, 0, 0));
     tests.failed = Some(101);
     tests.mark = Some(Mark::Bell);
     tests.command = Some("cargo test --workspace".into());
@@ -1885,7 +1886,7 @@ fn the_session_picker_shows_two_lines_a_pane_badges_and_a_preview() {
             assert_eq!(view.rows.len(), 5);
             assert!(view.rows[4].current);
             assert_eq!(view.rows[0].line1, "ssh prod-db · deploy@prod-db: /var/log");
-            assert_eq!(view.rows[0].line2, "/var/log · servers › window 1");
+            assert_eq!(view.rows[0].line2, "/var/log · Window 1 › Tab 1: servers");
             assert!(near(px(band_x, l.row(0).y + 3.0), selected), "chosen row");
             assert!(near(px(band_x, l.row(1).y + 3.0), fill), "other rows");
             // Two lines of text in a row: ink in each.
@@ -1900,6 +1901,11 @@ fn the_session_picker_shows_two_lines_a_pane_badges_and_a_preview() {
                 }
                 n
             };
+            // The coloured pane's stripe at its row's left end.
+            let coloured = view.rows.iter().position(|r| r.color.is_some());
+            let row = l.row(coloured.expect("a coloured pane"));
+            let stripe = px(row.x + l.px(6.5), row.y + row.height / 2.0);
+            assert!(near(stripe, Rgb::new(204, 0, 0)), "stripe {stripe:?}");
             let row = l.row(0);
             assert!(ink(row.y + layout.first_line) > 100, "first line");
             assert!(ink(row.y + layout.second_line) > 100, "second line");
@@ -1933,8 +1939,9 @@ fn the_session_picker_shows_two_lines_a_pane_badges_and_a_preview() {
             let row = l.row(0);
             let top = row.y + line;
             let mut marked = 0;
+            // Out to the tab's name after "Window 1 › Tab 1: ".
             for y in top as u32..(top + l.cell.1) as u32 {
-                for x in l.text_x as u32..(l.text_x + 30.0 * l.cell.0) as u32 {
+                for x in l.text_x as u32..(l.text_x + 45.0 * l.cell.0) as u32 {
                     if distance(px(x as f32, y as f32), accent) < 90 {
                         marked += 1;
                     }
