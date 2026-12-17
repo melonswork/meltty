@@ -107,6 +107,7 @@ pub const EDIT: &[Node] = &[
 /// View: what the window shows and how.
 pub const VIEW: &[Node] = &[
     N(A::CommandPalette),
+    N(A::JumpToSession),
     N(A::ContextMenu),
     S,
     N(A::ToggleZoom),
@@ -206,7 +207,6 @@ pub const WINDOW: &[Node] = &[
     N(A::MoveTabToNewWindow),
     N(A::RenameTab),
     Node::Tabs,
-    N(A::JumpToSession),
     S,
     Std(Standard::BringAllToFront),
 ];
