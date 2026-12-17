@@ -30,8 +30,16 @@ prefix=${PREFIX:-$HOME/.local}
 root=${DESTDIR:-}$prefix
 
 cargo build --release -p meltty
-# Where cargo put it (the Linux test container builds to /target).
-binary=${CARGO_TARGET_DIR:-target}/release/meltty
+# Where cargo put it: CARGO_TARGET_DIR (the Linux test container builds
+# to /target) or build.target-dir of a cargo config, as on macOS. sed,
+# not python3: Linux systems need not have it.
+target=$(cargo metadata --no-deps --format-version 1 \
+  | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+if [[ -z $target ]]; then
+  echo "install: cargo metadata names no target directory" >&2
+  exit 1
+fi
+binary=$target/release/meltty
 
 mkdir -p "$root/bin" "$root/share/applications" \
   "$root/share/icons/hicolor/256x256/apps" "$root/share/icons/hicolor/scalable/apps"
