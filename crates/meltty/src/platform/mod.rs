@@ -8,6 +8,8 @@ use std::process::Command;
 #[cfg(target_os = "linux")]
 mod appearance_linux;
 #[cfg(target_os = "linux")]
+mod launcher_linux;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -24,6 +26,8 @@ mod secure_input_macos;
 
 #[cfg(target_os = "linux")]
 pub use appearance_linux::AppearanceWatcher;
+#[cfg(target_os = "linux")]
+pub use launcher_linux::Dock;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 #[cfg(target_os = "macos")]

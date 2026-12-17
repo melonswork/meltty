@@ -83,8 +83,9 @@ not done (with the reason).
    - [x] every key rebindable, the menu bar's too (the keys inside
      copy mode, the search bar and the lists are fixed)
 9. **Progress bar on tab like iTerm2** (OSC 9;4)
-   - [x] in the tab bar, on the pane when the tab bar is hidden, macOS dock
-     (Linux launchers show no progress)
+   - [x] in the tab bar, on the pane when the tab bar is hidden, macOS dock,
+     Linux launchers (KDE Plasma, Ubuntu Dock, Dash to Dock, Plank: the
+     `com.canonical.Unity.LauncherEntry` D-Bus signal)
 10. **TOML config** at `~/.config/meltty/meltty.toml`
    - [x] defaults, validation, unknown-key warnings, live reload; problems
      show in the window, not only on stderr
