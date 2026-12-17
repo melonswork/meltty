@@ -74,6 +74,9 @@ pub enum Request {
     /// Open the session picker on every window's panes for the one to
     /// move the focused pane beside (`move_pane_to`).
     MovePaneTo,
+    /// Move the active tab of the window the request came from into a new
+    /// window (`move_tab_to_new_window`).
+    MoveTabToNewWindow,
     /// Move the focused pane of the window the request came from beside
     /// this pane, on its long side, in that window or another, and go to
     /// it there.
@@ -243,6 +246,7 @@ pub fn command(action: &Action) -> Command {
         Action::GotoTab(n) => C::Layout(L::GotoTab(*n)),
         Action::MoveTabLeft => C::Layout(L::MoveTabLeft),
         Action::MoveTabRight => C::Layout(L::MoveTabRight),
+        Action::MoveTabToNewWindow => C::App(Request::MoveTabToNewWindow),
         Action::Copy => C::Copy,
         Action::CopyWithColors => C::CopyWithColors,
         Action::Paste => C::Paste(Selection::Clipboard),
@@ -440,6 +444,10 @@ mod tests {
             (Action::JumpToSession, Command::App(Request::JumpToSession)),
             (Action::SwapPaneWith, Command::App(Request::SwapPaneWith)),
             (Action::MovePaneTo, Command::App(Request::MovePaneTo)),
+            (
+                Action::MoveTabToNewWindow,
+                Command::App(Request::MoveTabToNewWindow),
+            ),
             (
                 Action::FindInAllPanes,
                 Command::App(Request::FindInAllPanes),

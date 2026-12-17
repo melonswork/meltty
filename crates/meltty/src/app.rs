@@ -445,6 +445,33 @@ impl App {
         }
     }
 
+    /// Move the active tab of window `from` with its panes into a new
+    /// window (`move_tab_to_new_window`). Nothing changes when it is that
+    /// window's only tab or the new window does not open.
+    fn move_tab_to_new_window(&mut self, event_loop: &ActiveEventLoop, from: WindowId) {
+        let Some((tab, name)) = self.windows.get(&from).and_then(TermWindow::tab_to_give) else {
+            return;
+        };
+        let to = match self.open_window(event_loop, WindowSetup::for_tab(tab, name)) {
+            Ok(id) => id,
+            Err(e) => {
+                log::error!("cannot open a window for the tab: {e:#}");
+                return;
+            }
+        };
+        let moved = self.windows.get_mut(&from).and_then(TermWindow::take_tab);
+        match (moved, self.windows.get_mut(&to)) {
+            (Some(panes), Some(window)) => {
+                for pane in panes {
+                    window.adopt_pane(pane, &self.shared);
+                }
+            }
+            // Invariant: checked above; an empty window would only show
+            // nothing.
+            _ => self.close_window(event_loop, to),
+        }
+    }
+
     /// Close window `id`; meltty quits with its last window. The session
     /// keeps the last window when it was closed with its panes (as
     /// quitting does), not when its last pane closed or exited.
@@ -836,6 +863,7 @@ impl App {
             Request::MovePaneToNewWindow { pane, at } => {
                 self.move_pane_to_new_window(event_loop, window, pane, at);
             }
+            Request::MoveTabToNewWindow => self.move_tab_to_new_window(event_loop, window),
             Request::FindInAllPanes => self.find_in_all_panes(window),
             Request::GoToMatch { pane, found } => {
                 let shared = &mut self.shared;

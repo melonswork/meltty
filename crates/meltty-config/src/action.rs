@@ -167,6 +167,8 @@ actions! {
         => "Move Tab Left" ["reorder"],
     MoveTabRight = "move_tab_right": "Move the current tab one position right"
         => "Move Tab Right" ["reorder"],
+    MoveTabToNewWindow = "move_tab_to_new_window": "Move the current tab into a new window of its own, with its splits; its panes keep running"
+        => "Move Tab to New Window" ["tear off", "detach", "break out"],
     RenameTab = "rename_tab": "Name the current tab (an empty name goes back to the automatic title)"
         => "Rename Tab" ["name", "title", "label"],
     RenamePane = "rename_pane": "Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title)"

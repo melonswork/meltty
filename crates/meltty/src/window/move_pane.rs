@@ -1,9 +1,9 @@
 //! Moving a pane out of its window into a window of its own
 //! (`move_pane_to_new_window`, or dropping a dragged pane outside the
-//! window), swapping it with a pane of another window
-//! (`swap_pane_with`) and moving it beside one (`move_pane_to`). The
-//! pane keeps running: its program, scrollback, title, name, colour and
-//! watches go with it.
+//! window), and its whole tab (`move_tab_to_new_window`), swapping it
+//! with a pane of another window (`swap_pane_with`) and moving it beside
+//! one (`move_pane_to`). The pane keeps running: its program,
+//! scrollback, title, name, colour and watches go with it.
 //!
 //! The application opens the new window first, with the pane's id in its
 //! layout ([`WindowSetup::for_pane`]), then takes the pane out of the old
@@ -14,7 +14,7 @@
 //!
 //! [`WindowSetup::for_pane`]: crate::session::WindowSetup::for_pane
 
-use meltty_mux::{Direction, LayoutParams, PaneClosed, Tab};
+use meltty_mux::{Direction, LayoutParams, PaneClosed, Tab, TabClosed};
 
 use super::TermWindow;
 use crate::actions::Request;
@@ -56,6 +56,40 @@ impl TermWindow {
         self.relayout();
         self.update_title();
         taken
+    }
+
+    /// The active tab and its name, for a new window to open with
+    /// ([`WindowSetup::for_tab`]) before [`TermWindow::take_tab`] takes
+    /// its panes there. `None` when it is the window's only tab.
+    ///
+    /// [`WindowSetup::for_tab`]: crate::session::WindowSetup::for_tab
+    pub fn tab_to_give(&self) -> Option<(Tab<PaneId>, Option<String>)> {
+        if self.mux.len() < 2 {
+            log::info!("the window's only tab stays");
+            return None;
+        }
+        let tab = self.mux.active_tab();
+        let name = self.tab_bar.name(tab.id()).map(str::to_owned);
+        Some((tab.clone(), name))
+    }
+
+    /// Take the active tab out of this window, for another one: its
+    /// panes, still running. `None` (changing nothing) when it is the
+    /// window's only tab.
+    pub fn take_tab(&mut self) -> Option<Vec<Pane>> {
+        let Ok(TabClosed::Tab(tab)) = self.mux.close_tab(self.mux.active()) else {
+            return None;
+        };
+        let panes = tab
+            .panes()
+            .into_iter()
+            .filter_map(|id| self.let_go(id))
+            .collect();
+        self.layout_changed = true;
+        self.relayout();
+        self.sync_focus();
+        self.update_title();
+        Some(panes)
     }
 
     /// Take in `pane`, moved from another window: this window was opened

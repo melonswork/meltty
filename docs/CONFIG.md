@@ -358,9 +358,11 @@ middle-click it to close it with its panes (while programs run in it,
 the tab is shown and asks first, see `window.confirm_close`), drag it to
 move it. `close_other_tabs` (Shell ▸ Close Other Tabs, no default keys)
 closes every tab but the current one, asking first the same way; each is
-kept for `undo_close` as if closed on its own. A dot before the title of
-a background tab says something happened there since it was last active:
-new output (in the title colour) or the bell (in
+kept for `undo_close` as if closed on its own. `move_tab_to_new_window`
+(Window ▸ Move Tab to New Window) moves the current tab into a window of
+its own, with its splits, name, focus and running programs. A dot before
+the title of a background tab says something happened there since it was
+last active: new output (in the title colour) or the bell (in
 `colors.progress.paused`).
 
 Programs can colour their tab like in iTerm2, with `OSC 6 ; 1 ; bg ;
@@ -1066,7 +1068,7 @@ one tree with the context menu (ADR 0008):
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Use Selection for Find, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
 | Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane…, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸ (by direction, and Swap Pane With…), Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Move Pane To…, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
-| Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
+| Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Move Tab to New Window, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
 
 Items act on the window in front and its focused pane. Check marks show
@@ -1424,6 +1426,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `previous_tab` | Go to the previous tab |
 | `move_tab_left` | Move the current tab one position left |
 | `move_tab_right` | Move the current tab one position right |
+| `move_tab_to_new_window` | Move the current tab into a new window of its own, with its splits; its panes keep running |
 | `rename_tab` | Name the current tab (an empty name goes back to the automatic title) |
 | `rename_pane` | Name the focused pane, shown in its title bar and in the tab and window titles while it has the focus (an empty name goes back to its program's title) |
 | `pane_color` | Pick a colour for the focused pane from a list: its title bar or handle has it, and its tab while it has the focus |

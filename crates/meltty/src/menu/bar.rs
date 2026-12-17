@@ -203,6 +203,7 @@ pub const WINDOW: &[Node] = &[
     N(A::PreviousTab),
     N(A::MoveTabLeft),
     N(A::MoveTabRight),
+    N(A::MoveTabToNewWindow),
     N(A::RenameTab),
     Node::Tabs,
     N(A::JumpToSession),
