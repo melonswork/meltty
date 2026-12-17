@@ -22,7 +22,7 @@ use crate::actions::{Command, Request};
 use crate::app::Shared;
 use crate::layout::LayoutCommand;
 use crate::pane::PaneId;
-use crate::paste_preview::PastePreview;
+use crate::paste_preview::{self, PastePreview};
 
 /// A question waiting for an answer.
 #[derive(Debug)]
@@ -56,12 +56,17 @@ enum OnYes {
     /// pane read it from now on (a no answers with nothing, and keeps
     /// answering so).
     ClipboardRead(ClipboardRequest),
-    /// Paste the text after all.
-    Paste(String),
+    /// Paste the text after all, and put it in the paste history if
+    /// `remember`.
+    Paste { text: String, remember: bool },
     /// Give the tab the typed name.
     NameTab(TabId),
     /// Give the pane the typed name.
     NamePane(PaneId),
+    /// Forget the whole paste history.
+    ClearPasteHistory,
+    /// Reset the focused pane's terminal and clear its scrollback.
+    ResetAndClear,
 }
 
 impl OnYes {
@@ -156,25 +161,72 @@ fn program_list(names: &[String]) -> String {
     }
 }
 
+/// The panes a paste goes to: the focused one, or every pane of the tab
+/// while input is broadcast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Receivers {
+    /// How many.
+    pub(super) panes: usize,
+    /// Whether every one's program turned on bracketed paste: it decides
+    /// what a line break does, and control characters are removed. One
+    /// without it is enough for a paste to run commands.
+    pub(super) bracketed: bool,
+}
+
+impl Receivers {
+    /// The receivers whose programs turned bracketed paste on or not, as
+    /// `bracketed` says for each; `None` without any.
+    pub(super) fn of(bracketed: impl IntoIterator<Item = bool>) -> Option<Receivers> {
+        let mut receivers = Receivers {
+            panes: 0,
+            bracketed: true,
+        };
+        for on in bracketed {
+            receivers.panes += 1;
+            receivers.bracketed &= on;
+        }
+        (receivers.panes > 0).then_some(receivers)
+    }
+}
+
 /// The question to ask before pasting `text`, which has `danger`, into
-/// a program that turned bracketed paste on (`bracketed`: it decides
-/// what a line break does) or not.
-fn paste_question(text: &str, danger: PasteDanger, bracketed: bool) -> String {
+/// `to`.
+fn paste_question(text: &str, danger: PasteDanger, to: Receivers) -> String {
+    let into = match to.panes {
+        0 | 1 => String::new(),
+        n => format!(" into {n} panes"),
+    };
     let what = match danger {
         PasteDanger::ControlCharacter => {
-            "Paste text with control characters? They may act as keys.".to_owned()
+            format!("Paste text with control characters{into}? They may act as keys.")
         }
         PasteDanger::Newline => {
-            let lines = text.lines().filter(|l| !l.trim().is_empty()).count();
-            match (lines, bracketed) {
-                (0 | 1, false) => "Paste a line ending in a line break? It may run.".to_owned(),
-                (n, false) => format!("Paste {n} lines? They may run as commands."),
-                (0 | 1, true) => "Paste a line ending in a line break?".to_owned(),
-                (n, true) => format!("Paste {n} lines?"),
+            // Counted as the preview under the question counts them.
+            let lines = paste_preview::count_lines(text);
+            let n = paste_preview::grouped(lines);
+            match (lines, to.bracketed) {
+                (0 | 1, false) => format!("Paste a line ending in a line break{into}? It may run."),
+                (_, false) => format!("Paste {n} lines{into}? They may run as commands."),
+                (0 | 1, true) => format!("Paste a line ending in a line break{into}?"),
+                (_, true) => format!("Paste {n} lines{into}?"),
             }
         }
     };
     format!("{what}  Enter: yes  Esc: no")
+}
+
+/// The question to ask before resetting a terminal and clearing its
+/// scrollback (`reset_and_clear`).
+const RESET_AND_CLEAR_QUESTION: &str =
+    "Reset the terminal and clear its scrollback? It cannot be undone.  Enter: yes  Esc: no";
+
+/// The question to ask before forgetting the `texts` of the paste history.
+fn clear_history_question(texts: usize) -> String {
+    let what = match texts {
+        1 => "the text".to_owned(),
+        n => format!("all {n} texts"),
+    };
+    format!("Forget {what} of the paste history? It cannot be undone.  Enter: yes  Esc: no")
 }
 
 /// The question to ask before closing what runs `busy`: `what` is
@@ -205,7 +257,18 @@ impl TermWindow {
     /// Before `command` closes a pane or tab with a program running in it
     /// (and `window.confirm_close` is on), ask first. Returns whether it
     /// asked: the command must not run now.
+    ///
+    /// What cannot be undone asks first too: clearing the paste history
+    /// (kept in memory only) and resetting a terminal with its scrollback.
     pub fn ask_before(&mut self, command: &Command, shared: &Shared) -> bool {
+        match command {
+            Command::ClearPasteHistory => return self.ask_before_clearing_history(shared),
+            Command::ResetAndClear => {
+                self.ask(RESET_AND_CLEAR_QUESTION.into(), OnYes::ResetAndClear);
+                return true;
+            }
+            _ => {}
+        }
         if !shared.settings.config.window.confirm_close {
             return false;
         }
@@ -230,6 +293,17 @@ impl TermWindow {
             return false; // Invariant: matched above.
         };
         self.ask(close_question(what, &busy), OnYes::Layout(*layout));
+        true
+    }
+
+    /// Before the paste history is forgotten, ask, unless it is empty.
+    /// Returns whether it asked: it must not be cleared now.
+    pub(super) fn ask_before_clearing_history(&mut self, shared: &Shared) -> bool {
+        let texts = shared.clipboard.history().len();
+        if texts == 0 {
+            return false;
+        }
+        self.ask(clear_history_question(texts), OnYes::ClearPasteHistory);
         true
     }
 
@@ -280,12 +354,21 @@ impl TermWindow {
         true
     }
 
-    /// Ask before pasting `text`, which has `danger`, into the focused
-    /// pane, whose program turned bracketed paste on (`bracketed`) or
-    /// not.
-    pub(super) fn ask_before_paste(&mut self, text: &str, danger: PasteDanger, bracketed: bool) {
-        let question = paste_question(text, danger, bracketed);
-        self.ask(question, OnYes::Paste(text.to_owned()));
+    /// Ask in the focused pane before pasting `text`, which has `danger`,
+    /// into `to`. A yes puts it in the paste history if `remember`.
+    pub(super) fn ask_before_paste(
+        &mut self,
+        text: &str,
+        danger: PasteDanger,
+        to: Receivers,
+        remember: bool,
+    ) {
+        let question = paste_question(text, danger, to);
+        let on_yes = OnYes::Paste {
+            text: text.to_owned(),
+            remember,
+        };
+        self.ask(question, on_yes);
         let Some(question) = &self.question else {
             return;
         };
@@ -436,8 +519,8 @@ impl TermWindow {
             }
             _ if !yes => None,
             OnYes::Layout(command) => self.run_layout(command, shared),
-            OnYes::Paste(text) => {
-                self.paste_unasked(&text);
+            OnYes::Paste { text, remember } => {
+                self.paste_unasked(&text, remember, shared);
                 None
             }
             OnYes::NameTab(tab) => {
@@ -461,6 +544,14 @@ impl TermWindow {
             OnYes::Request(request) => {
                 self.confirmed = Some(request.clone());
                 Some(request)
+            }
+            OnYes::ClearPasteHistory => {
+                self.clear_paste_history(shared);
+                None
+            }
+            OnYes::ResetAndClear => {
+                self.reset_and_clear(shared);
+                None
             }
         }
     }
@@ -577,24 +668,76 @@ mod tests {
     }
 
     #[test]
-    fn paste_questions_say_what_could_happen() {
+    fn what_cannot_be_undone_says_so() {
         assert_eq!(
-            paste_question("rm -rf build\n", PasteDanger::Newline, false),
+            clear_history_question(1),
+            "Forget the text of the paste history? It cannot be undone.  Enter: yes  Esc: no"
+        );
+        assert!(
+            clear_history_question(20).starts_with("Forget all 20 texts of the paste history?")
+        );
+        assert!(RESET_AND_CLEAR_QUESTION.contains("cannot be undone"));
+    }
+
+    #[test]
+    fn paste_questions_say_what_could_happen() {
+        let shell = Receivers::of([false]).unwrap();
+        assert_eq!(
+            paste_question("rm -rf build\n", PasteDanger::Newline, shell),
             "Paste a line ending in a line break? It may run.  Enter: yes  Esc: no"
         );
         assert!(
-            paste_question("make\nmake install\n\n", PasteDanger::Newline, false)
+            paste_question("make\nmake install\n\n", PasteDanger::Newline, shell)
                 .starts_with("Paste 2 lines? They may run as commands.")
         );
+        // Lines as the preview counts them: CR breaks too, blank ones not.
         assert!(
-            paste_question("a\x1b[31m", PasteDanger::ControlCharacter, false)
+            paste_question("make\r\rmake install\r", PasteDanger::Newline, shell)
+                .starts_with("Paste 2 lines?")
+        );
+        assert!(
+            paste_question(&"ls\n".repeat(1500), PasteDanger::Newline, shell)
+                .starts_with("Paste 1,500 lines?")
+        );
+        assert!(
+            paste_question("a\x1b[31m", PasteDanger::ControlCharacter, shell)
                 .starts_with("Paste text with control characters?")
         );
         // With bracketed paste (confirm_paste = "always") the program
         // decides what a line break does.
+        let editor = Receivers::of([true]).unwrap();
         assert_eq!(
-            paste_question("make\nmake install\n", PasteDanger::Newline, true),
+            paste_question("make\nmake install\n", PasteDanger::Newline, editor),
             "Paste 2 lines?  Enter: yes  Esc: no"
+        );
+    }
+
+    #[test]
+    fn a_broadcast_paste_asks_for_every_pane_it_goes_to() {
+        assert_eq!(Receivers::of([]), None);
+        // One pane without bracketed paste runs what the others would
+        // not: the paste is as risky as there.
+        let mixed = Receivers::of([true, false, true]).unwrap();
+        assert_eq!((mixed.panes, mixed.bracketed), (3, false));
+        let all = Receivers::of([true, true]).unwrap();
+        assert_eq!((all.panes, all.bracketed), (2, true));
+        let auto = meltty_config::ConfirmPaste::Auto;
+        assert_eq!(auto.danger("ls\n", all.bracketed), None);
+        assert_eq!(
+            auto.danger("ls\n", mixed.bracketed),
+            Some(PasteDanger::Newline)
+        );
+        assert_eq!(
+            paste_question("make\nmake test\n", PasteDanger::Newline, mixed),
+            "Paste 2 lines into 3 panes? They may run as commands.  Enter: yes  Esc: no"
+        );
+        assert!(
+            paste_question("\x03", PasteDanger::ControlCharacter, mixed)
+                .starts_with("Paste text with control characters into 3 panes?")
+        );
+        assert_eq!(
+            paste_question("ls\n", PasteDanger::Newline, all),
+            "Paste a line ending in a line break into 2 panes?  Enter: yes  Esc: no"
         );
     }
 

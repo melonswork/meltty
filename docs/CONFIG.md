@@ -770,7 +770,7 @@ the values a reset returns to.
 | `scrollback_pager` | array of strings | `["less", "-R", "+G"]` | The program `open_scrollback` shows the pane's scrollback and screen in, and its arguments, run in a new tab without a shell; see [Scrollback in a pager](#scrollback-in-a-pager). |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
 | `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard (up to 8 MiB) but not read it, `copy-paste` also lets them read it after you allow it (a question in the pane, the first time each pane asks; the answer holds for that pane), `none` ignores OSC 52. Reads that are not allowed get an empty clipboard. Unless `none`, meltty advertises OSC 52 (attribute 52 in its device attributes reply, `Ms` through XTGETTCAP), so programs know they can copy. |
-| `confirm_paste` | `"auto"`, `"always"`, `"never"` | `"auto"` | When to ask before pasting. `auto`: when the text has a line break (a shell would run it) or control characters such as Esc or Ctrl-C (they would act as keys) and the program did not turn on bracketed paste; with bracketed paste (zsh, fish, bash 5.1 and later, most editors) control characters are removed and the program decides what a line break does, so nothing is asked. `always`: also before any text with a line break, even with bracketed paste. `never`: never asks. A bar over the bottom of the pane says what the text has, with the first lines of the text above it (up to five, each cut to the pane's width; control characters shown in red as `␛` for Esc, `→` for a tab and `^C` for the others) and how many more lines there are and how big it is, half the pane at most; Enter or `y` pastes, Escape or `n` drops the paste. `true` and `false`, from before these values, mean `auto` and `never`. |
+| `confirm_paste` | `"always"`, `"auto"`, `"never"` | `"always"` | When to ask before pasting. `always`: before any text with a line break, as iTerm2 does, even when the program turned on bracketed paste (zsh, fish, bash 5.1 and later and most editors do: they decide what a line break does, and the question does not say it may run), and before control characters such as Esc or Ctrl-C when it did not (they would act as keys; with bracketed paste they are removed). `auto`: only when the text has a line break (a shell would run it) or control characters and the program did not turn on bracketed paste, as kitty does, so at a zsh, fish or bash 5.1 prompt nothing is asked. `never`: never asks. While input is broadcast (`toggle_broadcast_input`) the paste goes to every pane of the tab, each with its own bracketed paste: it asks once, in the focused pane, as for the riskiest of them (one shell without bracketed paste is enough for `auto` to ask), and says how many panes get it. A bar over the bottom of the pane says what the text has, with the first lines of the text above it (up to five, each cut to the pane's width, a run of blank lines between two as one empty row; control characters shown in red as `␛` for Esc, `→` for a tab and `^C` for the others) and how many more lines there are and how big it is, half the pane at most (bar and preview count the lines with something in them, broken by LF, CR LF or CR); Enter or `y` pastes, Escape or `n` drops the paste. `true` and `false`, from before these values, mean `always` and `never`. |
 | `bell` | `"visual"`, `"audible"`, `"none"` | `"visual"` | What BEL does: flash the pane (and mark its tab when it is not active), play the system alert sound (on Linux with `canberra-gtk-play` when it is installed), or nothing. Unless `none`, a bell in a window without focus also asks for attention (the Dock icon bounces once, or the taskbar entry flashes). |
 | `notifications` | bool | `true` | Show desktop notifications that programs request (OSC 9, OSC 99, OSC 777): through the notification centre when meltty runs from its app bundle (a click focuses the pane), else with `osascript` on macOS; through the desktop's notification service (D-Bus) on Linux, where a click focuses the pane and raises the window on X11 (Wayland does not let meltty raise it: the compositor is asked for attention instead). At most 5 per pane in 10 seconds. |
 | `notify_command_after_ms` | integer, 0–86400000 | `0` | Send a desktop notification when a command that ran at least this many milliseconds finishes in a pane without focus (a background tab, another window, or meltty in the background), with its exit status and how long it took. Needs the shell's OSC 133 marks (see `shell_integration`) and `notifications`. `0` turns it off. |
@@ -856,7 +856,7 @@ To use the integration elsewhere (over ssh, or with `-e`), source
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `hide_while_typing` | bool | `true` | Hide the mouse pointer while typing; it comes back when moved. |
-| `copy_on_select` | bool | `true` (macOS), `false` (Linux) | Copy selected text to the clipboard as soon as it is selected. On Linux the primary selection is always set (paste it with a middle click or `paste_selection`). |
+| `copy_on_select` | bool | `true` (macOS), `false` (Linux) | Copy selected text to the clipboard as soon as it is selected, with the mouse or `select_all`. On Linux the primary selection is always set (paste it with a middle click or `paste_selection`). |
 | `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks, detected URLs and names of files that exist) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
 | `move_pane_modifiers` | modifiers | `"cmd+alt+shift"` (macOS), `"ctrl+alt+shift"` (Linux) | Modifiers to hold while dragging anywhere in a pane to move it (see [Moving panes](#moving-panes)): names joined by `+`, or `"none"` to turn that off. |
 | `word_separators` | string | ``",│`\|:\"'()[]{}<>"`` | Characters that end a word for double-click selection, besides whitespace. |
@@ -1470,13 +1470,13 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `paste` | Paste from the clipboard |
 | `paste_selection` | Paste the primary selection (Linux; the clipboard elsewhere) |
 | `paste_history` | Choose a recently copied or pasted text to paste |
-| `clear_paste_history` | Forget every recently copied or pasted text |
+| `clear_paste_history` | Forget every recently copied or pasted text (asks first: it cannot be undone) |
 | `password_manager` | Pick a password from the Keychain (macOS) or Secret Service (Linux) and type it, see [Password manager](#password-manager) |
 | `command_palette` | Find a command by typing part of its name, and run it, see [Command palette](#command-palette) |
 | `jump_to_session` | Go to a pane of any window, chosen from a list of them all, the one focused before first, see [Jump to session](#jump-to-session) |
 | `context_menu` | Open the context menu at the cursor, or at the selection, see [Context menu](#context_menu) |
 | `select_theme` | Pick the colour theme from a list that shows each theme in the windows as it is chosen (no default keys; the palette's Select Theme…), see [Picking a theme](#picking-a-theme) |
-| `select_all` | Select the whole scrollback and screen |
+| `select_all` | Select the whole scrollback and screen (into the primary selection on Linux, and the clipboard with `mouse.copy_on_select`) |
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
 | `find_previous` | Go to the previous search match |
@@ -1485,7 +1485,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `clear_scrollback` | Clear the scrollback and the screen above the cursor line |
 | `open_scrollback` | Open the scrollback and screen of the pane in terminal.scrollback_pager (less) in a new tab, at the end, see [Scrollback in a pager](#scrollback-in-a-pager) |
 | `reset_terminal` | Reset terminal state (modes, colours, charsets), keep the text |
-| `reset_and_clear` | Reset terminal state and clear the screen and scrollback |
+| `reset_and_clear` | Reset terminal state and clear the screen and scrollback (asks first: it cannot be undone) |
 | `scroll_line_up` | Scroll the view up one line |
 | `scroll_line_down` | Scroll the view down one line |
 | `scroll_page_up` | Scroll the view up one page |
@@ -1827,15 +1827,26 @@ manager; a window too short to show a row of it does not open it.
 ### Paste history
 
 meltty remembers the last 20 texts copied to the clipboard or pasted (in
-memory only, never written anywhere; texts over 1 MiB are skipped).
+memory only, never written anywhere; texts over 1 MiB are skipped). A
+paste goes in once it is pasted: one dropped at its
+[question](#terminal) (`terminal.confirm_paste`) is not remembered, nor
+is what is pasted into the password manager, nor a text the program that
+copied it marked as not to be kept, as password managers mark the
+passwords they copy (1Password, Bitwarden, KeePassXC, Keychain Access):
+on macOS the pasteboard types `org.nspasteboard.ConcealedType`,
+`TransientType` and `AutoGeneratedType`, on Linux the MIME type
+`x-kde-passwordManagerHint` (over Wayland's data-control protocol, else
+X11; when the clipboard's owner does not say, the paste is not kept
+either).
 `paste_history` lists them, newest first, in the middle of the focused
 pane: `up` and `down` (or `ctrl+p`, `ctrl+n`), `page_up`, `page_down`,
 `home` and `end` choose, `enter` or a click pastes (bracketed when the
 program asked for it) and `escape` closes. `delete`, `shift+delete`,
 `ctrl+delete`, `cmd+backspace` or `ctrl+d` forgets the chosen text.
 Under the texts, **Clear History** (`enter` on it, or a click) forgets
-them all, as the `clear_paste_history` action does. The history is
-meltty's, not a window's: a text forgotten in one window is gone from
+them all, as the `clear_paste_history` action does, after asking in
+the pane (the history is kept in memory only, so nothing brings it
+back). The history is meltty's, not a window's: a text forgotten in one window is gone from
 the list open in another too. Other key combos close the list and work
 as usual.
 

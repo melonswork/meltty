@@ -32,5 +32,40 @@
   <true/>
   <key>NSRequiresAquaSystemAppearance</key>
   <false/>
+  <!-- macOS holds meltty responsible for the programs run in it: their
+       requests for these show meltty's name and these texts (without
+       one, macOS ends the program asking). -->
+  <key>NSAppleEventsUsageDescription</key>
+  <string>A program running in meltty wants to control another app.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>A program running in meltty wants to use Bluetooth.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>A program running in meltty wants to use your calendars.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>A program running in meltty wants to use the camera.</string>
+  <key>NSContactsUsageDescription</key>
+  <string>A program running in meltty wants to use your contacts.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>A program running in meltty wants to use files in your Desktop folder.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>A program running in meltty wants to use files in your Documents folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>A program running in meltty wants to use files in your Downloads folder.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>A program running in meltty wants to reach devices on your local network.</string>
+  <key>NSLocationUsageDescription</key>
+  <string>A program running in meltty wants to use your location.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>A program running in meltty wants to use the microphone.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>A program running in meltty wants to use files on a network volume.</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>A program running in meltty wants to use your photos.</string>
+  <key>NSRemindersUsageDescription</key>
+  <string>A program running in meltty wants to use your reminders.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>A program running in meltty wants to use files on a removable volume.</string>
+  <key>NSSystemAdministrationUsageDescription</key>
+  <string>A program running in meltty wants to change system settings.</string>
 </dict>
 </plist>

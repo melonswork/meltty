@@ -15,8 +15,8 @@ use std::process::Stdio;
 use meltty_config::{Config, Platform, RunIn};
 use meltty_input::{Key, KeyState, Modifiers, NamedKey};
 
-use super::TermWindow;
 use super::overlays::OverlayKey;
+use super::{Remember, TermWindow};
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::clipboard::Selection;
@@ -529,10 +529,7 @@ impl TermWindow {
                 Choices::remember_text(query);
                 return Some(Request::FindInAllPanes);
             }
-            C::Paste(text) => {
-                shared.clipboard.record_paste(&text);
-                self.paste_text(&text, shared);
-            }
+            C::Paste(text) => self.paste_text(&text, shared, Remember::Yes),
             C::PaneColor(color) => {
                 let pane = self.mux.focused_pane();
                 self.set_pane_color(pane, color.map(crate::config::term_rgb));

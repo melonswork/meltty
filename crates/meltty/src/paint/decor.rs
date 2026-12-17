@@ -205,17 +205,21 @@ pub fn paint_banner(
 
 /// How much of `preview` shows over a pane of `rows` rows: how many of
 /// its lines, and whether a line below them says how much more there is.
-/// Banner and preview take half the pane at most.
+/// Banner and preview take half the pane at most; the empty row that
+/// stands for blank lines never ends what is shown.
 pub fn preview_rows(preview: &PastePreview, rows: usize) -> (usize, bool) {
     let room = (rows / 2).saturating_sub(1);
     let lines = preview.lines.len();
-    if lines == preview.total_lines && lines <= room {
-        (lines, false)
-    } else if room >= 2 {
+    if preview.more_lines(lines) == 0 && lines <= room {
+        return (lines, false);
+    }
+    let (shown, more) = if room >= 2 {
         (lines.min(room - 1), true)
     } else {
         (lines.min(room), false)
-    }
+    };
+    let gap_last = shown > 0 && preview.lines[shown - 1].text.is_empty();
+    (shown - usize::from(gap_last), more)
 }
 
 /// Draw the start of a paste on a panel over the rows above the banner
@@ -370,6 +374,11 @@ mod tests {
         let five = PastePreview::new("1\n2\n3\n4\n5");
         assert_eq!(preview_rows(&five, 12), (5, false));
         assert_eq!(preview_rows(&five, 10), (3, true));
+        // Blank lines between two are an empty row, not a line to count.
+        let gaps = PastePreview::new("make\n\nmake install\n\n\nmake test\n");
+        assert_eq!(preview_rows(&gaps, 24), (5, false));
+        assert_eq!(preview_rows(&gaps, 10), (3, true));
+        assert_eq!(preview_rows(&gaps, 8), (1, true), "not ending in the gap");
     }
 
     #[test]

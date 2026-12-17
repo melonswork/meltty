@@ -464,7 +464,11 @@ icon.
   typed input (keys, input method text, pastes) encoded for each pane
   that receives it with that pane's own modes (broadcast input).
 - `pane.rs` (terminal + PTY + painter state), `io.rs` (reader thread,
-  wake-up coalescing, synchronized output hold), `clipboard.rs`.
+  wake-up coalescing, synchronized output hold), `clipboard.rs` (with
+  the paste history; a paste whose owner marked it secret stays out,
+  which `platform` finds out: the pasteboard's types on macOS,
+  `platform/clipboard_linux.rs` asking the Wayland compositor or the X
+  server for the MIME types offered, which arboard does not read).
 - `platform/`: one interface (`mod.rs`) over the platform specifics in
   `macos.rs` and `linux.rs` (window attributes, Option as Alt, lock
   states, opening files and links, the primary selection, raising a

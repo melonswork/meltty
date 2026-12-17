@@ -54,6 +54,7 @@ use crate::tabs::progress::animates;
 use crate::tabs::row::RowButton;
 use crate::timestamps::TimeFormat;
 use crate::undo_close::ClosedPanes;
+use confirm::Receivers;
 
 pub(crate) mod appearance;
 mod bell;
@@ -111,6 +112,17 @@ const INPUT_BUFFER_KEPT: usize = 4096;
 /// attempt may block for the GPU's timeout).
 const FRAME_RETRY_MIN: Duration = Duration::from_millis(100);
 const FRAME_RETRY_MAX: Duration = Duration::from_secs(2);
+
+/// Whether a paste goes in the paste history once it is pasted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Remember {
+    /// It does (moved to the top if it is there): a paste from the
+    /// clipboard or the history, a quick select hint.
+    Yes,
+    /// It does not: a dropped file's path, a text its owner marked
+    /// secret.
+    No,
+}
 
 /// Cursor blink state.
 #[derive(Debug)]
@@ -909,7 +921,9 @@ impl TermWindow {
             }
             WindowEvent::MouseWheel { delta, phase, .. } => self.mouse_wheel(delta, phase, shared),
             // One event per file: each pastes its quoted path.
-            WindowEvent::DroppedFile(path) => self.paste_text(&shell_quoted(&path), shared),
+            WindowEvent::DroppedFile(path) => {
+                self.paste_text(&shell_quoted(&path), shared, Remember::No);
+            }
             _ => {}
         }
         None
@@ -1177,47 +1191,84 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
+    /// Reset the focused pane's terminal and clear its screen and
+    /// scrollback (`reset_and_clear`, asked first).
+    pub fn reset_and_clear(&mut self, shared: &mut Shared) {
+        self.update_focused(shared, |term| {
+            term.reset();
+            term.clear_scrollback();
+        });
+        // Form feed: shells and full-screen programs redraw.
+        self.write_input(b"\x0c");
+    }
+
     /// Paste text from `selection` into the focused pane (bracketed when
-    /// the program asked for it).
+    /// the program asked for it). A text its owner marked secret (a
+    /// password manager's copy) stays out of the paste history.
     pub fn paste(&mut self, shared: &mut Shared, selection: Selection) {
-        if let Some(text) = shared.clipboard.text(selection) {
-            // What is pasted into the password manager can be a password.
-            if !self.passwords_has_keyboard() {
-                shared.clipboard.record_paste(&text);
-            }
-            self.paste_text(&text, shared);
+        if let Some(clip) = shared.clipboard.text_to_paste(selection) {
+            let remember = if clip.secret {
+                Remember::No
+            } else {
+                Remember::Yes
+            };
+            self.paste_text(&clip.text, shared, remember);
         }
     }
 
-    /// Paste `text` into the focused pane (or its overlay), bracketed
-    /// when the program asked for it. Text that could run commands or act
-    /// as keys waits for a yes first, as `terminal.confirm_paste` says.
-    pub(crate) fn paste_text(&mut self, text: &str, shared: &Shared) {
+    /// Paste `text` into the focused pane (or its overlay; every pane of
+    /// the tab while broadcasting), bracketed where the program asked for
+    /// it. Text that could run commands or act as keys in any of them
+    /// waits for a yes first, as `terminal.confirm_paste` says. The paste
+    /// history gets it once it is pasted, as `remember` says, never when
+    /// the answer is no or the password manager takes it.
+    pub(crate) fn paste_text(&mut self, text: &str, shared: &mut Shared, remember: Remember) {
+        // What is pasted into the password manager can be a password.
+        let remember = remember == Remember::Yes && !self.passwords_has_keyboard();
         if self.question_text(text.lines().next().unwrap_or_default()) || self.overlay_paste(text) {
+            if remember {
+                shared.clipboard.record_paste(text);
+            }
             return;
         }
-        let Some(bracketed) = self.focused_bracketed_paste() else {
+        let Some(receivers) = self.paste_receivers() else {
             return;
         };
         let confirm = shared.settings.config.terminal.confirm_paste;
-        if let Some(danger) = confirm.danger(text, bracketed) {
-            self.ask_before_paste(text, danger, bracketed);
+        if let Some(danger) = confirm.danger(text, receivers.bracketed) {
+            self.ask_before_paste(text, danger, receivers, remember);
             return;
         }
-        self.write_typed(Typed::Paste(text));
+        self.paste_unasked(text, remember, shared);
     }
 
-    /// Paste `text` without asking (the user said yes), bracketed where
-    /// the program asks for it by now.
-    fn paste_unasked(&mut self, text: &str) {
+    /// Paste `text` without asking (no need, or the user said yes),
+    /// bracketed where the program asks for it by now, and put it in the
+    /// paste history if `remember`.
+    fn paste_unasked(&mut self, text: &str, remember: bool, shared: &mut Shared) {
         self.write_typed(Typed::Paste(text));
+        if remember {
+            shared.clipboard.record_paste(text);
+        }
     }
 
-    /// Whether the focused pane's program turned on bracketed paste;
-    /// `None` without a focused pane.
-    fn focused_bracketed_paste(&self) -> Option<bool> {
-        let modes = self.focused_pane()?.term().lock().modes();
-        Some(modes.contains(TermModes::BRACKETED_PASTE))
+    /// The panes a paste goes to (the focused one, or every pane of the
+    /// tab while broadcasting) and whether all their programs turned on
+    /// bracketed paste; `None` without any.
+    fn paste_receivers(&self) -> Option<Receivers> {
+        let bracketed = self
+            .mux
+            .active_tab()
+            .input_panes()
+            .into_iter()
+            .filter_map(|id| self.panes.get(&id))
+            .map(|pane| {
+                pane.term()
+                    .lock()
+                    .modes()
+                    .contains(TermModes::BRACKETED_PASTE)
+            });
+        Receivers::of(bracketed)
     }
 
     /// Change the font size of this window (font zoom), keeping the window

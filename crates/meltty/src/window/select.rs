@@ -90,11 +90,29 @@ impl TermWindow {
     }
 
     /// Select everything in the focused pane: the scrollback and the
-    /// screen, up to the last line with text.
+    /// screen, up to the last line with text. It goes where a selection
+    /// made with the mouse goes ([`Self::selection_made`]).
     pub fn select_all(&mut self, shared: &mut Shared) {
         self.update_focused(shared, |term| {
             term.select_all();
         });
+        self.selection_made(self.mux.focused_pane(), shared);
+    }
+
+    /// A selection was made in `pane`: put it in the primary selection
+    /// (Linux) and, with `mouse.copy_on_select`, the clipboard.
+    fn selection_made(&mut self, pane: PaneId, shared: &mut Shared) {
+        let text = self
+            .panes
+            .get(&pane)
+            .and_then(|p| p.term().lock().selection_text())
+            .filter(|t| !t.is_empty());
+        if let Some(text) = text {
+            shared.clipboard.set_text(Selection::Primary, &text);
+            if shared.settings.config.mouse.copy_on_select {
+                shared.clipboard.set_text(Selection::Clipboard, &text);
+            }
+        }
     }
 
     /// Select the output of the last command (OSC 133 marks) in the
@@ -206,9 +224,8 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
-    /// The left button went up: the selection is made. Put it in the
-    /// primary selection (Linux) and, with `mouse.copy_on_select`, the
-    /// clipboard.
+    /// The left button went up: the selection is made
+    /// ([`Self::selection_made`]).
     pub(super) fn selection_release(&mut self, shared: &mut Shared) {
         self.pointer.autoscroll = None;
         let Some(selecting) = self.pointer.selecting.take() else {
@@ -217,17 +234,7 @@ impl TermWindow {
         if selecting.moves_cursor && self.move_cursor_to_click(&selecting) {
             return;
         }
-        let text = self
-            .panes
-            .get(&selecting.pane)
-            .and_then(|p| p.term().lock().selection_text())
-            .filter(|t| !t.is_empty());
-        if let Some(text) = text {
-            shared.clipboard.set_text(Selection::Primary, &text);
-            if shared.settings.config.mouse.copy_on_select {
-                shared.clipboard.set_text(Selection::Clipboard, &text);
-            }
-        }
+        self.selection_made(selecting.pane, shared);
     }
 
     /// An Alt/Option click released where it was pressed: drop the empty

@@ -10,8 +10,8 @@ use meltty_config::Platform;
 use meltty_input::KeyEvent;
 use meltty_render::Rect;
 
-use super::TermWindow;
 use super::overlays::OverlayKey;
+use super::{Remember, TermWindow};
 use crate::app::Shared;
 use crate::paint::overlay::{ListView, Overlay, list_box};
 use crate::pane::PaneId;
@@ -149,16 +149,19 @@ impl TermWindow {
             PickKey::Close => self.close_history(),
             PickKey::Paste(text) => {
                 self.close_history();
-                shared.clipboard.record_paste(&text);
-                self.paste_text(&text, shared);
+                self.paste_text(&text, shared, Remember::Yes);
             }
             PickKey::Delete(text) => {
                 shared.forget_paste(&text);
                 self.history_forgot(shared);
             }
+            // Asked first, with the picker closed: nothing brings the
+            // history back.
             PickKey::Clear => {
-                shared.clear_paste_history();
-                self.history_forgot(shared);
+                self.close_history();
+                if !self.ask_before_clearing_history(shared) {
+                    self.clear_paste_history(shared);
+                }
             }
         }
     }
@@ -245,7 +248,7 @@ fn history_view(picker: &Picker) -> ListView {
         title: "Paste history".into(),
         items: picker.previews().to_vec(),
         selected: picker.selected(),
-        empty: "Nothing copied or pasted yet".into(),
+        empty: "Nothing in the paste history".into(),
         footer,
         command: picker.command().map(str::to_owned),
     }

@@ -1717,6 +1717,8 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "winit",
+ "wl-clipboard-rs",
+ "x11rb",
  "zbus 6.6.0",
  "zeroize",
 ]

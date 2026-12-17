@@ -53,8 +53,9 @@ reports an error. Made with `meltty --snapshot` by
   copy mode, smart double-click selection, block selection, Option-click to
   move the cursor, a context menu about what was right-clicked, copy on
   select/find, copy with colours, use the selection for find, paste
-  history (forget one text or clear them all), paste confirmation with a
-  preview (when the program has no bracketed paste, always, or never),
+  history (forget one text or clear them all; never what a password
+  manager copied), paste confirmation with a
+  preview (before any line break, only without bracketed paste, or never),
   jumping to any pane of any window by typing,
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long

@@ -132,3 +132,8 @@ pollster = "1.0.3"
 # Wayland clipboard (X11 works without it); images for the context
 # menu's Copy Image (macOS puts PNG on the pasteboard itself).
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control", "image-data"] }
+# The MIME types offered with the clipboard's text, which arboard does not
+# read (a password manager's hint, platform/clipboard_linux.rs): the
+# libraries arboard uses, at its versions.
+wl-clipboard-rs = "0.9.5"
+x11rb = "0.13.2"

@@ -1,12 +1,14 @@
 //! Platform specifics behind one interface: window attributes, Option as
 //! Alt, lock states of key events, opening files and links, the primary
-//! selection, the Dock tile and the desktop's light or dark appearance
-//! where winit does not report it.
+//! selection, passwords on the clipboard, the Dock tile and the desktop's
+//! light or dark appearance where winit does not report it.
 
 use std::process::Command;
 
 #[cfg(target_os = "linux")]
 mod appearance_linux;
+#[cfg(target_os = "linux")]
+mod clipboard_linux;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -24,6 +26,8 @@ mod secure_input_macos;
 
 #[cfg(target_os = "linux")]
 pub use appearance_linux::AppearanceWatcher;
+#[cfg(target_os = "linux")]
+pub use clipboard_linux::clipboard_is_secret;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 #[cfg(target_os = "macos")]
