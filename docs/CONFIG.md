@@ -1871,6 +1871,7 @@ have no store at all.
 | --- | --- | --- |
 | `font.family` | `"Menlo"` | `"monospace"` |
 | `font.size` | `13.0` | `11.0` |
+| `tabs.show_shortcuts` | `true` | `false` |
 | `mouse.copy_on_select` | `true` | `false` (the primary selection is always set) |
 | `mouse.url_modifier` | `"cmd"` | `"ctrl"` |
 | `mouse.move_pane_modifiers` | `"cmd+alt+shift"` | `"ctrl+alt+shift"` |

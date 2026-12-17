@@ -5,6 +5,7 @@
 use crate::action::{Action, SIMPLE_ACTIONS};
 use crate::keybindings::{Binding, common_defaults, format_combo, linux_defaults, macos_defaults};
 use crate::keys;
+use crate::options;
 use crate::platform::Platform;
 use crate::schema::{Config, modifiers_to_string};
 use crate::theme;
@@ -94,25 +95,27 @@ fn every_option_has_a_row_in_its_section() {
     }
 }
 
+/// A default as CONFIG.md writes it in backticks; `None` for arrays and
+/// tables.
+fn value(v: &toml::Value) -> Option<String> {
+    Some(match v {
+        toml::Value::Float(f) => {
+            let f = *f as f32;
+            if f.fract() == 0.0 {
+                format!("{f:.1}")
+            } else {
+                f.to_string()
+            }
+        }
+        toml::Value::String(s) => toml_string(s),
+        toml::Value::Integer(i) => i.to_string(),
+        toml::Value::Boolean(b) => b.to_string(),
+        _ => return None,
+    })
+}
+
 #[test]
 fn documented_defaults_match_the_code() {
-    fn value(v: &toml::Value) -> Option<String> {
-        Some(match v {
-            toml::Value::Float(f) => {
-                let f = *f as f32;
-                if f.fract() == 0.0 {
-                    format!("{f:.1}")
-                } else {
-                    f.to_string()
-                }
-            }
-            toml::Value::String(s) => toml_string(s),
-            toml::Value::Integer(i) => i.to_string(),
-            toml::Value::Boolean(b) => b.to_string(),
-            _ => return None,
-        })
-    }
-
     fn walk(platform: Platform, prefix: &str, table: &toml::Table, checked: &mut usize) {
         for (key, v) in table {
             let path = if prefix.is_empty() {
@@ -156,6 +159,47 @@ fn documented_defaults_match_the_code() {
         walk(platform, "", &defaults, &mut checked);
         assert!(checked > 60, "only {checked} defaults checked");
     }
+}
+
+#[test]
+fn every_option_with_a_default_per_platform_is_listed_as_one() {
+    let mut paths: Vec<&str> = options::options()
+        .iter()
+        .map(options::OptionInfo::write_path)
+        .filter(|path| options::default_differs_by_platform(path))
+        .collect();
+    paths.dedup();
+    assert!(paths.len() >= 7, "{paths:?}");
+    // In the table at the end, with both defaults.
+    let table = section("Platform differences");
+    for path in &paths {
+        let row = row(&table, path)
+            .unwrap_or_else(|| panic!("`{path}` missing from Platform differences"));
+        for platform in Platform::ALL {
+            let values = options::OptionValues::new(&Config::default_for(platform), platform);
+            let want = values.get(path).and_then(value).expect("a plain value");
+            assert!(
+                row.contains(&format!("`{want}`")),
+                "`{path}`: the {platform} default is `{want}`: {row}"
+            );
+        }
+    }
+    // And in the settings window's list of them.
+    let list = CONFIG_MD
+        .split("\n- ")
+        .find(|item| item.contains("a default of their own on each platform"))
+        .expect("the settings window's list");
+    for path in &paths {
+        assert!(
+            list.contains(&format!("`{path}`")),
+            "`{path}` missing: {list}"
+        );
+    }
+    let count = [
+        "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+    ];
+    let said = count.get(paths.len()).expect("a number word");
+    assert!(list.starts_with(said), "{} options: {list}", paths.len());
 }
 
 fn binding_row(b: &Binding, platform: Platform) -> String {
