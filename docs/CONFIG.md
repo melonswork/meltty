@@ -1590,6 +1590,8 @@ shows at the bottom right of the pane. The view follows the cursor.
 | `w` `b` `e` | next word, back a word, end of the word |
 | `0` `^` `$`, `home` `end` | start of the line, first non-blank, end of the line |
 | `gg` `G` | top of the scrollback, last line with text |
+| `alt+left` `alt+right` | back a word, end of the word (as `b` and `e`, the way Option moves in macOS text) |
+| `cmd+left` `cmd+right`, `cmd+up` `cmd+down` | start, end of the line; top of the scrollback, last line with text (macOS text) |
 | `ctrl+u` `ctrl+d`, `page_up` `page_down` | half a screen up, down |
 | `H` `M` `L` | top, middle, bottom of the view |
 | a count (`3w`, `10j`) | repeat a move |
