@@ -522,6 +522,18 @@ impl FindAll {
         changed
     }
 
+    /// Search for `text` as it is (not as a regular expression) at
+    /// `now`, instead of the query (`use_selection_for_find`).
+    pub fn use_text(&mut self, text: &str, now: Instant) {
+        self.query.set_text(text);
+        self.cap_query(0);
+        if self.regex {
+            self.regex = false;
+            self.compile();
+        }
+        self.edited(now);
+    }
+
     /// Text an input method is composing (`None` when it stops).
     pub fn set_preedit(&mut self, preedit: Option<&str>) {
         self.query.set_preedit(preedit);

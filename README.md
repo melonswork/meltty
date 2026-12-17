@@ -52,10 +52,10 @@ reports an error. Made with `meltty --snapshot` by
 - **iTerm2's everyday features**: regex search with highlights, vi-style
   copy mode, smart double-click selection, block selection, Option-click to
   move the cursor, a context menu about what was right-clicked, copy on
-  select/find, copy with colours, paste history (forget one text or clear
-  them all), paste confirmation with a preview (when the program has no
-  bracketed paste, always, or never), jumping to any pane of any window by
-  typing,
+  select/find, copy with colours, use the selection for find, paste
+  history (forget one text or clear them all), paste confirmation with a
+  preview (when the program has no bracketed paste, always, or never),
+  jumping to any pane of any window by typing,
   cmd+click on URLs and file names, OSC 8 hyperlinks, shell integration
   (prompt marks, jump to prompt, select the last output, notify when a long
   command ends), marks, triggers, notifications, watching a pane for

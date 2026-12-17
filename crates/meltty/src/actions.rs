@@ -134,6 +134,8 @@ pub enum Command {
     Find,
     /// Go to the next match up (`Backward`) or down (`Forward`).
     FindNext(SearchDirection),
+    /// Make the selection the search's query.
+    UseSelectionForFind,
     /// Enter or leave copy mode.
     CopyMode,
     /// Start or stop quick select.
@@ -280,6 +282,7 @@ pub fn command(action: &Action) -> Command {
         Action::Find => C::Find,
         Action::FindNext => C::FindNext(SearchDirection::Backward),
         Action::FindPrevious => C::FindNext(SearchDirection::Forward),
+        Action::UseSelectionForFind => C::UseSelectionForFind,
         Action::FindInAllPanes => C::App(Request::FindInAllPanes),
         Action::CopyMode => C::CopyMode,
         Action::QuickSelect => C::QuickSelect,
@@ -317,6 +320,7 @@ pub fn perform(action: &Action, window: &mut TermWindow, shared: &mut Shared) ->
         }
         Command::Find => window.find(),
         Command::FindNext(direction) => window.find_next(direction),
+        Command::UseSelectionForFind => window.use_selection_for_find(),
         Command::CopyMode => window.copy_mode(),
         Command::QuickSelect => window.quick_select(shared),
         Command::OpenScrollback => window.open_scrollback(shared),
@@ -456,6 +460,7 @@ mod tests {
             (Action::SaveLayout, Command::SaveLayout),
             (Action::SetMark, Command::SetMark),
             (Action::Find, Command::Find),
+            (Action::UseSelectionForFind, Command::UseSelectionForFind),
             (Action::CopyMode, Command::CopyMode),
             (Action::QuickSelect, Command::QuickSelect),
             (Action::OpenScrollback, Command::OpenScrollback),

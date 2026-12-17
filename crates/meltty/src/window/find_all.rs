@@ -320,6 +320,15 @@ impl TermWindow {
         self.window.request_redraw();
     }
 
+    /// Search for `text` as it is, if find in all panes is open
+    /// (`use_selection_for_find`).
+    pub(super) fn find_all_use_text(&mut self, text: &str) {
+        if let Some(open) = &mut self.overlays.find_all {
+            open.state.use_text(text, Instant::now());
+            self.window.request_redraw();
+        }
+    }
+
     /// Pasted text, for the query.
     pub(super) fn find_all_paste(&mut self, text: &str) {
         if let Some(open) = &mut self.overlays.find_all

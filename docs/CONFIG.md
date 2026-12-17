@@ -951,7 +951,7 @@ group of items for each thing found:
 | a git hash (7 to 40 hex digits, when the pane's directory is in a git work tree) | Copy Hash, Show in New Split (`git show HASH` typed into a new split's shell) |
 | an image (kitty graphics, iTerm2, sixel) | Copy Image, Save Image As…, Open in Default Viewer |
 | a command block (shell integration) | Copy Command, Copy Output, Copy Command and Output, Select Output, Run Again in New Split (typed into a new split's shell in the same directory, which stays open after; only when the screen shows the command line where it was typed, every character of it visible: the command line a shell sends with its output mark is shown nowhere, and any program can print a command block) |
-| a selection | Copy, Copy with Colours, Search the Web, Find in All Panes (its first line, as text, not a regular expression) |
+| a selection | Copy, Copy with Colours, Search the Web, Use Selection for Find, Find in All Panes (its first line, as text, not a regular expression) |
 
 Open in Editor runs `$VISUAL` (else `$EDITOR`) in a new split, at the
 line when the text had one (`src/main.rs:12`): `+LINE FILE` for vi, vim,
@@ -1051,7 +1051,7 @@ one tree with the context menu (ADR 0008):
 | --- | --- |
 | meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
 | Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close, Open Layout…, Save Layout As… |
-| Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
+| Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Use Selection for Find, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
 | Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸ (by direction, and Swap Pane With…), Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Move Pane To…, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
@@ -1429,6 +1429,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `find` | Open the search bar |
 | `find_next` | Go to the next search match |
 | `find_previous` | Go to the previous search match |
+| `use_selection_for_find` | Make the selection's first line the search bar's query (and find in all panes' while it is open), for find_next and find_previous (iTerm2's Use Selection for Find); no default keys, as `cmd+e` jumps to a session |
 | `find_in_all_panes` | Search every pane of this tab, or of every tab, and go to a match, see [Find in all panes](#find-in-all-panes) |
 | `clear_scrollback` | Clear the scrollback and the screen above the cursor line |
 | `open_scrollback` | Open the scrollback and screen of the pane in terminal.scrollback_pager (less) in a new tab, at the end, see [Scrollback in a pager](#scrollback-in-a-pager) |
@@ -1487,6 +1488,13 @@ Pro); use `cmd+alt+r` and `cmd+alt+c` there.
 
 Searches wrap around at both ends. The counter shows which match is
 current, counting from the newest, and how many there are ("3/17").
+
+`use_selection_for_find` (no default keys: iTerm2's `cmd+e` is
+`jump_to_session` here; Edit ▸ Use Selection for Find, the context menu
+on a selection) makes the selection's first line the query: of the
+search bar open on the pane, else of the next `find`, `find_next` and
+`find_previous`, and of [find in all panes](#find-in-all-panes), open
+or not, as text, not as a regular expression.
 
 `tab` and `shift+tab` select text without the mouse, like iTerm2: find
 the start of what you want, grow the match word by word, then `escape`.

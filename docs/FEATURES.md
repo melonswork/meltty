@@ -112,6 +112,7 @@ not done (with the reason).
 | Maximize pane (zoom), resize with keys and mouse | [x] |
 | Broadcast input to all panes in a tab | [x] |
 | Find with regex, highlights, next/previous | [x] |
+| Use Selection for Find | [x] `use_selection_for_find` (Edit menu, context menu, palette; no key, as cmd+e jumps to a session): the search bar's query, and find in all panes' |
 | Find Globally (every pane of the tab, or of every tab) | [x] `find_in_all_panes` (cmd+shift+f / super+shift+f, ctrl+alt+shift+g): matches listed by pane with their line, case and regex toggles, Enter goes to the match |
 | Grow the find match with Tab / Shift+Tab (mouseless copy) | [x] by words, across wrapped rows and line ends |
 | Copy mode (keyboard selection) | [x] |

@@ -191,6 +191,8 @@ actions! {
         => "Find Next" ["search", "match"],
     FindPrevious = "find_previous": "Go to the previous search match"
         => "Find Previous" ["search", "match"],
+    UseSelectionForFind = "use_selection_for_find": "Make the selection's first line the search bar's query (and find in all panes' while it is open), for find_next and find_previous (iTerm2's Use Selection for Find)"
+        => "Use Selection for Find" ["search", "query", "find next", "selected"],
     FindInAllPanes = "find_in_all_panes": "Search every pane of this tab, or of every tab, and go to a match"
         => "Find in All Panes" ["search", "global", "everywhere", "tabs"],
     ClearScrollback = "clear_scrollback": "Clear the scrollback and the screen above the cursor line"

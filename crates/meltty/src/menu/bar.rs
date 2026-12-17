@@ -93,6 +93,7 @@ pub const EDIT: &[Node] = &[
     N(A::Find),
     N(A::FindNext),
     N(A::FindPrevious),
+    N(A::UseSelectionForFind),
     N(A::FindInAllPanes),
     S,
     N(A::ClearScrollback),

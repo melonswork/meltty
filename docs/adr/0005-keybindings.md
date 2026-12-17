@@ -78,6 +78,10 @@ and super+shift+arrows move windows between workspaces); the command
 palette has it, and so does swapping it with a pane picked from a list
 (`swap_pane_with`, no key on either platform, also in Pane ▸ Swap) or
 moving it beside one (`move_pane_to`, also in the Pane menu).
+Making the selection the search's query (`use_selection_for_find`,
+iTerm2's cmd+e) has no key on either platform: cmd+e jumps to a
+session, as the user chose; the Edit menu, the context menu and the
+palette have it.
 Programs get ctrl+alt+letter as ESC
 and the control character (Emacs's C-M-f is forward-sexp in `emacs
 -nw`), so new keys do not take them: undo close and the password

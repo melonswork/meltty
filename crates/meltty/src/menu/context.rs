@@ -9,7 +9,7 @@
 //!   tab there), a git commit (copy, `git show` in a split), an image
 //!   (copy, save, open), the command block (copy its command and output,
 //!   select the output, run it again in a split), the selection (copy,
-//!   with colours, search the web);
+//!   with colours, search the web, find it);
 //! - always: paste (and the paste history), quick select, the pane
 //!   (splits, zoom, broadcast, close) and Terminal State;
 //! - the menus of the menu bar, where nothing else opens them (Linux
@@ -485,6 +485,7 @@ pub fn context_menu(target: &Target, env: &Env<'_>) -> Menu {
             items.push(item("Search the Web", C::SearchWeb(url)));
         }
         if let Some(query) = crate::find_all::query_of(selection) {
+            items.push(env.keys.item(Action::UseSelectionForFind));
             items.push(item("Find in All Panes", C::FindInAllPanes(query)));
         }
         menu.section(items);
@@ -1114,6 +1115,7 @@ mod tests {
                 "Copy",
                 "Copy with Colours",
                 "Search the Web",
+                "Use Selection for Find",
                 "Find in All Panes",
                 "---",
                 "Paste",
@@ -1141,9 +1143,13 @@ mod tests {
         );
         assert_eq!(
             entries[3].command,
+            MenuCommand::Action(Action::UseSelectionForFind)
+        );
+        assert_eq!(
+            entries[4].command,
             MenuCommand::Context(ContextCommand::FindInAllPanes("hello world".into()))
         );
-        let history = menu.submenu(&[6]).unwrap();
+        let history = menu.submenu(&[7]).unwrap();
         assert_eq!(history.outline(), ["one", "two↵lines"]);
         assert_eq!(
             history.entries()[1].command,
