@@ -93,7 +93,7 @@ impl Config {
             theme: ThemeSetting::default(),
             keybindings_inherit_defaults: true,
             font: FontConfig::default_for(platform),
-            window: WindowConfig::default_for(platform),
+            window: WindowConfig::default(),
             tabs: TabsConfig::default_for(platform),
             panes: PanesConfig::default(),
             colors: Colors::default(),
@@ -314,19 +314,21 @@ pub struct WindowConfig {
     pub restore_session: bool,
 }
 
-impl WindowConfig {
-    /// The defaults on `platform`: macOS windows have the unified title
-    /// row (the system draws its buttons there), Linux windows the window
-    /// manager's title bar.
-    pub fn default_for(platform: Platform) -> WindowConfig {
+impl Default for WindowConfig {
+    /// The defaults, the same on macOS and Linux: windows have the
+    /// unified title row, the title bar and the tab bar in one row, so
+    /// two or more tabs cost one row of chrome. On macOS the system draws
+    /// its buttons in the row; on Linux meltty draws the row in place of
+    /// the window manager's decorations (moving, edge resizes and
+    /// maximising go through the window manager's own requests, which
+    /// X11 window managers, Wayland compositors and tiling ones serve).
+    /// `full` keeps the window manager's title bar.
+    fn default() -> WindowConfig {
         WindowConfig {
             padding: Padding { x: 6.0, y: 4.0 },
             opacity: 1.0,
             blur: false,
-            decorations: match platform {
-                Platform::MacOs => Decorations::Unified,
-                Platform::Linux => Decorations::Full,
-            },
+            decorations: Decorations::Unified,
             menu_button: true,
             columns: 100,
             lines: 30,
@@ -335,13 +337,6 @@ impl WindowConfig {
             undo_close_seconds: 5,
             restore_session: true,
         }
-    }
-}
-
-impl Default for WindowConfig {
-    /// The defaults for [`Platform::current`].
-    fn default() -> WindowConfig {
-        WindowConfig::default_for(Platform::current())
     }
 }
 
@@ -1819,18 +1814,12 @@ mod tests {
         assert_eq!(linux.mouse.move_pane_modifiers, Modifiers::CTRL | drag);
         assert!(mac.mouse.copy_on_select);
         assert!(!linux.mouse.copy_on_select);
-        assert_eq!(mac.window.decorations, Decorations::Unified);
-        assert_eq!(linux.window.decorations, Decorations::Full);
         assert!(mac.tabs.show_shortcuts);
         assert!(!linux.tabs.show_shortcuts);
         assert_eq!(mac.keybindings, Keybindings::defaults(Platform::MacOs));
         assert_eq!(linux.keybindings, Keybindings::defaults(Platform::Linux));
         // Everything else is shared.
-        let window = WindowConfig {
-            decorations: Decorations::Full,
-            ..mac.window.clone()
-        };
-        assert_eq!(window, linux.window);
+        assert_eq!(mac.window, linux.window);
         let tabs = TabsConfig {
             show_shortcuts: false,
             ..mac.tabs.clone()
@@ -1856,7 +1845,7 @@ mod tests {
         assert_eq!(c.terminal.image_memory_limit_mb, 320);
         assert_eq!(c.terminal.shell, None);
         assert_eq!(c.tabs.visibility, TabBarVisibility::Auto);
-        assert_eq!(c.window.decorations, Decorations::Full);
+        assert_eq!(c.window.decorations, Decorations::Unified);
         assert_eq!(c.cursor.unfocused, UnfocusedCursor::Hollow);
         assert_eq!(c.macos.option_as_alt, OptionAsAlt::None);
         assert_eq!(c.panes.cwd, NewPaneCwd::Inherit);

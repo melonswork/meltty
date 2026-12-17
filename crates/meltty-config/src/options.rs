@@ -333,7 +333,7 @@ impl OptionValues {
 }
 
 /// Whether the default of the option written at `path` differs between
-/// macOS and Linux (`font.family`, `font.size`, `window.decorations` …).
+/// macOS and Linux (`font.family`, `font.size`, `mouse.copy_on_select` …).
 /// A file shared by both keeps such a value even where it equals this
 /// platform's default: the other platform's default is not the same.
 pub fn default_differs_by_platform(path: &str) -> bool {
@@ -880,7 +880,6 @@ mod tests {
             [
                 "font.family",
                 "font.size",
-                "window.decorations",
                 "tabs.show_shortcuts",
                 "mouse.copy_on_select",
                 "mouse.url_modifier",

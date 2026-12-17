@@ -256,8 +256,8 @@ them). An invalid regular expression is reported and the whole
 | `padding` | number, or `{ x, y }`, 0–1000 | `{ x = 6, y = 4 }` | Space between the window edge and the terminal grid: `x` left and right, `y` top and bottom. One number sets both (`padding = 8`). |
 | `opacity` | float, 0–1 | `1.0` | Background opacity; text stays opaque. |
 | `blur` | bool | `false` | Blur what is behind a translucent window. macOS only. |
-| `decorations` | `"full"`, `"transparent"`, `"unified"`, `"none"` | `"unified"` (macOS), `"full"` (Linux) | `full`: the system title bar and border. `unified`: one row at the top is the title bar and the tab bar, like iTerm2's compact themes (see [The unified title row](#the-unified-title-row)); on Linux meltty draws it in place of the window manager's decorations. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's height, 28 pt or 32 pt from macOS 26 on, plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges (on Linux, where the window manager drops its frame with the edges, meltty itself resizes the window when its edges or corners are dragged); moving it takes the window manager's own gesture, such as Super+drag on Linux. A live reload switches between `none` and the others, and on macOS between `transparent` and `unified`; a change to or from `transparent` or `unified` otherwise applies to new windows (on Linux every change applies at once). |
-| `menu_button` | bool | `true` | Linux: a button with three lines next to `+` in the unified title row that opens the menus ([Menus](#menus)), Linux having no menu bar. Without the unified title row (`decorations = "full"`, the default on Linux) the context menu ends with Menus ▸ instead; `false` leaves out both. No effect on macOS, which has the menu bar. |
+| `decorations` | `"full"`, `"transparent"`, `"unified"`, `"none"` | `"unified"` | `full`: the system title bar and border. `unified`: one row at the top is the title bar and the tab bar, like iTerm2's compact themes (see [The unified title row](#the-unified-title-row)), so two or more tabs cost one row of chrome instead of two; on Linux meltty draws it in place of the window manager's decorations, with its own window buttons and resize edges, and moving, resizing and maximising go through the window manager as with its own title bar. Use `full` on Linux for the window manager's title bar and frame (its shadow, its window menu, a title bar that matches other windows) with the tab bar below it. `transparent`: macOS only, a transparent title bar with the window extending under it and the window buttons floating on top; the panes start below the buttons (the title bar's height, 28 pt or 32 pt from macOS 26 on, plus `padding.y`), except in fullscreen (same as `full` on Linux). `none`: no title bar and no border; the window can still be resized from its edges (on Linux, where the window manager drops its frame with the edges, meltty itself resizes the window when its edges or corners are dragged); moving it takes the window manager's own gesture, such as Super+drag on Linux. A live reload switches between `none` and the others, and on macOS between `transparent` and `unified`; a change to or from `transparent` or `unified` otherwise applies to new windows (on Linux every change applies at once). |
+| `menu_button` | bool | `true` | Linux: a button with three lines next to `+` in the unified title row that opens the menus ([Menus](#menus)), Linux having no menu bar. Without the unified title row (`decorations = "full"` or `"none"` on Linux) the context menu ends with Menus ▸ instead; `false` leaves out both. No effect on macOS, which has the menu bar. |
 | `columns` | integer, 10–1000 | `100` | Width of a new window in cells. |
 | `lines` | integer, 2–1000 | `30` | Height of a new window in cells. |
 | `startup_mode` | `"windowed"`, `"maximized"`, `"fullscreen"` | `"windowed"` | How new windows open. Fullscreen is a separate Space on macOS. |
@@ -1107,7 +1107,7 @@ menus, drawn by meltty like the context menu, with the meltty menu's
 Settings…, Open Config File, Reload Config and Quit meltty at the
 bottom. A right click on the empty part of the title row or the tab bar
 opens them too. With the window manager's title bar
-(`window.decorations = "full"`, the default) there is no menu button:
+(`window.decorations = "full"`) there is no menu button:
 the context menu ends with Menus ▸, which holds them. Arrows, Enter,
 Escape, Left and Right (submenus) and first letters move through them.
 
@@ -1862,7 +1862,6 @@ have no store at all.
 | `mouse.copy_on_select` | `true` | `false` (the primary selection is always set) |
 | `mouse.url_modifier` | `"cmd"` | `"ctrl"` |
 | `mouse.move_pane_modifiers` | `"cmd+alt+shift"` | `"ctrl+alt+shift"` |
-| `window.decorations` | `"unified"` | `"full"` |
 | `window.blur` | supported | ignored |
 | `window.decorations = "transparent"` | transparent title bar, full-size content | same as `"full"` |
 | `window.decorations = "unified"` | the system's window buttons in the row, a taller title bar for big fonts | client-side decorations: meltty draws minimise, maximise and close, resizes from the edges |
