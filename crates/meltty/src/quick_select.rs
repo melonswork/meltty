@@ -55,11 +55,12 @@ pub enum Kind {
     Uuid,
     /// An IPv6 address.
     Ipv6,
-    /// An IPv4 address.
+    /// An IPv4 address, with its port if one follows.
     Ipv4,
     /// A git commit hash.
     Hash,
-    /// A number of 4 digits or more.
+    /// A number of 4 digits or more, with its decimals or the parts of a
+    /// date or a time.
     Number,
 }
 
@@ -264,7 +265,7 @@ impl Screen {
                 let colour = neighbours(t, &r).0 == Some('#');
                 (!colour && is_commit_hash(&t[r.clone()])).then_some(r)
             }),
-            (&NUMBER, Kind::Number, |_, r| Some(r)),
+            (&NUMBER, Kind::Number, number),
         ];
         for (regex, kind, check) in words {
             for m in regex.find_iter(text).take(MAX_CANDIDATES) {
@@ -418,10 +419,11 @@ static IPV6: LazyLock<Regex> =
     // Invariant: a valid literal pattern (the tests compile it).
     LazyLock::new(|| Regex::new(r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*").expect("IPv6 pattern"));
 
-/// Runs that may be IPv4 addresses; [`is_ipv4`] decides.
+/// Runs that may be IPv4 addresses, a `:port` after them included;
+/// [`is_ipv4`] decides.
 static IPV4: LazyLock<Regex> = LazyLock::new(|| {
     // Invariant: a valid literal pattern (the tests compile it).
-    Regex::new(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b").expect("IPv4 pattern")
+    Regex::new(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{1,5})?\b").expect("IPv4 pattern")
 });
 
 /// Words of hex digits that may be commit hashes; [`is_commit_hash`]
@@ -430,9 +432,26 @@ static HEX_WORD: LazyLock<Regex> =
     // Invariant: a valid literal pattern (the tests compile it).
     LazyLock::new(|| Regex::new(r"\b[0-9A-Fa-f]{7,40}\b").expect("hash pattern"));
 
-static NUMBER: LazyLock<Regex> =
+/// Numbers whole, with their decimals or the parts of a date or a time
+/// (`3.14159`, `2026-12-17`, `12:34:56`); [`number`] decides.
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
     // Invariant: a valid literal pattern (the tests compile it).
-    LazyLock::new(|| Regex::new(r"\b[0-9]{4,}\b").expect("number pattern"));
+    Regex::new(r"\b[0-9]+(?:[.:-][0-9]+)*\b").expect("number pattern")
+});
+
+/// Whether `range` of `text` is a number of its own with 4 digits or
+/// more, not a part of a word or of something longer (`2026-12-17T10`).
+fn number(text: &str, range: Range<usize>) -> Option<Range<usize>> {
+    let (before, after) = neighbours(text, &range);
+    let joined = |c: Option<char>| matches!(c, Some('.' | ':' | '-'));
+    let goes_on = joined(after) && is_word(text[range.end + 1..].chars().next());
+    let digits = text[range.clone()]
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .count();
+    let own = !is_word(before) && !is_word(after) && !goes_on;
+    (own && digits >= 4).then_some(range)
+}
 
 /// The character before `range` of `text` and the one after it.
 fn neighbours(text: &str, range: &Range<usize>) -> (Option<char>, Option<char>) {
@@ -464,8 +483,8 @@ fn ipv6(text: &str, range: Range<usize>) -> Option<Range<usize>> {
     address.then_some(range)
 }
 
-/// Whether `range` of `text` is an IPv4 address of its own, not part of
-/// a longer dotted number (`1.2.3.4.5`).
+/// Whether `range` of `text` is an IPv4 address (with a port) of its
+/// own, not part of a longer dotted number (`1.2.3.4.5`).
 fn is_ipv4(text: &str, range: &Range<usize>) -> bool {
     let (before, after) = neighbours(text, range);
     let dotted_on = after == Some('.')
@@ -473,7 +492,14 @@ fn is_ipv4(text: &str, range: &Range<usize>) -> bool {
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_digit());
-    before != Some('.') && !dotted_on && text[range.clone()].parse::<Ipv4Addr>().is_ok()
+    let (address, port) = match text[range.clone()].split_once(':') {
+        Some((address, port)) => (address, Some(port)),
+        None => (&text[range.clone()], None),
+    };
+    before != Some('.')
+        && !dotted_on
+        && address.parse::<Ipv4Addr>().is_ok()
+        && port.is_none_or(|p| p.parse::<u16>().is_ok())
 }
 
 /// The letters for `n` hints from `alphabet`, shortest first: single
@@ -748,6 +774,7 @@ mod tests {
                 "id 123e4567-e89b-12d3-a456-426614174000\r\n",
                 "ping 10.0.0.1, 1.2.3.4.5 and fe80::1 or ::1.\r\n",
                 "std::vector at 12:34:56, a::b abc::def #ff00ff00\r\n",
+                "pi 3.14159 on 2026-12-17 via 10.0.0.2:22 not 2025-01-02T10\r\n",
             )
             .as_bytes(),
         );
@@ -763,6 +790,12 @@ mod tests {
             ("10.0.0.1", Kind::Ipv4),
             ("fe80::1", Kind::Ipv6),
             ("::1", Kind::Ipv6),
+            // Numbers go whole, a port with its address.
+            ("1.2.3.4.5", Kind::Number),
+            ("12:34:56", Kind::Number),
+            ("3.14159", Kind::Number),
+            ("2026-12-17", Kind::Number),
+            ("10.0.0.2:22", Kind::Ipv4),
         ];
         want.sort();
         assert_eq!(found, want);

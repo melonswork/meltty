@@ -1610,8 +1610,10 @@ tmux-fingers, and dims the rest:
   them (the 256 names nearest the cursor are looked up; a name without
   a `/` or a letter, such as `0.5`, is a number);
 - git commit hashes (7 to 40 hex digits with a digit and a letter, not
-  a colour such as `#ff00ff00`), UUIDs, IPv4 and IPv6 addresses (with a
-  digit: `a::b` is code) and numbers of 4 digits or more;
+  a colour such as `#ff00ff00`), UUIDs, IPv4 addresses (with a `:port`
+  after them) and IPv6 addresses (with a digit: `a::b` is code), and
+  numbers of 4 digits or more, whole with their decimals or the parts
+  of a date or a time (`3.14159`, `2026-12-17`, `12:34:56`);
 - what `quick_select.patterns` matches.
 
 Text that wraps onto the next row is one match. Where matches overlap,
