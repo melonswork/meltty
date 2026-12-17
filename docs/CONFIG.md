@@ -1056,7 +1056,7 @@ one tree with the context menu (ADR 0008):
 | Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Other Tabs, Close Window, Undo Close, Open Layout…, Save Layout As… |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Use Selection for Find, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
-| Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸ (by direction, and Swap Pane With…), Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Move Pane To…, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
+| Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane…, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸ (by direction, and Swap Pane With…), Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Move Pane To…, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
 

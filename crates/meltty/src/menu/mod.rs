@@ -338,6 +338,7 @@ pub fn menu_title(action: &Action) -> &'static str {
         Action::CommandPalette => "Command Palette",
         Action::PasswordManager => "Password Manager…",
         Action::RenameTab => "Rename Tab…",
+        Action::RenamePane => "Rename Pane…",
         Action::Find => "Find…",
         Action::ToggleZoom => "Zoom Pane",
         Action::Minimize => "Minimize",
@@ -461,6 +462,8 @@ mod tests {
         );
         assert_eq!(keys.entry(Action::OpenSettings).title, "Settings…");
         assert_eq!(keys.entry(Action::OpenSettings).keys, ["⌘", ","]);
+        // It asks for the name first, as Rename Tab… does.
+        assert_eq!(keys.entry(Action::RenamePane).title, "Rename Pane…");
         // Nothing bound: no chips.
         assert!(keys.entry(Action::EqualizePanes).keys.is_empty());
         let linux = Keybindings::defaults(Platform::Linux);
