@@ -1297,9 +1297,12 @@ impl ApplicationHandler<UserEvent> for App {
             event_loop.exit();
             return;
         }
-        // A problem with the config file may be why the layout is not
-        // there: that one first.
-        let notice = self.config_notice.take().or(layout_notice);
+        // The layout's problem first, then the config file's, which may
+        // be why it is not there.
+        let notice = match (layout_notice, self.config_notice.take()) {
+            (Some(layout), Some(config)) => Some(format!("{layout}; {config}")),
+            (layout, config) => layout.or(config),
+        };
         if notice.is_some() {
             self.show_config_notice(notice);
         }

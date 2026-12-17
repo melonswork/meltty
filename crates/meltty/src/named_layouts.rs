@@ -18,6 +18,9 @@ use crate::session::WindowSetup;
 
 /// What to say when there is no layout `name` in `config`.
 pub fn unknown(name: &str, config: &meltty_config::Config) -> String {
+    if config.invalid_layouts.iter().any(|n| n == name) {
+        return format!("layout \"{name}\" is left out: its table in the config file has an error");
+    }
     let known: Vec<&str> = config.layouts.keys().map(String::as_str).collect();
     if known.is_empty() {
         format!("no layout named \"{name}\": the config file has no [layouts]")
@@ -259,6 +262,14 @@ mod tests {
 
     use super::*;
     use meltty_config::layouts::LayoutTab;
+
+    #[test]
+    fn a_layout_left_out_for_an_error_is_not_called_unknown() {
+        let mut config = meltty_config::Config::default();
+        config.invalid_layouts.push("broken".to_owned());
+        assert!(unknown("broken", &config).contains("has an error"));
+        assert!(unknown("typo", &config).contains("no layout named"));
+    }
 
     fn pane(name: &str) -> LayoutPane {
         LayoutPane {
