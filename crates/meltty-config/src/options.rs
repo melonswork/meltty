@@ -494,8 +494,8 @@ const OSC52: &[Choice] = &[
 ];
 
 const CONFIRM_PASTE: &[Choice] = &[
-    choice("auto", "Unless bracketed paste is on"),
     choice("always", "Any text with a line break"),
+    choice("auto", "Unless bracketed paste is on"),
     choice("never", "Never"),
 ];
 

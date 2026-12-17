@@ -980,11 +980,11 @@ pub struct TerminalConfig {
     pub grapheme_clustering: bool,
     /// What programs may do with the clipboard via OSC 52.
     pub osc52: Osc52,
-    /// When to ask before pasting: `"auto"` before text with a line break
-    /// or control characters into a program that did not turn on
-    /// bracketed paste, `"always"` also before any text with a line
-    /// break, `"never"`. `true` and `false` (older files) are `"auto"`
-    /// and `"never"`.
+    /// When to ask before pasting: `"always"` before any text with a
+    /// line break and before control characters into a program that did
+    /// not turn on bracketed paste, `"auto"` only before text with a line
+    /// break or control characters into such a program, `"never"`.
+    /// `true` and `false` (older files) are `"always"` and `"never"`.
     pub confirm_paste: ConfirmPaste,
     /// What the bell (BEL) does.
     pub bell: Bell,
@@ -1033,7 +1033,7 @@ impl Default for TerminalConfig {
                 .collect(),
             grapheme_clustering: true,
             osc52: Osc52::Copy,
-            confirm_paste: ConfirmPaste::Auto,
+            confirm_paste: ConfirmPaste::Always,
             bell: Bell::Visual,
             notifications: true,
             notify_command_after_ms: 0,
@@ -1073,21 +1073,23 @@ impl Osc52 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ConfirmPaste {
-    /// Before text that would run commands or act as keys: a line break
-    /// or control characters, into a program that did not turn on
+    /// Before any text with a line break, even into a program that turned
+    /// on bracketed paste (as iTerm2 does), and before control characters
+    /// into one that did not.
+    #[default]
+    Always,
+    /// Only before text that would run commands or act as keys: a line
+    /// break or control characters, into a program that did not turn on
     /// bracketed paste (with it, control characters are removed and the
     /// program decides what a line break does).
-    #[default]
     Auto,
-    /// Also before any text with a line break, even with bracketed paste.
-    Always,
     /// Never.
     Never,
 }
 
 impl ConfirmPaste {
     /// The values as written in the file.
-    pub const NAMES: [&'static str; 3] = ["auto", "always", "never"];
+    pub const NAMES: [&'static str; 3] = ["always", "auto", "never"];
 
     /// What makes pasting `text` worth a question, into a program that
     /// turned bracketed paste on (`bracketed`) or not; `None` pastes
@@ -1103,8 +1105,9 @@ impl ConfirmPaste {
 }
 
 impl<'de> Deserialize<'de> for ConfirmPaste {
-    /// `"auto"`, `"always"` or `"never"`; `true` and `false` as files
-    /// before these values had them.
+    /// `"always"`, `"auto"` or `"never"`; `true` and `false` as files
+    /// before these values had them (asking, as the default does, or
+    /// not).
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<ConfirmPaste, D::Error> {
         struct ConfirmVisitor;
 
@@ -1112,12 +1115,12 @@ impl<'de> Deserialize<'de> for ConfirmPaste {
             type Value = ConfirmPaste;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("\"auto\", \"always\" or \"never\" (or true or false)")
+                f.write_str("\"always\", \"auto\" or \"never\" (or true or false)")
             }
 
             fn visit_bool<E: de::Error>(self, v: bool) -> Result<ConfirmPaste, E> {
                 Ok(if v {
-                    ConfirmPaste::Auto
+                    ConfirmPaste::Always
                 } else {
                     ConfirmPaste::Never
                 })
@@ -1852,7 +1855,7 @@ mod tests {
         assert_eq!(c.terminal.term, "xterm-256color");
         assert_eq!(c.terminal.scrollback_lines, 10_000);
         assert_eq!(c.terminal.osc52, Osc52::Copy);
-        assert_eq!(c.terminal.confirm_paste, ConfirmPaste::Auto);
+        assert_eq!(c.terminal.confirm_paste, ConfirmPaste::Always);
         assert_eq!(c.terminal.image_memory_limit_mb, 320);
         assert_eq!(c.terminal.shell, None);
         assert_eq!(c.tabs.visibility, TabBarVisibility::Auto);
@@ -1880,7 +1883,7 @@ mod tests {
             ("\"auto\"", ConfirmPaste::Auto),
             ("\"always\"", ConfirmPaste::Always),
             ("\"never\"", ConfirmPaste::Never),
-            ("true", ConfirmPaste::Auto),
+            ("true", ConfirmPaste::Always),
             ("false", ConfirmPaste::Never),
         ] {
             let (got, diagnostics) = value(v);
@@ -1889,7 +1892,7 @@ mod tests {
         }
         for bad in ["\"sometimes\"", "1", "\"Auto\""] {
             let (got, diagnostics) = value(bad);
-            assert_eq!(got, ConfirmPaste::Auto, "{bad}: the default");
+            assert_eq!(got, ConfirmPaste::Always, "{bad}: the default");
             assert_eq!(diagnostics.len(), 1, "{bad}");
         }
         let (_, diagnostics) = value("\"sometimes\"");
@@ -1900,9 +1903,9 @@ mod tests {
         );
         // Written back as a name.
         let mut config = Config::default_for(Platform::Linux);
-        config.terminal.confirm_paste = ConfirmPaste::Always;
+        config.terminal.confirm_paste = ConfirmPaste::Auto;
         let text = toml::to_string(&config.terminal).unwrap();
-        assert!(text.contains("confirm_paste = \"always\""), "{text}");
+        assert!(text.contains("confirm_paste = \"auto\""), "{text}");
     }
 
     #[test]

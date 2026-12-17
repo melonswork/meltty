@@ -333,12 +333,12 @@
 # in the pane) or "none".
 # osc52 = "copy"
 
-# When to ask before pasting: "auto" (text with a line break, which a
-# shell runs, or control characters, into a program that did not turn
-# on bracketed paste), "always" (also any text with a line break, even
-# with bracketed paste) or "never". true and false mean "auto" and
-# "never".
-# confirm_paste = "auto"
+# When to ask before pasting: "always" (any text with a line break, even
+# into a program that turned on bracketed paste, and control characters
+# into one that did not), "auto" (only text with a line break, which a
+# shell runs, or control characters, into a program that did not turn on
+# bracketed paste) or "never". true and false mean "always" and "never".
+# confirm_paste = "always"
 
 # The bell: "visual" (flash the pane), "audible" (system alert sound) or
 # "none".
