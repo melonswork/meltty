@@ -442,6 +442,54 @@ mod tests {
         }
     }
 
+    /// The key press on a US layout that types `combo`: a shifted
+    /// symbol (`cmd+plus`) is its key with Shift (`cmd+shift+=`).
+    fn us_press(combo: KeyCombo) -> KeyEvent {
+        const PAIRS: &str = "`~1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<.>/?";
+        let pairs: Vec<char> = PAIRS.chars().collect();
+        let shift_of = |c: char| {
+            if c.is_ascii_lowercase() {
+                return Some(c.to_ascii_uppercase());
+            }
+            pairs.chunks(2).find(|p| p[0] == c).map(|p| p[1])
+        };
+        let Key::Char(c) = combo.key else {
+            return ev(combo.key, combo.mods);
+        };
+        let mut press = match pairs.chunks(2).find(|p| p[1] == c) {
+            Some(p) => ch(p[0], combo.mods | SHIFT),
+            None => ch(c, combo.mods),
+        };
+        if let Key::Char(key) = press.key {
+            press.shifted = shift_of(key);
+        }
+        press
+    }
+
+    #[test]
+    fn no_default_binding_shadows_another() {
+        // Pressing each default combo on a US layout runs its own action:
+        // no other default (a shifted symbol, `cmd+plus` against
+        // `cmd+shift+=`; a combo written two ways) takes the key first.
+        for platform in Platform::ALL {
+            let table = Keybindings::defaults(platform);
+            for binding in default_bindings(platform) {
+                let press = us_press(binding.combo);
+                assert_eq!(
+                    action(&table, &press),
+                    Some(binding.action.clone()),
+                    "{platform}: {} is taken by another binding",
+                    format_combo(&binding.combo, platform),
+                );
+            }
+        }
+        // The check sees a shadowed binding.
+        let mut t = Keybindings::defaults(Platform::MacOs);
+        t.bind(combo("cmd+{"), Action::NextTab);
+        let press = us_press(combo("cmd+{"));
+        assert_eq!(action(&t, &press), Some(Action::PreviousTab));
+    }
+
     #[test]
     fn linux_defaults_follow_adr_0005() {
         let t = Keybindings::defaults(Platform::Linux);
