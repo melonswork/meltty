@@ -1609,8 +1609,9 @@ tmux-fingers, and dims the rest:
   URLs in the text, found as a click finds them;
 - files and directories that exist: absolute, relative to the pane's
   directory (OSC 7) or under `~/`, with a `:line` or `:line:column` after
-  them (the 256 names nearest the cursor are looked up; a name without
-  a `/` or a letter, such as `0.5`, is a number);
+  them (the 256 names nearest the cursor are looked up, for at most
+  0.2 s so that a hung network mount cannot hang the window; a name
+  without a `/` or a letter, such as `0.5`, is a number);
 - git commit hashes (7 to 40 hex digits with a digit and a letter, not
   a colour such as `#ff00ff00`), UUIDs, IPv4 addresses (with a `:port`
   after them) and IPv6 addresses (with a digit: `a::b` is code), and
