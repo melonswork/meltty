@@ -14,6 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::cells::{CellPainter, GlyphInst, rgb};
+use super::command_palette::{FieldColors, FieldText, paint_field_text};
 use super::highlight::MarkColors;
 use super::snapshot::{PaneSnapshot, SnapColors};
 use crate::find::CaseMode;
@@ -139,10 +140,12 @@ pub fn list_box(view: &ListView, tile: Rect, cell: (f32, f32)) -> Option<ListBox
 pub struct FindView {
     /// The query.
     pub query: String,
-    /// Text an input method is composing, after the query.
+    /// The query's caret, a byte offset.
+    pub cursor: usize,
+    /// The selected bytes of the query.
+    pub selection: Option<std::ops::Range<usize>>,
+    /// Text an input method is composing, at the caret.
     pub preedit: Option<String>,
-    /// The query is selected (typing replaces it).
-    pub selected: bool,
     /// The query is not a valid regular expression.
     pub invalid: bool,
     /// Regular expressions are on.
@@ -273,20 +276,6 @@ pub(super) fn head(text: &str, cols: usize) -> std::borrow::Cow<'_, str> {
     }
     out.push('…');
     out.into()
-}
-
-/// The last graphemes of `text` that fit in `cols` cells.
-fn tail(text: &str, cols: usize) -> &str {
-    let mut width = cells(text);
-    let mut start = 0;
-    for (i, g) in text.grapheme_indices(true) {
-        if width <= cols {
-            break;
-        }
-        width -= g.width().clamp(1, 2);
-        start = i + g.len();
-    }
-    &text[start..]
 }
 
 /// Draw `overlay` over the pane at `tile`.
@@ -453,37 +442,38 @@ fn paint_find(
         }
     }
 
-    // The query and the input method's text, the end of it if long.
+    for g in line.glyphs.iter() {
+        layer.glyph(tx + g.x, ty + g.y, g.glyph, g.color);
+    }
+
+    // The query, scrolled to keep the caret in view, with the input
+    // method's text at the caret.
     let area = if show_right {
         cols.saturating_sub(right + 1)
     } else {
         cols
     };
-    let preedit = view.preedit.as_deref().unwrap_or("");
-    let room = area.saturating_sub(1);
-    let preedit_shown = tail(preedit, room);
-    let query_shown = tail(&view.query, room.saturating_sub(cells(preedit_shown)));
-    let query_cols = cells(query_shown);
-    if view.selected && query_cols > 0 {
-        layer.background(cell(0, query_cols), rgb(palette.selection));
-    }
-    let color = if view.invalid { ERROR } else { palette.text };
-    let mut end = line.text(query_shown, 0, color)?;
-    if !preedit_shown.is_empty() {
-        let start = end;
-        end = line.text(preedit_shown, start, palette.text)?;
-        line.underline(start..end, palette.text)?;
-    }
-    for g in line.glyphs.iter() {
-        layer.glyph(tx + g.x, ty + g.y, g.glyph, g.color);
-    }
-    if view.focused {
-        let bar = (cw / 8.0).round().max(1.0);
-        layer.overlay(
-            Rect::new(tx + end as f32 * cw, ty, bar, ch),
-            rgb(palette.text),
-        );
-    }
+    let field = FieldText {
+        text: &view.query,
+        cursor: view.cursor,
+        selection: view.selection.clone(),
+        preedit: view.preedit.as_deref().unwrap_or(""),
+    };
+    let colors = FieldColors {
+        text: if view.invalid { ERROR } else { palette.text },
+        selection: palette.selection,
+        caret: view.focused.then_some(palette.text),
+    };
+    paint_field_text(
+        layer,
+        painter,
+        glyphs,
+        (tx, ty),
+        (cw, ch),
+        area,
+        &field,
+        colors,
+    )?;
     Ok(())
 }
 
@@ -618,12 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn long_text_shows_its_end() {
-        assert_eq!(tail("hello", 10), "hello");
-        assert_eq!(tail("hello", 3), "llo");
-        assert_eq!(tail("日本語", 4), "本語");
-        assert_eq!(tail("日本語", 3), "語");
-        assert_eq!(tail("abc", 0), "");
+    fn wide_characters_take_two_cells() {
         assert_eq!(cells("a日"), 3);
     }
 

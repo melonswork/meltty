@@ -1502,7 +1502,9 @@ letter. In the bar:
 | `alt+c`, `cmd+alt+c` | cycle the case: smart, sensitive (`Aa` lit), insensitive (`aa`) |
 | `tab` | grow the current match to the end of the next word, copying it |
 | `shift+tab` | grow it to the start of the word before it, copying it |
-| `backspace`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character, a word, everything |
+| `left`, `right`; `alt+left`, `alt+right` (`ctrl+…` on Linux); `cmd+left`, `cmd+right`, `home`, `end` | move the caret by a character, a word, to an end; with `shift`, select |
+| `backspace`, `delete`; `alt+backspace` or `ctrl+w`; `cmd+backspace` or `ctrl+u` | delete a character (the selection), a word, everything before the caret |
+| `cmd+a`, `cmd+c`, `cmd+x` (`ctrl+…` on Linux) | select the whole query, copy or cut the selected part of it (with nothing selected in it, `cmd+c` copies the pane's selection as usual) |
 | `escape` | close the bar, leaving the match taken, gone to or grown selected (nothing is copied, and nothing selected when you only typed) |
 
 On macOS, where Option types characters unless `macos.option_as_alt`

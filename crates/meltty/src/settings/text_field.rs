@@ -112,6 +112,30 @@ impl TextField {
         self.cursor = self.text.len();
     }
 
+    /// Select nothing, the caret staying where it is.
+    pub fn deselect(&mut self) {
+        self.anchor = None;
+    }
+
+    /// Delete the selection, else the text before the caret (a shell's
+    /// Ctrl+U).
+    pub fn delete_to_start(&mut self) {
+        self.preedit = None;
+        if !self.delete_selection() {
+            self.delete(0..self.cursor);
+        }
+    }
+
+    /// Delete the selection, else the word before the caret and the
+    /// spaces after it (a shell's Ctrl+W).
+    pub fn delete_word_before(&mut self) {
+        self.preedit = None;
+        if !self.delete_selection() {
+            let to = self.word_start_before(self.cursor);
+            self.delete(to..self.cursor);
+        }
+    }
+
     /// Insert text where the caret is, replacing the selection. Line
     /// breaks and other control characters become spaces or go.
     pub fn insert(&mut self, text: &str) {
@@ -489,6 +513,26 @@ mod tests {
         assert_eq!(f.text(), "bc");
         press(&mut f, false, &["ctrl+delete"]);
         assert_eq!(f.text(), "");
+    }
+
+    #[test]
+    fn shell_deletions_before_the_caret() {
+        let mut f = TextField::new("one two three");
+        press(&mut f, true, &["alt+left"]);
+        f.delete_word_before();
+        assert_eq!(f.text(), "one three");
+        assert_eq!(f.cursor(), 4);
+        f.delete_to_start();
+        assert_eq!(f.text(), "three");
+        assert_eq!(f.cursor(), 0);
+        // A selection goes first, alone.
+        let mut f = TextField::new("one two");
+        press(&mut f, true, &["shift+left"]);
+        f.delete_word_before();
+        assert_eq!(f.text(), "one tw");
+        f.select_all();
+        f.deselect();
+        assert_eq!((f.selection(), f.cursor()), (None, 6));
     }
 
     #[test]

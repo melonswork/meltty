@@ -18,6 +18,7 @@ use crate::input::keyboard::Keystroke;
 use crate::paint::highlight::SearchMarks;
 use crate::paint::overlay::{FindView, Overlay};
 use crate::pane::PaneId;
+use crate::settings::window::SystemClipboard;
 
 /// Time spent searching per frame.
 const SEARCH_BUDGET: Duration = Duration::from_millis(4);
@@ -165,10 +166,11 @@ impl TermWindow {
         let Some(find) = &mut self.overlays.find else {
             return OverlayKey::Pass;
         };
-        let result = find.bar.key(key, raw);
+        let mut clipboard = SystemClipboard(&mut shared.clipboard);
+        let result = find.bar.key(key, raw, &mut clipboard);
         match result {
             // Copied before the next frame (`update_find`).
-            FindKey::Edited | FindKey::Swallowed | FindKey::Chosen => {}
+            FindKey::Edited | FindKey::Moved | FindKey::Swallowed | FindKey::Chosen => {}
             FindKey::Next => find.bar.go(find.bar.direction()),
             FindKey::Previous => find.bar.go(opposite(find.bar.direction())),
             FindKey::Grow(side) => {
@@ -256,8 +258,9 @@ impl TermWindow {
         });
         p.render.overlay = Some(Overlay::Find(FindView {
             query: find.bar.query().to_owned(),
+            cursor: find.bar.cursor(),
+            selection: find.bar.selection(),
             preedit: find.bar.preedit().map(str::to_owned),
-            selected: find.bar.is_selected(),
             invalid: find.bar.is_invalid(),
             regex: find.bar.is_regex(),
             case: find.bar.case(),
