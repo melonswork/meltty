@@ -79,8 +79,9 @@ fn load_file(path: &Path) -> (LoadedConfig, Option<String>) {
 }
 
 /// What a window shows about the problems found loading the file at
-/// `path` (all of them are logged): how many there are and the first
-/// error, else the first warning. `None` without problems.
+/// `path` (all of them are logged): how many there are, a way to see
+/// them all (`meltty --check-config`) and the first error, else the first
+/// warning. `None` without problems.
 pub fn problems_notice(loaded: &LoadedConfig, path: &Path) -> Option<String> {
     let diagnostics = &loaded.diagnostics;
     let first = diagnostics
@@ -90,8 +91,39 @@ pub fn problems_notice(loaded: &LoadedConfig, path: &Path) -> Option<String> {
     let name = file_name(path);
     Some(match diagnostics.len() {
         1 => format!("{name}: {first}"),
-        n => format!("{name} ({n} problems): {first}"),
+        n => format!("{name} ({n} problems, all in `meltty --check-config`): {first}"),
     })
+}
+
+/// What `meltty --check-config` prints about the file `explicit` (as
+/// `--config`) or the default one: one problem per line, or a line saying
+/// there are none; and whether there were none.
+pub fn check(explicit: Option<&Path>) -> (String, bool) {
+    let Some(path) = meltty_config::config_path(explicit) else {
+        return ("no home directory: no configuration file\n".into(), true);
+    };
+    let shown = shown_path(&path);
+    if matches!(path.try_exists(), Ok(false)) {
+        return (
+            format!("{shown}: no such file (the defaults apply)\n"),
+            true,
+        );
+    }
+    match meltty_config::load(&path) {
+        Ok(loaded) if loaded.diagnostics.is_empty() => (format!("{shown}: no problems\n"), true),
+        Ok(loaded) => {
+            let mut out = String::new();
+            for d in &loaded.diagnostics {
+                out.push_str(&d.render(Some(&path)));
+                out.push('\n');
+            }
+            (out, false)
+        }
+        Err(e) => (
+            format!("{}\n", error_notice(&e, "it is not applied")),
+            false,
+        ),
+    }
 }
 
 /// What a window shows about a file named with `--config` that does not
@@ -318,7 +350,8 @@ mod tests {
         // The first error goes before the warning about the unknown key.
         assert!(
             notice.starts_with(
-                "meltty.toml (3 problems): line 4, column 11: window.opacity: 1.5 is out of range"
+                "meltty.toml (3 problems, all in `meltty --check-config`): \
+                 line 4, column 11: window.opacity: 1.5 is out of range"
             ),
             "{notice}"
         );

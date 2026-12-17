@@ -210,6 +210,7 @@ mise run bench            # parser and renderer benchmarks
 meltty [-e COMMAND [ARGS...]] [-d DIR] [--config PATH] [--no-restore]
 meltty --layout NAME [-d DIR] [--config PATH]
 meltty --print-default-config
+meltty --check-config [--config PATH]
 meltty --snapshot OUT.png [--size COLSxROWS] (--input FILE | -e COMMAND ...)
 meltty --settings-snapshot OUT.png [--size WxH] [--settings-page NAME] [--steps STEPS]
 ```

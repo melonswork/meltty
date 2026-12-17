@@ -29,8 +29,11 @@ meltty never refuses to start because of its configuration.
 
 Every problem is logged (stderr). The first one (the first error, else
 the first warning) and how many there are also show in a bar at the bottom
-of the focused pane of the active window, until the next key press or for
-15 seconds; a reload without problems takes it down.
+of the focused pane of the active window (a text that does not fit ends in
+an ellipsis), until the next key press or for 15 seconds; a reload without
+problems takes it down. `meltty --check-config` (with `--config PATH` for
+another file) prints all of them, one per line, and exits with 1 when there
+are any.
 
 Messages look like this:
 

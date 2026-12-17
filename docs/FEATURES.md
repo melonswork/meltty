@@ -87,7 +87,8 @@ not done (with the reason).
      (Linux launchers show no progress)
 10. **TOML config** at `~/.config/meltty/meltty.toml`
    - [x] defaults, validation, unknown-key warnings, live reload; problems
-     show in the window, not only on stderr
+     show in the window, not only on stderr; `meltty --check-config`
+     lists them all
    - [x] commented example with every default (`meltty
      --print-default-config`, written by `open_config_file`)
    - [x] settings window like Zed's (`open_settings`, `cmd+,` / `ctrl+,`,

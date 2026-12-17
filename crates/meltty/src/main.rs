@@ -38,6 +38,15 @@ fn main() -> ExitCode {
         print!("{}", meltty_config::default_config_toml());
         return ExitCode::SUCCESS;
     }
+    if cli.check_config {
+        let (report, ok) = config::check(cli.config.as_deref());
+        print!("{report}");
+        return if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     init_logging();
     if let Some(args) = &cli.settings_snapshot {
         let settings = config::load(cli.config.as_deref());

@@ -11,6 +11,7 @@ use unicode_width::UnicodeWidthStr;
 use super::cells::{CellPainter, GlyphInst, rgb};
 use super::snapshot::PaneSnapshot;
 use crate::paste_preview::PastePreview;
+use crate::tabs::title::ellipsize;
 use crate::triggers::Highlights;
 
 /// How far the mark of a successful prompt is mixed from the text colour
@@ -187,7 +188,9 @@ pub fn paint_banner(
     layer.background(Rect::new(tile.x, y, tile.width, bottom - y), rgb(bar));
     glyphs.clear();
     let mut col = 1;
-    for grapheme in text.graphemes(true) {
+    let mut fitted = String::new();
+    ellipsize(text, snapshot.cols.saturating_sub(1), &mut fitted);
+    for grapheme in fitted.graphemes(true) {
         let width = grapheme.width().clamp(1, 2);
         if col + width > snapshot.cols {
             break;
