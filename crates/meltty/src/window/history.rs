@@ -248,7 +248,7 @@ fn history_view(picker: &Picker) -> ListView {
         title: "Paste history".into(),
         items: picker.previews().to_vec(),
         selected: picker.selected(),
-        empty: "Nothing copied or pasted yet".into(),
+        empty: "Nothing in the paste history".into(),
         footer,
         command: picker.command().map(str::to_owned),
     }
