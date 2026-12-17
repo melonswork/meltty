@@ -11,6 +11,7 @@ use unicode_width::UnicodeWidthStr;
 use super::cells::{CellPainter, GlyphInst, rgb};
 use super::snapshot::PaneSnapshot;
 use crate::paste_preview::PastePreview;
+use crate::tabs::title::ellipsize;
 use crate::triggers::Highlights;
 
 /// How far the mark of a successful prompt is mixed from the text colour
@@ -171,7 +172,7 @@ pub fn paint_flash(layer: &mut Layer<'_>, snapshot: &PaneSnapshot, tile: Rect, l
 /// `text` as the banner of a pane `cols` wide shows it. A question ends
 /// in the keys that answer it (`  Enter: yes  Esc: no`); in a pane too
 /// narrow for all of it the question is cut (`…`) and the keys stay.
-/// Other text that does not fit is cut at the end.
+/// Other text that does not fit ends in `…`.
 pub fn fit_banner(text: &str, cols: usize) -> std::borrow::Cow<'_, str> {
     // The bar starts at column 1 and leaves the last column free.
     let room = cols.saturating_sub(2);
@@ -180,8 +181,13 @@ pub fn fit_banner(text: &str, cols: usize) -> std::borrow::Cow<'_, str> {
     }
     let keys = text.rfind("  Enter: ").unwrap_or(text.len());
     let (question, keys) = text.split_at(keys);
+    if keys.is_empty() {
+        let mut out = String::new();
+        ellipsize(text, room, &mut out);
+        return out.into();
+    }
     let left = room.saturating_sub(keys.width() + 1);
-    if keys.is_empty() || left == 0 {
+    if left == 0 {
         return text.into();
     }
     let mut out = String::new();
@@ -434,11 +440,11 @@ mod tests {
         assert!(narrow.ends_with("  Enter: yes  Esc: no"), "{narrow}");
         assert!(narrow.contains('…'));
         assert!(narrow.width() <= 38, "{narrow}");
-        // No keys to keep: cut where the pane ends, as before.
-        assert_eq!(
-            fit_banner("a long notice about it", 10),
-            "a long notice about it"
-        );
+        // No keys to keep: an ellipsis ends it.
+        let cut = fit_banner("a long notice about it", 10);
+        assert!(cut.starts_with("a long") && cut.ends_with('…'), "{cut}");
+        assert!(cut.width() <= 8, "{cut}");
+        assert_eq!(fit_banner("short", 10), "short");
         // Too narrow even for the keys.
         assert_eq!(fit_banner(ask, 10), ask);
     }
