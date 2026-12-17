@@ -54,6 +54,7 @@ use crate::tabs::progress::animates;
 use crate::tabs::row::RowButton;
 use crate::timestamps::TimeFormat;
 use crate::undo_close::ClosedPanes;
+use confirm::Receivers;
 
 pub(crate) mod appearance;
 mod bell;
@@ -1182,19 +1183,20 @@ impl TermWindow {
         }
     }
 
-    /// Paste `text` into the focused pane (or its overlay), bracketed
-    /// when the program asked for it. Text that could run commands or act
-    /// as keys waits for a yes first, as `terminal.confirm_paste` says.
+    /// Paste `text` into the focused pane (or its overlay; every pane of
+    /// the tab while broadcasting), bracketed where the program asked for
+    /// it. Text that could run commands or act as keys in any of them
+    /// waits for a yes first, as `terminal.confirm_paste` says.
     pub(crate) fn paste_text(&mut self, text: &str, shared: &Shared) {
         if self.question_text(text.lines().next().unwrap_or_default()) || self.overlay_paste(text) {
             return;
         }
-        let Some(bracketed) = self.focused_bracketed_paste() else {
+        let Some(receivers) = self.paste_receivers() else {
             return;
         };
         let confirm = shared.settings.config.terminal.confirm_paste;
-        if let Some(danger) = confirm.danger(text, bracketed) {
-            self.ask_before_paste(text, danger, bracketed);
+        if let Some(danger) = confirm.danger(text, receivers.bracketed) {
+            self.ask_before_paste(text, danger, receivers);
             return;
         }
         self.write_typed(Typed::Paste(text));
@@ -1206,11 +1208,23 @@ impl TermWindow {
         self.write_typed(Typed::Paste(text));
     }
 
-    /// Whether the focused pane's program turned on bracketed paste;
-    /// `None` without a focused pane.
-    fn focused_bracketed_paste(&self) -> Option<bool> {
-        let modes = self.focused_pane()?.term().lock().modes();
-        Some(modes.contains(TermModes::BRACKETED_PASTE))
+    /// The panes a paste goes to (the focused one, or every pane of the
+    /// tab while broadcasting) and whether all their programs turned on
+    /// bracketed paste; `None` without any.
+    fn paste_receivers(&self) -> Option<Receivers> {
+        let bracketed = self
+            .mux
+            .active_tab()
+            .input_panes()
+            .into_iter()
+            .filter_map(|id| self.panes.get(&id))
+            .map(|pane| {
+                pane.term()
+                    .lock()
+                    .modes()
+                    .contains(TermModes::BRACKETED_PASTE)
+            });
+        Receivers::of(bracketed)
     }
 
     /// Change the font size of this window (font zoom), keeping the window
