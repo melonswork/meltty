@@ -1375,6 +1375,24 @@ mod tests {
     }
 
     #[test]
+    fn links_editor_is_a_command_or_unset() {
+        let default = crate::Config::default().links.editor;
+        assert!(default.is_empty());
+        let loaded = ok("[links]\neditor = [\"code\", \"-g\", \"{file}:{line}\"]\n");
+        assert_eq!(loaded.diagnostics, []);
+        assert_eq!(loaded.config.links.editor, ["code", "-g", "{file}:{line}"]);
+        assert_eq!(ok("[links]\neditor = []\n").diagnostics, []);
+        for bad in [
+            "[links]\neditor = [\" \", \"x\"]\n",
+            "[links]\neditor = [\"vi\", \"a\\u0000b\"]\n",
+        ] {
+            let loaded = ok(bad);
+            assert!(loaded.has_errors(), "{bad}");
+            assert_eq!(loaded.config.links.editor, default);
+        }
+    }
+
+    #[test]
     fn placeholders_are_lowercase_words_in_braces() {
         use crate::schema::placeholders;
         let found: Vec<_> = placeholders("+{line}:{column} {} { x } {Path} {a").collect();

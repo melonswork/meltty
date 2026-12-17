@@ -857,7 +857,7 @@ To use the integration elsewhere (over ssh, or with `-e`), source
 | --- | --- | --- | --- |
 | `hide_while_typing` | bool | `true` | Hide the mouse pointer while typing; it comes back when moved. |
 | `copy_on_select` | bool | `true` (macOS), `false` (Linux) | Copy selected text to the clipboard as soon as it is selected. On Linux the primary selection is always set (paste it with a middle click or `paste_selection`). |
-| `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks, detected URLs and names of files that exist) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
+| `url_modifier` | modifiers | `"cmd"` (macOS), `"ctrl"` (Linux) | Modifiers to hold while clicking a link (OSC 8 hyperlinks, detected URLs and names of files that exist, `path:line` in the editor of `[links]`) to open it: names joined by `+` as in key combos (`"cmd+shift"`), or `"none"` to open links on a plain click. |
 | `move_pane_modifiers` | modifiers | `"cmd+alt+shift"` (macOS), `"ctrl+alt+shift"` (Linux) | Modifiers to hold while dragging anywhere in a pane to move it (see [Moving panes](#moving-panes)): names joined by `+`, or `"none"` to turn that off. |
 | `word_separators` | string | ``",│`\|:\"'()[]{}<>"`` | Characters that end a word for double-click selection, besides whitespace. |
 | `scroll_multiplier` | float, 0.01–100 | `1.0` | Multiplier for mouse wheel and trackpad scrolling. |
@@ -931,6 +931,14 @@ panes](#find-in-all-panes)).
 | --- | --- | --- | --- |
 | `copy_on_find` | bool | `true` | Copy the match a search ends on to the clipboard and the paste history, like iTerm2: closing the search bar on a match (`escape`, which selects it), as grown with `tab`, or going to a match of [find in all panes](#find-in-all-panes) (`enter`). Copied once, when the search ends; on Linux the primary selection is set too. |
 
+## `[links]`
+
+Opening files and links.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `editor` | array of strings | `[]` | The editor that opens a file at a line: the program and its arguments, run when you click `path:line` with the link modifier (`mouse.url_modifier`) and for the context menu's Open in Editor. `{file}`, `{line}` and `{column}` in an argument are filled in (`"{line}"` and `"{column}"` become `1` where the text has none). Without a placeholder the line goes the way the editor takes it: `+LINE FILE` for vi, vim, nvim, nano, emacs, micro and kak, `FILE:LINE:COLUMN` for hx, zed, subl and (after `-g`) code. Empty: `$VISUAL`, then `$EDITOR` (from `terminal.env`, meltty's own environment, then your login shell, which an app started from the Dock or Finder needs), else the first of VS Code (`code`), Zed, Sublime Text and `nvim`, `vim`, `vi` that is found (also in the usual install places, as the Dock's `PATH` is short). VS Code, Zed and Sublime Text run in the background; any other editor runs in a new split. Without a line a click on a file opens it with its application, as before. |
+
 ## `[context_menu]`
 
 | Key | Type | Default | Description |
@@ -963,10 +971,11 @@ group of items for each thing found:
 | a selection | Copy, Copy with Colours, Search the Web, Use Selection for Find, Find in All Panes (its first line, as text, not a regular expression) |
 | a pane in [copy mode](#copy-mode) (first) | Copy Line (the cursor's line, as `y` without a selection), Exit Copy Mode; with a selection, its Copy copies it and leaves copy mode, as `y` does |
 
-Open in Editor runs `$VISUAL` (else `$EDITOR`) in a new split, at the
-line when the text had one (`src/main.rs:12`): `+LINE FILE` for vi, vim,
-nvim, nano, emacs and micro, `FILE:LINE` for hx, zed and subl (`-g
-FILE:LINE` for VS Code). Without either variable the item is not there.
+Open in Editor runs the editor of [`[links]`](#links) (`links.editor`,
+else `$VISUAL`, `$EDITOR`, or an editor found on the machine), at the
+line when the text had one (`src/main.rs:12`); VS Code, Zed and Sublime
+Text open in their own window, any other editor in a new split. A click
+on such a `path:line` with `url_modifier` held opens it the same way.
 
 A right click on a pane's title bar (`panes.handles = "title_bars"`; a
 Control-click on macOS too) opens a menu with the pane's title as its

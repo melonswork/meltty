@@ -677,6 +677,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("mouse.hide_while_typing", Mouse, "Mouse", "Hide while typing", "Hide the pointer while typing; it comes back when moved.", Bool),
     row("mouse.copy_on_select", Mouse, "Mouse", "Copy on select", "Copy selected text to the clipboard right away.", Bool),
     row("mouse.url_modifier", Mouse, "Mouse", "Open links with", "Modifiers to hold when clicking a link, joined by +; none: a plain click.", OptionKind::Modifiers),
+    row("links.editor", Mouse, "Mouse", "Editor", "The editor that opens a file at a line (cmd+click on path:line, Open in Editor): comma-separated, with {file}, {line} and {column} in its arguments. Unset: $VISUAL, $EDITOR, else VS Code, Zed, Sublime Text or vim if found.", OptionKind::List { placeholder: "Automatic" }),
     row("mouse.move_pane_modifiers", Mouse, "Mouse", "Move panes with", "Modifiers to hold while dragging a pane to move it, joined by +; none: off.", OptionKind::Modifiers),
     row("mouse.word_separators", Mouse, "Mouse", "Word separators", "Characters that end a word for double-click selection, besides spaces.", text(false, "Only spaces")),
     row("mouse.scroll_multiplier", Mouse, "Mouse", "Scroll speed", "A multiplier for wheel and trackpad scrolling.", float(0.01, 100.0, 0.1)),

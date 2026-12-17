@@ -53,6 +53,8 @@ pub struct Config {
     pub mouse: MouseConfig,
     /// Searching.
     pub find: FindConfig,
+    /// Opening files and links.
+    pub links: LinksConfig,
     /// The context menu.
     pub context_menu: ContextMenuConfig,
     /// Quick select: picking text on the screen by its hint.
@@ -101,6 +103,7 @@ impl Config {
             terminal: TerminalConfig::default(),
             mouse: MouseConfig::default_for(platform),
             find: FindConfig::default(),
+            links: LinksConfig::default(),
             context_menu: ContextMenuConfig::default(),
             quick_select: QuickSelectConfig::default(),
             macos: MacosConfig::default(),
@@ -1226,6 +1229,27 @@ impl Default for FindConfig {
     }
 }
 
+// --------------------------------------------------------------- links
+
+/// `[links]`: opening files and links.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinksConfig {
+    /// The editor that opens a file at a line (a click on `path:line`
+    /// with the link modifier, Open in Editor): the program and its
+    /// arguments, `{file}`, `{line}` and `{column}` in them filled in.
+    /// Empty: `$VISUAL`, `$EDITOR`, else one found on the machine.
+    #[serde(deserialize_with = "editor_argv")]
+    pub editor: Vec<String>,
+}
+
+fn editor_argv<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let argv = Vec::<String>::deserialize(d)?;
+    if argv.is_empty() {
+        return Ok(argv);
+    }
+    check_argv(argv)
+}
+
 // ---------------------------------------------------------- context menu
 
 /// The default `context_menu.search_url`.
@@ -1620,15 +1644,19 @@ pub const MAX_PAGER_ARGS: usize = 64;
 pub const MAX_PAGER_ARG: usize = 4096;
 
 fn scrollback_pager<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    let argv = Vec::<String>::deserialize(d)?;
+    check_argv(Vec::<String>::deserialize(d)?)
+}
+
+/// `argv` if it names a program and is of a sane size.
+fn check_argv<E: de::Error>(argv: Vec<String>) -> Result<Vec<String>, E> {
     let Some(program) = argv.first() else {
-        return Err(de::Error::custom("needs the program to run"));
+        return Err(E::custom("needs the program to run"));
     };
     if program.trim().is_empty() {
-        return Err(de::Error::custom("starts with an empty program"));
+        return Err(E::custom("starts with an empty program"));
     }
     if argv.len() > MAX_PAGER_ARGS {
-        return Err(de::Error::custom(format_args!(
+        return Err(E::custom(format_args!(
             "{} arguments, at most {MAX_PAGER_ARGS} are allowed",
             argv.len()
         )));
@@ -1637,7 +1665,7 @@ fn scrollback_pager<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::E
         .iter()
         .any(|a| a.len() > MAX_PAGER_ARG || a.contains('\0'))
     {
-        return Err(de::Error::custom(format_args!(
+        return Err(E::custom(format_args!(
             "an argument is longer than {MAX_PAGER_ARG} bytes or holds a NUL"
         )));
     }

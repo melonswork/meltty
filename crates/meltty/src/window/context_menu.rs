@@ -20,6 +20,7 @@ use super::overlays::OverlayKey;
 use crate::actions::Request;
 use crate::app::Shared;
 use crate::clipboard::Selection;
+use crate::editor::{Edit, Editor};
 use crate::find_all::Choices;
 use crate::image_out;
 use crate::input::keyboard::Keystroke;
@@ -108,8 +109,8 @@ impl TermWindow {
             return;
         };
         let terminal = TermState::of(&p.term().lock());
-        let editor = editor();
-        let env = self.menu_env(p, terminal, editor.as_deref(), shared);
+        let editor = Editor::of(&shared.settings.config);
+        let env = self.menu_env(p, terminal, editor, shared);
         let menu = context::pane_menu(&self.pane_bar_title(p), &env);
         self.show_menu(pane, menu, at);
     }
@@ -185,8 +186,8 @@ impl TermWindow {
             let target = context::detect(&mut term, spot, cwd.as_deref(), home.as_deref(), local);
             (target, TermState::of(&term))
         };
-        let editor = editor();
-        let env = self.menu_env(p, terminal, editor.as_deref(), shared);
+        let editor = Editor::of(&shared.settings.config);
+        let env = self.menu_env(p, terminal, editor, shared);
         Some(context::context_menu(&target, &env))
     }
 
@@ -196,7 +197,7 @@ impl TermWindow {
         &self,
         p: &Pane,
         terminal: TermState,
-        editor: Option<&'a str>,
+        editor: Option<Editor>,
         shared: &'a Shared,
     ) -> Env<'a> {
         let config = &shared.settings.config;
@@ -551,13 +552,28 @@ impl TermWindow {
 
     /// A split of the focused pane running `launch`; also the pane
     /// spawned, if it was.
-    fn split_with(
+    pub(super) fn split_with(
         &mut self,
         launch: PaneLaunch,
         shared: &mut Shared,
     ) -> (Option<Request>, Option<PaneId>) {
         let direction = meltty_mux::Direction::Right;
         self.run_layout_with(LayoutCommand::Split(direction), Some(launch), shared)
+    }
+
+    /// Run `edit` (an editor opening a file): in the background if the
+    /// editor has a window, else in a split, in `dir`.
+    pub(super) fn run_edit(&mut self, edit: Edit, dir: Option<PathBuf>, shared: &mut Shared) {
+        if edit.windowed {
+            run_in_background(&edit.argv, dir.as_deref());
+        } else {
+            let launch = PaneLaunch {
+                command: Some(edit.argv),
+                cwd: dir,
+            };
+            // Nothing to quit or open elsewhere comes of a split.
+            let _ = self.split_with(launch, shared);
+        }
     }
 
     /// The focused pane's image `key`, and as PNG.
@@ -605,17 +621,9 @@ fn shell_in(cwd: Option<PathBuf>) -> PaneLaunch {
     PaneLaunch { command: None, cwd }
 }
 
-/// `$VISUAL`, else `$EDITOR`, when set.
-fn editor() -> Option<String> {
-    ["VISUAL", "EDITOR"]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .find(|v| !v.trim().is_empty())
-}
-
 /// Run `argv` without a terminal in `cwd`, its output dropped, never
 /// through a shell.
-fn run_in_background(argv: &[OsString], cwd: Option<&Path>) {
+pub(super) fn run_in_background(argv: &[OsString], cwd: Option<&Path>) {
     let Some((program, args)) = argv.split_first() else {
         return;
     };

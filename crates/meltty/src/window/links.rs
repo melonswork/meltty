@@ -3,15 +3,17 @@
 //! pointer becomes a hand, and a click (press and release on the same
 //! cell) opens it. What may open is decided in [`crate::links`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use meltty_term::{Link, Point};
 
 use super::TermWindow;
 use crate::app::Shared;
+use crate::editor::{Edit, Editor};
 use crate::input::mouse::{CellPos, Hit, reports};
 use crate::input::smart;
 use crate::links::{self, Target};
+use crate::menu::context::line_suffix;
 use crate::paint::highlight::LinkMarks;
 use crate::pane::{PaneId, is_local_host};
 
@@ -21,6 +23,8 @@ pub(super) struct Hover {
     pane: PaneId,
     point: Point,
     link: Option<(LinkMarks, Target)>,
+    /// A file named with a line, and the editor that opens it there.
+    edit: Option<Edit>,
 }
 
 impl TermWindow {
@@ -55,13 +59,21 @@ impl TermWindow {
             return hover.link.is_some();
         }
         self.clear_hover();
-        let link = self.find_link(pane, point);
+        let (link, edit) = match self.find_link(pane, point, &shared.settings.config) {
+            Some((marks, target, edit)) => (Some((marks, target)), edit),
+            None => (None, None),
+        };
         if let (Some((marks, _)), Some(p)) = (&link, self.panes.get_mut(&pane)) {
             p.render.highlights.link = Some(*marks);
             self.window.request_redraw();
         }
         let found = link.is_some();
-        self.pointer.hover = Some(Hover { pane, point, link });
+        self.pointer.hover = Some(Hover {
+            pane,
+            point,
+            link,
+            edit,
+        });
         found
     }
 
@@ -91,9 +103,22 @@ impl TermWindow {
         hover.pane == pane && hover.link.is_some() && at == Some(hover.point)
     }
 
-    /// Open the underlined link (a click on it ended).
-    pub(super) fn open_hovered_link(&self) {
-        let Some((_, target)) = self.pointer.hover.as_ref().and_then(|h| h.link.as_ref()) else {
+    /// Open the underlined link (a click on it ended): a file named
+    /// with a line in the editor at that line, else with the desktop.
+    pub(super) fn open_hovered_link(&mut self, shared: &mut Shared) {
+        let Some(hover) = self.pointer.hover.as_ref() else {
+            return;
+        };
+        if let Some(edit) = hover.edit.clone() {
+            log::debug!("opening {edit:?}");
+            let dir = match &hover.link {
+                Some((_, Target::Open(path))) => path.parent().map(Path::to_path_buf),
+                _ => None,
+            };
+            self.run_edit(edit, dir, shared);
+            return;
+        }
+        let Some((_, target)) = hover.link.as_ref() else {
             return;
         };
         log::debug!("opening {target:?}");
@@ -105,7 +130,12 @@ impl TermWindow {
     /// The link at `point` of `pane` and what it opens: an OSC 8
     /// hyperlink, a URL in the text, or a file name of a file that
     /// exists (relative to the pane's working directory).
-    fn find_link(&self, pane: PaneId, point: Point) -> Option<(LinkMarks, Target)> {
+    fn find_link(
+        &self,
+        pane: PaneId,
+        point: Point,
+        config: &meltty_config::Config,
+    ) -> Option<(LinkMarks, Target, Option<Edit>)> {
         let p = self.panes.get(&pane)?;
         let term = p.term().lock();
         if let Some(link) = term.link_at(point) {
@@ -118,13 +148,21 @@ impl TermWindow {
                 let name = meltty_pty::host_name();
                 is_local_host(Some(host), name.as_deref())
             };
-            return links::uri_target(link.uri(), local).map(|target| (marks, target));
+            return links::uri_target(link.uri(), local).map(|target| (marks, target, None));
         }
         let (start, end, text) = smart::path_at(&term, point)?;
         drop(term);
         let cwd = p.current_dir();
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let target = links::path_target(&text, cwd.as_deref(), home.as_deref())?;
-        Some((LinkMarks::Range(start, end), target))
+        let edit = match &target {
+            Target::Open(path) if path.is_file() => {
+                let (line, column) = line_suffix(&text);
+                line.and_then(|_| Editor::of(config))
+                    .map(|editor| editor.open(path, line, column))
+            }
+            _ => None,
+        };
+        Some((LinkMarks::Range(start, end), target, edit))
     }
 }

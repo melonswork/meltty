@@ -35,6 +35,7 @@ use meltty_term::{CommandInfo, Point, Terminal};
 
 use super::modes::{TermState, terminal_state_menu};
 use super::{Entry, Item, Keys, MAX_TITLE, Menu, MenuCommand, Submenu, shorten, shorten_middle};
+use crate::editor::Editor;
 use crate::input::smart;
 use crate::links::{self, Target as LinkTarget};
 
@@ -434,8 +435,8 @@ pub struct Env<'a> {
     pub terminal: TermState,
     /// `context_menu.search_url`: `{query}` is the search.
     pub search_url: &'a str,
-    /// `$VISUAL`, else `$EDITOR`, if set.
-    pub editor: Option<&'a str>,
+    /// The editor that opens a file at a line ([`Editor::detect`]).
+    pub editor: Option<Editor>,
     /// `[[context_menu.actions]]`.
     pub actions: &'a [ContextAction],
     /// The menus of the menu bar, where the window has neither a menu bar
@@ -850,12 +851,15 @@ fn path_items(path: &PathHit, env: &Env<'_>) -> Vec<Item> {
         Platform::Linux => "Show in File Manager",
     };
     items.push(item(reveal, C::Reveal(path.path.clone())));
-    if let Some(argv) = env
-        .editor
-        .and_then(|e| editor_argv(e, &path.path, path.line, path.column))
-    {
+    if let Some(editor) = &env.editor {
+        let edit = editor.open(&path.path, path.line, path.column);
         let dir = path.path.parent().map(Path::to_path_buf);
-        items.push(item("Open in Editor", C::Split(argv, dir)));
+        let command = if edit.windowed {
+            C::Run(edit.argv, dir, RunIn::Background)
+        } else {
+            C::Split(edit.argv, dir)
+        };
+        items.push(item("Open in Editor", command));
     }
     items.push(copy);
     items
@@ -925,59 +929,6 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-/// Editors that take `+LINE FILE`.
-const PLUS_LINE: [&str; 9] = [
-    "vi", "vim", "nvim", "gvim", "mvim", "nano", "emacs", "micro", "kak",
-];
-
-/// Editors that take `FILE:LINE[:COLUMN]` (VS Code after `-g`).
-const COLON_LINE: [&str; 7] = [
-    "hx",
-    "helix",
-    "zed",
-    "code",
-    "code-insiders",
-    "codium",
-    "subl",
-];
-
-/// The command that opens `path` at `line` (and `column`) in `editor`
-/// (`$VISUAL` or `$EDITOR`, a program and its arguments split at
-/// blanks): `+LINE FILE` for vi, vim, nvim, nano, emacs and micro,
-/// `FILE:LINE` for hx, zed, code and subl, just the file for others.
-/// `None` for an empty `editor`.
-pub fn editor_argv(
-    editor: &str,
-    path: &Path,
-    line: Option<u32>,
-    column: Option<u32>,
-) -> Option<Vec<OsString>> {
-    let mut argv: Vec<OsString> = editor.split_whitespace().map(OsString::from).collect();
-    let program = Path::new(argv.first()?)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    match line {
-        Some(line) if PLUS_LINE.contains(&program.as_str()) => {
-            argv.push(format!("+{line}").into());
-            argv.push(path.into());
-        }
-        Some(line) if COLON_LINE.contains(&program.as_str()) => {
-            if program.starts_with("code") || program == "codium" {
-                argv.push("-g".into());
-            }
-            let mut arg = path.as_os_str().to_owned();
-            arg.push(format!(":{line}"));
-            if let Some(column) = column {
-                arg.push(format!(":{column}"));
-            }
-            argv.push(arg);
-        }
-        _ => argv.push(path.into()),
-    }
-    Some(argv)
-}
-
 #[cfg(test)]
 mod tests {
     use meltty_config::Keybindings;
@@ -1003,7 +954,7 @@ mod tests {
             history: Vec::new(),
             terminal: TermState::default(),
             search_url: "https://www.google.com/search?q={query}",
-            editor: Some("nvim"),
+            editor: Editor::from_command_line("nvim"),
             actions: &[],
             menus: None,
             copy_mode: None,
@@ -1108,6 +1059,26 @@ mod tests {
             MenuCommand::Context(ContextCommand::Split(
                 vec!["nvim".into(), "+12".into(), "/src/main.rs".into()],
                 Some("/src".into())
+            ))
+        );
+        // An editor with a window of its own runs in the background.
+        let windowed = Env {
+            editor: Editor::from_command_line("/opt/zed"),
+            ..env(&table)
+        };
+        let edit = context_menu(&file, &windowed)
+            .entries()
+            .into_iter()
+            .find(|e| e.title == "Open in Editor")
+            .unwrap()
+            .command
+            .clone();
+        assert_eq!(
+            edit,
+            MenuCommand::Context(ContextCommand::Run(
+                vec!["/opt/zed".into(), "/src/main.rs:12".into()],
+                Some("/src".into()),
+                RunIn::Background
             ))
         );
         // A script is only revealed.
@@ -1539,32 +1510,6 @@ mod tests {
         assert_eq!(line_suffix("src/a.rs"), (None, None));
         assert_eq!(line_suffix("a:b:1:2:3"), (Some(2), Some(3)));
         assert_eq!(line_suffix("x:99999999999"), (None, None));
-    }
-
-    #[test]
-    fn editors_get_the_line_their_way() {
-        let p = Path::new("/a b/f.rs");
-        let argv = |e: &str, l, c| {
-            editor_argv(e, p, l, c)
-                .unwrap()
-                .into_iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(argv("vim", Some(3), None), ["vim", "+3", "/a b/f.rs"]);
-        assert_eq!(
-            argv("/usr/bin/emacs -nw", Some(3), Some(4)),
-            ["/usr/bin/emacs", "-nw", "+3", "/a b/f.rs"]
-        );
-        assert_eq!(argv("hx", Some(3), Some(4)), ["hx", "/a b/f.rs:3:4"]);
-        assert_eq!(
-            argv("code -w", Some(3), None),
-            ["code", "-w", "-g", "/a b/f.rs:3"]
-        );
-        assert_eq!(argv("subl", Some(3), None), ["subl", "/a b/f.rs:3"]);
-        assert_eq!(argv("ed", Some(3), None), ["ed", "/a b/f.rs"]);
-        assert_eq!(argv("nvim", None, None), ["nvim", "/a b/f.rs"]);
-        assert_eq!(editor_argv("  ", p, None, None), None);
     }
 
     #[test]

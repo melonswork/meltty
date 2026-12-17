@@ -258,7 +258,7 @@ impl TermWindow {
                     && (over, pos.col, pos.row) == (pane, col, row)
                     && self.link_hovered(pane, pos)
                 {
-                    self.open_hovered_link();
+                    self.open_hovered_link(shared);
                 }
             }
             if button == MouseButton::Left && self.pointer.selecting.is_some() {

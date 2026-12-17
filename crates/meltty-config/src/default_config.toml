@@ -404,6 +404,19 @@
 # copy_on_find = true
 
 
+# Opening files and links.
+# [links]
+
+# The editor that opens a file at a line (cmd+click on path:line, Open
+# in Editor): the program and its arguments, with {file}, {line} and
+# {column} filled in. Without a placeholder the line goes the way the
+# editor takes it (vim, nvim, nano, emacs, hx, zed, code, subl). Unset:
+# $VISUAL, then $EDITOR (also from terminal.env and your login shell),
+# else VS Code, Zed, Sublime Text or vim, whichever is found.
+# editor = []
+# e.g. editor = ["code", "-g", "{file}:{line}:{column}"]
+
+
 # The menu a right click opens.
 # [context_menu]
 
