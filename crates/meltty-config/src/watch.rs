@@ -15,7 +15,11 @@
 //! Theme files count too: the `themes` directory next to the config file
 //! and the directories of the theme files the config named are watched,
 //! and a change there re-reads the config, delivered when the result
-//! differs (a theme edited, or a missing theme file created).
+//! differs (a theme edited, or a missing theme file created). A directory
+//! watched only after a read (that of a theme file the config just named,
+//! a `themes` directory moved in, swapped for another, or deleted and made
+//! again) is read again once watched, since what changed in it before had
+//! no event.
 
 use std::fs;
 use std::io;
@@ -91,8 +95,10 @@ impl ConfigWatcher {
     /// Start watching `path` (made absolute). `on_change` runs on the
     /// watcher thread each time the file's contents change, including when
     /// it is created (delivering the parsed file) or deleted (delivering
-    /// the defaults). The current contents at the time of the call are the
-    /// baseline and are not delivered.
+    /// the defaults). The current contents at the time of the call, those
+    /// of the theme files the config names included, are the baseline and
+    /// are not delivered; reading them means reading and parsing the
+    /// config once here.
     ///
     /// To not miss an edit made during startup, spawn the watcher before
     /// loading the config the first time; at worst the same config is then
@@ -105,7 +111,21 @@ impl ConfigWatcher {
     where
         F: FnMut(ConfigUpdate) + Send + 'static,
     {
-        let path = path.into();
+        ConfigWatcher::spawn_after(path.into(), platform, || {}, on_change)
+    }
+
+    /// [`ConfigWatcher::spawn`], the thread running `first` before it does
+    /// anything else: the tests stand for a thread that starts late with
+    /// it.
+    fn spawn_after<F>(
+        path: PathBuf,
+        platform: Platform,
+        first: impl FnOnce() + Send + 'static,
+        on_change: F,
+    ) -> Result<ConfigWatcher, WatchError>
+    where
+        F: FnMut(ConfigUpdate) + Send + 'static,
+    {
         let path = std::path::absolute(&path).unwrap_or(path);
         let (tx, rx) = mpsc::channel();
         let event_tx = tx.clone();
@@ -133,13 +153,22 @@ impl ConfigWatcher {
             loaded: None,
             theme_dirs: Vec::new(),
         };
+        // The theme files the config names, watched too, and what a theme
+        // change is compared with. Read here rather than on the watcher
+        // thread, which may get to it only after an edit that the
+        // caller's own load, right after this call, did not see: that
+        // edit would be the baseline, never delivered.
+        state.prime();
         state.rearm(&mut watcher);
         if state.watched.is_empty() {
             return Err(WatchError::NoDirectory(path));
         }
         let thread = thread::Builder::new()
             .name("meltty-config-watcher".to_owned())
-            .spawn(move || run(watcher, state, rx, on_change))?;
+            .spawn(move || {
+                first();
+                run(watcher, state, rx, on_change);
+            })?;
         Ok(ConfigWatcher {
             path,
             tx,
@@ -173,15 +202,20 @@ fn run<F: FnMut(ConfigUpdate)>(
     rx: Receiver<Msg>,
     mut on_change: F,
 ) {
-    // Which theme files the config names, so they are watched too; read
-    // here, off the thread that loads the config at startup.
-    state.prime();
-    state.rearm(&mut watcher);
+    let mut unseen = false;
     loop {
         let mut touched = Touched::default();
-        match rx.recv() {
-            Ok(Msg::Event(paths)) => touched.add(paths),
-            Ok(Msg::Stop) | Err(_) => return,
+        if unseen {
+            // A directory was watched only after the last read: what
+            // changed in it in between has no event, so look at
+            // everything, after the usual quiet time (a write in progress
+            // is then read whole).
+            touched.add(None);
+        } else {
+            match rx.recv() {
+                Ok(Msg::Event(paths)) => touched.add(paths),
+                Ok(Msg::Stop) | Err(_) => return,
+            }
         }
         let first = Instant::now();
         let mut deadline = first + DEBOUNCE;
@@ -200,13 +234,19 @@ fn run<F: FnMut(ConfigUpdate)>(
             }
         }
         // Re-arm before reading, so a file created between the directory
-        // appearing and the new watch is still seen.
-        state.rearm(&mut watcher);
+        // appearing and the new watch is still seen; that goes for theme
+        // files too (a `themes` directory moved in whole), so a newly
+        // watched directory counts as changed throughout.
+        if state.rearm(&mut watcher) {
+            touched.add(None);
+        }
         if let Some(update) = state.check(&touched) {
             on_change(update);
         }
-        // The theme files of the new config are watched from now on.
-        state.rearm(&mut watcher);
+        // The theme files of the new config are watched from now on. An
+        // edit between the read above and a new watch has no event: look
+        // again (above).
+        unseen = state.rearm(&mut watcher);
     }
 }
 
@@ -269,8 +309,9 @@ impl Touched {
 struct State {
     path: PathBuf,
     platform: Platform,
-    /// Directories currently watched (canonical).
-    watched: Vec<PathBuf>,
+    /// Directories currently watched (canonical), and which directory
+    /// each path named when its watch was added.
+    watched: Vec<(PathBuf, Option<DirId>)>,
     last: Snapshot,
     /// The last config read, to tell whether a theme change changed it.
     loaded: Option<LoadedConfig>,
@@ -281,8 +322,13 @@ struct State {
 
 impl State {
     /// Watch exactly the directories [`dirs_to_watch`] names now, and the
-    /// theme directories.
-    fn rearm(&mut self, watcher: &mut RecommendedWatcher) {
+    /// theme directories. Whether a directory was added: changes made in
+    /// it before its watch existed had no event. That includes another
+    /// directory put in the place of a watched one (two renames swap a
+    /// `themes` directory), whose watch follows the old one (inotify),
+    /// and one deleted and made again, whose watch went with the old one
+    /// (inotify again) though it may have the old one's inode number.
+    fn rearm(&mut self, watcher: &mut RecommendedWatcher) -> bool {
         self.theme_dirs = theme_dirs(&self.path, self.loaded.as_ref());
         let mut wanted = dirs_to_watch(&self.path);
         for dir in &self.theme_dirs {
@@ -290,31 +336,47 @@ impl State {
                 wanted.push(dir.clone());
             }
         }
-        self.watched.retain(|dir| {
-            if wanted.contains(dir) {
+        // What the backend still watches: it drops the watch of a deleted
+        // directory. Where it cannot tell, every watch is taken as kept.
+        let kept = watcher.watched_paths().ok();
+        self.watched.retain(|(dir, id)| {
+            let alive = kept
+                .as_ref()
+                .is_none_or(|kept| kept.iter().any(|w| w.path == *dir));
+            if alive && wanted.contains(dir) && dir_id(dir) == *id {
                 return true;
             }
             // Fails when the directory is gone, which removed the watch.
             let _ = watcher.unwatch(dir);
             false
         });
+        let mut added = false;
         for dir in wanted {
-            if self.watched.contains(&dir) {
+            if self.watched.iter().any(|(watched, _)| *watched == dir) {
                 continue;
             }
+            // Before the watch: a directory swapped in between is then
+            // told apart at the next re-arm, rather than never.
+            let id = dir_id(&dir);
             match watcher.watch(&dir, RecursiveMode::NonRecursive) {
-                Ok(()) => self.watched.push(dir),
+                Ok(()) => {
+                    self.watched.push((dir, id));
+                    added = true;
+                }
                 Err(e) => log::warn!("config watcher: cannot watch {}: {e}", dir.display()),
             }
         }
+        added
     }
 
-    /// Read the config once, without delivering it, to know its theme
-    /// files.
+    /// Parse the config as last read, without delivering it, to know its
+    /// theme files and what a theme change is compared with.
     fn prime(&mut self) {
-        if let Ok(Some(src)) = read_config_file(&self.path) {
-            self.loaded = parse_at(&src, self.platform, &self.path).ok();
-        }
+        self.loaded = match &self.last {
+            Snapshot::Missing => Some(LoadedConfig::defaults(self.platform)),
+            Snapshot::Contents(src) => parse_at(src, self.platform, &self.path).ok(),
+            Snapshot::Unreadable(_) => None,
+        };
     }
 
     /// Re-read the file; the update to deliver if its contents changed,
@@ -368,6 +430,15 @@ fn theme_dirs(file: &Path, loaded: Option<&LoadedConfig>) -> Vec<PathBuf> {
     dirs
 }
 
+/// What tells a directory from another one put in its place under the
+/// same path.
+type DirId = (u64, u64);
+
+fn dir_id(dir: &Path) -> Option<DirId> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(dir).ok().map(|m| (m.dev(), m.ino()))
+}
+
 /// The directories whose changes can affect `file`: its directory (or the
 /// nearest existing ancestor while it does not exist) and, for a symlink,
 /// the directory of the link's target. Canonical paths, no duplicates.
@@ -419,14 +490,45 @@ mod tests {
         }
 
         fn watch(dir: tempfile::TempDir, path: PathBuf) -> Harness {
+            Harness::watch_with(dir, path, |_| {})
+        }
+
+        /// [`Harness::watch`], calling `hook` with each update on the
+        /// watcher thread before passing it on.
+        fn watch_with(
+            dir: tempfile::TempDir,
+            path: PathBuf,
+            hook: impl FnMut(&ConfigUpdate) + Send + 'static,
+        ) -> Harness {
+            Harness::start(dir, path, || {}, hook)
+        }
+
+        /// [`Harness::watch`], the watcher thread running `first` before
+        /// it does anything else, as if it started late.
+        fn watch_late(
+            dir: tempfile::TempDir,
+            path: PathBuf,
+            first: impl FnOnce() + Send + 'static,
+        ) -> Harness {
+            Harness::start(dir, path, first, |_| {})
+        }
+
+        fn start(
+            dir: tempfile::TempDir,
+            path: PathBuf,
+            first: impl FnOnce() + Send + 'static,
+            mut hook: impl FnMut(&ConfigUpdate) + Send + 'static,
+        ) -> Harness {
             let (tx, updates) = mpsc::channel();
-            let watcher = ConfigWatcher::spawn(&path, Platform::Linux, move |update| {
+            let on_change = move |update| {
+                hook(&update);
                 let _ = tx.send(update);
-            })
-            .unwrap();
-            // Let the backend settle so the test's first write is seen as
-            // a change rather than racing the watch setup.
-            thread::sleep(Duration::from_millis(50));
+            };
+            let watcher =
+                ConfigWatcher::spawn_after(path.clone(), Platform::Linux, first, on_change)
+                    .unwrap();
+            // No settling: the watches and the baseline are in place when
+            // `spawn` returns, so the test's first write is a change.
             Harness {
                 dir,
                 path,
@@ -624,6 +726,170 @@ mod tests {
         let loaded = h.next();
         assert!(!loaded.has_errors());
         assert_eq!(background(&loaded), "#404040");
+    }
+
+    #[test]
+    fn a_theme_edited_before_its_directory_is_watched_is_reloaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let other = elsewhere.join("other.conf");
+        fs::write(&other, kitty_theme("#303030")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "").unwrap();
+        // The callback runs after the config naming the theme was read
+        // and before the theme's directory is watched: an edit made there
+        // has no event, whatever the timing.
+        let edit = other.clone();
+        let h = Harness::watch_with(dir, path, move |update| {
+            if update.as_ref().is_ok_and(|l| background(l) == "#303030") {
+                fs::write(&edit, kitty_theme("#313131")).unwrap();
+            }
+        });
+        fs::write(&h.path, format!("theme = \"{}\"\n", other.display())).unwrap();
+        assert_eq!(background(&h.next()), "#303030");
+        assert_eq!(background(&h.next()), "#313131");
+        h.quiet();
+    }
+
+    #[test]
+    fn a_theme_edited_before_the_watcher_thread_runs_is_delivered() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let other = elsewhere.join("other.conf");
+        fs::write(&other, kitty_theme("#303030")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, format!("theme = \"{}\"\n", other.display())).unwrap();
+        // The thread starts late: the theme is edited after `spawn`
+        // returned (the caller's own load may have read the old one) and
+        // before the thread does anything. The baseline, and the watch on
+        // the theme's directory, must already be in place.
+        let edit = other.clone();
+        let h = Harness::watch_late(dir, path, move || {
+            fs::write(&edit, kitty_theme("#313131")).unwrap();
+        });
+        assert_eq!(background(&h.next()), "#313131");
+        h.quiet();
+    }
+
+    #[test]
+    fn a_themes_directory_moved_in_whole_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        // Made in a directory that is not watched, then moved next to the
+        // config in one rename: the theme file in it has no event.
+        let staging = dir.path().join("staging");
+        fs::create_dir_all(staging.join("themes")).unwrap();
+        fs::write(staging.join("themes/Mine.conf"), kitty_theme("#505050")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "theme = \"mine\"\n").unwrap();
+        let h = Harness::watch(dir, path);
+        fs::rename(staging.join("themes"), h.dir.path().join("themes")).unwrap();
+        let loaded = h.next();
+        assert!(!loaded.has_errors(), "{:?}", loaded.diagnostics);
+        assert_eq!(background(&loaded), "#505050");
+        h.quiet();
+    }
+
+    #[test]
+    fn a_themes_directory_swapped_for_another_is_read_and_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        fs::create_dir(&themes).unwrap();
+        fs::write(themes.join("Mine.conf"), kitty_theme("#101010")).unwrap();
+        // The replacement, made in a directory that is not watched.
+        let staging = dir.path().join("staging");
+        fs::create_dir_all(staging.join("themes")).unwrap();
+        fs::write(staging.join("themes/Mine.conf"), kitty_theme("#606060")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "theme = \"mine\"\n").unwrap();
+        let h = Harness::watch(dir, path);
+        // Swapped in two renames: the theme in the new directory has no
+        // event, and (inotify) the watch on `themes/` follows the old one.
+        fs::rename(&themes, h.dir.path().join("themes.old")).unwrap();
+        fs::rename(staging.join("themes"), &themes).unwrap();
+        assert_eq!(background(&h.next()), "#606060");
+        // The new directory is the one watched from now on.
+        fs::write(themes.join("Mine.conf"), kitty_theme("#616161")).unwrap();
+        assert_eq!(background(&h.next()), "#616161");
+        h.quiet();
+    }
+
+    #[test]
+    fn a_themes_directory_deleted_and_made_again_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        fs::create_dir(&themes).unwrap();
+        fs::write(themes.join("Mine.conf"), kitty_theme("#101010")).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "theme = \"mine\"\n").unwrap();
+        // Replaced as a dotfile sync does (`rm -r themes; cp -r … themes`)
+        // before the thread looks, so all in one debounce. On Linux the new
+        // directory often gets the old one's inode number back, while the
+        // inotify watch went with the old one. (Only then does this show
+        // the watch lost; `a_watch_the_backend_dropped_is_added_again`
+        // stands for it every time.)
+        let replaced = themes.clone();
+        let h = Harness::watch_late(dir, path, move || {
+            fs::remove_dir_all(&replaced).unwrap();
+            fs::create_dir(&replaced).unwrap();
+            fs::write(replaced.join("Mine.conf"), kitty_theme("#707070")).unwrap();
+        });
+        assert_eq!(background(&h.next()), "#707070");
+        // The new directory is the one watched from now on.
+        fs::write(themes.join("Mine.conf"), kitty_theme("#717171")).unwrap();
+        assert_eq!(background(&h.next()), "#717171");
+        h.quiet();
+    }
+
+    #[test]
+    fn the_config_directory_deleted_and_made_again_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("meltty");
+        fs::create_dir(&config).unwrap();
+        let path = config.join("meltty.toml");
+        fs::write(&path, "[font]\nsize = 12\n").unwrap();
+        // As above, with the only watched directory: nothing else would
+        // ever tell the watcher again.
+        let h = Harness::watch_late(dir, path, move || {
+            fs::remove_dir_all(&config).unwrap();
+            fs::create_dir(&config).unwrap();
+            fs::write(config.join("meltty.toml"), "[font]\nsize = 15\n").unwrap();
+        });
+        assert_eq!(size(&h.next()), 15.0);
+        fs::write(&h.path, "[font]\nsize = 16\n").unwrap();
+        assert_eq!(size(&h.next()), 16.0);
+        h.quiet();
+    }
+
+    #[test]
+    fn a_watch_the_backend_dropped_is_added_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        fs::create_dir(&themes).unwrap();
+        let path = dir.path().join("meltty.toml");
+        fs::write(&path, "").unwrap();
+        let mut watcher = RecommendedWatcher::new(|_| {}, notify::Config::default()).unwrap();
+        let mut state = State {
+            last: Snapshot::read(&path),
+            path,
+            platform: Platform::Linux,
+            watched: Vec::new(),
+            loaded: None,
+            theme_dirs: Vec::new(),
+        };
+        state.prime();
+        assert!(state.rearm(&mut watcher));
+        // Whether the directory under the watched path is still the one
+        // watched cannot always be told from it (a new one can get the
+        // old one's inode number), but the backend knows when it dropped
+        // the watch. Here it is dropped behind the watcher's back.
+        let themes = fs::canonicalize(themes).unwrap();
+        watcher.unwatch(&themes).unwrap();
+        assert!(state.rearm(&mut watcher), "the dropped watch was not added");
+        let watched = watcher.watched_paths().unwrap();
+        assert!(watched.iter().any(|w| w.path == themes), "{watched:?}");
+        assert!(!state.rearm(&mut watcher));
     }
 
     #[test]
