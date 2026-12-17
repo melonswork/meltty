@@ -375,7 +375,9 @@ icon.
   previewed or written, and which key of the file a chosen theme goes
   to), its
   fuzzy matcher (`fuzzy.rs`: subsequence scoring by dynamic programming
-  in reused buffers, word starts and runs preferred), its geometry
+  in reused buffers, word starts and runs preferred), the query matched
+  against an entry's fields (`query.rs`: the title, search words and
+  config name one at a time, and word by word), its geometry
   (`layout.rs`) and the commands run last (`recent.rs`: kept in
   `command-history.json` in the state directory through `state_file.rs`,
   `MELTTY_COMMAND_HISTORY_FILE`, read back as untrusted input).

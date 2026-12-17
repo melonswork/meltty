@@ -39,10 +39,11 @@ use meltty_mux::TabId;
 
 use crate::settings::text_field::{ClipboardAccess, FieldKey, TextField};
 use crate::tabs::title::{key_name, modifier_names};
-use fuzzy::Matcher;
+use query::Query;
 
 pub mod fuzzy;
 pub mod layout;
+pub mod query;
 pub mod recent;
 
 /// Longest tab title in a "Go to Tab" entry, in characters.
@@ -84,15 +85,6 @@ pub const REPLACE_LAYOUT: &str = "Enter again to replace it";
 /// Shown instead of rows while the name is empty and there are no
 /// layouts to replace.
 pub const NO_LAYOUT_NAME: &str = "Type a name for the layout";
-
-/// How much less a match in an entry's keywords scores than one in its
-/// title, and one in its config name.
-const KEYWORD_PENALTY: i32 = 20;
-const NAME_PENALTY: i32 = 8;
-
-/// Most words of a query matched one by one; a query of more words only
-/// matches as a whole.
-const MAX_WORDS: usize = 8;
 
 /// What an entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -505,17 +497,12 @@ pub struct CommandPalette {
     /// recently.
     recency: Vec<usize>,
     query: TextField,
-    /// The whole query.
-    matcher: Matcher,
-    /// Each word of a query of several (up to [`MAX_WORDS`]), else none.
-    words: Vec<Matcher>,
+    /// The query, as matched.
+    matcher: Query,
     /// The entries the query matches, best first.
     matches: Vec<Match>,
     /// The marked characters of all matches.
     marks: Vec<usize>,
-    scratch: Vec<usize>,
-    /// The title characters the words of the query matched.
-    word_marks: Vec<usize>,
     /// The list: the matches in order, with headers between sections.
     lines: Vec<Line>,
     /// The chosen line (a match, unless there is none).
@@ -617,12 +604,9 @@ impl CommandPalette {
             sort_keys,
             recency,
             query: TextField::default(),
-            matcher: Matcher::new(),
-            words: Vec::new(),
+            matcher: Query::new(),
             matches: Vec::new(),
             marks: Vec::new(),
-            scratch: Vec::new(),
-            word_marks: Vec::new(),
             lines: Vec::new(),
             selected: 0,
             first: 0,
@@ -742,20 +726,16 @@ impl CommandPalette {
 
     /// Match the entries against the query again and choose the best.
     fn refilter(&mut self) {
-        let query = self.query.text();
-        self.matcher.set_query(query);
-        let words = query.split_whitespace().count();
-        let several = (2..=MAX_WORDS).contains(&words);
-        self.words
-            .resize_with(if several { words } else { 0 }, Matcher::new);
-        for (matcher, word) in self.words.iter_mut().zip(query.split_whitespace()) {
-            matcher.set_query(word);
-        }
+        self.matcher.set(self.query.text());
         self.matches.clear();
         self.marks.clear();
-        for i in 0..self.entries.len() {
+        for (i, entry) in self.entries.iter().enumerate() {
             let start = self.marks.len();
-            if let Some(score) = self.score(i) {
+            let keywords = entry.keywords.iter().map(String::as_str);
+            let score = self
+                .matcher
+                .score(&entry.title, keywords, entry.name, &mut self.marks);
+            if let Some(score) = score {
                 self.matches.push(Match {
                     entry: i,
                     score,
@@ -852,67 +832,6 @@ impl CommandPalette {
         self.hovered = None;
         self.selected = self.item_from(0, true).unwrap_or(0);
         self.keep_in_view();
-    }
-
-    /// The best score of entry `i`, with the title characters to mark
-    /// appended to `marks`. The query is matched against the title, each
-    /// keyword and the name on its own, so its letters never run from one
-    /// into the next; a match outside the title scores less. A query of
-    /// several words also matches word by word, each word in the field
-    /// that suits it best ("split vertical": the title, then a keyword).
-    /// The marks are those of the whole query in the title, else those of
-    /// the words found there.
-    fn score(&mut self, i: usize) -> Option<i32> {
-        let entry = &self.entries[i];
-        let mut best = self.matcher.score(&entry.title, &mut self.scratch);
-        let title_matched = best.is_some();
-        if title_matched {
-            self.marks.extend_from_slice(&self.scratch);
-        }
-        // The keywords as if they followed the title, the name alone.
-        let others = entry
-            .keywords
-            .iter()
-            .map(|k| (k.as_str(), true, KEYWORD_PENALTY))
-            .chain((!entry.name.is_empty()).then_some((entry.name, false, NAME_PENALTY)));
-        let field_score = |m: &mut Matcher, field: &str, inner: bool, scratch: &mut Vec<usize>| {
-            if inner {
-                m.score_inner(field, scratch)
-            } else {
-                m.score(field, scratch)
-            }
-        };
-        for (field, inner, penalty) in others.clone() {
-            if let Some(s) = field_score(&mut self.matcher, field, inner, &mut self.scratch) {
-                best = best.max(Some(s - penalty));
-            }
-        }
-        if self.words.is_empty() {
-            return best;
-        }
-        self.word_marks.clear();
-        let mut total = Some(0);
-        for word in &mut self.words {
-            let mut word_best = word.score(&entry.title, &mut self.scratch);
-            if word_best.is_some() {
-                self.word_marks.extend_from_slice(&self.scratch);
-            }
-            for (field, inner, penalty) in others.clone() {
-                if let Some(s) = field_score(word, field, inner, &mut self.scratch) {
-                    word_best = word_best.max(Some(s - penalty));
-                }
-            }
-            total = total.zip(word_best).map(|(t, w)| t + w);
-            if total.is_none() {
-                break;
-            }
-        }
-        if total.is_some() && !title_matched {
-            self.word_marks.sort_unstable();
-            self.word_marks.dedup();
-            self.marks.extend_from_slice(&self.word_marks);
-        }
-        best.max(total)
     }
 
     /// Handle a key; `raw` are the modifiers held. Copying, cutting and
