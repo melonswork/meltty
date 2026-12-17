@@ -53,3 +53,16 @@ fn output_arrives_complete_and_in_order_with_a_busy_callback() {
         .collect();
     assert_eq!(numbers, (1..=100_000).collect::<Vec<_>>());
 }
+
+#[test]
+fn closing_ends_the_reader_while_the_child_writes_without_pause() {
+    // The terminal never runs dry, so the reader would never poll: it
+    // still has to notice the close.
+    let mut s = common::sh("trap '' HUP; printf READY; yes");
+    s.wait_for("READY");
+    s.pty
+        .take()
+        .unwrap()
+        .close_with_grace(Duration::from_secs(5));
+    assert_eq!(s.join_reader(), ReadEnd::Closed);
+}

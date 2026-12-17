@@ -224,28 +224,27 @@ fn gather(
             return Err(io::Error::from_raw_os_error(libc::EBADF));
         }
         let hangup = fds[1].revents & (libc::POLLHUP | libc::POLLERR) != 0;
-        // One read per wakeup: it returns everything queued, so draining
-        // until EAGAIN would only add a system call per piece.
-        match sys::read(master_fd, &mut buf) {
-            Ok(0) => return Ok(ReadEnd::Eof),
-            Ok(n) => {
-                if !deliver(&buf[..n]) {
-                    return Ok(ReadEnd::Closed);
+        // Read until nothing is queued, polling only then: a child that
+        // keeps writing refills the queue while it is read.
+        loop {
+            match sys::read(master_fd, &mut buf) {
+                Ok(0) => return Ok(ReadEnd::Eof),
+                Ok(n) => {
+                    if !deliver(&buf[..n]) || shared.is_closed() {
+                        return Ok(ReadEnd::Closed);
+                    }
                 }
+                // A hangup with nothing left to read is the end too;
+                // polling again would report it forever.
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && hangup => {
+                    return Ok(ReadEnd::Eof);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                // Linux reports a slave closed by everyone as EIO.
+                Err(e) if e.raw_os_error() == Some(libc::EIO) => return Ok(ReadEnd::Eof),
+                Err(e) => return Err(e),
             }
-            // A hangup with nothing left to read is the end too; polling
-            // again would report it forever.
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock && hangup => {
-                return Ok(ReadEnd::Eof);
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) => {}
-            // Linux reports a slave closed by everyone as EIO.
-            Err(e) if e.raw_os_error() == Some(libc::EIO) => return Ok(ReadEnd::Eof),
-            Err(e) => return Err(e),
         }
     }
 }
