@@ -70,8 +70,13 @@ main thread ── winit event loop (App)
   │   windows → tabs → mux layout tree → panes
   │   input handling, keybinding dispatch, painting, GPU submit
   │
+  ├── per pane: PTY gatherer thread (meltty-pty-gather)
+  │     wait (a kqueue made once on macOS, poll on Linux) → read the pty
+  │     until EAGAIN → append to the pending batch (≤ 1 MiB; full, it
+  │     waits, which throttles the child)
   ├── per pane: PTY reader thread
-  │     read(pty, 1 MiB buf) → lock Terminal → term.advance_until_image
+  │     take the whole pending batch (two buffers swapped, nothing
+  │     allocated) → lock Terminal → term.advance_until_image
   │     → unlock; an image is decoded unlocked (locking only for
   │     make_image_room), then placed (lock → finish_image) before the rest
   │     is parsed
@@ -93,6 +98,11 @@ main thread ── winit event loop (App)
         file, or why not) to the main thread via EventLoopProxy
 ```
 
+- Reading and parsing run on two threads because a tty hands out its
+  output about 1 KiB per read (macOS): the system calls for one piece
+  overlap the parsing of the last, and output that arrives while a batch is
+  parsed is read meanwhile, so the child is not stalled on the tty's small
+  queue, and parsed in one go after.
 - `Terminal` lives in `Arc<FairMutex<Terminal>>`. The reader parses in bounded
   chunks (≤ 64 KiB per lock hold) so the renderer is never starved. Image
   files (iTerm2 files, kitty transmissions) take tens of milliseconds to
