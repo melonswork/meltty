@@ -235,6 +235,7 @@ impl TermWindow {
         Situation {
             panes: self.mux.active_tab().len(),
             tabs: self.mux.len(),
+            windows: shared.windows,
             active_tab: self.mux.active(),
             can_undo_close: !self.closed.is_empty(),
             has_selection,

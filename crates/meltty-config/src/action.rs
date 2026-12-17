@@ -145,6 +145,8 @@ actions! {
         => "Swap Pane Up" ["move", "exchange", "reorder", "above"],
     SwapPaneDown = "swap_pane_down": "Swap the focused pane with the pane below"
         => "Swap Pane Down" ["move", "exchange", "reorder", "below"],
+    SwapPaneWith = "swap_pane_with": "Swap the focused pane with one picked from a list of every window's panes (the focus moves with it)"
+        => "Swap Pane With…" ["move", "exchange", "reorder", "pick", "choose"],
     RotatePanes = "rotate_panes": "Turn the tab's layout a quarter turn clockwise: panes side by side end up stacked (Terminator's rotate)"
         => "Rotate Panes Clockwise" ["turn", "layout", "arrangement"],
     RotatePanesBack = "rotate_panes_back": "Turn the tab's layout a quarter turn counterclockwise"

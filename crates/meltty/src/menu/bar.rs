@@ -187,6 +187,8 @@ pub const SWAP: &[Node] = &[
     N(A::SwapPaneRight),
     N(A::SwapPaneUp),
     N(A::SwapPaneDown),
+    S,
+    N(A::SwapPaneWith),
 ];
 
 /// Window: the window and its tabs (macOS lists the windows after it).
@@ -514,6 +516,7 @@ mod tests {
         Situation {
             panes: 2,
             tabs: 3,
+            windows: 1,
             active_tab: 1,
             can_undo_close: false,
             has_selection: false,

@@ -1,7 +1,8 @@
 //! Moving a pane out of its window into a window of its own
 //! (`move_pane_to_new_window`, or dropping a dragged pane outside the
-//! window). The pane keeps running: its program, scrollback, title,
-//! name and colour go with it.
+//! window), and swapping it with a pane of another window
+//! (`swap_pane_with`). The pane keeps running: its program, scrollback,
+//! title, name, colour and watches go with it.
 //!
 //! The application opens the new window first, with the pane's id in its
 //! layout ([`WindowSetup::for_pane`]), then takes the pane out of the old
@@ -70,8 +71,55 @@ impl TermWindow {
         let scheme = self.color_scheme(shared);
         pane.update(&mut Vec::new(), |term| term.set_color_scheme(scheme));
         self.panes.insert(id, pane);
-        log::info!("{id}: moved into a window of its own");
+        log::info!("{id}: moved into this window");
+        self.layout_changed = true;
         self.relayout();
         self.update_title();
+    }
+
+    /// Swap panes `a` and `b` of this window, in one tab or two (see
+    /// `Window::swap_panes`). Returns whether they swapped.
+    pub fn swap_panes(&mut self, a: PaneId, b: PaneId) -> bool {
+        if !self.panes.contains_key(&a)
+            || !self.panes.contains_key(&b)
+            || self.mux.swap_panes(a, b).is_err()
+        {
+            return false;
+        }
+        log::info!("{a} and {b} swapped");
+        self.layout_changed = true;
+        self.relayout();
+        self.update_title();
+        true
+    }
+
+    /// The first half of swapping `pane` with `other` of another window:
+    /// `pane` is taken out, for there ([`TermWindow::put_pane`]), and
+    /// `other`'s id holds its place here until that window gives `other`
+    /// up ([`TermWindow::adopt_pane`]). `None` (changing nothing) when
+    /// `pane` is not here.
+    pub fn lend_pane(&mut self, pane: PaneId, other: PaneId) -> Option<Pane> {
+        if !self.panes.contains_key(&pane) || self.mux.replace_pane(pane, other).is_err() {
+            return None;
+        }
+        self.panes.remove(&pane)
+    }
+
+    /// Put `pane`, from another window, in the place of `place`: a pane
+    /// of this window, given back for that window (`Ok(Some)`), or the id
+    /// [`TermWindow::lend_pane`] left holding a place (`Ok(None)`). `Err`
+    /// with `pane` (changing nothing) when `place` is not here.
+    pub fn put_pane(
+        &mut self,
+        place: PaneId,
+        pane: Pane,
+        shared: &Shared,
+    ) -> Result<Option<Pane>, Box<Pane>> {
+        if self.mux.replace_pane(place, pane.id()).is_err() {
+            return Err(Box::new(pane));
+        }
+        let given = self.panes.remove(&place);
+        self.adopt_pane(pane, shared);
+        Ok(given)
     }
 }

@@ -903,7 +903,12 @@ nothing takes it) puts the pane back, zoomed again if it was. A tab
 whose last pane leaves closes; the
 moved pane gets the focus. A window's only pane cannot be picked up.
 The keyboard does the same with `swap_pane_*`, `rotate_panes`,
-`move_pane_to_new_tab` and `move_pane_to_new_window`.
+`move_pane_to_new_tab` and `move_pane_to_new_window`. `swap_pane_with`
+(Pane ▸ Swap ▸ Swap Pane With…, no default key) swaps the focused pane
+with one picked from a list of the panes of every window, the session
+picker's ([Jump to session](#jump-to-session)): in one tab, between
+tabs or between windows, each pane taking the other's place, and goes
+to the pane where it is now.
 
 ## `[find]`
 
@@ -1045,7 +1050,7 @@ one tree with the context menu (ADR 0008):
 | Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close, Open Layout…, Save Layout As… |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
 | View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
-| Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
+| Pane | Broadcast Input, Watch for Activity, Watch for Silence, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸ (by direction, and Swap Pane With…), Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
 
@@ -1393,6 +1398,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `swap_pane_right` | Swap the focused pane with the pane to the right |
 | `swap_pane_up` | Swap the focused pane with the pane above |
 | `swap_pane_down` | Swap the focused pane with the pane below |
+| `swap_pane_with` | Swap the focused pane with one picked from a list of every window's panes (the focus moves with it) |
 | `rotate_panes` | Turn the tab's layout a quarter turn clockwise: panes side by side end up stacked (Terminator's rotate), each keeping its share of the space |
 | `rotate_panes_back` | Turn the tab's layout a quarter turn counterclockwise |
 | `move_pane_to_new_tab` | Move the focused pane into a new tab of its own, right of the current one |

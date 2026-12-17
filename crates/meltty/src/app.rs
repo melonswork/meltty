@@ -54,6 +54,7 @@ use crate::window::TermWindow;
 use crate::window::appearance;
 
 mod palette_theme;
+mod rearrange;
 mod sessions;
 mod settings_window;
 
@@ -177,6 +178,9 @@ pub struct Shared {
     /// The system's light or dark appearance, which a theme with `mode =
     /// "system"` follows (dark until the system tells).
     pub appearance: Appearance,
+    /// Terminal windows open (for the commands that pick a pane of any
+    /// of them).
+    pub windows: usize,
     /// The password manager's store on its thread, started when first
     /// used.
     passwords: Option<worker::StoreWorker>,
@@ -352,6 +356,7 @@ pub fn run(cli: &Cli, started: Instant) -> anyhow::Result<()> {
             secure_input: SecureInput::default(),
             recent_commands: RecentCommands::in_file(recent::default_path(background)),
             appearance: Appearance::Dark,
+            windows: 0,
             passwords: None,
             proxy: event_loop.create_proxy(),
         },
@@ -399,6 +404,7 @@ impl App {
         self.active_window = Some(id);
         self.order.push(id);
         self.windows.insert(id, window);
+        self.shared.windows = self.windows.len();
         Ok(id)
     }
 
@@ -456,6 +462,7 @@ impl App {
             drop(window);
         }
         self.order.retain(|&other| other != id);
+        self.shared.windows = self.windows.len();
         if self.windows.is_empty() {
             event_loop.exit();
         } else if let Some(session) = &mut self.session {
@@ -822,6 +829,8 @@ impl App {
             }
             Request::JumpToSession => self.jump_to_session(window),
             Request::FocusPane(pane) => self.focus_pane(pane),
+            Request::SwapPaneWith => self.pick_pane_to_swap(window),
+            Request::SwapPanes(pane) => self.swap_panes(window, pane),
             Request::MovePaneToNewWindow { pane, at } => {
                 self.move_pane_to_new_window(event_loop, window, pane, at);
             }

@@ -83,6 +83,7 @@ fn bar_sample() -> Menu {
         situation: Some(Situation {
             panes: 2,
             tabs: 2,
+            windows: 1,
             active_tab: 0,
             can_undo_close: false,
             has_selection: false,

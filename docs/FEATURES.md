@@ -42,7 +42,9 @@ not done (with the reason).
      commands are ignored, so programs detect the feature as missing
 6. **Pane splits with Terminator shortcuts**
    - [x] split right/down, close, directional focus, resize, zoom, tabs — ADR 0005
-   - [x] swap panes by direction, rotate a tab's layout (Terminator's
+   - [x] swap panes by direction or with one picked from every window's
+     panes (`swap_pane_with`, the session picker's list; across tabs and
+     windows), rotate a tab's layout (Terminator's
      rotate; no default key, as the desktops record the screen on its
      super+r), move a pane into a tab
      or a window of its own (still running)

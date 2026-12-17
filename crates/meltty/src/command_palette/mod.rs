@@ -304,6 +304,8 @@ pub struct Situation {
     pub panes: usize,
     /// Tabs in the window.
     pub tabs: usize,
+    /// Terminal windows open, this one included.
+    pub windows: usize,
     /// The active tab, counting from 0.
     pub active_tab: usize,
     /// A pane or tab closed recently can come back (`undo_close`).
@@ -353,6 +355,7 @@ pub fn is_useful(action: &Action, s: &Situation) -> bool {
         | A::ToggleBroadcastInput => panes,
         A::NextTab | A::PreviousTab => tabs,
         A::MovePaneToNewWindow => panes || tabs,
+        A::SwapPaneWith => panes || tabs || s.windows > 1,
         A::MoveTabLeft => tabs && s.active_tab > 0,
         A::MoveTabRight => tabs && s.active_tab + 1 < s.tabs,
         A::GotoTab(n) => tabs && usize::from(*n) != s.active_tab + 1,
@@ -1572,6 +1575,7 @@ mod tests {
         let alone = Situation {
             panes: 1,
             tabs: 1,
+            windows: 1,
             active_tab: 0,
             can_undo_close: false,
             has_selection: false,
@@ -1596,9 +1600,16 @@ mod tests {
             Action::ResetFontSize,
             Action::PasteSelection,
             Action::CommandPalette,
+            Action::SwapPaneWith,
         ] {
             assert!(!useful(action.clone(), &alone), "{action}");
         }
+        // A pane of another window to swap with.
+        let two_windows = Situation {
+            windows: 2,
+            ..alone
+        };
+        assert!(useful(Action::SwapPaneWith, &two_windows));
         for action in [
             Action::SplitRight,
             Action::NewTab,

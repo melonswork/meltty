@@ -64,6 +64,13 @@ pub enum Request {
     /// Go to this pane: its window to the front, its tab, the pane
     /// focused.
     FocusPane(PaneId),
+    /// Open the session picker on every window's panes for the one to
+    /// swap the focused pane with (`swap_pane_with`).
+    SwapPaneWith,
+    /// Swap the focused pane of the window the request came from with
+    /// this pane, in that window or another, and go to it where it is
+    /// now.
+    SwapPanes(PaneId),
     /// Move `pane` out of the window the request came from into a new
     /// window of its own, with its top-left corner at `at` (physical
     /// pixels on the desktop; `None`: where new windows go).
@@ -214,6 +221,7 @@ pub fn command(action: &Action) -> Command {
         Action::SwapPaneRight => C::Layout(L::Swap(Direction::Right)),
         Action::SwapPaneUp => C::Layout(L::Swap(Direction::Up)),
         Action::SwapPaneDown => C::Layout(L::Swap(Direction::Down)),
+        Action::SwapPaneWith => C::App(Request::SwapPaneWith),
         Action::RotatePanes => C::Layout(L::Rotate { clockwise: true }),
         Action::RotatePanesBack => C::Layout(L::Rotate { clockwise: false }),
         Action::MovePaneToNewTab => C::Layout(L::MovePaneToNewTab),
@@ -416,6 +424,7 @@ mod tests {
             ),
             (Action::OpenSettings, Command::App(Request::OpenSettings)),
             (Action::JumpToSession, Command::App(Request::JumpToSession)),
+            (Action::SwapPaneWith, Command::App(Request::SwapPaneWith)),
             (
                 Action::FindInAllPanes,
                 Command::App(Request::FindInAllPanes),

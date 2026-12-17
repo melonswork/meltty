@@ -21,7 +21,8 @@ reports an error. Made with `meltty --snapshot` by
   quads, its own VT parser with a fast path for plain text, and no drawing
   at all while nothing changes.
 - **Splits and tabs**: split right or down, focus by direction, resize
-  with keys or by dragging a divider, zoom a pane, equalize, swap panes,
+  with keys or by dragging a divider, zoom a pane, equalize, swap panes
+  (with a neighbour, or with any pane of any window picked from a list),
   rotate the layout as Terminator does, move a pane into a tab or a
   window of its own (with keys, or by dragging it by the handle in its
   corner, by a Terminator-style title bar or with cmd+alt+shift /
