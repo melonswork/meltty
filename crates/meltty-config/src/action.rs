@@ -187,6 +187,8 @@ actions! {
         => "Find in All Panes" ["search", "global", "everywhere", "tabs"],
     ClearScrollback = "clear_scrollback": "Clear the scrollback and the screen above the cursor line"
         => "Clear Scrollback" ["clear screen", "history", "cls"],
+    OpenScrollback = "open_scrollback": "Open the scrollback and screen of the pane in terminal.scrollback_pager (less) in a new tab, at the end"
+        => "Open Scrollback in Pager" ["less", "pager", "editor", "history", "output", "show scrollback"],
     ResetTerminal = "reset_terminal": "Reset terminal state (modes, colours, charsets), keep the text"
         => "Reset Terminal",
     ResetAndClear = "reset_and_clear": "Reset terminal state and clear the screen and scrollback"

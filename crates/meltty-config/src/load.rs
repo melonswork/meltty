@@ -1262,6 +1262,37 @@ mod tests {
     }
 
     #[test]
+    fn scrollback_pager_needs_a_program() {
+        let default = crate::Config::default().terminal.scrollback_pager;
+        assert_eq!(default, ["less", "-R", "+G"]);
+        let loaded = ok("[terminal]\nscrollback_pager = [\"nvim\", \"+\", \"{file}\"]\n");
+        assert_eq!(loaded.diagnostics, []);
+        assert_eq!(
+            loaded.config.terminal.scrollback_pager,
+            ["nvim", "+", "{file}"]
+        );
+        let many = format!(
+            "[terminal]\nscrollback_pager = [{}]\n",
+            vec!["'x'"; crate::schema::MAX_PAGER_ARGS + 1].join(", ")
+        );
+        let long = format!(
+            "[terminal]\nscrollback_pager = ['less', '{}']\n",
+            "a".repeat(5000)
+        );
+        for bad in [
+            "[terminal]\nscrollback_pager = []\n".to_owned(),
+            "[terminal]\nscrollback_pager = [\" \", \"x\"]\n".to_owned(),
+            "[terminal]\nscrollback_pager = [\"less\", \"a\\u0000b\"]\n".to_owned(),
+            many,
+            long,
+        ] {
+            let loaded = ok(&bad);
+            assert!(loaded.has_errors(), "{bad}");
+            assert_eq!(loaded.config.terminal.scrollback_pager, default);
+        }
+    }
+
+    #[test]
     fn placeholders_are_lowercase_words_in_braces() {
         use crate::schema::placeholders;
         let found: Vec<_> = placeholders("+{line}:{column} {} { x } {Path} {a").collect();

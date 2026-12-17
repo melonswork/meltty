@@ -79,6 +79,7 @@ mod pointer;
 mod progress;
 mod quick_select;
 mod reconfigure;
+mod scrollback;
 mod select;
 mod session;
 mod sessions;

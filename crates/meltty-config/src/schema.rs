@@ -958,6 +958,11 @@ pub struct TerminalConfig {
     /// Lines of scrollback per pane, 0 to 1 000 000.
     #[serde(deserialize_with = "scrollback_lines")]
     pub scrollback_lines: usize,
+    /// The program `open_scrollback` shows the scrollback in, with its
+    /// arguments: `{file}` in one is the file the scrollback is written
+    /// to, else the file goes after the last.
+    #[serde(deserialize_with = "scrollback_pager")]
+    pub scrollback_pager: Vec<String>,
     /// Treat grapheme clusters (emoji sequences, combining marks) as one
     /// character for width and cursor movement.
     pub grapheme_clustering: bool,
@@ -1005,6 +1010,10 @@ impl Default for TerminalConfig {
             prompt_marks: true,
             working_directory: None,
             scrollback_lines: 10_000,
+            scrollback_pager: DEFAULT_SCROLLBACK_PAGER
+                .iter()
+                .map(|&a| a.to_owned())
+                .collect(),
             grapheme_clustering: true,
             osc52: Osc52::Copy,
             confirm_paste: ConfirmPaste::Auto,
@@ -1579,6 +1588,41 @@ fn timestamps_format<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, 
     } else {
         Ok(Some(s))
     }
+}
+
+/// The default `terminal.scrollback_pager`: less, showing colours,
+/// at the end.
+pub const DEFAULT_SCROLLBACK_PAGER: &[&str] = &["less", "-R", "+G"];
+
+/// Most arguments of `terminal.scrollback_pager`, the program included.
+pub const MAX_PAGER_ARGS: usize = 64;
+
+/// Longest argument of `terminal.scrollback_pager`, in bytes.
+pub const MAX_PAGER_ARG: usize = 4096;
+
+fn scrollback_pager<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let argv = Vec::<String>::deserialize(d)?;
+    let Some(program) = argv.first() else {
+        return Err(de::Error::custom("needs the program to run"));
+    };
+    if program.trim().is_empty() {
+        return Err(de::Error::custom("starts with an empty program"));
+    }
+    if argv.len() > MAX_PAGER_ARGS {
+        return Err(de::Error::custom(format_args!(
+            "{} arguments, at most {MAX_PAGER_ARGS} are allowed",
+            argv.len()
+        )));
+    }
+    if argv
+        .iter()
+        .any(|a| a.len() > MAX_PAGER_ARG || a.contains('\0'))
+    {
+        return Err(de::Error::custom(format_args!(
+            "an argument is longer than {MAX_PAGER_ARG} bytes or holds a NUL"
+        )));
+    }
+    Ok(argv)
 }
 
 fn term_name<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {

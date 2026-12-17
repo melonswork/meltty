@@ -657,6 +657,7 @@ const OPTIONS: &[OptionInfo] = &[
     row("terminal.working_directory", Terminal, "Shell", "Start in", "The directory the first shell of a window starts in.", text(true, "Home directory")),
     row("terminal.env", Terminal, "Shell", "Environment", "Extra environment variables for the shell.", OptionKind::Table),
     row("terminal.scrollback_lines", Terminal, "Behaviour", "Scrollback", "Lines of scrollback per pane.", int(0, 1_000_000, 1000)),
+    row("terminal.scrollback_pager", Terminal, "Behaviour", "Scrollback pager", "The program open_scrollback shows the scrollback in, comma-separated with its arguments; {file} is the file, else it goes last.", OptionKind::List { placeholder: "less, -R, +G" }),
     row("terminal.confirm_paste", Terminal, "Behaviour", "Confirm paste", "When to ask before pasting: line breaks run commands, control characters act as keys.", Pick(CONFIRM_PASTE)),
     row("terminal.osc52", Terminal, "Behaviour", "Clipboard access", "What programs may do with the clipboard (OSC 52).", Pick(OSC52)),
     row("terminal.timestamps_format", Terminal, "Behaviour", "Timestamp format", "How toggle_timestamps writes the time of a line, as for strftime; unset: %H:%M:%S.", text(true, "%H:%M:%S")),

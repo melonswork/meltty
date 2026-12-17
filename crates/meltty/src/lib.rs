@@ -32,6 +32,7 @@ pub mod platform;
 pub mod prompts;
 pub mod quick_select;
 pub mod script;
+pub mod scrollback;
 pub mod secure_input;
 pub mod session;
 pub mod sessions;

@@ -67,6 +67,8 @@ reports an error. Made with `meltty --snapshot` by
 - **Quick select**: a key puts a short hint on every link, file, git
   hash, address and long number on the screen (kitty's hints, WezTerm's
   Quick Select); typing one copies it, with Shift opens or pastes it.
+- **Scrollback in a pager**: a key opens the pane's scrollback, colours
+  and all, in `less` (or your editor) in a new tab, at the end.
 - **Menus**: every action is in the menu bar on macOS, with its keys,
   so even unbound ones can be found (Help's search finds any item); on
   Linux the title row's menu button opens the same menus (with the
@@ -353,6 +355,7 @@ removed in `[keybindings]`.
 | Select and copy the last output | `cmd+shift+a` | `alt+shift+a` |
 | Set a mark | `cmd+shift+m` | `alt+shift+m` |
 | Clear scrollback | `cmd+k` | `ctrl+shift+k` |
+| Open the scrollback in a pager (less) | `cmd+shift+o` | `ctrl+alt+shift+o` |
 | Scroll a page / to top / to bottom | `shift+pageup` / `cmd+home` / `cmd+end` | `shift+pageup` / `ctrl+shift+home` / `ctrl+shift+end` |
 | Font size bigger / smaller / reset | `cmd+=` / `cmd+-` / `cmd+0` | `ctrl+=` / `ctrl+-` / `ctrl+0` |
 | Reset terminal / reset and clear | `ctrl+shift+r` / `ctrl+shift+g` | `ctrl+shift+r` / `ctrl+shift+g` |

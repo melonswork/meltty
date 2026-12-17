@@ -105,6 +105,9 @@ pub enum UserEvent {
     PasteHistoryForgotten,
     /// An item chosen in a native menu.
     Menu(MenuChoice),
+    /// The scrollback a window asked for is written to a file to open in
+    /// the pager (or could not be).
+    Scrollback(WindowId, Result<Box<crate::scrollback::PagerTab>, String>),
 }
 
 /// Sends notification clicks and closes (from any thread) to the event
@@ -192,6 +195,12 @@ impl Shared {
             });
             worker::StoreWorker::spawn(passwords::open_store(background), sink)
         })
+    }
+
+    /// Something that sends events to the event loop from another
+    /// thread.
+    pub fn event_sender(&self) -> EventLoopProxy<UserEvent> {
+        self.proxy.clone()
     }
 
     /// A [`Notify`] sending `pane`'s events to the event loop.
@@ -1192,6 +1201,17 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Menu(choice) => self.menu_choice(event_loop, choice),
+            UserEvent::Scrollback(window, tab) => {
+                // A window closed meanwhile: the file goes with `tab`.
+                let shared = &mut self.shared;
+                let request = self
+                    .windows
+                    .get_mut(&window)
+                    .and_then(|w| w.open_pager(tab, shared));
+                if let Some(request) = request {
+                    self.request(event_loop, window, request);
+                }
+            }
         }
     }
 

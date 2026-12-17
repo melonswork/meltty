@@ -681,6 +681,7 @@ the values a reset returns to.
 | `prompt_marks` | bool | `true` | Mark prompts (OSC 133, see `shell_integration`) with a short bar in the left padding of panes at the window's left edge; red when the command run from that prompt failed. |
 | `working_directory` | string | unset | Directory the first shell of a window starts in. Unset: the home directory. A leading `~` is expanded. |
 | `scrollback_lines` | integer, 0–1000000 | `10000` | Lines of scrollback per pane. A narrower pane keeps the same lines in more rows (until it is wider again). |
+| `scrollback_pager` | array of strings | `["less", "-R", "+G"]` | The program `open_scrollback` shows the pane's scrollback and screen in, and its arguments, run in a new tab without a shell; see [Scrollback in a pager](#scrollback-in-a-pager). |
 | `grapheme_clustering` | bool | `true` | Treat grapheme clusters (emoji ZWJ sequences, flags, combining marks) as one character for width and cursor movement. |
 | `osc52` | `"copy"`, `"copy-paste"`, `"none"` | `"copy"` | Clipboard access for programs (OSC 52): `copy` lets them set the clipboard (up to 8 MiB) but not read it, `copy-paste` also lets them read it after you allow it (a question in the pane, the first time each pane asks; the answer holds for that pane), `none` ignores OSC 52. Reads that are not allowed get an empty clipboard. Unless `none`, meltty advertises OSC 52 (attribute 52 in its device attributes reply, `Ms` through XTGETTCAP), so programs know they can copy. |
 | `confirm_paste` | `"auto"`, `"always"`, `"never"` | `"auto"` | When to ask before pasting. `auto`: when the text has a line break (a shell would run it) or control characters such as Esc or Ctrl-C (they would act as keys) and the program did not turn on bracketed paste; with bracketed paste (zsh, fish, bash 5.1 and later, most editors) control characters are removed and the program decides what a line break does, so nothing is asked. `always`: also before any text with a line break, even with bracketed paste. `never`: never asks. A bar over the bottom of the pane says what the text has, with the first lines of the text above it (up to five, each cut to the pane's width; control characters shown in red as `␛` for Esc, `→` for a tab and `^C` for the others) and how many more lines there are and how big it is, half the pane at most; Enter or `y` pastes, Escape or `n` drops the paste. `true` and `false`, from before these values, mean `auto` and `never`. |
@@ -932,7 +933,7 @@ one tree with the context menu (ADR 0008):
 | meltty (macOS) | About meltty, Settings…, Open Config File, Reload Config, Secure Keyboard Entry, Services, Hide meltty, Hide Others, Show All, Quit meltty |
 | Shell | New Window, New Tab, Split Pane Right, Split Pane Down, Close Pane, Close Tab, Close Window, Undo Close |
 | Edit | Copy, Copy with Colours, Paste, Paste Primary Selection (Linux), Paste from History, Clear Paste History, Select All, Select Last Command Output, Find…, Find Next, Find Previous, Find in All Panes, Clear Scrollback, Reset Terminal, Reset and Clear Terminal, Password Manager… |
-| View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Select Theme…, Scroll ▸ |
+| View | Command Palette, Show Context Menu, Zoom Pane, Full Screen, Increase, Decrease and Reset Font Size, Timestamps, Copy Mode, Quick Select, Open Scrollback in Pager, Select Theme…, Scroll ▸ |
 | Pane | Broadcast Input, Rename Pane, Set Pane Colour…, Focus ▸, Resize ▸, Swap ▸, Rotate Panes Clockwise and Counterclockwise, Move Pane to New Tab and to New Window, Jump to Previous and Next Prompt, Set Mark, Terminal State ▸ (as in the context menu) |
 | Window | Minimize, Zoom (macOS), next and previous tab, Move Tab Left and Right, Rename Tab…, Go to Tab ▸ (the tabs by title), Jump to Session…, Bring All to Front (macOS), then the windows (macOS) |
 | Help | Keyboard Shortcuts (the settings window's Keybindings page), Settings Reference (the settings window), Open Config File |
@@ -1123,6 +1124,7 @@ has them.
 | `ctrl+shift+a` | `select_all` | |
 | `shift+insert` | `paste_selection` | The primary selection, as in xterm and VTE |
 | `ctrl+shift+k` | `clear_scrollback` | |
+| `ctrl+alt+shift+o` | `open_scrollback` | `ctrl+shift+o` is `split_down`; see [Scrollback in a pager](#scrollback-in-a-pager) |
 | `ctrl+shift+home` | `scroll_to_top` | |
 | `ctrl+shift+end` | `scroll_to_bottom` | |
 | `alt+shift+up` | `jump_to_previous_prompt` | |
@@ -1213,6 +1215,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `cmd+shift+g` | `find_previous` | |
 | `cmd+shift+f` | `find_in_all_panes` | iTerm2's Find Globally |
 | `cmd+k` | `clear_scrollback` | |
+| `cmd+shift+o` | `open_scrollback` | See [Scrollback in a pager](#scrollback-in-a-pager) |
 | `cmd+up` | `scroll_line_up` | |
 | `cmd+down` | `scroll_line_down` | |
 | `cmd+home` | `scroll_to_top` | |
@@ -1303,6 +1306,7 @@ and `cmd+q` unless `[keybindings]` binds or unbinds them.
 | `find_previous` | Go to the previous search match |
 | `find_in_all_panes` | Search every pane of this tab, or of every tab, and go to a match, see [Find in all panes](#find-in-all-panes) |
 | `clear_scrollback` | Clear the scrollback and the screen above the cursor line |
+| `open_scrollback` | Open the scrollback and screen of the pane in terminal.scrollback_pager (less) in a new tab, at the end, see [Scrollback in a pager](#scrollback-in-a-pager) |
 | `reset_terminal` | Reset terminal state (modes, colours, charsets), keep the text |
 | `reset_and_clear` | Reset terminal state and clear the screen and scrollback |
 | `scroll_line_up` | Scroll the view up one line |
@@ -1463,6 +1467,38 @@ focus, switches screens (a full-screen program starting or ending) or
 is reset or resized, and when the password manager, the paste history,
 the search bar or copy mode opens. With nothing to pick it says so in a notice
 instead of starting. The screen is read once, when it starts.
+
+### Scrollback in a pager
+
+`open_scrollback` (`cmd+shift+o` on macOS, `ctrl+alt+shift+o` on Linux)
+writes the focused pane's scrollback and screen to a file and opens it
+in `terminal.scrollback_pager` in a new tab named after the pane, at the
+end of the output, like kitty's `show_scrollback`: to search it, save
+it or read it with the pager's own keys. While a full-screen program
+runs, it is what the shell showed before it.
+
+- The default is `["less", "-R", "+G"]`. `"{file}"` in an argument is
+  the file; without one the file goes after the last argument. The
+  program runs as itself, never through a shell, and `$PAGER` is not
+  used: set it here. For an editor: `["nvim", "+", "{file}"]` (`+` goes
+  to the last line), `["hx", "{file}"]`.
+- It is looked up on meltty's own `PATH`, which is short when meltty
+  was started from the Dock, Finder or a desktop menu (no
+  `/opt/homebrew/bin`): give a program from elsewhere by its full path
+  (`["/opt/homebrew/bin/nvim", "+", "{file}"]`). When the pager does not
+  start, a notice says why and no tab opens.
+- Colours and styles go along as SGR escapes when the pager shows them:
+  `less` with `-R` or `-r` (`--RAW-CONTROL-CHARS`). Other programs get
+  plain text. Rows that wrap are one line; concealed text (SGR 8) is
+  written as spaces.
+- The file is private to you (mode 600, in the temporary directory),
+  written on a thread of its own (the window keeps working), and
+  removed when the pager exits, its pane is closed (once
+  `window.undo_close_seconds` are over) or meltty quits. It holds at
+  most 64 MiB, the newest lines: older ones are left out, with a note at
+  the top. A resize of the pane while it is written stops it: try again.
+- A restored session leaves the pager's pane out (its tab too, when
+  nothing else is in it): the file is gone by then.
 
 ### Command palette
 

@@ -265,6 +265,7 @@ pub(crate) fn linux_defaults() -> Vec<Binding> {
         ("ctrl+shift+a", SelectAll),
         ("shift+insert", PasteSelection),
         ("ctrl+shift+k", ClearScrollback),
+        ("ctrl+alt+shift+o", OpenScrollback),
         ("ctrl+shift+home", ScrollToTop),
         ("ctrl+shift+end", ScrollToBottom),
         ("alt+shift+up", JumpToPreviousPrompt),
@@ -357,6 +358,7 @@ pub(crate) fn macos_defaults() -> Vec<Binding> {
         ("cmd+shift+g", FindPrevious),
         ("cmd+shift+f", FindInAllPanes),
         ("cmd+k", ClearScrollback),
+        ("cmd+shift+o", OpenScrollback),
         ("cmd+up", ScrollLineUp),
         ("cmd+down", ScrollLineDown),
         ("cmd+home", ScrollToTop),
@@ -486,6 +488,7 @@ mod tests {
             ("ctrl+shift+a", SelectAll),
             ("shift+insert", PasteSelection),
             ("ctrl+shift+k", ClearScrollback),
+            ("ctrl+alt+shift+o", OpenScrollback),
             ("ctrl+shift+home", ScrollToTop),
             ("ctrl+shift+end", ScrollToBottom),
             ("alt+shift+up", JumpToPreviousPrompt),
@@ -512,7 +515,7 @@ mod tests {
         ] {
             assert_eq!(get(keys), Some(want), "{keys}");
         }
-        assert_eq!(t.len(), 72);
+        assert_eq!(t.len(), 73);
         // Super is left to the desktop but for Terminator's broadcast
         // toggle, the palette and jumping to a session, Super standing in
         // for macOS's Command (GNOME and KDE Plasma take super+p, KDE and
@@ -612,6 +615,7 @@ mod tests {
             ("cmd+shift+g", FindPrevious),
             ("cmd+shift+f", FindInAllPanes),
             ("cmd+k", ClearScrollback),
+            ("cmd+shift+o", OpenScrollback),
             ("cmd+up", ScrollLineUp),
             ("cmd+down", ScrollLineDown),
             ("cmd+home", ScrollToTop),
@@ -653,7 +657,7 @@ mod tests {
         assert_eq!(get("f11"), Some(ToggleFullscreen));
         // Alt+up/down are not pane focus on macOS (text navigation owns Alt).
         assert_eq!(get("alt+up"), None);
-        assert_eq!(t.len(), 32 + 76);
+        assert_eq!(t.len(), 32 + 77);
     }
 
     #[test]

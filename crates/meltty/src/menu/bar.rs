@@ -114,6 +114,7 @@ pub const VIEW: &[Node] = &[
     N(A::ToggleTimestamps),
     N(A::CopyMode),
     N(A::QuickSelect),
+    N(A::OpenScrollback),
     S,
     N(A::SelectTheme),
     S,

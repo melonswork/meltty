@@ -21,6 +21,7 @@ use crate::io::{self, IoShared, Notify, OutputHandler};
 use crate::paint::cursor::Preedit;
 use crate::paint::{self, PaneRender, decor};
 use crate::platform;
+use crate::scrollback::TempFile;
 use crate::shell_integration;
 use crate::tabs::PaneChrome;
 use crate::triggers::{Highlights, Scanner};
@@ -110,6 +111,9 @@ pub struct Pane {
     pub focused_at: u64,
     /// Text the triggers highlighted.
     highlights: Arc<Mutex<Highlights>>,
+    /// The file the pane's program shows (the scrollback pager's),
+    /// removed with the pane.
+    pub temp_file: Option<TempFile>,
 }
 
 impl fmt::Debug for Pane {
@@ -178,6 +182,7 @@ impl Pane {
             chrome: PaneChrome::default(),
             focused_at: 0,
             highlights,
+            temp_file: None,
         })
     }
 

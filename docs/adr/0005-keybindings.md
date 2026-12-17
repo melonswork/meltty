@@ -47,6 +47,7 @@ the search bar.
 | ctrl+shift+a | select all (GNOME Terminal) |
 | shift+insert | paste the primary selection (xterm, VTE) |
 | ctrl+shift+k | clear scrollback |
+| ctrl+alt+shift+o | open the scrollback in a pager, in a new tab (kitty's show_scrollback; macOS's cmd+shift+o; ctrl+shift+o is split down) |
 | ctrl+shift+home / ctrl+shift+end | scroll to top / bottom |
 | alt+shift+up / alt+shift+down | jump to previous / next prompt |
 | alt+shift+a | select and copy the output of the last command |
@@ -126,6 +127,7 @@ palette has it.
 | cmd+f, cmd+g, cmd+shift+g | find, next, previous |
 | cmd+shift+f | find in all panes (iTerm2's Find Globally) |
 | cmd+k | clear scrollback |
+| cmd+shift+o | open the scrollback in a pager, in a new tab (kitty's show_scrollback) |
 | cmd+up / cmd+down | scroll a line (iTerm2) |
 | cmd+home / cmd+end | scroll to top / bottom (iTerm2) |
 | cmd+plus or cmd+= / cmd+minus / cmd+0 | font size |

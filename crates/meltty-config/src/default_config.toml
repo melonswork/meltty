@@ -310,6 +310,13 @@
 # Lines of scrollback per pane, 0 to 1000000.
 # scrollback_lines = 10000
 
+# The program open_scrollback shows the scrollback and screen in, in a
+# new tab, with its arguments: "{file}" in one is the file they are
+# written to, else the file goes last. Colours are kept for less with -R
+# (or -r); other programs get plain text. $PAGER is not used.
+# scrollback_pager = ["less", "-R", "+G"]
+# e.g. scrollback_pager = ["nvim", "+", "{file}"]
+
 # Treat grapheme clusters (emoji sequences, combining marks) as one
 # character.
 # grapheme_clustering = true
