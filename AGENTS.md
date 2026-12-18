@@ -46,7 +46,10 @@ These are not suggestions. Breaking one is a bug in your work.
    UTF-8 must never panic, allocate without bound, or hang. Cap every buffer.
 5. **Keep it fast.** Hot paths (parsing, grid writes, building render
    instances) must not allocate per cell or per byte. If you touch a hot path,
-   check `mise run bench` before and after.
+   check `mise run bench` before and after. If you touch the PTY path or the
+   threads around it, measure the app end to end as well (see Testing): the
+   criterion benches do not see it, and a change that sped them up by a
+   third once slowed `cat` in the app by a sixth.
 
 ## Project
 
@@ -62,7 +65,8 @@ inline images, sixel, the kitty text sizing protocol and tab progress bars.
 
 - Rust edition 2024, workspace in `crates/`. Shared lints live in the root
   `Cargo.toml` `[workspace.lints]`.
-- Errors: `thiserror` in library crates, `anyhow` only in the `meltty` binary.
+- Errors: `thiserror` in library crates, `anyhow` only in the `meltty` app
+  crate.
 - Logging: the `log` facade; the binary installs `env_logger`
   (`RUST_LOG=meltty=debug`).
 - No `unwrap()`/`expect()` in library code paths reachable from terminal
@@ -91,4 +95,23 @@ inline images, sixel, the kitty text sizing protocol and tab progress bars.
   shell; the leading `--` keeps the command's own `--`). Run
   it before committing platform code, `cfg(target_os = "linux")` code or
   anything that touches fonts, the PTY or the renderer: `mise run check`
-  on macOS only cross-checks that Linux code builds.
+  on macOS only cross-checks that Linux code builds. The checkout is
+  bind-mounted at its own path, so the engine's VM must share that path
+  (a colima profile with a `mounts` list of its own must include it;
+  otherwise cargo finds no `Cargo.toml`).
+- Running the app (scripted runs, benchmarks, manual checks) never touches
+  the developer's own meltty: give it scratch `HOME`, `XDG_CONFIG_HOME`,
+  `XDG_STATE_HOME` and `XDG_CACHE_HOME` directories, `--no-restore`,
+  `MELTTY_SESSION_FILE` in the scratch directory, a shell without rc files
+  (`bash --norc --noprofile`), `[mouse] copy_on_select = false`, and in
+  debug builds `MELTTY_TEST_CLIPBOARD=memory` and
+  `MELTTY_TEST_PASSWORD_STORE=memory`, so neither the clipboard nor the
+  keychain is used.
+- Benchmarking the app: compare against a build of the base commit made in
+  its own target directory (a checkout building into another's `target/`
+  can leave cargo thinking that one is up to date), in the same
+  conditions: alternate the order, repeat the runs (the region-scroll
+  benchmarks vary by up to a quarter between runs), keep the display awake
+  (macOS throttles an app behind a sleeping display) and note what else
+  was running. The README's Performance section says how its numbers were
+  measured.
