@@ -98,7 +98,7 @@ inline images, sixel, the kitty text sizing protocol and tab progress bars.
   on macOS only cross-checks that Linux code builds. The checkout is
   bind-mounted at its own path, so the engine's VM must share that path
   (a colima profile with a `mounts` list of its own must include it;
-  otherwise cargo finds no `Cargo.toml`).
+  otherwise the task stops and says so).
 - Running the app (scripted runs, benchmarks, manual checks) never touches
   the developer's own meltty: give it scratch `HOME`, `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_CACHE_HOME` directories, `--no-restore`,
