@@ -31,7 +31,6 @@ progress colours are always derived from the palette.
 | Kanagawa | [rebelot/kanagawa.nvim](https://github.com/rebelot/kanagawa.nvim): `extras/kitty/kanagawa_light.conf` (Lotus), `kanagawa.conf` (Wave), `kanagawa_dragon.conf` | MIT |
 | Material | Mattia Astorino's [vsc-material-theme](https://github.com/antfu/vsc-material-theme) 33 (as preserved by antfu and shiki): the `terminal.*` and `terminalCursor.*` colours and selection of each variant; Lighter's text is `#546e7a`, as the theme's `#90a4ae` editor default is too faint for terminal text. Deep Ocean, the name the Material Theme uses in other editors, comes from [marko-cerovac/material.nvim](https://github.com/marko-cerovac/material.nvim)'s `deep ocean` style, its terminal colours and cursor | Apache-2.0; material.nvim GPL-2.0 |
 | Modus | [protesilaos/modus-themes](https://github.com/protesilaos/modus-themes): each palette's `bg-main`, `fg-main`, `cursor` and `bg-region`, and the terminal mappings of `modus-themes-common-palette-mappings` in `modus-themes.el` | GPL-3.0-or-later |
-| Monokai | [kirlovon/monokai-ghostty](https://github.com/kirlovon/monokai-ghostty), generated from the official [Monokai Pro](https://monokai.pro) iTerm2 colour schemes: Monokai Classic and the Octagon and Ristretto filters | MIT (the port); the colour schemes © Monokai |
 | Night Owl | [sdras/night-owl-vscode-theme](https://github.com/sdras/night-owl-vscode-theme): the `terminal.*` colours, cursor and selection of `Night Owl-Light-color-theme.json` (Light Owl) and `Night Owl-color-theme.json` | MIT |
 | Nightfox | [EdenEast/nightfox.nvim](https://github.com/EdenEast/nightfox.nvim): `extra/*/kitty.conf` | MIT |
 | Nord | [nordtheme/alacritty](https://github.com/nordtheme/alacritty): `src/nord.yaml` | MIT |
@@ -52,5 +51,8 @@ does not ship it, though it was asked for. Its owners copy the kitty
 `themes` folder next to the config file and use them as [theme
 files](CONFIG.md#theme-files): `theme = "Dracula Pro"` for
 `themes/dracula-pro.conf`. A `theme` that names it before the files are
-there, and a search for it in the theme lists, say where they go. Any
-other theme in those formats or Ghostty's works the same way.
+there, and a search for it in the theme lists, say where they go.
+Monokai Pro is paid too, so its filters (Classic, Octagon, Ristretto and
+the others) are left out for the same reason; its owners can use its
+iTerm2 colour schemes as theme files. Any other theme in those formats
+or Ghostty's works the same way.
