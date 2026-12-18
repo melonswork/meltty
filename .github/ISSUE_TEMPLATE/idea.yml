@@ -1,0 +1,23 @@
+name: Idea
+description: A feature or a change you would like to see.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        meltty follows its author's preferences, so an idea may be turned down because it does not fit how its author uses meltty, not because it is a bad idea.
+        Pull requests come after an idea is agreed on here (see CONTRIBUTING.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and what gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: How meltty could solve it. How other terminals do it helps.
+    validations:
+      required: true

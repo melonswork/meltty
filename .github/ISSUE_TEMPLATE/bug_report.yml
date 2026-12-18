@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in meltty does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. meltty is a personal project, so fixes come when they come, but every report is read.
+        A security issue goes to [private vulnerability reporting](https://github.com/melonswork/meltty/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: |
+        Steps, or better, the bytes that trigger it: `meltty --snapshot out.png --input FILE` renders a file of them without a window.
+  - type: input
+    id: version
+    attributes:
+      label: meltty version
+      description: The output of `meltty --version`, and the commit (`git rev-parse --short HEAD`) of the checkout it was built from.
+      placeholder: meltty 0.1.0, commit abc1234
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - macOS
+        - Linux, X11
+        - Linux, Wayland
+    validations:
+      required: true
+  - type: input
+    id: details
+    attributes:
+      label: System details
+      description: OS version, and on Linux the desktop or compositor and the GPU driver.
+      placeholder: macOS 26.6, Apple M1 Max / Debian 13, GNOME 48, Mesa 25
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: The parts of your `meltty.toml` that matter (`meltty --check-config` validates it).
+      render: toml
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: What `RUST_LOG=meltty=debug meltty` printed around the problem.
+      render: text
