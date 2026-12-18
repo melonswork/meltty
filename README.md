@@ -6,6 +6,13 @@ graphics protocol, iTerm2 inline images and sixel, kitty's text sizing
 protocol, progress bars on tabs, rebindable keys, sane macOS text
 navigation and one TOML file for its configuration.
 
+> [!NOTE]
+> meltty is a personal, experimental project. It is built first of all
+> for its author's own use and taste, and published as a curiosity rather
+> than as a product: there are no binary releases and no promises, and it
+> changes as its author's needs do. Building it from source takes three
+> commands (see [Install](#install)).
+
 ![meltty with three panes: a heading drawn with the text sizing protocol and an inline image, colours and text styles, and a build reporting progress to the tab bar](docs/images/screenshot.png)
 
 <sub>Two tabs, one with three panes. Left: a heading three rows tall (OSC
@@ -136,12 +143,16 @@ sixel in 256 colours.
 ## Install
 
 meltty is built from source. [mise](https://mise.jdx.dev) installs the
-pinned Rust toolchain and runs the build tasks; in a checkout of this
-repository:
+pinned Rust toolchain and runs the build tasks:
 
 ```sh
+git clone https://github.com/melonswork/meltty && cd meltty
 mise trust && mise install
+mise run install
 ```
+
+The sections below say what `mise run install` does on each system and
+what it needs first.
 
 ### macOS
 
@@ -564,3 +575,24 @@ LLM coding agent.
   core, graphics protocols, fonts, keybindings, the settings window, the
   image viewer, menus).
 - [AGENTS.md](AGENTS.md): rules for working on the code.
+- [CHANGELOG.md](CHANGELOG.md): what changed in each version.
+
+## Contributing
+
+Bug reports and ideas are welcome as issues; pull requests only after an
+issue that agrees on the change. [CONTRIBUTING.md](CONTRIBUTING.md) has
+the details, and [SECURITY.md](SECURITY.md) says how to report a
+vulnerability privately.
+
+## License
+
+Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE)
+or the [MIT license](LICENSE-MIT), at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in meltty by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms
+or conditions.
+
+The colours of the built-in themes come from the projects listed in
+[docs/THEMES.md](docs/THEMES.md), each under its own licence.
