@@ -22,6 +22,8 @@
   <string>@VERSION@</string>
   <key>CFBundleVersion</key>
   <string>@VERSION@</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>© 2026 Michał Mela, MIT OR Apache-2.0</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.developer-tools</string>
   <key>LSMinimumSystemVersion</key>

@@ -46,6 +46,7 @@ mkdir -p "$root/bin" "$root/share/applications" "$root/share/doc/meltty/docs" \
 install -m 755 "$binary" "$root/bin/meltty"
 # The documentation Help opens (docs.rs looks in ../share/doc/meltty).
 install -m 644 README.md "$root/share/doc/meltty/README.md"
+install -m 644 LICENSE-MIT LICENSE-APACHE "$root/share/doc/meltty/"
 install -m 644 docs/CONFIG.md docs/FEATURES.md docs/THEMES.md "$root/share/doc/meltty/docs/"
 # The image viewer, in a directory of meltty's own: meltty appends it to
 # its shells' PATH. Not in bin/: The Sleuth Kit has an `icat` too.
