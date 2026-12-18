@@ -928,57 +928,6 @@ pub(super) const BUILTINS: &[Builtin] = &[
             ],
         }),
     },
-    // Monokai (MIT (the port); the palettes are Monokai Pro's, © Monokai):
-    // https://github.com/kirlovon/monokai-ghostty (generated from the official Monokai Pro iTerm2
-    // colour schemes, https://monokai.pro).
-    Builtin {
-        info: info("Monokai Classic", "Monokai", "Classic", Dark),
-        aliases: &["Monokai"],
-        colors: Derived(Palette {
-            foreground: 0xfdfff1,
-            background: 0x272822,
-            cursor: Some(0xc0c1b5),
-            cursor_text: None,
-            selection_background: Some(0x57584f),
-            selection_foreground: Some(0xfdfff1),
-            ansi: [
-                0x272822, 0xf92672, 0xa6e22e, 0xe6db74, 0xfd971f, 0xae81ff, 0x66d9ef, 0xfdfff1,
-                0x6e7066, 0xf92672, 0xa6e22e, 0xe6db74, 0xfd971f, 0xae81ff, 0x66d9ef, 0xfdfff1,
-            ],
-        }),
-    },
-    Builtin {
-        info: info("Monokai Octagon", "Monokai", "Octagon", Dark),
-        aliases: &["Monokai Pro Octagon"],
-        colors: Derived(Palette {
-            foreground: 0xeaf2f1,
-            background: 0x282a3a,
-            cursor: Some(0xb2b9bd),
-            cursor_text: None,
-            selection_background: Some(0x535763),
-            selection_foreground: Some(0xeaf2f1),
-            ansi: [
-                0x282a3a, 0xff657a, 0xbad761, 0xffd76d, 0xff9b5e, 0xc39ac9, 0x9cd1bb, 0xeaf2f1,
-                0x696d77, 0xff657a, 0xbad761, 0xffd76d, 0xff9b5e, 0xc39ac9, 0x9cd1bb, 0xeaf2f1,
-            ],
-        }),
-    },
-    Builtin {
-        info: info("Monokai Ristretto", "Monokai", "Ristretto", Dark),
-        aliases: &["Monokai Pro Ristretto"],
-        colors: Derived(Palette {
-            foreground: 0xfff1f3,
-            background: 0x2c2525,
-            cursor: Some(0xc3b7b8),
-            cursor_text: None,
-            selection_background: Some(0x5b5353),
-            selection_foreground: Some(0xfff1f3),
-            ansi: [
-                0x2c2525, 0xfd6883, 0xadda78, 0xf9cc6c, 0xf38d70, 0xa8a9eb, 0x85dacc, 0xfff1f3,
-                0x72696a, 0xfd6883, 0xadda78, 0xf9cc6c, 0xf38d70, 0xa8a9eb, 0x85dacc, 0xfff1f3,
-            ],
-        }),
-    },
     // Night Owl (MIT): https://github.com/sdras/night-owl-vscode-theme (themes/Night
     // Owl-Light-color-theme.json, themes/Night Owl-color-theme.json: the terminal.* colours,
     // editor cursor and selection).

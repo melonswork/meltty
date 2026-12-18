@@ -639,7 +639,6 @@ The built-in themes, by family:
 | Kanagawa | `Kanagawa Lotus` | `Kanagawa Wave`, `Kanagawa Dragon` |
 | Material | `Material Lighter` | `Material Oceanic`, `Material Darker`, `Material Palenight`, `Material Ocean`, `Material Deep Ocean` |
 | Modus | `Modus Operandi`, `Modus Operandi Tinted`, `Modus Operandi Deuteranopia`, `Modus Operandi Tritanopia` | `Modus Vivendi`, `Modus Vivendi Tinted`, `Modus Vivendi Deuteranopia`, `Modus Vivendi Tritanopia` |
-| Monokai |  | `Monokai Classic`, `Monokai Octagon`, `Monokai Ristretto` |
 | Night Owl | `Light Owl` | `Night Owl` |
 | Nightfox | `Dayfox`, `Dawnfox` | `Nightfox`, `Duskfox`, `Nordfox`, `Terafox`, `Carbonfox` |
 | Nord |  | `Nord` |
@@ -678,9 +677,6 @@ name other ports of the theme use.
 | `Kanagawa` | `Kanagawa Wave` |
 | `Material` | `Material Oceanic` |
 | `Material Default` | `Material Oceanic` |
-| `Monokai` | `Monokai Classic` |
-| `Monokai Pro Octagon` | `Monokai Octagon` |
-| `Monokai Pro Ristretto` | `Monokai Ristretto` |
 | `Night Owl Light` | `Light Owl` |
 | `One Darker` | `One Dark Darker` |
 | `One Cool` | `One Dark Cool` |
