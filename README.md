@@ -306,6 +306,16 @@ opens the file itself in an editor, creating it with every option and
 its default commented out; `meltty --print-default-config` prints the
 same.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/settings-light.png">
+  <img src="docs/images/settings-dark.png" alt="The settings window on its Appearance page: a search field and the list of pages on the left; on the right the theme mode, the light and dark themes and the font options, where the two themes and the font size are changed, each marked with a dot and a reset button">
+</picture>
+
+<sub>The Appearance page, with the themes and the font size changed; the
+window follows the system's light or dark appearance and the theme's
+colours. Made with `meltty --settings-snapshot` by
+[`docs/images/settings.sh`](docs/images/settings.sh).</sub>
+
 ```toml
 theme = "Tokyo Night"            # top-level keys before the first [section]
 
