@@ -6,7 +6,8 @@ Notable changes to meltty, newest first, in the spirit of
 ## 0.1.0 (2026-12-18)
 
 The first public version, for macOS 12 or later and Linux (X11 and
-Wayland), built from source with `mise run install`.
+Wayland), built from source with `mise run install`, or on macOS with
+Homebrew from melonswork's tap.
 
 - GPU rendering with wgpu (Metal, Vulkan or OpenGL) on meltty's own VT
   parser and terminal core, with no UI framework.

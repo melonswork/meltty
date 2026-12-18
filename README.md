@@ -154,6 +154,25 @@ mise run install
 The sections below say what `mise run install` does on each system and
 what it needs first.
 
+### Homebrew (macOS)
+
+[melonswork's tap](https://github.com/melonswork/homebrew-tap) builds
+meltty from the source of its latest release, without mise or a
+checkout:
+
+```sh
+brew tap melonswork/tap
+brew trust --tap melonswork/tap       # Homebrew loads only taps you trust
+brew install melonswork/tap/meltty
+```
+
+This builds `meltty.app` in Homebrew's prefix and puts `meltty` on the
+`PATH`; `ln -sfn "$(brew --prefix)/opt/meltty/meltty.app"
+/Applications/meltty.app` puts it in `/Applications` too. The first
+install brings Homebrew's Rust, with LLVM about 2 GB, to build with, and
+Homebrew keeps it for `brew upgrade`, which builds newer releases;
+`brew install --HEAD melonswork/tap/meltty` builds `main`.
+
 ### macOS
 
 macOS 12 or later, with the Xcode command line tools
