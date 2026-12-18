@@ -21,17 +21,17 @@
 //! let damaged: Vec<usize> = snapshot.damaged_rows().collect();
 //! assert_eq!(damaged, [1]);
 //! let row = &snapshot.rows()[1];
-//! let colors = snapshot.cell_colors(&row.cells()[0]);
+//! let colors = snapshot.cell_colors(row.cell(0));
 //! assert_eq!(colors.fg, snapshot.palette().foreground);
 //! ```
 
 use std::ops::Range;
 
-use crate::cell::{Cell, CellFlags};
+use crate::cell::{Cell, CellFlags, CellRef};
 use crate::color::{CellColors, Palette, Rgb};
 use crate::cursor::CursorStyle;
 use crate::modes::TermModes;
-use crate::row::RowFlags;
+use crate::row::{Row, RowFlags};
 use crate::term::Terminal;
 
 /// One visible row of a [`RenderSnapshot`].
@@ -41,7 +41,8 @@ pub struct RenderRow {
     flags: RowFlags,
     generation: u64,
     time: u32,
-    cells: Vec<Cell>,
+    /// The row's cells (and their extra data).
+    cells: Row,
     selection: Option<Range<usize>>,
     damaged: bool,
 }
@@ -75,9 +76,20 @@ impl RenderRow {
         self.time
     }
 
-    /// The cells, one per column.
+    /// The cells, one per column, without their extra data (see
+    /// [`cell`](RenderRow::cell)).
     pub fn cells(&self) -> &[Cell] {
-        &self.cells
+        self.cells.cells()
+    }
+
+    /// Cell `x` with its extra data. Panics if `x` is out of range.
+    pub fn cell(&self, x: usize) -> CellRef<'_> {
+        self.cells.cell(x)
+    }
+
+    /// The cells with their extra data.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = CellRef<'_>> + ExactSizeIterator {
+        self.cells.iter()
     }
 
     /// The selected columns of this row, if any (draw them with the
@@ -204,7 +216,7 @@ impl RenderSnapshot {
                 out.flags = row.flags();
                 out.generation = row.generation();
                 out.time = row.time();
-                copy_cells(&mut out.cells, row.cells());
+                out.cells.clone_from(row);
             }
             let selected = selection.and_then(|s| s.columns(line, self.cols));
             out.damaged = changed || out.selection != selected;
@@ -216,7 +228,7 @@ impl RenderSnapshot {
         let in_viewport = row < self.rows.len();
         let wide = in_viewport
             && self.rows[row]
-                .cells
+                .cells()
                 .get(state.col)
                 .is_some_and(|c| c.flags.contains(CellFlags::WIDE));
         let cursor = RenderCursor {
@@ -299,7 +311,7 @@ impl RenderSnapshot {
     }
 
     /// The colours `cell` is drawn with (see [`Palette::cell_colors`]).
-    pub fn cell_colors(&self, cell: &Cell) -> CellColors {
+    pub fn cell_colors(&self, cell: CellRef<'_>) -> CellColors {
         self.palette.cell_colors(cell, self.reverse_video())
     }
 
@@ -333,16 +345,5 @@ impl RenderSnapshot {
 
     fn reverse_video(&self) -> bool {
         self.modes.contains(TermModes::REVERSE_VIDEO)
-    }
-}
-
-/// Copy `src` into `dst`, reusing its allocation.
-#[inline]
-fn copy_cells(dst: &mut Vec<Cell>, src: &[Cell]) {
-    if dst.len() == src.len() {
-        dst.clone_from_slice(src);
-    } else {
-        dst.clear();
-        dst.extend_from_slice(src);
     }
 }

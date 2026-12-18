@@ -18,25 +18,25 @@ use std::collections::VecDeque;
 use std::ops::Range;
 
 use super::resize::{Rewrapped, Tracked, place_cursor};
-use crate::cell::{Cell, CellFlags};
+use crate::cell::{Cell, CellFlags, OwnedCell};
 use crate::row::{Row, RowFlags};
 
 /// Whether the multicell character with its top-left cell at `(x, idx)`
 /// of `lines` has all its cells.
 fn is_complete(lines: &[Row], idx: usize, x: usize) -> bool {
-    let reference = &lines[idx].cells[x];
+    let reference = lines[idx].cell(x);
     let Some(m) = reference.multicell() else {
         return false;
     };
     (0..m.rows()).all(|by| {
         lines.get(idx + by).is_some_and(|row| {
-            row.cells.get(x..x + m.cols()).is_some_and(|cells| {
-                cells.iter().enumerate().all(|(bx, c)| {
+            x + m.cols() <= row.len()
+                && (0..m.cols()).all(|bx| {
+                    let c = row.cell(x + bx);
                     reference.same_multicell_char(c)
                         && c.multicell()
                             .is_some_and(|cm| usize::from(cm.x) == bx && usize::from(cm.y) == by)
                 })
-            })
         })
     })
 }
@@ -144,23 +144,24 @@ impl Dest {
     fn find_space(&mut self, width: usize) {
         loop {
             while self.x + width <= self.cols {
-                let taken = self.row.cells[self.x..self.x + width]
-                    .iter()
-                    .position(|c| c.multicell().is_some());
+                let taken = (self.x..self.x + width).find(|&x| {
+                    self.row.cells[x].has_extra() && self.row.cell(x).multicell().is_some()
+                });
                 match taken {
                     None => return,
-                    Some(i) => {
-                        let at = self.x + i;
-                        let m = self.row.cells[at].multicell().unwrap_or_default();
+                    Some(at) => {
+                        let m = self.row.cell(at).multicell().unwrap_or_default();
                         self.x = at + m.cols().saturating_sub(usize::from(m.x)).max(1);
                     }
                 }
             }
             // The rest of the row is not part of the text.
-            let start = self.x.min(self.cols);
-            for cell in self.row.cells_mut_range(start..self.cols) {
-                if cell.is_default() {
-                    cell.flags.insert(CellFlags::LEADING_WIDE_SPACER);
+            // (Cells of the characters placed below keep their data.)
+            for x in self.x.min(self.cols)..self.cols {
+                if self.row.cells[x].is_default() {
+                    self.row
+                        .cell_flags_mut(x)
+                        .insert(CellFlags::LEADING_WIDE_SPACER);
                 }
             }
             self.next_row(true);
@@ -168,10 +169,10 @@ impl Dest {
     }
 
     /// Put `cell` at the current place (found with `find_space`).
-    fn put(&mut self, cell: Cell) {
+    fn put(&mut self, cell: OwnedCell) {
         let flags = std::mem::take(&mut self.flags);
         self.row.flags.insert(flags);
-        *self.row.cell_mut(self.x) = cell;
+        self.row.put(self.x, cell);
         self.x += 1;
     }
 }
@@ -230,8 +231,8 @@ pub(super) fn rewrap_multicell(
         let mut limit = if continued {
             row.len()
         } else {
-            row.cells[..row.content_len()]
-                .iter()
+            row.iter()
+                .take(row.content_len())
                 .rposition(|c| !c.is_blank() && !c.multicell().is_some_and(|m| m.y > 0))
                 .map_or(0, |i| i + 1)
         };
@@ -244,7 +245,7 @@ pub(super) fn rewrap_multicell(
         let mut start_pending = true;
         let mut x = 0;
         while x < limit {
-            let cell = &row.cells[x];
+            let cell = row.cell(x);
             let skipped_cursor = cursor_here && c.x == x && cursor.is_none();
             if let Some(m) = cell.multicell() {
                 let width = m.cols();
@@ -277,10 +278,9 @@ pub(super) fn rewrap_multicell(
                     while d.pending.len() < by {
                         d.pending.push_back(Row::new(cols));
                     }
-                    let src = &lines[idx + by].cells[x..x + width];
                     let lower = &mut d.pending[by - 1];
                     lower.multicell = true;
-                    lower.cells_mut_range(dx..dx + width).clone_from_slice(src);
+                    lower.copy_from(dx, &lines[idx + by], x..x + width);
                     if idx + by == tracked.cursor_idx && (x..x + width).contains(&c.x) {
                         cursor = Some(place_cursor(d.y() + by, dx + c.x - x, c.pending_wrap, cols));
                     }
@@ -290,8 +290,8 @@ pub(super) fn rewrap_multicell(
                     cursor = Some(place_cursor(d.y(), dx + c.x - x, c.pending_wrap, cols));
                 }
                 d.row.multicell = true;
-                for cell in &row.cells[x..x + width] {
-                    d.put(cell.clone());
+                for col in x..x + width {
+                    d.put(row.cell(col).detach());
                 }
                 x += width;
                 continue;
@@ -324,7 +324,7 @@ pub(super) fn rewrap_multicell(
                 x += 1;
                 continue;
             }
-            let mut cell = cell.clone();
+            let mut cell = cell.detach();
             let mut width = if cell.flags.contains(CellFlags::WIDE) {
                 2
             } else {
@@ -357,10 +357,10 @@ pub(super) fn rewrap_multicell(
                     bg: cell.bg,
                     flags: (cell.flags - CellFlags::WIDE) | CellFlags::WIDE_SPACER,
                     underline: cell.underline,
-                    extra: None,
+                    has_extra: false,
                 };
                 d.put(cell);
-                d.put(spacer);
+                d.put(spacer.into());
             } else {
                 d.put(cell);
             }

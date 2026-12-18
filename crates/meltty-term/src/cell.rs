@@ -1,9 +1,12 @@
 //! Grid cells.
 //!
-//! A [`Cell`] is 24 bytes: the base character, foreground and background
-//! colour, attribute flags, underline style and an optional pointer to
-//! [`CellExtra`] for data most cells never have (grapheme cluster tails,
-//! underline colour, hyperlinks, kitty text-sizing data).
+//! A [`Cell`] is 16 bytes and `Copy`: the base character, foreground and
+//! background colour, attribute flags, underline style and whether it has
+//! [`CellExtra`], data most cells never have (grapheme cluster tails,
+//! underline colour, hyperlinks, kitty text-sizing data). The row keeps
+//! that data, by column (see [`Row`](crate::Row)): clearing and copying
+//! cells is plain memory moves, and a row hands out a cell with its data
+//! as a [`CellRef`]. An [`OwnedCell`] holds both on its own.
 //!
 //! The extra is reference counted rather than boxed: the pen shares one
 //! `CellExtra` (underline colour, hyperlink) with every cell it writes, so
@@ -11,6 +14,7 @@
 //! and copying rows into a render snapshot only bumps reference counts.
 //! Mutation goes through [`Arc::make_mut`] (copy on write).
 
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use bitflags::bitflags;
@@ -191,8 +195,9 @@ impl CellExtra {
     }
 }
 
-/// One grid cell.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One grid cell, without the data its row keeps for it
+/// ([`CellExtra`]): see the [module documentation](self).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
     /// The first code point of the cell's text (`' '` when empty).
     pub c: char,
@@ -204,8 +209,8 @@ pub struct Cell {
     pub flags: CellFlags,
     /// Underline style.
     pub underline: UnderlineStyle,
-    /// Rare data, shared copy-on-write.
-    pub extra: Option<Arc<CellExtra>>,
+    /// The cell has [`CellExtra`] (in its row, or its [`OwnedCell`]).
+    pub(crate) has_extra: bool,
 }
 
 impl Default for Cell {
@@ -216,7 +221,7 @@ impl Default for Cell {
             bg: Color::Default,
             flags: CellFlags::empty(),
             underline: UnderlineStyle::None,
-            extra: None,
+            has_extra: false,
         }
     }
 }
@@ -237,7 +242,7 @@ impl Cell {
         self.c == ' '
             && self.bg == Color::Default
             && self.underline == UnderlineStyle::None
-            && self.extra.is_none()
+            && !self.has_extra
             && !self.flags.intersects(
                 CellFlags::INVERSE
                     | CellFlags::STRIKETHROUGH
@@ -255,14 +260,86 @@ impl Cell {
             && self.bg == Color::Default
             && self.flags.is_empty()
             && self.underline == UnderlineStyle::None
-            && self.extra.is_none()
+            && !self.has_extra
+    }
+
+    /// `true` if the cell has [`CellExtra`].
+    pub fn has_extra(&self) -> bool {
+        self.has_extra
+    }
+
+    /// The cell without its claim to extra data: for writing as a plain
+    /// cell.
+    #[inline]
+    pub(crate) fn plain(self) -> Cell {
+        Cell {
+            has_extra: false,
+            ..self
+        }
+    }
+
+    /// Turn the cell into a space, keeping its colours, but dropping its
+    /// text, wide-character flags and extra. Used when half of a wide
+    /// character is overwritten.
+    pub fn clear_text(&mut self) {
+        self.c = ' ';
+        self.flags
+            .remove(CellFlags::WIDE | CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER);
+        self.has_extra = false;
+    }
+}
+
+/// A cell of a row together with its extra data, which the row keeps:
+/// see [`Row::cell`](crate::Row::cell). Dereferences to the [`Cell`].
+#[derive(Debug, Clone, Copy)]
+pub struct CellRef<'a> {
+    cell: &'a Cell,
+    extra: Option<&'a Arc<CellExtra>>,
+}
+
+impl Deref for CellRef<'_> {
+    type Target = Cell;
+
+    fn deref(&self) -> &Cell {
+        self.cell
+    }
+}
+
+impl<'a> CellRef<'a> {
+    /// `cell` with `extra` (which must be its extra, if it has one).
+    #[inline]
+    pub(crate) fn new(cell: &'a Cell, extra: Option<&'a Arc<CellExtra>>) -> CellRef<'a> {
+        CellRef { cell, extra }
+    }
+
+    /// The cell.
+    pub fn cell(&self) -> &'a Cell {
+        self.cell
+    }
+
+    /// The cell's extra data, if it has any.
+    pub fn extra(&self) -> Option<&'a Arc<CellExtra>> {
+        self.extra
     }
 
     /// The grapheme cluster tail (empty for most cells).
-    pub fn grapheme_tail(&self) -> &str {
-        self.extra
-            .as_deref()
-            .map_or("", |e| e.grapheme_tail.as_str())
+    pub fn grapheme_tail(&self) -> &'a str {
+        self.extra.map_or("", |e| e.grapheme_tail.as_str())
+    }
+
+    /// Underline colour (SGR 58), if set.
+    pub fn underline_color(&self) -> Option<Color> {
+        self.extra.and_then(|e| e.underline_color)
+    }
+
+    /// OSC 8 hyperlink, if any.
+    pub fn hyperlink(&self) -> Option<HyperlinkId> {
+        self.extra.and_then(|e| e.hyperlink)
+    }
+
+    /// kitty text sizing data, if any.
+    pub fn multicell(&self) -> Option<Multicell> {
+        self.extra.and_then(|e| e.multicell)
     }
 
     /// Append the cell's text (base character and tail) to `out`. Wide
@@ -286,7 +363,7 @@ impl Cell {
     /// of a character are recognised this way rather than by trusting
     /// `y` and `scale`, as characters can be partially scrolled off or
     /// torn.
-    pub fn same_multicell_char(&self, other: &Cell) -> bool {
+    pub fn same_multicell_char(&self, other: CellRef<'_>) -> bool {
         match (self.multicell(), other.multicell()) {
             (Some(a), Some(b)) => {
                 a.same_metadata(&b)
@@ -297,34 +374,110 @@ impl Cell {
         }
     }
 
+    /// The cell and its extra, detached from the row.
+    pub fn detach(&self) -> OwnedCell {
+        OwnedCell {
+            cell: *self.cell,
+            extra: self.extra.cloned(),
+        }
+    }
+}
+
+/// A cell with its extra data, detached from any row (see [`CellRef`]
+/// for the accessors). Dereferences to the [`Cell`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnedCell {
+    cell: Cell,
+    extra: Option<Arc<CellExtra>>,
+}
+
+impl Deref for OwnedCell {
+    type Target = Cell;
+
+    fn deref(&self) -> &Cell {
+        &self.cell
+    }
+}
+
+impl DerefMut for OwnedCell {
+    fn deref_mut(&mut self) -> &mut Cell {
+        &mut self.cell
+    }
+}
+
+impl From<Cell> for OwnedCell {
+    /// The cell without extra data.
+    fn from(cell: Cell) -> OwnedCell {
+        OwnedCell {
+            cell: cell.plain(),
+            extra: None,
+        }
+    }
+}
+
+impl OwnedCell {
+    /// `cell` with `extra`.
+    pub fn new(mut cell: Cell, extra: Option<Arc<CellExtra>>) -> OwnedCell {
+        cell.has_extra = extra.is_some();
+        OwnedCell { cell, extra }
+    }
+
+    /// The cell and its extra, as a row hands them out.
+    pub fn as_cell_ref(&self) -> CellRef<'_> {
+        CellRef::new(&self.cell, self.extra.as_ref())
+    }
+
+    /// The cell.
+    pub fn cell(&self) -> Cell {
+        self.cell
+    }
+
+    /// The extra data, if any.
+    pub fn extra(&self) -> Option<&Arc<CellExtra>> {
+        self.extra.as_ref()
+    }
+
+    /// The cell and its extra.
+    pub fn into_parts(self) -> (Cell, Option<Arc<CellExtra>>) {
+        (self.cell, self.extra)
+    }
+
+    /// The grapheme cluster tail (empty for most cells).
+    pub fn grapheme_tail(&self) -> &str {
+        self.as_cell_ref().grapheme_tail()
+    }
+
     /// Underline colour (SGR 58), if set.
     pub fn underline_color(&self) -> Option<Color> {
-        self.extra.as_deref().and_then(|e| e.underline_color)
+        self.as_cell_ref().underline_color()
     }
 
     /// OSC 8 hyperlink, if any.
     pub fn hyperlink(&self) -> Option<HyperlinkId> {
-        self.extra.as_deref().and_then(|e| e.hyperlink)
+        self.as_cell_ref().hyperlink()
     }
 
     /// kitty text sizing data, if any.
     pub fn multicell(&self) -> Option<Multicell> {
-        self.extra.as_deref().and_then(|e| e.multicell)
+        self.as_cell_ref().multicell()
+    }
+
+    /// Append the cell's text to `out`: see [`CellRef::push_text`].
+    pub fn push_text(&self, out: &mut String) {
+        self.as_cell_ref().push_text(out);
     }
 
     /// Mutable access to the extra, creating it if needed (copy on write
     /// if it is shared with other cells).
     pub fn extra_mut(&mut self) -> &mut CellExtra {
+        self.cell.has_extra = true;
         Arc::make_mut(self.extra.get_or_insert_with(Default::default))
     }
 
-    /// Turn the cell into a space, keeping its colours, but dropping its
-    /// text, wide-character flags and extra. Used when half of a wide
-    /// character is overwritten.
+    /// Drop the text, wide-character flags and extra, keeping the
+    /// colours: see [`Cell::clear_text`].
     pub fn clear_text(&mut self) {
-        self.c = ' ';
-        self.flags
-            .remove(CellFlags::WIDE | CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER);
+        self.cell.clear_text();
         self.extra = None;
     }
 }
@@ -334,8 +487,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cell_is_24_bytes() {
-        assert_eq!(std::mem::size_of::<Cell>(), 24);
+    fn cell_is_16_bytes() {
+        assert_eq!(std::mem::size_of::<Cell>(), 16);
     }
 
     #[test]
@@ -362,10 +515,7 @@ mod tests {
             underline_color: Some(Color::Indexed(3)),
             ..CellExtra::default()
         });
-        let mut a = Cell {
-            extra: Some(shared.clone()),
-            ..Cell::default()
-        };
+        let mut a = OwnedCell::new(Cell::default(), Some(shared.clone()));
         let b = a.clone();
         a.extra_mut().grapheme_tail.push('\u{301}');
         assert_eq!(a.grapheme_tail(), "\u{301}");
@@ -377,29 +527,31 @@ mod tests {
     #[test]
     fn push_text_skips_spacers() {
         let mut s = String::new();
-        let mut c = Cell {
+        let mut c = OwnedCell::from(Cell {
             c: 'e',
             ..Cell::default()
-        };
+        });
         c.extra_mut().grapheme_tail.push('\u{301}');
         c.push_text(&mut s);
-        let spacer = Cell {
+        let spacer = OwnedCell::from(Cell {
             flags: CellFlags::WIDE_SPACER,
             ..Cell::default()
-        };
+        });
         spacer.push_text(&mut s);
         assert_eq!(s, "e\u{301}");
     }
 
-    fn multicell_cell(c: char, m: Multicell) -> Cell {
-        Cell {
-            c,
-            extra: Some(Arc::new(CellExtra {
+    fn multicell_cell(c: char, m: Multicell) -> OwnedCell {
+        OwnedCell::new(
+            Cell {
+                c,
+                ..Cell::default()
+            },
+            Some(Arc::new(CellExtra {
                 multicell: Some(m),
                 ..CellExtra::default()
             })),
-            ..Cell::default()
-        }
+        )
     }
 
     #[test]
@@ -451,13 +603,16 @@ mod tests {
             ..Multicell::default()
         };
         let a = multicell_cell('A', m);
-        assert!(a.same_multicell_char(&multicell_cell('A', m.at(1, 1))));
-        assert!(!a.same_multicell_char(&multicell_cell('B', m)));
-        assert!(!a.same_multicell_char(&multicell_cell('A', Multicell { width: 2, ..m })));
+        let a = a.as_cell_ref();
+        assert!(a.same_multicell_char(multicell_cell('A', m.at(1, 1)).as_cell_ref()));
+        assert!(!a.same_multicell_char(multicell_cell('B', m).as_cell_ref()));
+        assert!(
+            !a.same_multicell_char(multicell_cell('A', Multicell { width: 2, ..m }).as_cell_ref())
+        );
         let mut tailed = multicell_cell('A', m);
         tailed.extra_mut().grapheme_tail.push('\u{301}');
-        assert!(!a.same_multicell_char(&tailed));
-        assert!(!a.same_multicell_char(&Cell::default()));
+        assert!(!a.same_multicell_char(tailed.as_cell_ref()));
+        assert!(!a.same_multicell_char(OwnedCell::default().as_cell_ref()));
     }
 
     #[test]

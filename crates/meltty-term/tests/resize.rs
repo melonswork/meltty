@@ -743,7 +743,7 @@ fn logical_lines(t: &Terminal) -> Vec<String> {
     let mut line = String::new();
     for (_, row) in t.primary_grid().lines() {
         if row.is_wrapped() {
-            for cell in row.cells() {
+            for cell in row.iter() {
                 cell.push_text(&mut line);
             }
         } else {

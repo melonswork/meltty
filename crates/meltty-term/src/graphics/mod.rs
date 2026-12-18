@@ -569,7 +569,7 @@ impl Graphics {
         if has_virtual {
             for (y, row) in rows.enumerate() {
                 if row.cells().iter().any(|c| c.c == PLACEHOLDER) {
-                    placeholder::scan_row(row.cells(), y, runs);
+                    placeholder::scan_row(row, y, runs);
                 }
             }
         }

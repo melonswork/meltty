@@ -18,7 +18,7 @@ fn texts(s: &RenderSnapshot) -> Vec<String> {
         .iter()
         .map(|r| {
             let mut out = String::new();
-            for c in r.cells() {
+            for c in r.iter() {
                 c.push_text(&mut out);
             }
             out.trim_end().to_owned()
@@ -174,7 +174,7 @@ fn reverse_video_is_full_damage_and_swaps_background() {
     s.update(&t);
     assert!(s.is_fully_damaged());
     assert_eq!(s.background(), p.foreground);
-    let c = s.cell_colors(&s.rows()[0].cells()[0]);
+    let c = s.cell_colors(s.rows()[0].cell(0));
     assert_eq!((c.fg, c.bg), (p.background, p.foreground));
 }
 
@@ -200,7 +200,7 @@ fn config_reload_updates_palette() {
     });
     s.update(&t);
     assert!(s.is_fully_damaged());
-    assert_eq!(s.cell_colors(&s.rows()[0].cells()[0]).fg, Rgb::new(1, 2, 3));
+    assert_eq!(s.cell_colors(s.rows()[0].cell(0)).fg, Rgb::new(1, 2, 3));
 }
 
 #[test]

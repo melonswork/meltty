@@ -68,10 +68,8 @@ impl Terminal {
         };
         for grid in [&self.primary, &self.alternate] {
             for (_, row) in grid.lines() {
-                for cell in &row.cells()[..row.occ.min(row.len())] {
-                    if cell.extra.is_some() {
-                        mark(cell.hyperlink());
-                    }
+                for (_, extra) in row.extras() {
+                    mark(extra.hyperlink);
                 }
             }
         }
@@ -148,7 +146,7 @@ mod tests {
     use crate::{TermSize, Terminal};
 
     fn uri_at(t: &Terminal, col: usize, row: usize) -> Option<String> {
-        let cell = &t.grid().screen_row(row)?.cells()[col];
+        let cell = t.grid().screen_row(row)?.cell(col);
         Some(t.hyperlink(cell.hyperlink()?)?.uri.clone())
     }
 
@@ -243,7 +241,7 @@ mod tests {
         t.advance(b"\x1b]8;;http://saved\x1b\\\x1b7\x1b]8;;http://pen\x1b\\");
         t.collect_hyperlinks();
         assert_eq!(t.hyperlink_table().len(), 3);
-        let old = t.grid().lines().next().unwrap().1.cells()[0].hyperlink();
+        let old = t.grid().lines().next().unwrap().1.cell(0).hyperlink();
         assert_eq!(t.hyperlink(old.unwrap()).unwrap().uri, "http://old");
         t.advance(b"\x1b]8;;\x1b\\\x1b8");
         assert_eq!(

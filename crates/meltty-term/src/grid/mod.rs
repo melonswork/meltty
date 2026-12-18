@@ -432,13 +432,12 @@ impl Grid {
         let src_row = self.row_mut(src);
         src_row.split_wide_at(left);
         src_row.split_wide_at(end);
-        let cells: Vec<Cell> = src_row.cells()[left..end].to_vec();
-        let multicell = src_row.multicell;
+        let src_row = src_row.clone();
         let dst_row = self.row_mut(dst);
         dst_row.split_wide_at(left);
         dst_row.split_wide_at(end);
-        dst_row.multicell |= multicell;
-        dst_row.cells_mut_range(left..end).clone_from_slice(&cells);
+        dst_row.multicell |= src_row.multicell;
+        dst_row.copy_from(left, &src_row, left..end);
     }
 
     /// Drop all history lines.

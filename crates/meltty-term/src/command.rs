@@ -280,7 +280,7 @@ impl Terminal {
                 Some(o) if o.line == line => o.col.max(from),
                 _ => row.cells().len(),
             };
-            for cell in row.cells().get(from..to).unwrap_or_default() {
+            for cell in row.iter().take(to).skip(from) {
                 cell.push_text(&mut text);
                 if cell.c != ' ' && legible {
                     let colors = palette.cell_colors(cell, reverse);

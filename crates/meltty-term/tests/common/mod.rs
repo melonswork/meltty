@@ -9,7 +9,7 @@
 
 use std::fmt::Write;
 
-use meltty_term::{Cell, CellFlags, Grid, TermConfig, TermEvent, TermSize, Terminal};
+use meltty_term::{Cell, CellFlags, Grid, OwnedCell, TermConfig, TermEvent, TermSize, Terminal};
 
 /// Cell pixel size used by test terminals.
 pub const CELL_W: u16 = 10;
@@ -108,8 +108,12 @@ pub fn cursor(t: &Terminal) -> (usize, usize) {
 }
 
 /// The cell at `(col, row)` of the screen.
-pub fn cell(t: &Terminal, col: usize, row: usize) -> Cell {
-    t.grid().screen_row(row).expect("row in range").cells()[col].clone()
+pub fn cell(t: &Terminal, col: usize, row: usize) -> OwnedCell {
+    t.grid()
+        .screen_row(row)
+        .expect("row in range")
+        .cell(col)
+        .detach()
 }
 
 /// Concatenated `PtyWrite` bytes from `events`.

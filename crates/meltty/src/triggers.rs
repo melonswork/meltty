@@ -234,7 +234,7 @@ impl Scanner {
             };
             let (text_start, cells_start) = (self.text.len(), self.cells.len());
             let len = row.content_len();
-            for (col, cell) in row.cells()[..len].iter().enumerate() {
+            for (col, cell) in row.iter().take(len).enumerate() {
                 if self.cells.len() - cells_start == MAX_LINE_CHARS {
                     break;
                 }

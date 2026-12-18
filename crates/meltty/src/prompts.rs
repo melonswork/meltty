@@ -80,7 +80,7 @@ pub fn output_text(grid: &Grid, command: &CommandInfo, max: usize) -> Option<Str
         };
         let to = to.min(row.content_len());
         line_text.clear();
-        for cell in cells.get(from..to).unwrap_or_default() {
+        for cell in row.iter().take(to).skip(from) {
             cell.push_text(&mut line_text);
         }
         if text.len() + line_text.len() + 1 > max {

@@ -36,7 +36,8 @@ mod term;
 mod unicode;
 
 pub use cell::{
-    Cell, CellExtra, CellFlags, HyperlinkId, MAX_GRAPHEME_TAIL, Multicell, UnderlineStyle,
+    Cell, CellExtra, CellFlags, CellRef, HyperlinkId, MAX_GRAPHEME_TAIL, Multicell, OwnedCell,
+    UnderlineStyle,
 };
 pub use charset::Charset;
 pub use color::{CellColors, Color, NamedColor, Palette, Rgb};

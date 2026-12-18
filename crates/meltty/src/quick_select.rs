@@ -152,7 +152,7 @@ impl Screen {
                 open = false;
                 continue;
             };
-            for (col, cell) in row.cells().iter().enumerate() {
+            for (col, cell) in row.iter().enumerate() {
                 if cell
                     .flags
                     .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)

@@ -3,10 +3,10 @@
 mod common;
 
 use common::*;
-use meltty_term::{Cell, CellFlags, Color, NamedColor, Rgb, UnderlineStyle};
+use meltty_term::{CellFlags, Color, NamedColor, OwnedCell, Rgb, UnderlineStyle};
 
 /// The first cell after printing `x` with `sgr` (the SGR parameters).
-fn styled(sgr: &str) -> Cell {
+fn styled(sgr: &str) -> OwnedCell {
     let input = format!("\x1b[{sgr}mx");
     cell(&term(10, 2, input.as_bytes()), 0, 0)
 }
@@ -174,8 +174,8 @@ fn sgr_underline_color() {
 fn sgr_underline_color_reset() {
     let c = styled("58;5;9;59");
     assert_eq!(c.underline_color(), None);
-    assert!(c.extra.is_none(), "an empty extra is dropped");
-    assert!(styled("58;5;9;0").extra.is_none());
+    assert!(c.extra().is_none(), "an empty extra is dropped");
+    assert!(styled("58;5;9;0").extra().is_none());
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn sgr_underline_color_is_shared_between_cells() {
     let t = term(10, 2, b"\x1b[58;5;9mab");
     let a = cell(&t, 0, 0);
     let b = cell(&t, 1, 0);
-    let (Some(ea), Some(eb)) = (&a.extra, &b.extra) else {
+    let (Some(ea), Some(eb)) = (a.extra(), b.extra()) else {
         panic!("extras expected");
     };
     assert!(std::sync::Arc::ptr_eq(ea, eb));
