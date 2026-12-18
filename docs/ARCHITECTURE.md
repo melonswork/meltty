@@ -143,11 +143,14 @@ main thread ── winit event loop (App)
   Every row also records when text was last written into it (`Row::time`,
   Unix seconds read once per `advance`, one store per row written, the
   newest of a line's rows after a reflow) for the timestamps view.
-- Cells are small (target ≤ 24 bytes) and rare data lives in an optional
-  copy-on-write extra (`Option<Arc<CellExtra>>`, so one pen can be stamped onto
-  many cells without allocating): grapheme cluster tail (combining marks, ZWJ sequences, VS16),
-  underline style and colour, hyperlink id, kitty unicode-placeholder data and
-  text-sizing multicell data.
+- Cells are 16 bytes and `Copy` (character, colours, flags, underline
+  style), so clearing, scrolling and copying rows are plain memory moves.
+  Rare data lives in a copy-on-write extra (`Arc<CellExtra>`, so one pen
+  can be stamped onto many cells without allocating) that the row keeps
+  in a side table by column, flagged on the cell: grapheme cluster tail
+  (combining marks, ZWJ sequences, VS16), underline colour, hyperlink id,
+  kitty unicode-placeholder data and text-sizing multicell data. Rows
+  hand out a cell with its extra as a `CellRef`.
 - Reflow on resize (wrapped lines rejoin and rewrap), like kitty and iTerm2.
 - Terminal → app communication is an event queue (`TermEvent`): replies to
   write back (DA, DSR, XTVERSION, kitty graphics responses …), title, bell,
