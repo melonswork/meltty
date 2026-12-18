@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use crate::cell::{Cell, CellFlags};
+use crate::cell::{CellFlags, CellRef};
 
 mod x11_names;
 
@@ -311,7 +311,7 @@ impl Palette {
     /// - HIDDEN draws the text and its decorations in the background
     ///   colour.
     /// - The underline colour (SGR 58) defaults to the text colour.
-    pub fn cell_colors(&self, cell: &Cell, reverse_video: bool) -> CellColors {
+    pub fn cell_colors(&self, cell: CellRef<'_>, reverse_video: bool) -> CellColors {
         let (default_fg, default_bg) = self.defaults(reverse_video);
         let mut fg = self.resolve(cell.fg, default_fg);
         let mut bg = self.resolve(cell.bg, default_bg);
@@ -368,6 +368,7 @@ impl Default for Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cell::{Cell, OwnedCell};
 
     #[test]
     fn color_is_four_bytes() {
@@ -478,27 +479,30 @@ mod tests {
         assert_eq!(NamedColor::from_index(16), None);
     }
 
-    fn cell(fg: Color, bg: Color, flags: CellFlags) -> Cell {
-        Cell {
+    fn cell(fg: Color, bg: Color, flags: CellFlags) -> OwnedCell {
+        OwnedCell::from(Cell {
             c: 'x',
             fg,
             bg,
             flags,
             ..Cell::default()
-        }
+        })
     }
 
     #[test]
     fn cell_colors_plain() {
         let p = Palette::default();
-        let c = p.cell_colors(&Cell::default(), false);
+        let c = p.cell_colors(OwnedCell::default().as_cell_ref(), false);
         assert_eq!(
             (c.fg, c.bg, c.underline),
             (p.foreground, p.background, p.foreground)
         );
         assert!(c.is_default_bg);
         let red = Color::Named(NamedColor::Red);
-        let c = p.cell_colors(&cell(red, Color::Indexed(200), CellFlags::empty()), false);
+        let c = p.cell_colors(
+            cell(red, Color::Indexed(200), CellFlags::empty()).as_cell_ref(),
+            false,
+        );
         assert_eq!((c.fg, c.bg), (p.color(1), p.color(200)));
         assert!(!c.is_default_bg);
     }
@@ -507,18 +511,24 @@ mod tests {
     fn cell_colors_inverse_and_reverse_video() {
         let p = Palette::default();
         let c = p.cell_colors(
-            &cell(Color::Default, Color::Default, CellFlags::INVERSE),
+            cell(Color::Default, Color::Default, CellFlags::INVERSE).as_cell_ref(),
             false,
         );
         assert_eq!((c.fg, c.bg), (p.background, p.foreground));
         assert!(!c.is_default_bg);
-        let c = p.cell_colors(&Cell::default(), true);
+        let c = p.cell_colors(OwnedCell::default().as_cell_ref(), true);
         assert_eq!((c.fg, c.bg), (p.background, p.foreground));
         assert!(c.is_default_bg, "the default background, reversed");
         let blue = Color::Rgb(Rgb::new(0, 0, 255));
-        let c = p.cell_colors(&cell(blue, Color::Default, CellFlags::empty()), true);
+        let c = p.cell_colors(
+            cell(blue, Color::Default, CellFlags::empty()).as_cell_ref(),
+            true,
+        );
         assert_eq!(c.fg, Rgb::new(0, 0, 255), "explicit colours are kept");
-        let c = p.cell_colors(&cell(blue, Color::Default, CellFlags::INVERSE), true);
+        let c = p.cell_colors(
+            cell(blue, Color::Default, CellFlags::INVERSE).as_cell_ref(),
+            true,
+        );
         assert_eq!((c.fg, c.bg), (p.foreground, Rgb::new(0, 0, 255)));
     }
 
@@ -527,9 +537,9 @@ mod tests {
         let p = Palette::default();
         let white = Color::Rgb(Rgb::new(200, 200, 200));
         let black = Color::Rgb(Rgb::new(0, 0, 0));
-        let c = p.cell_colors(&cell(white, black, CellFlags::DIM), false);
+        let c = p.cell_colors(cell(white, black, CellFlags::DIM).as_cell_ref(), false);
         assert_eq!(c.fg, Rgb::new(100, 100, 100));
-        let c = p.cell_colors(&cell(white, black, CellFlags::HIDDEN), false);
+        let c = p.cell_colors(cell(white, black, CellFlags::HIDDEN).as_cell_ref(), false);
         assert_eq!((c.fg, c.underline), (c.bg, c.bg));
     }
 
@@ -538,9 +548,9 @@ mod tests {
         let p = Palette::default();
         let mut c = cell(Color::Indexed(3), Color::Default, CellFlags::empty());
         c.extra_mut().underline_color = Some(Color::Indexed(5));
-        assert_eq!(p.cell_colors(&c, false).underline, p.color(5));
+        assert_eq!(p.cell_colors(c.as_cell_ref(), false).underline, p.color(5));
         c.extra_mut().underline_color = None;
-        assert_eq!(p.cell_colors(&c, false).underline, p.color(3));
+        assert_eq!(p.cell_colors(c.as_cell_ref(), false).underline, p.color(3));
     }
 
     #[test]

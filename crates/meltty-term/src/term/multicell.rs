@@ -177,7 +177,6 @@ impl Terminal {
         let is_multicell = self
             .grid()
             .row(y)
-            .cells()
             .get(x)
             .is_some_and(|cell| cell.multicell().is_some());
         if is_multicell {

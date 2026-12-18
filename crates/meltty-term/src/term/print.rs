@@ -7,9 +7,9 @@
 //! [`LEADING_WIDE_SPACER`](CellFlags::LEADING_WIDE_SPACER) behind.
 
 use super::{Pen, Terminal, grid_mut, wide_spacer};
-use crate::cell::{Cell, CellFlags, MAX_GRAPHEME_TAIL};
+use crate::cell::{CellFlags, MAX_GRAPHEME_TAIL, OwnedCell};
 use crate::modes::TermModes;
-use crate::row::RowFlags;
+use crate::row::{RowFlags, fill_cells};
 use crate::unicode::{self, VS15, VS16};
 
 /// Most characters [`Terminal::print_cells`] writes at once.
@@ -113,6 +113,9 @@ impl Terminal {
                     cells = &mut cells[1..];
                 }
             }
+            if let Some(extra) = &pen.extra {
+                row.share_extra(x..end, extra);
+            }
             if end == limit {
                 self.cursor.x = limit - 1;
                 self.cursor.pending_wrap = true;
@@ -192,23 +195,14 @@ impl Terminal {
         row.split_wide_at(x);
         row.split_wide_at(end);
         let cells = row.cells_mut_range(x..end);
-        if pen.extra.is_none() {
-            // The common case, without reference counting per cell.
-            let (fg, bg, flags, underline) = (pen.fg, pen.bg, pen.flags, pen.underline);
-            for (cell, &b) in cells.iter_mut().zip(chunk) {
-                *cell = Cell {
-                    c: char::from(b),
-                    fg,
-                    bg,
-                    flags,
-                    underline,
-                    extra: None,
-                };
-            }
-        } else {
-            for (cell, &b) in cells.iter_mut().zip(chunk) {
-                *cell = pen.cell(char::from(b));
-            }
+        // Filling with the pen and then setting the characters is cheaper
+        // than writing whole cells one at a time (see `fill_cells`).
+        fill_cells(cells, pen.cell(' '));
+        for (cell, &b) in cells.iter_mut().zip(chunk) {
+            cell.c = char::from(b);
+        }
+        if let Some(extra) = &pen.extra {
+            row.share_extra(x..end, extra);
         }
     }
 
@@ -226,7 +220,7 @@ impl Terminal {
         if !c.is_ascii() {
             match self.prev_cell() {
                 Some(x) => {
-                    let cell = &self.grid().row(self.cursor.y).cells()[x];
+                    let cell = self.grid().row(self.cursor.y).cell(x);
                     let joins = width == 0
                         || (clustering
                             && unicode::extends_cluster(cell.c, cell.grapheme_tail(), c));
@@ -263,12 +257,12 @@ impl Terminal {
 
     /// Write `c` of `width` 1 or 2 at the cursor and advance.
     fn write_char(&mut self, c: char, width: usize) {
-        self.write_with(width, |pen| pen.cell(c));
+        self.write_with(width, |pen| pen.owned_cell(c));
     }
 
     /// Write `cell`, whose text is `width` 1 or 2 cells wide, at the
     /// cursor and advance.
-    fn write_cell(&mut self, cell: Cell, width: usize) {
+    fn write_cell(&mut self, cell: OwnedCell, width: usize) {
         self.write_with(width, |_| cell);
     }
 
@@ -276,7 +270,7 @@ impl Terminal {
     /// or 2 cells wide, at the cursor and advance. (Made where it is
     /// stored: printing is a hot path.)
     #[inline(always)]
-    fn write_with(&mut self, width: usize, make: impl FnOnce(&Pen) -> Cell) {
+    fn write_with(&mut self, width: usize, make: impl FnOnce(&Pen) -> OwnedCell) {
         let autowrap = self.modes.contains(TermModes::AUTOWRAP);
         if self.cursor.pending_wrap && autowrap {
             self.wrap_line();
@@ -330,7 +324,7 @@ impl Terminal {
             cell.flags.insert(CellFlags::WIDE);
             *row.cell_mut(x + 1) = wide_spacer(&cell);
         }
-        *row.cell_mut(x) = cell;
+        row.put(x, cell);
         if x + width >= limit {
             self.cursor.x = limit - 1;
             self.cursor.pending_wrap = true;
@@ -344,17 +338,17 @@ impl Terminal {
     fn append_to_cell(&mut self, x: usize, c: char, clustering: bool) {
         let y = self.cursor.y;
         let row = grid_mut!(self).row_written(y);
-        let cell = row.cell_mut(x);
-        let tail_len = cell.grapheme_tail().len();
+        let tail_len = row.cell(x).grapheme_tail().len();
         if tail_len + c.len_utf8() > MAX_GRAPHEME_TAIL {
             return;
         }
-        cell.extra_mut().grapheme_tail.push(c);
+        row.extra_mut(x).grapheme_tail.push(c);
         if !clustering || tail_len > 0 {
             return;
         }
         // A variation selector right after the base character can change
         // the cluster's width.
+        let cell = row.cells()[x];
         let base = cell.c;
         let wide = cell.flags.contains(CellFlags::WIDE);
         if c == VS16 && !wide && unicode::presentation_width(base, VS16) == 2 {
@@ -383,7 +377,8 @@ impl Terminal {
                 spacer.flags = CellFlags::LEADING_WIDE_SPACER;
             }
             let row = grid_mut!(self).row_mut(y);
-            let mut cell = std::mem::replace(row.cell_mut(x), spacer);
+            let mut cell = row.take(x);
+            *row.cell_mut(x) = spacer;
             self.cursor.x = x;
             self.cursor.pending_wrap = true;
             self.wrap_line();
@@ -394,7 +389,7 @@ impl Terminal {
             row.split_wide_at(x + 2);
             cell.flags.insert(CellFlags::WIDE);
             *row.cell_mut(x + 1) = wide_spacer(&cell);
-            *row.cell_mut(x) = cell;
+            row.put(x, cell);
             self.advance_after_wide(x, limit);
             return;
         }
@@ -405,9 +400,9 @@ impl Terminal {
         }
         let row = grid_mut!(self).row_mut(y);
         row.split_wide_at(x + 2);
-        let cells = row.cells_mut();
-        cells[x].flags.insert(CellFlags::WIDE);
-        cells[x + 1] = wide_spacer(&cells[x]);
+        row.cell_flags_mut(x).insert(CellFlags::WIDE);
+        let spacer = wide_spacer(&row.cells()[x]);
+        *row.cell_mut(x + 1) = spacer;
         self.advance_after_wide(x, limit);
     }
 
@@ -425,10 +420,9 @@ impl Terminal {
     fn narrow_cell(&mut self, x: usize) {
         let y = self.cursor.y;
         let row = grid_mut!(self).row_mut(y);
-        let cells = row.cells_mut();
-        cells[x].flags.remove(CellFlags::WIDE);
-        if let Some(spacer) = cells.get_mut(x + 1) {
-            spacer.clear_text();
+        row.cell_flags_mut(x).remove(CellFlags::WIDE);
+        if x + 1 < row.len() {
+            row.clear_text(x + 1);
         }
         if self.cursor.pending_wrap && self.cursor.x == x + 1 {
             self.cursor.pending_wrap = false;
@@ -472,7 +466,7 @@ impl Terminal {
         let Some(width @ 1..=2) = unicode::char_width(c, clustering) else {
             return;
         };
-        let mut cell = self.cursor.pen.cell(c);
+        let mut cell = self.cursor.pen.owned_cell(c);
         if clustering && !c.is_ascii() && unicode::extends_cluster(c, "", c) {
             if !unicode::is_regional_indicator(c) {
                 // Each one joins the cluster before it, which is full
@@ -502,7 +496,7 @@ impl Terminal {
     /// indicator, which the next one would join.
     fn lone_regional_indicator_before(&self) -> bool {
         self.prev_cell().is_some_and(|x| {
-            let cell = &self.grid().row(self.cursor.y).cells()[x];
+            let cell = self.grid().row(self.cursor.y).cell(x);
             unicode::is_regional_indicator(cell.c) && cell.grapheme_tail().is_empty()
         })
     }
@@ -512,7 +506,7 @@ impl Terminal {
     /// after the other, but filling whole runs of each row at once.
     ///
     /// [`write_cell`]: Terminal::write_cell
-    fn print_repeated(&mut self, mut cell: Cell, width: usize, mut n: usize) {
+    fn print_repeated(&mut self, mut cell: OwnedCell, width: usize, mut n: usize) {
         let autowrap = self.modes.contains(TermModes::AUTOWRAP);
         let insert = self.modes.contains(TermModes::INSERT);
         let c = cell.c;
@@ -555,14 +549,18 @@ impl Terminal {
             }
             row.split_wide_at(x);
             row.split_wide_at(end);
+            let plain = cell.plain();
             let cells = row.cells_mut_range(x..end);
             if width == 1 {
-                cells.fill(cell.clone());
+                fill_cells(cells, plain);
             } else {
                 for [head, tail] in cells.as_chunks_mut::<2>().0 {
-                    *head = cell.clone();
-                    *tail = spacer.clone();
+                    *head = plain;
+                    *tail = spacer;
                 }
+            }
+            if let Some(extra) = cell.extra() {
+                row.share_extra(x..end, extra);
             }
             n -= k;
             if end >= limit {

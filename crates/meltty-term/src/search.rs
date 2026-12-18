@@ -610,17 +610,15 @@ impl LineText {
             let Some(row) = grid.line(line) else {
                 continue;
             };
-            let cells = row.cells();
             let joined = row.is_wrapped() && line != last;
             let len = if joined {
-                cells.len()
+                row.len()
             } else {
-                cells
-                    .iter()
+                row.iter()
                     .rposition(|c| c.c != ' ' || !c.grapheme_tail().is_empty())
                     .map_or(0, |i| i + 1)
             };
-            for (col, cell) in cells[..len].iter().enumerate() {
+            for (col, cell) in row.iter().take(len).enumerate() {
                 if cell
                     .flags
                     .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)

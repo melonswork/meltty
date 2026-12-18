@@ -91,7 +91,7 @@ pub fn range_styled(term: &Terminal, range: SelectionRange) -> Styled {
             (from, to)
         };
         let spans = lines.last_mut().expect("lines starts with one");
-        for cell in cells.iter().take(to + 1).skip(from) {
+        for cell in row.iter().take(to + 1).skip(from) {
             if cell
                 .flags
                 .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)

@@ -20,7 +20,6 @@ fn show_grid(g: &Grid) -> Vec<String> {
 
 fn show_row(row: &meltty_term::Row) -> String {
     let s: String = row
-        .cells()
         .iter()
         .map(|c| match c.multicell() {
             Some(m) if m.is_origin() => c.c,
@@ -48,12 +47,12 @@ fn check_blocks(t: &Terminal) {
         let lines: Vec<_> = g.lines().collect();
         let cols = g.cols();
         for (i, (line, row)) in lines.iter().enumerate() {
-            for (x, c) in row.cells().iter().enumerate() {
+            for (x, c) in row.iter().enumerate() {
                 let Some(m) = c.multicell() else {
                     continue;
                 };
-                let at = |i: usize, x: usize| lines[i].1.cells()[x].clone();
-                let same = |o: &meltty_term::Cell, dx: i64, dy: i64| {
+                let at = |i: usize, x: usize| lines[i].1.cell(x);
+                let same = |o: meltty_term::CellRef<'_>, dx: i64, dy: i64| {
                     c.same_multicell_char(o)
                         && o.multicell().is_some_and(|om| {
                             i64::from(om.x) == i64::from(m.x) + dx
@@ -63,24 +62,21 @@ fn check_blocks(t: &Terminal) {
                 assert!(usize::from(m.x) < m.cols() && usize::from(m.y) < m.rows());
                 if m.x > 0 {
                     assert!(
-                        x > 0 && same(&at(i, x - 1), -1, 0),
+                        x > 0 && same(at(i, x - 1), -1, 0),
                         "line {line} col {x}: no left part"
                     );
                 }
                 if usize::from(m.x) + 1 < m.cols() {
                     assert!(
-                        x + 1 < cols && same(&at(i, x + 1), 1, 0),
+                        x + 1 < cols && same(at(i, x + 1), 1, 0),
                         "line {line} col {x}: no right part"
                     );
                 }
                 if m.y > 0 && i > 0 {
-                    assert!(
-                        same(&at(i - 1, x), 0, -1),
-                        "line {line} col {x}: torn above"
-                    );
+                    assert!(same(at(i - 1, x), 0, -1), "line {line} col {x}: torn above");
                 }
                 if usize::from(m.y) + 1 < m.rows() && i + 1 < lines.len() {
-                    assert!(same(&at(i + 1, x), 0, 1), "line {line} col {x}: torn below");
+                    assert!(same(at(i + 1, x), 0, 1), "line {line} col {x}: torn below");
                 }
             }
         }

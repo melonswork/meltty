@@ -12,8 +12,9 @@
 //! about images (tmux, editors) move them around, and the images with
 //! them.
 
-use crate::cell::Cell;
+use crate::cell::CellRef;
 use crate::color::Color;
+use crate::row::Row;
 
 /// The placeholder character (a private use code point).
 pub const PLACEHOLDER: char = '\u{10EEEE}';
@@ -98,7 +99,7 @@ struct Code {
 }
 
 impl Code {
-    fn of(cell: &Cell) -> Code {
+    fn of(cell: CellRef<'_>) -> Code {
         let mut marks = cell.grapheme_tail().chars();
         let mut next = || marks.next().map_or(0, diacritic_number);
         let (row, col, msb) = (next(), next(), next());
@@ -123,7 +124,7 @@ impl Code {
 
 /// Append the runs of placeholder cells of `cells` (viewport row `row`) to
 /// `out`, like kitty's `screen_render_line_graphics`.
-pub(crate) fn scan_row(cells: &[Cell], row: usize, out: &mut Vec<Run>) {
+pub(crate) fn scan_row(cells: &Row, row: usize, out: &mut Vec<Run>) {
     let mut len = 0u32;
     let mut prev = Code::default();
     let mut flush = |end: usize, len: u32, prev: &Code| {
@@ -167,31 +168,36 @@ pub(crate) fn scan_row(cells: &[Cell], row: usize, out: &mut Vec<Run>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cell::CellExtra;
+    use crate::cell::{Cell, CellExtra, OwnedCell};
     use crate::color::Rgb;
     use std::sync::Arc;
 
-    fn ph(fg: Color, marks: &[u32]) -> Cell {
+    fn ph(fg: Color, marks: &[u32]) -> OwnedCell {
         let tail: String = marks
             .iter()
             .map(|&n| char::from_u32(DIACRITICS[n as usize]).unwrap())
             .collect();
-        Cell {
+        let cell = Cell {
             c: PLACEHOLDER,
             fg,
-            extra: (!tail.is_empty()).then(|| {
-                Arc::new(CellExtra {
-                    grapheme_tail: tail,
-                    ..CellExtra::default()
-                })
-            }),
             ..Cell::default()
-        }
+        };
+        let extra = (!tail.is_empty()).then(|| {
+            Arc::new(CellExtra {
+                grapheme_tail: tail,
+                ..CellExtra::default()
+            })
+        });
+        OwnedCell::new(cell, extra)
     }
 
-    fn runs(cells: &[Cell]) -> Vec<Run> {
+    fn runs(cells: &[OwnedCell]) -> Vec<Run> {
+        let mut row = Row::new(cells.len());
+        for (x, cell) in cells.iter().enumerate() {
+            row.put(x, cell.clone());
+        }
         let mut out = Vec::new();
-        scan_row(cells, 3, &mut out);
+        scan_row(&row, 3, &mut out);
         out
     }
 
@@ -208,7 +214,7 @@ mod tests {
     #[test]
     fn explicit_rows_and_columns() {
         let fg = Color::Indexed(42);
-        let cells = [ph(fg, &[0, 0]), ph(fg, &[0, 1]), Cell::default()];
+        let cells = [ph(fg, &[0, 0]), ph(fg, &[0, 1]), OwnedCell::default()];
         assert_eq!(
             runs(&cells),
             [Run {
@@ -259,9 +265,8 @@ mod tests {
     #[test]
     fn placement_id_from_the_underline_colour() {
         let mut cell = ph(Color::Indexed(7), &[0, 0]);
-        Arc::make_mut(cell.extra.as_mut().unwrap()).underline_color = Some(Color::Indexed(9));
-        let mut other = ph(Color::Indexed(7), &[]);
-        other.extra = None;
+        cell.extra_mut().underline_color = Some(Color::Indexed(9));
+        let other = ph(Color::Indexed(7), &[]);
         let r = runs(&[cell, other]);
         // Different placement ids: two runs.
         assert_eq!(r.len(), 2);
@@ -274,7 +279,7 @@ mod tests {
         let fg = Color::Default;
         let cells = [
             ph(fg, &[]),
-            Cell::default(),
+            OwnedCell::default(),
             ph(fg, &[]),
             ph(Color::Indexed(1), &[]),
         ];

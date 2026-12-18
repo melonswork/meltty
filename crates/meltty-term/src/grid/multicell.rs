@@ -16,7 +16,7 @@
 use std::ops::Range;
 
 use super::Grid;
-use crate::cell::{Cell, Multicell};
+use crate::cell::{CellRef, Multicell};
 
 /// Where a multicell character is: see [`Grid::multicell_block`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +52,7 @@ impl MulticellBlock {
 
 /// Whether `cell` is row `y` of the same character as `reference`, in the
 /// same column of the block.
-fn continues(cell: &Cell, reference: &Cell, x: u8, y: usize) -> bool {
+fn continues(cell: CellRef<'_>, reference: CellRef<'_>, x: u8, y: usize) -> bool {
     reference.same_multicell_char(cell)
         && cell
             .multicell()
@@ -74,8 +74,7 @@ impl Grid {
     /// The multicell character with a cell at `(line, col)`, if any.
     pub fn multicell_block(&self, line: u64, col: usize) -> Option<MulticellBlock> {
         let index = usize::try_from(line.checked_sub(self.dropped)?).ok()?;
-        let cell = self.lines.get(index)?.cells.get(col)?;
-        let data = cell.multicell()?;
+        let data = self.lines.get(index)?.get(col)?.multicell()?;
         let rows = self.block_rows(index, col);
         let first_row = usize::from(data.y) - (index - rows.start);
         Some(MulticellBlock {
@@ -90,7 +89,7 @@ impl Grid {
     /// The rows (indices into `lines`) of the multicell character with a
     /// cell at `(index, x)`; just `index` for other cells.
     fn block_rows(&self, index: usize, x: usize) -> Range<usize> {
-        let Some(reference) = self.lines.get(index).and_then(|r| r.cells.get(x)) else {
+        let Some(reference) = self.lines.get(index).and_then(|r| r.get(x)) else {
             return index..index;
         };
         let Some(m) = reference.multicell() else {
@@ -101,7 +100,6 @@ impl Grid {
         while y > 0
             && start > 0
             && self.lines[start - 1]
-                .cells
                 .get(x)
                 .is_some_and(|c| continues(c, reference, m.x, y - 1))
         {
@@ -113,7 +111,6 @@ impl Grid {
         while y < m.rows()
             && end < self.lines.len()
             && self.lines[end]
-                .cells
                 .get(x)
                 .is_some_and(|c| continues(c, reference, m.x, y))
         {
@@ -127,13 +124,13 @@ impl Grid {
     /// index into `lines`): all its cells become blanks that keep their
     /// colours, in every row of it.
     fn nuke_index(&mut self, index: usize, x: usize) {
-        let Some(reference) = self.lines.get(index).and_then(|r| r.cells.get(x)) else {
+        let Some(reference) = self.lines.get(index).and_then(|r| r.get(x)) else {
             return;
         };
         let Some(m) = reference.multicell() else {
             return;
         };
-        let reference = reference.clone();
+        let reference = reference.detach();
         let rows = self.block_rows(index, x);
         let left = x.saturating_sub(usize::from(m.x));
         let right = (left + m.cols()).min(self.cols);
@@ -143,17 +140,17 @@ impl Grid {
             let y = (usize::from(m.y) + r).wrapping_sub(index);
             let row = &mut self.lines[r];
             row.generation = generation;
-            for (bx, cell) in row.cells[left..right].iter_mut().enumerate() {
-                let bx = u8::try_from(bx).unwrap_or(u8::MAX);
-                if continues(cell, &reference, bx, y) {
-                    cell.clear_text();
+            for col in left..right {
+                let bx = u8::try_from(col - left).unwrap_or(u8::MAX);
+                if continues(row.cell(col), reference.as_cell_ref(), bx, y) {
+                    row.clear_text(col);
                 }
             }
         }
         // Whatever happens above, the cell asked about is gone.
-        let cell = &mut self.lines[index].cells[x];
-        if cell.multicell().is_some() {
-            cell.clear_text();
+        let row = &mut self.lines[index];
+        if row.cell(x).multicell().is_some() {
+            row.clear_text(x);
         }
     }
 
@@ -181,7 +178,7 @@ impl Grid {
         }
         let end = cols.end.min(self.cols);
         for x in cols.start..end {
-            if let Some(m) = self.lines[index].cells[x].multicell()
+            if let Some(m) = self.lines[index].cell(x).multicell()
                 && which(&m)
             {
                 self.nuke_index(index, x);
@@ -205,9 +202,8 @@ impl Grid {
             return false;
         }
         let end = cols.end.min(self.cols);
-        row.cells[cols.start.min(end)..end]
-            .iter()
-            .any(|c| c.extra.is_some() && c.multicell().is_some_and(|m| which(&m)))
+        (cols.start.min(end)..end)
+            .any(|x| row.cells[x].has_extra() && row.cell(x).multicell().is_some_and(|m| which(&m)))
     }
 
     /// Add `c` (a combining character) to the text of the multicell
@@ -220,7 +216,7 @@ impl Grid {
             return false;
         }
         let index = self.history_len() + y;
-        let reference = self.lines[index].cells[x].clone();
+        let reference = self.lines[index].cell(x).detach();
         let Some(m) = reference.multicell() else {
             return false;
         };
@@ -235,10 +231,10 @@ impl Grid {
             let row = &mut self.lines[r];
             row.generation = generation;
             row.time = time;
-            for (bx, cell) in row.cells[left..right].iter_mut().enumerate() {
-                let bx = u8::try_from(bx).unwrap_or(u8::MAX);
-                if continues(cell, &reference, bx, by) {
-                    cell.extra_mut().grapheme_tail.push(c);
+            for col in left..right {
+                let bx = u8::try_from(col - left).unwrap_or(u8::MAX);
+                if continues(row.cell(col), reference.as_cell_ref(), bx, by) {
+                    row.extra_mut(col).grapheme_tail.push(c);
                 }
             }
         }
@@ -258,8 +254,8 @@ impl Grid {
             if !self.lines[index].multicell {
                 continue;
             }
-            let last = &self.lines[index].cells[cols - 1];
-            if last
+            if self.lines[index]
+                .cell(cols - 1)
                 .multicell()
                 .is_some_and(|m| usize::from(m.x) + 1 < m.cols())
             {
@@ -278,7 +274,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::cell::CellExtra;
+    use crate::cell::{Cell, CellExtra};
 
     /// A `w`×`s` multicell character `c` written at screen `(x, y)`.
     fn put(grid: &mut Grid, x: usize, y: usize, c: char, scale: u8, width: u8) {
@@ -298,22 +294,22 @@ mod tests {
         let row = grid.row_mut(y);
         row.multicell = true;
         for bx in 0..m.cols() {
-            *row.cell_mut(x + bx) = Cell {
+            let extra = Arc::new(CellExtra {
+                multicell: Some(m.at(bx, by)),
+                ..CellExtra::default()
+            });
+            let cell = Cell {
                 c,
-                extra: Some(Arc::new(CellExtra {
-                    multicell: Some(m.at(bx, by)),
-                    ..CellExtra::default()
-                })),
                 ..Cell::default()
             };
+            row.set(x + bx, cell, Some(extra));
         }
     }
 
     fn show(grid: &Grid) -> Vec<String> {
         grid.screen()
             .map(|(_, r)| {
-                r.cells()
-                    .iter()
+                r.iter()
                     .map(|c| match c.multicell() {
                         Some(m) if m.is_origin() => c.c,
                         Some(_) => '+',

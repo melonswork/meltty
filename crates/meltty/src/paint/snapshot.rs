@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use meltty_term::graphics::PLACEHOLDER;
 use meltty_term::{
-    Cell, CellExtra, CellFlags, Color, CursorShape, Multicell, Rgb, Row, RowFlags, TermModes,
+    CellExtra, CellFlags, CellRef, Color, CursorShape, Multicell, Rgb, Row, RowFlags, TermModes,
     Terminal, UnderlineStyle,
 };
 
@@ -401,10 +401,10 @@ struct Resolver<'a> {
 impl Resolver<'_> {
     fn copy_row(&self, row: &Row, out: &mut Vec<SnapCell>) {
         out.clear();
-        out.extend(row.cells().iter().map(|cell| self.cell(cell)));
+        out.extend(row.iter().map(|cell| self.cell(cell)));
     }
 
-    fn cell(&self, cell: &Cell) -> SnapCell {
+    fn cell(&self, cell: CellRef<'_>) -> SnapCell {
         let flags = cell.flags;
         let mut fg = self.palette.resolve(cell.fg, self.foreground);
         let mut bg = match cell.bg {
@@ -432,8 +432,7 @@ impl Resolver<'_> {
         // images), not text: their character and diacritics are blank.
         let placeholder = cell.c == PLACEHOLDER;
         let tail = cell
-            .extra
-            .as_ref()
+            .extra()
             .filter(|e| (!e.grapheme_tail.is_empty() || e.multicell.is_some()) && !placeholder)
             .cloned();
         SnapCell {

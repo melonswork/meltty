@@ -25,7 +25,7 @@
 
 use std::ops::Range;
 
-use crate::cell::{Cell, CellFlags};
+use crate::cell::{CellFlags, CellRef};
 use crate::grid::Grid;
 use crate::point::Point;
 
@@ -289,8 +289,8 @@ impl SelectionRange {
 }
 
 /// The cell at `p`, if it exists.
-pub(crate) fn cell(grid: &Grid, p: Point) -> Option<&Cell> {
-    grid.line(p.line).and_then(|row| row.cells().get(p.col))
+pub(crate) fn cell(grid: &Grid, p: Point) -> Option<CellRef<'_>> {
+    grid.line(p.line).and_then(|row| row.get(p.col))
 }
 
 /// `true` if `line` exists and continues on the next line.
@@ -325,7 +325,7 @@ enum Class {
     Skip,
 }
 
-fn class(cell: &Cell, separators: &str) -> Class {
+fn class(cell: CellRef<'_>, separators: &str) -> Class {
     if cell
         .flags
         .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)
@@ -488,18 +488,19 @@ pub(crate) fn text(grid: &Grid, range: SelectionRange) -> String {
             }
             continue;
         };
-        let cells = &row.cells()[columns.start..columns.end.min(row.len())];
+        let end = columns.end.min(row.len());
+        let start = columns.start.min(end);
+        let cells = || row.iter().take(end).skip(start);
         let continues =
             !range.block && line != range.end.line && row.is_wrapped() && columns.end == cols;
         let text_end = if continues {
-            cells.len()
+            end - start
         } else {
-            cells
-                .iter()
+            cells()
                 .rposition(|c| c.c != ' ' || !c.grapheme_tail().is_empty())
                 .map_or(0, |i| i + 1)
         };
-        for c in &cells[..text_end] {
+        for c in cells().take(text_end) {
             c.push_text(&mut out);
         }
         if line != range.end.line && !continues {

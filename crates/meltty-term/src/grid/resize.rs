@@ -51,7 +51,7 @@
 use std::collections::VecDeque;
 
 use super::Grid;
-use crate::cell::{Cell, CellFlags};
+use crate::cell::{Cell, CellFlags, OwnedCell};
 use crate::point::Point;
 use crate::row::{Row, RowFlags};
 
@@ -364,7 +364,7 @@ fn rewrap_lines(lines: VecDeque<Row>, cols: usize, tracked: &Tracked<'_>) -> Rew
     let mut new_screen_top = None;
     let mut new_viewport_top = None;
     let mut group: Vec<Row> = Vec::new();
-    let mut scratch: Vec<Cell> = Vec::new();
+    let mut scratch: Vec<OwnedCell> = Vec::new();
 
     let mut start = 0;
     for (idx, row) in lines.into_iter().enumerate() {
@@ -494,7 +494,7 @@ fn rewrap_line(
     cols: usize,
     points: &LinePoints<'_>,
     out: &mut Vec<Row>,
-    scratch: &mut Vec<Cell>,
+    scratch: &mut Vec<OwnedCell>,
     anchors_out: &mut Vec<(usize, usize, usize)>,
 ) -> MappedPoints {
     let mut mapped = MappedPoints::default();
@@ -572,8 +572,7 @@ fn rewrap_line(
                 anchors_past.push((a.col - take, a.which));
             }
         }
-        let cells = std::mem::take(&mut row.cells);
-        for (x, cell) in cells.into_iter().take(take).enumerate() {
+        for (x, cell) in row.take_cells().take(take).enumerate() {
             if let Some(c) = cursor_here
                 && c.x == x
             {
@@ -658,11 +657,11 @@ fn rewrap_line(
                 bg: cell.bg,
                 flags: (cell.flags - CellFlags::WIDE) | CellFlags::WIDE_SPACER,
                 underline: cell.underline,
-                extra: None,
+                has_extra: false,
             };
             wide_col = x;
         }
-        *row.cell_mut(x) = cell;
+        row.put(x, cell);
         x += width;
     }
     for &(_, flags) in &row_flags[flag_index..] {

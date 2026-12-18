@@ -23,7 +23,7 @@
 use std::sync::Arc;
 
 use super::{Terminal, grid_mut};
-use crate::cell::{Cell, CellExtra, MAX_GRAPHEME_TAIL, Multicell};
+use crate::cell::{CellExtra, MAX_GRAPHEME_TAIL, Multicell};
 use crate::modes::TermModes;
 use crate::unicode::{self, VS15, VS16};
 
@@ -231,11 +231,7 @@ impl Terminal {
         let mut extra = pen.extra.as_deref().cloned().unwrap_or_default();
         extra.grapheme_tail.clear();
         extra.grapheme_tail.push_str(tail);
-        let template = Cell {
-            c: first,
-            extra: None,
-            ..pen.cell(first)
-        };
+        let template = pen.cell(first);
         let grid = grid_mut!(self);
         grid.set_has_multicell();
         for by in 0..height {
@@ -245,15 +241,13 @@ impl Terminal {
             row.split_wide_at(x);
             row.split_wide_at(x + width);
             row.multicell = true;
-            for (bx, cell) in row.cells_mut_range(x..x + width).iter_mut().enumerate() {
+            row.cells_mut_range(x..x + width).fill(template);
+            for bx in 0..width {
                 let extra = CellExtra {
                     multicell: Some(m.at(bx, by)),
                     ..extra.clone()
                 };
-                *cell = Cell {
-                    extra: Some(Arc::new(extra)),
-                    ..template.clone()
-                };
+                row.set_extra(x + bx, Some(Arc::new(extra)));
             }
         }
         let end = x + width;

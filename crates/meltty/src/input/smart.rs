@@ -258,16 +258,14 @@ impl LineText {
             let Some(row) = grid.line(l) else {
                 continue;
             };
-            let cells = row.cells();
             let len = if trim && !row.is_wrapped() {
-                cells
-                    .iter()
+                row.iter()
                     .rposition(|c| c.c != ' ' || !c.grapheme_tail().is_empty())
                     .map_or(0, |i| i + 1)
             } else {
-                cells.len()
+                row.len()
             };
-            for (col, cell) in cells[..len].iter().enumerate() {
+            for (col, cell) in row.iter().take(len).enumerate() {
                 if cell
                     .flags
                     .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)

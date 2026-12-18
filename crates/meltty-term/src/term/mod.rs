@@ -39,7 +39,7 @@ use std::time::Instant;
 use meltty_input::{KeyboardModes, MouseModes};
 use meltty_vt::{Params, Parser, ParserConfig, Perform};
 
-use crate::cell::{Cell, CellExtra, CellFlags, UnderlineStyle};
+use crate::cell::{Cell, CellExtra, CellFlags, OwnedCell, UnderlineStyle};
 use crate::charset::Charsets;
 use crate::color::{Color, Palette, Rgb};
 use crate::command::CommandInfo;
@@ -102,7 +102,8 @@ pub(crate) struct Pen {
 }
 
 impl Pen {
-    /// A cell showing `c` with this pen.
+    /// A cell showing `c` with this pen, without the pen's extra data
+    /// (see [`owned_cell`](Pen::owned_cell)).
     #[inline]
     pub fn cell(&self, c: char) -> Cell {
         Cell {
@@ -111,8 +112,14 @@ impl Pen {
             bg: self.bg,
             flags: self.flags,
             underline: self.underline,
-            extra: self.extra.clone(),
+            ..Cell::default()
         }
+    }
+
+    /// A cell showing `c` with this pen, with its extra data.
+    #[inline]
+    pub fn owned_cell(&self, c: char) -> OwnedCell {
+        OwnedCell::new(self.cell(c), self.extra.clone())
     }
 
     /// An erased cell: only the background colour is kept (background
@@ -131,7 +138,7 @@ pub(crate) fn wide_spacer(cell: &Cell) -> Cell {
         bg: cell.bg,
         flags: (cell.flags - CellFlags::WIDE) | CellFlags::WIDE_SPACER,
         underline: cell.underline,
-        extra: None,
+        has_extra: false,
     }
 }
 

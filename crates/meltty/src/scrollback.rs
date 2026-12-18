@@ -287,15 +287,10 @@ fn push_rows(grid: &Grid, start: u64, end: u64, ends: bool, colors: bool, out: &
 /// plain text or with SGR escapes for its colours and styles. Concealed
 /// text is written as spaces.
 pub fn push_row(row: &Row, wraps: bool, colors: bool, out: &mut String) {
-    let cells = row.cells();
-    let len = if wraps {
-        cells.len()
-    } else {
-        row.content_len()
-    };
+    let len = if wraps { row.len() } else { row.content_len() };
     let line_start = out.len();
     let mut current = Style::default();
-    for cell in &cells[..len.min(cells.len())] {
+    for cell in row.iter().take(len) {
         if cell
             .flags
             .intersects(CellFlags::WIDE_SPACER | CellFlags::LEADING_WIDE_SPACER)
@@ -303,7 +298,7 @@ pub fn push_row(row: &Row, wraps: bool, colors: bool, out: &mut String) {
             continue;
         }
         if colors {
-            let style = Style::of(cell);
+            let style = Style::of(&cell);
             if style != current {
                 style.write(out);
                 current = style;

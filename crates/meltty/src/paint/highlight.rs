@@ -230,13 +230,12 @@ fn hyperlink_cells(term: &Terminal, id: HyperlinkId, out: &mut Vec<(u64, u16, u1
     out.clear();
     for (line, row) in term.grid().viewport() {
         let mut run: Option<usize> = None;
-        let cells = row.cells();
-        for (col, cell) in cells.iter().enumerate() {
+        for (col, cell) in row.iter().enumerate() {
             // The right half of a wide character belongs to it.
             let linked = cell.hyperlink() == Some(id)
                 || (cell.flags.contains(CellFlags::WIDE_SPACER)
                     && col > 0
-                    && cells[col - 1].hyperlink() == Some(id));
+                    && row.cell(col - 1).hyperlink() == Some(id));
             match (linked, run) {
                 (true, None) => run = Some(col),
                 (false, Some(start)) => {
@@ -247,7 +246,7 @@ fn hyperlink_cells(term: &Terminal, id: HyperlinkId, out: &mut Vec<(u64, u16, u1
             }
         }
         if let Some(start) = run {
-            out.push((line, clamp_u16(start), clamp_u16(cells.len())));
+            out.push((line, clamp_u16(start), clamp_u16(row.len())));
         }
     }
 }
