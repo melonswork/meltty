@@ -47,6 +47,15 @@ if [[ -t 0 && -t 1 ]]; then
   tty=(--interactive --tty)
 fi
 echo "test:linux: builds go to the volume $target" >&2
+# An engine whose VM does not share the checkout's path mounts whatever
+# the VM has there, often an empty directory (colima makes one when it
+# mounts a directory below it): say so instead of letting the command
+# fail on a missing Cargo.toml.
+check='[[ -e Cargo.toml ]] || {
+  echo "test:linux: the container sees no checkout at $PWD: the Docker engine does not share that path with its VM (colima: colima start PROFILE --mount $PWD:w)" >&2
+  exit 1
+}
+exec "$@"'
 # No core files: a crashing test would leave hundreds of megabytes in the
 # checkout.
 exec docker run --rm --init ${tty[@]+"${tty[@]}"} --ulimit core=0 \
@@ -55,4 +64,4 @@ exec docker run --rm --init ${tty[@]+"${tty[@]}"} --ulimit core=0 \
   --mount type=volume,src=meltty-linux-cargo-registry,dst=/usr/local/cargo/registry \
   --mount type=volume,src=meltty-linux-cargo-git,dst=/usr/local/cargo/git \
   --env RUST_BACKTRACE=1 \
-  "$id" "$@"
+  "$id" bash -c "$check" test:linux "$@"
