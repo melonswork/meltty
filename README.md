@@ -467,6 +467,69 @@ the tab bar is hidden, and on the app icon: over the Dock icon on macOS,
 in launchers that show progress on Linux. A tab with
 several busy panes shows the most urgent state.
 
+## Performance
+
+A comparison with [Ghostty](https://ghostty.org) 1.4.0, measured on the
+author's laptop: a MacBook Pro with an Apple M1 Max (8 performance and 2
+efficiency cores) and 32 GB of memory, on macOS 26.6.2. Nothing else was
+actively using the CPU or memory during the runs, but it is an ordinary
+working machine with the usual background processes, so read the numbers
+as indicative rather than as a rigorous measurement.
+
+| Throughput | meltty | Ghostty |
+|---|--:|--:|
+| `cat` of a 65 MB text file, MB/s (higher is better) | 207 | 188 |
+
+| vtebench, ms per sample (lower is better) | meltty | Ghostty |
+|---|--:|--:|
+| `cursor_motion` | 6 | 7 |
+| `dense_cells` | 5 | 6 |
+| `light_cells` | 3 | 4 |
+| `scrolling` | 27 | 38 |
+| `scrolling_fullscreen` | 4 | 4 |
+| `scrolling_bottom_region` | 32.5 | 19 |
+| `scrolling_bottom_small_region` | 31 | 19 |
+| `scrolling_top_region` | 33 | 19 |
+| `scrolling_top_small_region` | 32 | 19 |
+| `unicode` | 4 | 3 |
+
+| Startup and memory | meltty | Ghostty |
+|---|--:|--:|
+| Launch until the first command runs, ms | 168 | 183 |
+| Resident memory when idle, MiB | 106 | 111 |
+
+meltty is ahead on plain output, cursor movement and `scrolling`, level
+on `scrolling_fullscreen`, and clearly behind when scrolling inside a
+scroll region (the `scrolling_*_region` rows), where it takes about 1.7
+times as long as Ghostty. Ghostty is also faster on `unicode`.
+
+How the numbers were taken:
+
+- Both terminals used Menlo 13 pt in a 100×30 window with no shell
+  integration and otherwise default settings: Ghostty started with
+  `--config-default-files=false` and a config file holding only those
+  settings and a few for scripted runs (no close confirmation, saved
+  state or update checks), and meltty ran with a scratch home directory.
+- vtebench 0.3.1 ran its standard benchmarks for 10 seconds each. Each
+  terminal had three runs, in alternating order, and the table shows the
+  median of the three runs' medians.
+- `cat` was timed with hyperfine 2.0.0 (`hyperfine -N --warmup 2 --runs
+  10 'cat FILE'`, three times for each terminal) on 65 MB of Markdown
+  whose lines average 35 bytes.
+- Startup is the median of 10 launches, from starting the binary until
+  the command it runs writes a timestamp. Memory is the resident set size
+  6 seconds after launch, running `sleep`.
+
+None of this says much about which terminal is better. meltty
+deliberately does not set out to do what Ghostty does: it follows one
+person's preferences, which sometimes go beyond what Ghostty offers and
+often leave out what it has. A terminal is also much more than its
+throughput, and these numbers take nothing away from Ghostty, a mature
+and carefully engineered project. They are an interesting observation,
+though, of what a large language model and Rust can get to in five
+days: meltty was built between 14 and 18 December 2026 by directing an
+LLM coding agent.
+
 ## Limitations
 
 - No accessibility tree: VoiceOver and screen readers cannot read the
