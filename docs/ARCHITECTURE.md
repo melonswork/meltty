@@ -623,13 +623,14 @@ would have no icon in the Dock and no notification centre.
 build, into scratch directories.
 
 On Linux `mise run install` builds it and installs the binary,
-`meltty.desktop` and the icons (`packaging/linux`, `packaging/icon`)
+`meltty.desktop` and the icon (`packaging/linux`)
 under `PREFIX` (default `~/.local`; `DESTDIR` for packages). The desktop entry gives meltty its name and icon in
 launchers, taskbars and notifications; on Wayland, where a window only
 carries the app id `meltty`, it is the only source of the icon. `mise
 run icon` regenerates `packaging/macos/meltty.icns` and
-`packaging/linux/meltty.png` from `packaging/icon/meltty.svg` (it needs
-`rsvg-convert`).
+`packaging/linux/meltty.png` from the artwork in
+`packaging/icon/meltty.webp`, placed in Apple's icon grid (it needs
+ImageMagick).
 
 The image viewer is the same binary under the names `icat` and
 `imgcat`: relative links to it in a directory of meltty's own, never in
