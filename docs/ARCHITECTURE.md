@@ -72,8 +72,11 @@ main thread ── winit event loop (App)
   │
   ├── per pane: PTY gatherer thread (meltty-pty-gather)
   │     wait (a kqueue made once on macOS, poll on Linux) → read the pty
-  │     until EAGAIN → append to the pending batch (≤ 1 MiB; full, it
-  │     waits, which throttles the child)
+  │     until EAGAIN (after a burst, and while the reader keeps up, for
+  │     10 µs more: a streaming child refills the queue that fast) →
+  │     append to the pending batch (≤ 1 MiB; full, it waits, which
+  │     throttles the child); a waiting reader is woken for 64 KiB or
+  │     when the gatherer is about to wait
   ├── per pane: PTY reader thread
   │     take the whole pending batch (two buffers swapped, nothing
   │     allocated) → lock Terminal → term.advance_until_image
