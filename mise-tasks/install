@@ -42,7 +42,7 @@ fi
 binary=$target/release/meltty
 
 mkdir -p "$root/bin" "$root/share/applications" "$root/share/doc/meltty/docs" \
-  "$root/share/icons/hicolor/256x256/apps" "$root/share/icons/hicolor/scalable/apps"
+  "$root/share/icons/hicolor/256x256/apps"
 install -m 755 "$binary" "$root/bin/meltty"
 # The documentation Help opens (docs.rs looks in ../share/doc/meltty).
 install -m 644 README.md "$root/share/doc/meltty/README.md"
@@ -60,7 +60,8 @@ sed "s|^Exec=meltty$|Exec=$prefix/bin/meltty|" packaging/linux/meltty.desktop \
   >| "$root/share/applications/meltty.desktop"
 chmod 644 "$root/share/applications/meltty.desktop"
 install -m 644 packaging/linux/meltty.png "$root/share/icons/hicolor/256x256/apps/meltty.png"
-install -m 644 packaging/icon/meltty.svg "$root/share/icons/hicolor/scalable/apps/meltty.svg"
+# Earlier versions installed a scalable icon, which would win over this one.
+rm -f "$root/share/icons/hicolor/scalable/apps/meltty.svg"
 
 # Refresh the caches of the live system (packages do this on install).
 if [[ -z "${DESTDIR:-}" ]]; then

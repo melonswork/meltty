@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
-#MISE description="Regenerate app icons from packaging/icon/meltty.svg (needs rsvg-convert)"
-#MISE sources=["packaging/icon/meltty.svg"]
+#MISE description="Regenerate app icons from packaging/icon/meltty.webp (needs ImageMagick)"
+#MISE sources=["packaging/icon/meltty.webp"]
 #MISE outputs=["packaging/macos/meltty.icns", "packaging/linux/meltty.png"]
 set -euo pipefail
-svg=packaging/icon/meltty.svg
-set_dir=$(mktemp -d)/meltty.iconset
+src=packaging/icon/meltty.webp
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# The artwork fills its canvas. macOS icons follow Apple's 1024 grid: the
+# body 824 wide in the middle, over a soft shadow; the Linux icon uses the
+# same grid so that it sits among other icons the same way.
+magick "$src" -strip -trim +repage -resize 824x824 \
+  -background none -gravity center -extent 1024x1024 "$work/body.png"
+magick "$work/body.png" \( +clone -background black -shadow 45x18+0+12 \) \
+  -background none -compose DstOver -layers flatten "$work/icon.png"
+set_dir=$work/meltty.iconset
 mkdir -p "$set_dir"
 for s in 16 32 128 256 512; do
-  rsvg-convert -w "$s" -h "$s" "$svg" -o "$set_dir/icon_${s}x${s}.png"
-  rsvg-convert -w $((s * 2)) -h $((s * 2)) "$svg" -o "$set_dir/icon_${s}x${s}@2x.png"
+  magick "$work/icon.png" -resize "${s}x${s}" "$set_dir/icon_${s}x${s}.png"
+  magick "$work/icon.png" -resize "$((s * 2))x$((s * 2))" "$set_dir/icon_${s}x${s}@2x.png"
 done
 iconutil -c icns "$set_dir" -o packaging/macos/meltty.icns
-rsvg-convert -w 256 -h 256 "$svg" -o packaging/linux/meltty.png
-rm -rf "$(dirname "$set_dir")"
+magick "$work/icon.png" -resize 256x256 packaging/linux/meltty.png
